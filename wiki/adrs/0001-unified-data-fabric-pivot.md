@@ -15,5 +15,5 @@ Earlier development narrowed the entire repository to a single statistical confi
 
 ## Consequences
 
-- Existing live collectors (`recorder/`, `ingest/`) and verified A18 execution (`subprojects/confirmation-wall/`) retain full rigor while feeding a broader research pipeline.
+- Existing collectors (`recorder/`, `ingest/`) and the [partial A18 implementation](../../subprojects/confirmation-wall/README.md) serve the wider research program.
 - Reverse via git revert on `main` (append-only `audit/` entries remain untouched).

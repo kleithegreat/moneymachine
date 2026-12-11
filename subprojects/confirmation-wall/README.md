@@ -1,8 +1,8 @@
 # Confirmation Wall & Verified Kernel Subproject (`subprojects/confirmation-wall/`)
 
-This directory houses the original confirmation-wall research program, frozen pilot kernel rules, and verified Lean 4 + OCaml bar-market execution engine as a self-contained subproject inside `moneymachine`.
-
-Rather than defining the upper bound of the entire repository, this engine serves as the **verification and execution plug-in** for strategies discovered on the unified multi-modal data fabric (`fabric/`).
+This project contains the pilot rules, reference proofs and work toward a
+second execution engine. The specification is frozen; the implementation is
+partial. Study 2 has no reported result.
 
 ## Contents
 
@@ -15,11 +15,12 @@ Rather than defining the upper bound of the entire repository, this engine serve
 
 ## Plugging Into the Data Fabric
 
-Any exploratory Pod (`pods/`) or Python strategy script that produces discrete-bar signals over spot/perpetual markets exports a causally isolated A18 Bar Market directory directly from `FabricCatalog` using [`fabric/adapters/kernel2_pod.py`](../../fabric/adapters/kernel2_pod.py):
-
-```python
-from fabric.adapters import Kernel2CoinSpec, export_kernel2_bar_market
-```
+[`export_kernel2_bar_market`](../../fabric/adapters/kernel2_pod.py) stages
+Parquet and a candidate header. A16 uses `[open, close)` with prices known
+by close. Zero volume is a placeholder for unavailable trade quantities.
+An A18 event encoder, engine round trip, funding, listings and venue fidelity
+checks are needed before claiming executable replay. See the
+[specification](kernel2/KERNEL.md) and [adapter tests](../../fabric/tests/test_adapters.py).
 
 ## Research Record
 

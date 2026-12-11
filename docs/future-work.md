@@ -1,51 +1,90 @@
-# Research Agenda & Strategy Pods (`docs/future-work.md`)
+# What would count as progress?
 
-`moneymachine` is structured as an open, multi-modal quantitative experimentation platform anchored by the causal data fabric (`fabric/`) and verified execution subprojects (`kernel2/`). Rather than writing off broad asset classes or data modalities a priori, every hypothesis gets a dedicated pod, clean PIT inputs, and honest out-of-sample grading.
+Find a relationship that survives new evidence, and measure what an agent
+contributed to finding it. A reliable forecast can be useful before anyone
+can trade it. A simulation with a planted answer tests the apparatus.
 
-## 5 Exploratory Strategy Pods
+## Next experiments, in order
 
-### Pod A — Cross-Asset Macro Vintage & Revision Alpha
-- **Hypotheses:** Real-time economic surprise and revision velocity ($\Delta_t^{\text{rev}}$ between `ORIGINAL` and `RESTATED` vintages in FRED/ALFRED, BLS, Treasury auctions, and BIS liquidity series) create systematic drifts across sovereign yields, FX pairs, gold, and crypto beta.
-- **Fabric Inputs:** `macro_datalayer` (`core.fact_observations` + `revision_diff_observations`), macro announcement calendars (`SCHED`), GDELT policy event velocity.
-- **Evaluation:** `bitemporal_asof_join` pairing macro vintage arrivals with high-frequency price reactions; out-of-sample IR and drawdowns net of realistic spreads.
+**1. Separate proposing from choosing.** [Study 1](findings.md) gave the
+agent a guide illustrating the shape of the plant. The [follow-up](../pods/selection.py)
+shows that G100 sometimes replaced an earning leader, but a single earlier
+stopping budget recovers at most one additional market in that sample.
+Do not tune on these labels again. The published records do not include
+the full candidate pools; the original agent ledgers were not at the paths
+in the [review](../audit/reviews/2026-11-22-opus-study1-evidence.md) on Dec 11.
 
-### Pod B — Biotech Regulatory & Clinical Trial Catalyst Graph
-- **Hypotheses:** Changes between successive ClinicalTrials.gov v2 snapshots (`snapshot_diff` across recruitment status, target enrollment, primary completion dates, site additions/removals) combined with SEC Form 8-K/10-K risk-factor redlines anticipate regulatory approvals, delays, or buyout catalysts better than market consensus.
-- **Fabric Inputs:** `clinicaltrials_v2`, `sec_edgar`, OpenFDA adverse-event surges, company-to-compound entity graph $G(t)$ (`core.pit_edges`), and implied odds in `fact_expectations`.
-- **Evaluation:** Entity-blinded agent reasoning (`BLINDED_ENTITIES` mode) scored on `ForecastLedger` against crowd baselines (`brier_skill_vs_crowd`).
+In [two disposable trials](../audit/context/2026-12-11-selector.md), the
+training leader, a simplicity penalty and both agents chose the planted
+signal. The controls worked but the selectors never differed. Next exercise
+a packet where the cheap policies disagree. Vary which structure wins:
+single input, composite or no signal. Hide the family and randomize labels.
+Give each selector the same candidates, costs and training diagnostics.
+Lock picks before revealing fresh and null twin scores. Stop if the packet
+reveals the answer or a selector cannot submit. This is still a harness trial.
 
-### Pod C — Supply-Chain & Geospatial Chokepoint Nowcasting
-- **Hypotheses:** Physical constraints—maritime rerouting around Suez/Panama, port dwell anomalies, refinery weather/temperature spikes, grid load stress, and TSMC/semiconductor supplier concentration disclosed in filings—propagate with measurable lag into sector earnings revisions and commodity crack/time spreads.
-- **Fabric Inputs:** `core.pit_edges` multi-hop supply dependency graph, `sample_spatial_tensor` environmental/shipping summaries, SEC 10-K/20-F customer-concentration redlines.
-- **Evaluation:** Sector relative-value baskets and event probabilities tracked on the prospective ledger.
+Before a judged run, freeze market families, nulls, seeds or commitments,
+costs, budgets, failure treatment, minimum effect, power and stopping rule.
+Randomize packet order and balance signal families. Score paired differences
+by independent market, count misses and cost per success. Then hold the
+selector fixed and vary the proposer (simple library, search, unhinted
+agent). Only a new experiment can distinguish a prior from search skill.
 
-### Pod D — Information-Flow & Prediction-Market Calibration
-- **Hypotheses:** Prediction market CLOBs (Polymarket/Kalshi/Manifold) under-react or over-extrapolate slowly diffusing primary-source evidence (dockets, trial amendments, central-bank minutes, legislative markups) and exhibit exploitable term-structure/liquidity skew.
-- **Fabric Inputs:** `polymarket_clob` (`temporal_polarity = 'FCST'` stored strictly separately in `core.fact_expectations`) paired with `PitSearchIndex` primary documents (`OBS`).
-- **Evaluation:** Proper scoring rules (`mean_brier`, `mean_log_loss`, `brier_skill_vs_crowd` vs `crowd_baseline`) and calibration curves across horizon buckets.
+**2. Pod E: check the observation path.** [Run the synthetic loop](../pods/README.md).
+For an eligible, unprotected sample, inventory receipt delays, gaps, duplicates,
+clock skew, skip reasons and coverage first. Compare 60-second mid direction
+from top-of-book imbalance with a constant and a lagged-direction baseline.
+Lock sampling times, stale/unchanged/missing quotes and outcome availability;
+use chronological blocks with separation for overlapping labels. Stress lag,
+spread, fees, size and adverse fills before interpreting forecast value as
+money. The [bar adapter](../fabric/adapters/kernel2_pod.py) stages prices;
+it does not replay orders. Defer execution work until a result needs it.
 
-### Pod E — Microstructure & Cross-Venue Funding / Liquidity Regimes
-- **Hypotheses:** Order-book imbalance, liquidity replenishment decay, cross-venue perp funding dispersion, and macro volatility shocks define conditional regimes where execution edge or basis carry outweighs conservative fill/fee drag.
-- **Fabric Inputs:** `hyperliquid_ws` (`fabric/adapters/hyperliquid_bridge.py`) + macro regime flags joined causally via `bitemporal_asof_join`.
-- **Evaluation:** Graduated through [`fabric/adapters/kernel2_pod.py`](../fabric/adapters/kernel2_pod.py) into `subprojects/confirmation-wall/kernel2` verified A18 Bar Markets (pessimistic fill + fee + staleness accounting). See also [`pods/README.md`](../pods/README.md).
+**3. Pod D: test what reading adds.** Start with one class of scheduled public
+releases, a precise binary outcome (e.g. first release above the prior
+published value), and a dated base rate. First run invented packets through
+both arms, verifying successful registration, abstention, scoring and evidence
+retrieval. Then measure eligible independent events per week on a permitted
+source outside the protected interval. Use a dated crowd probability only
+where available and licensed. Record forecasts separately from actuals.
 
-## Cross-Cutting Agentic Research Questions
+Give both arms the baseline and the same deadline; give one primary documents
+available by that deadline. Freeze the event roster, cutoff before release,
+resolution source and first-vintage rule. Report paired Brier differences,
+coverage, latency, log loss and uncertainty clustered by release. If events
+are too sparse for the target effect, report feasibility only. A correlated
+set of contracts about one announcement is not a large sample.
 
-1. **Blinding Sensitivity:** Does `BLINDED_ENTITIES` mode degrade agent accuracy (revealing ticker memorization/contamination) or preserve alpha (indicating genuine causal document/series reasoning)?
-2. **Dynamic Graph Weighting ($G(t)$):** How should `rel_entity_edge.confidence` decay across restatements and stale disclosures?
-3. **Structured Diff Compression:** Which filing/trial diff representations give highest signal-to-token efficiency for agentic MCP loops (`diff_document_versions`)?
-4. **Ensemble Aggregation & Meta-Calibration:** How should independent Pod A–E forecasts be combined and recalibrated online using historical `ForecastLedger` Brier residuals?
+**4. Expand where the bottleneck justifies it.** A: compare revisable macro
+vintages with unrevised benchmarks. B: ask whether filings and trial-status
+changes improve dated regulatory-event forecasts. C: test whether transport
+constraints precede sector revisions. Start each with one source, one
+baseline, a plausible lag and a falsifying control. Blinding names alone
+cannot remove training exposure. Historical agent studies guide discovery.
 
-## Verified Execution Subproject (`subprojects/confirmation-wall`)
+## How to iterate
 
-The Lean-verified A18 Bar Market kernel ([`subprojects/confirmation-wall/kernel2/KERNEL.md`](../subprojects/confirmation-wall/kernel2/KERNEL.md)) and completed intraday confirmation-wall baseline ([`docs/findings.md`](findings.md), [`docs/whitepaper.pdf`](whitepaper.pdf)) remain active as the **execution & statistical verification layer** inside the broader platform. Any strategy generated by Pods A–E that expresses risk via discrete asset bars plugs directly into `kernel2` through `export_kernel2_bar_market`.
+- **Explore:** time-box each idea. Record the hypothesis, revision, data
+  identity, metric, cost, failure and next decision. Borrow the short
+  experiment loop and explicit keep/discard record from
+  [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch).
+  Repeated improvement on a development score is selection on that score.
+- **Validate:** compare with cheap baselines, offset dates, remove features,
+  replay revisions, investigate missingness and test adjacent regimes.
+  Count abandoned variants too. If the effect vanishes under plausible delay,
+  retire the claim or narrow it to the regime actually measured.
+- **Confirm:** register before exposure, lock the comparison and use fresh,
+  adequately powered evidence. Distinguish an informative null result from
+  a broken run or a wide interval. [Prior criteria](../audit/criteria.md)
+  govern their own studies.
+- **Execute:** separately justify the mapping to a tradable instrument,
+  funding, liquidity, fills and risk. [Study 2](../subprojects/confirmation-wall/README.md)
+  remains a proposed measurement with prerequisites, not a result.
 
-## Known Pitfalls & Structural Fabric Defenses
-
-| Classical Pitfall | Fabric Defense |
-| --- | --- |
-| Revised-data look-ahead | Separate `event_time` from `known_at`; mandatory `known_at <= as_of` in `core.pit_latest` and `PitSearchIndex` |
-| Resurrecting retracted points | `row_number() OVER (...)` ranks revisions BEFORE filtering `revision_state <> 'RETRACTED'` |
-| `OBS` vs `FCST` label bleed | `polarity` constraint blocks `known_at < event_time` on `OBS` and separates forecasts into `fact_expectations` |
-| Backtest name memorization | Salted HMAC `EntityBlinder` masks IDs, aliases, extra terms, and calendar dates |
-| Multiple testing / post-hoc editing | Trigger-locked, SHA-256 hash-chained SQLite `ForecastLedger` + append-only `audit/` logs |
+**Source lead (checked Dec 11):** [Massive Stocks Basic](https://massive.com/stocks)
+lists free individual access, 5 requests/minute, two years of history,
+end-of-day availability, minute aggregates, reference data and corporate
+actions. Useful for a small equity feasibility check, not live quotes.
+The aggregate timestamp is the bar **start**. Preserve raw responses and
+receipt time, check split adjustments and delistings, and distinguish a
+backfill from a contemporary vintage. Check rights before sharing any data.

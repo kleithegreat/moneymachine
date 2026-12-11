@@ -5,6 +5,7 @@ From the repository root, no keys or recordings required:
 ```sh
 nix develop -c python -m pods.smoke
 nix develop -c python -m pods.selection
+nix develop -c python -m pods.selector_trial --calibrate
 nix develop -c pytest -n 2 -q fabric/tests pods
 ```
 
@@ -18,6 +19,11 @@ is constructed; the scores test plumbing.
 with the same manifest prefix of G100's recorded changes of leader. It
 reports final picks, hindsight diagnostics and agent input groups. It does
 not regenerate or rejudge the strategies. See the [paper](../docs/whitepaper.pdf).
+
+**[Selector trial](selector_trial.py)** generates anonymous synthetic training
+packets. `--calibrate` measures disagreement between two cheap policies without
+model calls. [Locked picks and replay commands](../audit/context/2026-12-11-selector.md)
+show where both agents and both policies agreed.
 
 For a new experiment, scope reads with [`PodView`](../fabric/views.py) and
 pin the [service](../fabric/mcp_server.py) to the decision time. This limits

@@ -8,14 +8,17 @@ Quick-reference guide for building, testing, ingesting data, running the Wiki, a
 # Enter polyglot shell (OCaml 5.4, Lean 4.34, Python 3.13, DuckDB, Zstd, uv)
 nix develop
 
-# Run all root flake checks, local tests, hook checks, and workload checks
-nix run .#test
+# Root sandbox checks, then the offline experiments
+nix flake check --builders '' --cores 3 --max-jobs 2
+python -m pods.smoke
+python -m pods.selection
 
 # Verify moved confirmation-wall Kernel v2 sub-flake
 nix flake check -L ./subprojects/confirmation-wall/kernel2
 ```
 
-For a fresh clone, `nix develop` enables the repo's Git hooks. Check the
+`nix run .#test` also runs machine-local tests, some requiring real data.
+Use only eligible inputs. For a fresh clone, `nix develop` enables the repo's Git hooks. Check the
 staged audit trail against HEAD with `ops/context.sh check` or against a
 branch point with `ops/context.sh check <base>`. List the documentation in
 any revision (role, bytes, path) with `ops/context.sh inventory [revision]`.
@@ -47,11 +50,11 @@ python -m fabric --root data/fabric status
 # Run all causal, provenance, retraction, and hash-chain invariants
 python -m fabric --root data/fabric audit
 
-# Ingest local datalayer HTTP/gzip recordings
-python -m fabric --root data/fabric ingest-datalayer --live-dir data/datalayer
+# Use separate synthetic or explicitly released input directories
+python -m fabric --root data/fabric ingest-datalayer --live-dir "$POLL_FIXTURE"
 
 # Ingest Hyperliquid Parquet archives or WS .jsonl(.zst) captures
-python -m fabric --root data/fabric ingest-hl-ws --input data/snapshots/BTC
+python -m fabric --root data/fabric ingest-hl-ws --input "$BOOK_FIXTURE"
 
 # Launch scoped FastMCP server for an agent pod
 python -m fabric --root data/fabric mcp --pod-id pod_b --blinding BLINDED_ENTITIES

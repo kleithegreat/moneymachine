@@ -1628,3 +1628,18 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   - Added [`wiki/`](wiki/index.md) (`wiki/index.md`, `architecture.md`, `adrs/{index,0001..0004}.md`, `quirks.md`, `research/index.md`, `operations.md`) consolidating architecture notes, ADRs, behavioral quirks, research hubs, and operational runbooks.
   - Built [`wiki/server/`](wiki/server/) (`mmwiki`) in OCaml 5 using pinned `cmarkit` and `tiny_httpd` with strict `-warn-error +a`, `ocamlformat`, `ppx_js_style`, path-traversal/dotfile/`data/` blocking, HTML + JSON index/search endpoints, CLI (`serve`, `index`, `search`), and `flake.nix` checks/apps (`mmwiki-tests`, `wiki-style`, `nix run .#wiki`).
   - Reverse: remove `wiki/` and restore `mmwiki` exclusions from `flake.nix`.
+- 2026-12-11, GPT-6.3 Astra coordinating under the user's lab-recovery brief:
+  **One shared root, fresh scoped workers, a running experiment before more
+  architecture.** `CLAUDE.md` links to `AGENTS.md`; `agy` reads the latter
+  directly. [Context pilot](context/2026-12-11-results.md): all nine Opus
+  solutions passed; the ceiling leaves broader instruction effects unresolved.
+  Use scoped Opus 5.5 high and Gemini 4 Neon high packets by default for
+  second opinions. Reopen the guidance if a reproducible task fails without it.
+  - Correct the earlier readiness claim: `47e2ae9` repairs capture formats
+    and ledger timing, `c0b56ec` freezes bar vintages at each close. A18
+    staging is not verified execution. Reopen on an engine round trip.
+  - Prefer a [small selection experiment](context/2026-12-11-selector.md)
+    over expanding every pod. `b7e21e4` added a synthetic forecast loop and
+    descriptive Study 1 diagnostics. No new judged claim or change to release
+    conditions. Reconsider selection if fresh balanced trials show no added
+    value over cheap rules. [Next tests](../docs/future-work.md).

@@ -65,16 +65,30 @@ def packet(trial: int) -> str:
     )
 
 
-def grade(trial: int, picks: dict[str, str]) -> dict[str, object]:
+def baselines(trial: int) -> tuple[dict[str, Program], dict[str, str]]:
     programs, scores = training(trial)
-    if any(name not in programs for name in picks.values()):
-        raise ValueError("unknown candidate")
     penalty = sqrt(96)
     selectors = {
         "leader": max(scores, key=scores.__getitem__),
         "penalized": max(scores, key=lambda k: scores[k] - sqrt(sum(map(abs, programs[k]))) / penalty),
-        **picks,
     }
+    return programs, selectors
+
+
+def calibration() -> dict[str, int]:
+    """How often would the two cheap selectors disagree? No fresh rows or agents."""
+    disagreements = 0
+    for trial in range(3, 1003):
+        _, picks = baselines(trial)
+        disagreements += picks["leader"] != picks["penalized"]
+    return {"training_packets": 1000, "disagreements": disagreements}
+
+
+def grade(trial: int, picks: dict[str, str]) -> dict[str, object]:
+    programs, selectors = baselines(trial)
+    if picks.keys() != {"opus", "neon"} or any(name not in programs for name in picks.values()):
+        raise ValueError("expected one valid pick per agent")
+    selectors.update(picks)
     rows = _sample(trial, "fresh", 4096)
     metrics = {
         k: [
@@ -90,10 +104,15 @@ def grade(trial: int, picks: dict[str, str]) -> dict[str, object]:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trial", type=int, choices=TRIALS)
+    parser.add_argument("trial", type=int, choices=TRIALS, nargs="?")
+    parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--grade", nargs=2, metavar=("OPUS", "NEON"))
     args = parser.parse_args()
-    if args.grade:
+    if args.calibrate and args.trial is None and not args.grade:
+        print(json.dumps(calibration()))
+    elif args.trial is None or args.calibrate:
+        parser.error("choose either --calibrate alone or a trial number")
+    elif args.grade:
         print(json.dumps(grade(args.trial, dict(zip(("opus", "neon"), args.grade, strict=True)))))
     else:
         print(packet(args.trial))

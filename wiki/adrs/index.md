@@ -1,6 +1,8 @@
 # Architectural Decision Records (ADRs)
 
-ADRs capture durable architectural choices alongside context, trade-offs, and pointers into code and append-only [`audit/decisions.md`](../audit/decisions.md).
+ADRs capture architectural choices. For implementation status see the
+[architecture](../architecture.md); for historical decisions see
+[`audit/decisions.md`](../../audit/decisions.md).
 
 ## Active Index
 
@@ -19,4 +21,4 @@ Create `wiki/adrs/NNNN-short-slug.md` with four short sections:
 3. **Decision** (exact modules/contracts affected)
 4. **Consequences** (what is enabled, what is retired, how to reverse)
 
-Register the new row in this table and log major irreversible/study decisions in [`../../audit/decisions.md`](../audit/decisions.md).
+Register the new row in this table and log major irreversible/study decisions in [`../../audit/decisions.md`](../../audit/decisions.md).
