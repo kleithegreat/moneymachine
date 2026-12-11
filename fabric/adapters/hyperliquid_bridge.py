@@ -5,9 +5,10 @@ from __future__ import annotations
 import io
 import json
 import math
-from datetime import UTC, datetime
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pyarrow.parquet as pq
 import zstandard as zstd
@@ -16,20 +17,72 @@ from fabric.cas import CASStore
 from fabric.catalog import FabricCatalog, canonical_uuid
 
 
-def _ms_to_utc(ms: int) -> datetime:
-    return datetime.fromtimestamp(ms / 1000.0, tz=UTC)
+class _Book(NamedTuple):
+    symbol: str
+    event: datetime
+    known: datetime
+    mid: float
+    bid_px: float | None
+    bid_sz: float | None
+    ask_px: float | None
+    ask_sz: float | None
 
 
-def _first_level(levels: Any) -> tuple[float | None, float | None]:
-    if isinstance(levels, (list, tuple)) and levels:
-        first = levels[0]
-        if isinstance(first, (int, float)):
-            return float(first), None
-        if isinstance(first, dict):
-            px = first.get("px")
-            sz = first.get("sz")
-            return (float(px) if px is not None else None, float(sz) if sz is not None else None)
-    return None, None
+def _number(value: Any) -> float:
+    if isinstance(value, bool) or not math.isfinite(n := float(value)):
+        raise ValueError("Invalid book value")
+    return n
+
+
+def _top(row: dict[str, Any], field: str) -> float | None:
+    values = row.get(field)
+    if values is None:
+        return None
+    if not isinstance(values, list):
+        raise ValueError("Expected level array")
+    return _number(values[0])
+
+
+def _timestamp(value: Any) -> datetime:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError("Expected epoch milliseconds")
+    return datetime.fromtimestamp(value / 1000.0, tz=UTC)
+
+
+def _parse_book(record: bytes | dict[str, Any], default_coin: str, lag: timedelta) -> _Book:
+    obj = json.loads(record) if isinstance(record, bytes) else record
+    if not isinstance(obj, dict):
+        raise ValueError
+    if "msg" in obj:
+        # Both mmrec l2Book and l2Book-fast files contain l2Book frames.
+        frame = obj["msg"]
+        if frame["channel"] != "l2Book":
+            raise ValueError
+        row = frame["data"]
+        symbol = row["coin"]
+        received = _timestamp(obj["recv"])
+    else:
+        row = obj
+        symbol = row.get("coin") or default_coin
+        received = _timestamp(row.get("recv", row["time"]))
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError
+    event = _timestamp(row["time"])
+    known = max(received, event) + lag
+    if "levels" not in row and "msg" not in obj:
+        bid_px, bid_sz = _top(row, "bid_px"), _top(row, "bid_sz")
+        ask_px, ask_sz = _top(row, "ask_px"), _top(row, "ask_sz")
+    else:
+        bids, asks = row["levels"]
+        bid_px, bid_sz = _number(bids[0]["px"]), _number(bids[0]["sz"])
+        ask_px, ask_sz = _number(asks[0]["px"]), _number(asks[0]["sz"])
+    if row.get("mid") is not None:
+        mid = _number(row["mid"])
+    elif bid_px is not None and ask_px is not None:
+        mid = _number(0.5 * (bid_px + ask_px))
+    else:
+        raise ValueError
+    return _Book(symbol.upper(), event, known, mid, bid_px, bid_sz, ask_px, ask_sz)
 
 
 def _obs_exists(catalog: FabricCatalog, obs_id: str) -> bool:
@@ -46,35 +99,27 @@ def _emit_tick_metrics(
     source_id: str,
     license_class: str,
     raw_hash: str,
-    time_ms: int,
-    known_lag_ms: int,
-    mid: float | None,
-    bid_px: float | None,
-    bid_sz: float | None,
-    ask_px: float | None,
-    ask_sz: float | None,
+    book: _Book,
 ) -> int:
-    event_ts = _ms_to_utc(time_ms)
-    known_ts = _ms_to_utc(time_ms + max(0, known_lag_ms))
-    metrics: list[tuple[str, float, str]] = []
-    if mid is not None and math.isfinite(mid):
-        metrics.append(("mid_px", float(mid), "USD"))
-    if bid_px is not None and math.isfinite(bid_px):
-        metrics.append(("best_bid_px", float(bid_px), "USD"))
-    if ask_px is not None and math.isfinite(ask_px):
-        metrics.append(("best_ask_px", float(ask_px), "USD"))
-    if bid_sz is not None and math.isfinite(bid_sz):
-        metrics.append(("top_bid_sz", float(bid_sz), "BASE"))
-    if ask_sz is not None and math.isfinite(ask_sz):
-        metrics.append(("top_ask_sz", float(ask_sz), "BASE"))
-    if bid_px is not None and ask_px is not None and mid is not None and mid > 0.0:
-        spread_bps = ((ask_px - bid_px) / mid) * 10_000.0
+    metrics = [
+        ("mid_px", book.mid, "USD"),
+        ("best_bid_px", book.bid_px, "USD"),
+        ("best_ask_px", book.ask_px, "USD"),
+        ("top_bid_sz", book.bid_sz, "BASE"),
+        ("top_ask_sz", book.ask_sz, "BASE"),
+    ]
+    if book.bid_px is not None and book.ask_px is not None and book.mid > 0.0:
+        spread_bps = ((book.ask_px - book.bid_px) / book.mid) * 10_000.0
         if math.isfinite(spread_bps):
             metrics.append(("spread_bps", spread_bps, "BPS"))
 
     written = 0
     for metric_name, val, unit in metrics:
-        oid = canonical_uuid("obs", entity_id, source_id, metric_name, event_ts.isoformat(), known_ts.isoformat(), "1")
+        if val is None:
+            continue
+        oid = canonical_uuid(
+            "obs", entity_id, source_id, metric_name, book.event.isoformat(), book.known.isoformat(), "1"
+        )
         if _obs_exists(catalog, oid):
             continue
         catalog.add_observation(
@@ -84,8 +129,8 @@ def _emit_tick_metrics(
             metric=metric_name,
             value_num=val,
             unit=unit,
-            event_time=event_ts,
-            known_at=known_ts,
+            event_time=book.event,
+            known_at=book.known,
             license_class=license_class,
             raw_hash=raw_hash,
         )
@@ -106,56 +151,20 @@ def ingest_archive_parquet(
 ) -> dict[str, int]:
     """Ingest a Hyperliquid `snapshots/<COIN>/<YYYYMMDD>.parquet` file into CAS + DuckDB."""
     path = Path(parquet_path)
-    if stride < 1:
-        raise ValueError(f"stride must be >= 1, got {stride}")
-    symbol = (coin or path.parent.name).upper()
-
     raw_bytes = path.read_bytes()
-    cas_rec = cas.put(raw_bytes)
-    table = pq.read_table(io.BytesIO(raw_bytes))
-    rows = table.to_pylist()
-    if not rows:
-        return {"rows": 0, "observations": 0}
-
-    last_ms = max(int(row["time"]) for row in rows)
-    catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_class, ingested_at=_ms_to_utc(last_ms))
-    entity_id = catalog.upsert_entity(
-        entity_type="CRYPTO_ASSET",
-        canonical_name=symbol,
-        external_ids={"symbol": symbol, "venue": "hyperliquid"},
-        updated_at=_ms_to_utc(last_ms),
+    batches = pq.ParquetFile(io.BytesIO(raw_bytes)).iter_batches(batch_size=4096)
+    return _ingest_books(
+        path,
+        raw_bytes,
+        (row for batch in batches for row in batch.to_pylist()),
+        cas=cas,
+        catalog=catalog,
+        default_coin=coin or path.parent.name,
+        known_lag_ms=known_lag_ms,
+        stride=stride,
+        source_id=source_id,
+        license_class=license_class,
     )
-
-    obs_count = 0
-    sampled_rows = 0
-    for row in rows[::stride]:
-        time_ms = int(row["time"])
-        bid_px, _ = _first_level(row.get("bid_px"))
-        bid_sz, _ = _first_level(row.get("bid_sz"))
-        ask_px, _ = _first_level(row.get("ask_px"))
-        ask_sz, _ = _first_level(row.get("ask_sz"))
-        mid_raw = row.get("mid")
-        mid = (
-            float(mid_raw)
-            if mid_raw is not None
-            else (0.5 * (bid_px + ask_px) if (bid_px is not None and ask_px is not None) else None)
-        )
-        obs_count += _emit_tick_metrics(
-            catalog,
-            entity_id=entity_id,
-            source_id=source_id,
-            license_class=license_class,
-            raw_hash=cas_rec.sha256,
-            time_ms=time_ms,
-            known_lag_ms=known_lag_ms,
-            mid=mid,
-            bid_px=bid_px,
-            bid_sz=bid_sz,
-            ask_px=ask_px,
-            ask_sz=ask_sz,
-        )
-        sampled_rows += 1
-    return {"rows": sampled_rows, "observations": obs_count}
 
 
 def _read_jsonl_bytes(path: Path) -> bytes:
@@ -180,74 +189,77 @@ def ingest_ws_jsonl(
 ) -> dict[str, int]:
     """Ingest Hyperliquid WebSocket `.jsonl` / `.jsonl.zst` tick messages into CAS + DuckDB."""
     path = Path(jsonl_path)
-    if stride < 1:
-        raise ValueError(f"stride must be >= 1, got {stride}")
     payload_bytes = _read_jsonl_bytes(path)
-    lines = [line for line in payload_bytes.decode("utf-8", errors="replace").splitlines() if line.strip()]
-    if not lines:
-        return {"rows": 0, "observations": 0}
+    return _ingest_books(
+        path,
+        payload_bytes,
+        io.BytesIO(payload_bytes),
+        cas=cas,
+        catalog=catalog,
+        default_coin=default_coin or path.parent.name,
+        known_lag_ms=known_lag_ms,
+        stride=stride,
+        source_id=source_id,
+        license_class=license_class,
+    )
 
-    cas_rec = cas.put(payload_bytes)
-    entity_cache: dict[str, str] = {}
-    parsed: list[dict[str, Any]] = []
-    for raw_line in lines:
+
+def _ingest_books(
+    path: Path,
+    payload: bytes,
+    records: Iterable[bytes | dict[str, Any]],
+    *,
+    cas: CASStore,
+    catalog: FabricCatalog,
+    default_coin: str,
+    known_lag_ms: int,
+    stride: int,
+    source_id: str,
+    license_class: str,
+) -> dict[str, int]:
+    if stride < 1 or known_lag_ms < 0:
+        raise ValueError("Expected stride >= 1 and known_lag_ms >= 0")
+    lag = timedelta(milliseconds=known_lag_ms)
+    sampled = []
+    valid = skipped = 0
+    latest = datetime.min.replace(tzinfo=UTC)
+    for record in records:
         try:
-            obj = json.loads(raw_line)
-        except json.JSONDecodeError:
+            book = _parse_book(record, default_coin, lag)
+        except (KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
+            skipped += 1
             continue
-        if isinstance(obj, dict) and "time" in obj:
-            parsed.append(obj)
-    if not parsed:
-        return {"rows": 0, "observations": 0}
-
-    max_ms = max(int(row["time"]) for row in parsed)
-    catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_class, ingested_at=_ms_to_utc(max_ms))
-
+        latest = max(latest, book.known)
+        if valid % stride == 0:
+            sampled.append(book)
+        valid += 1
+    if not sampled:
+        raise ValueError(f"No usable L2 books in {path} (skipped={skipped})")
+    cas_rec = cas.put(payload)
+    catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_class, ingested_at=latest)
+    entity_cache: dict[str, str] = {}
     obs_count = 0
-    sampled = 0
-    for row in parsed[::stride]:
-        symbol = str(row.get("coin") or default_coin or path.parent.name).upper()
+    for book in sampled:
+        symbol = book.symbol
         entity_id = entity_cache.get(symbol)
         if entity_id is None:
             entity_id = catalog.upsert_entity(
                 entity_type="CRYPTO_ASSET",
                 canonical_name=symbol,
                 external_ids={"symbol": symbol, "venue": "hyperliquid"},
-                updated_at=_ms_to_utc(int(row["time"])),
+                updated_at=book.known,
             )
             entity_cache[symbol] = entity_id
 
-        levels = row.get("levels")
-        if isinstance(levels, list) and len(levels) == 2:
-            bid_px, bid_sz = _first_level(levels[0])
-            ask_px, ask_sz = _first_level(levels[1])
-        else:
-            bid_px, _ = _first_level(row.get("bid_px"))
-            bid_sz, _ = _first_level(row.get("bid_sz"))
-            ask_px, _ = _first_level(row.get("ask_px"))
-            ask_sz, _ = _first_level(row.get("ask_sz"))
-        mid_raw = row.get("mid")
-        mid = (
-            float(mid_raw)
-            if mid_raw is not None
-            else (0.5 * (bid_px + ask_px) if (bid_px is not None and ask_px is not None) else None)
-        )
         obs_count += _emit_tick_metrics(
             catalog,
             entity_id=entity_id,
             source_id=source_id,
             license_class=license_class,
             raw_hash=cas_rec.sha256,
-            time_ms=int(row["time"]),
-            known_lag_ms=known_lag_ms,
-            mid=mid,
-            bid_px=bid_px,
-            bid_sz=bid_sz,
-            ask_px=ask_px,
-            ask_sz=ask_sz,
+            book=book,
         )
-        sampled += 1
-    return {"rows": sampled, "observations": obs_count}
+    return {"rows": len(sampled), "observations": obs_count, "skipped": skipped}
 
 
 def ingest_hyperliquid_path(
@@ -262,13 +274,15 @@ def ingest_hyperliquid_path(
     """Ingest a Hyperliquid Parquet/JSONL file or walk a directory tree of recordings."""
     root = Path(input_path)
     files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
-    total = {"files": 0, "rows": 0, "observations": 0}
+    total = {"files": 0, "rows": 0, "observations": 0, "skipped": 0}
     for file_path in files:
         if file_path.suffix == ".parquet":
             res = ingest_archive_parquet(
                 file_path, cas=cas, catalog=catalog, coin=coin, known_lag_ms=known_lag_ms, stride=stride
             )
         elif file_path.suffix == ".jsonl" or file_path.name.endswith(".jsonl.zst"):
+            if file_path.parent.parent.name in {"trades", "events", "allDexsAssetCtxs", "listings"}:
+                continue
             res = ingest_ws_jsonl(
                 file_path, cas=cas, catalog=catalog, default_coin=coin, known_lag_ms=known_lag_ms, stride=stride
             )
@@ -277,4 +291,7 @@ def ingest_hyperliquid_path(
         total["files"] += 1
         total["rows"] += res["rows"]
         total["observations"] += res["observations"]
+        total["skipped"] += res["skipped"]
+    if not total["files"]:
+        raise ValueError(f"No L2 input files in {root}")
     return total

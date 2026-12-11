@@ -177,15 +177,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_dl = sub.add_parser("ingest-datalayer", help="Bridge ingest.datalayer/live recordings into the data fabric")
     p_dl.add_argument("--live-dir", required=True, help="Directory holding live logs and raw/*.gz blobs")
-    p_dl.add_argument("--prefix", default="fetch", help="Log file prefix read by ingest.live.read")
+    p_dl.add_argument("--prefix", default="datalayer", help="Poll log prefix (default: datalayer)")
     p_dl.add_argument("--feed", action="append", default=None, help="Filter to specific feed name(s)")
     p_dl.add_argument("--limit", type=int, default=None, help="Maximum records to ingest")
     p_dl.set_defaults(func=_cmd_ingest_datalayer)
 
     p_hl = sub.add_parser("ingest-hl-ws", help="Bridge Hyperliquid Parquet or WS JSONL recordings into the fabric")
     p_hl.add_argument("--input", required=True, help="File or directory containing .parquet / .jsonl(.zst)")
-    p_hl.add_argument("--coin", default=None, help="Override coin symbol (default inferred from directory/record)")
-    p_hl.add_argument("--known-lag-ms", type=int, default=0, help="Conservative arrival lag added to known_at")
+    p_hl.add_argument("--coin", default=None, help="Archive symbol or fallback for flattened WS records")
+    p_hl.add_argument("--known-lag-ms", type=int, default=0, help="Lag added after the later of event and receive time")
     p_hl.add_argument("--stride", type=int, default=1, help="Downsample stride across records")
     p_hl.set_defaults(func=_cmd_ingest_hl_ws)
 

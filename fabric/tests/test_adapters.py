@@ -5,12 +5,13 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import zstandard as zstd
 
 from fabric.adapters import (
     Kernel2CoinSpec,
@@ -21,6 +22,7 @@ from fabric.adapters import (
 )
 from fabric.cas import CASStore
 from fabric.catalog import FabricCatalog
+from ingest import live
 
 
 def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> None:
@@ -35,22 +37,27 @@ def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> N
     log_entry = {
         "feed": "bls-cpi",
         "url": "https://api.bls.gov/publicAPI/v2/timeseries/data/",
-        "sent": "2026-05-01T12:00:00Z",
-        "recv": "2026-05-01T12:00:02Z",
+        "sent": 1777636800000,
+        "recv": 1777636802000,
         "status": 200,
         "sha256": digest,
         "bytes": len(payload),
     }
-    (live_dir / "fetch-20260501.jsonl").write_text(json.dumps(log_entry) + "\n")
+    live.append(live_dir, "datalayer", 1777636800000, {**log_entry, "recv": None})
+    live.append(live_dir, "datalayer", 1777636800000, log_entry)
 
     cas = CASStore(tmp_path / "fabric")
     with FabricCatalog() as cat:
         stats = ingest_datalayer(live_dir, cas=cas, catalog=cat)
         assert stats["records"] == 1
+        assert stats["skipped"] == 1
         assert stats["documents"] == 1
         assert stats["observations"] >= 3
 
-        rows = cat.pit_latest("2026-05-01T12:01:00Z")
+        assert not cat.pit_latest("2026-05-01T12:00:01Z")
+        rows = cat.pit_latest("2026-05-01T12:00:02Z")
+        assert {r["raw_hash"] for r in rows} == {digest}
+        assert cas.get(digest) == payload
         by_metric = {r["metric"]: r["value_num"] for r in rows}
         assert by_metric["http_status"] == 200.0
         assert by_metric["gdp"] == pytest.approx(2.4)
@@ -60,7 +67,47 @@ def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> N
         # Idempotent re-run skips duplicates cleanly
         stats2 = ingest_datalayer(live_dir, cas=cas, catalog=cat)
         assert stats2["documents"] == 0
+        assert stats2["observations"] == 0
         assert cat.audit_invariants(now="2026-05-01T12:05:00Z")["passed"] is True
+        with pytest.raises(ValueError, match="No usable polls"):
+            ingest_datalayer(live_dir, cas=cas, catalog=cat, prefix="fetch")
+
+
+@pytest.mark.parametrize(("channel", "delay_ms"), [("l2Book", 500), ("l2Book-fast", -100)])
+def test_hyperliquid_mmrec(tmp_path: Path, channel: str, delay_ms: int) -> None:
+    root = tmp_path / "ws"
+    path = root / channel / "20260501" / "10.1777629600000.jsonl.zst"
+    path.parent.mkdir(parents=True)
+    trades = root / "trades" / "20260501" / path.name
+    trades.parent.mkdir(parents=True)
+    trades.write_bytes(zstd.compress(b'{"recv":1777629600000,"conn":1,"msg":{"channel":"trades","data":[]}}\n'))
+    event = datetime(2026, 5, 1, 10, tzinfo=UTC)
+    t = int(event.timestamp() * 1000)
+    book = {
+        "coin": "ETH",
+        "time": t,
+        "levels": [[{"px": "3000", "sz": "4", "n": 1}], [{"px": "3002", "sz": "5", "n": 2}]],
+    }
+    frame = {"channel": "l2Book", "data": book}
+    line = json.dumps({"recv": t + delay_ms, "conn": 1, "msg": frame}).encode() + b"\n"
+    bad = b"{\n" + json.dumps({"conn": 1, "msg": frame}).encode() + b"\n" + line.replace(b'"3000"', b'"NaN"')
+    path.write_bytes(zstd.compress(bad) + zstd.compress(line))
+    cas = CASStore(tmp_path / "fabric")
+    with FabricCatalog() as cat:
+        stats = ingest_hyperliquid_path(root, cas=cas, catalog=cat, known_lag_ms=50, stride=3)
+        assert stats == {"files": 1, "rows": 1, "observations": 6, "skipped": 3}
+        known = event + timedelta(milliseconds=max(0, delay_ms) + 50)
+        assert not cat.pit_latest(known - timedelta(milliseconds=1))
+        rows = cat.pit_latest(known)
+        digest = hashlib.sha256(bad + line).hexdigest()
+        assert {(r["event_time"], r["known_at"], r["raw_hash"]) for r in rows} == {(event, known, digest)}
+        assert cas.get(digest) == bad + line
+        assert {r["metric"]: r["value_num"] for r in rows}["mid_px"] == 3001
+        assert ingest_hyperliquid_path(root, cas=cas, catalog=cat, known_lag_ms=50)["observations"] == 0
+        assert cat.audit_invariants(now="2026-05-01T10:05:00Z")["passed"]
+        path.write_bytes(zstd.compress(bad))
+        with pytest.raises(ValueError, match="No usable L2 books"):
+            ingest_hyperliquid_path(root, cas=cas, catalog=cat)
 
 
 def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
@@ -106,6 +153,11 @@ def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
     with FabricCatalog() as cat:
         res_btc = ingest_archive_parquet(pq_file, cas=cas, catalog=cat, known_lag_ms=50)
         assert res_btc["rows"] == 3
+        assert not cat.pit_latest("2026-05-01T10:00:00.049Z")
+        archive_rows = cat.pit_latest("2026-05-01T10:00:00.050Z")
+        assert len(archive_rows) == 6
+        assert cas.get(archive_rows[0]["raw_hash"]) == pq_file.read_bytes()
+        assert ingest_archive_parquet(pq_file, cas=cas, catalog=cat, known_lag_ms=50)["observations"] == 0
         res_walk = ingest_hyperliquid_path(tmp_path / "eth_ws.jsonl", cas=cas, catalog=cat, known_lag_ms=50)
         assert res_walk["files"] == 1
         assert res_walk["rows"] == 1

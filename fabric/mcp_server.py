@@ -445,7 +445,6 @@ class CausalFabricService:
         rationale_citations: Sequence[dict[str, Any]],
         *,
         crowd_baseline: float | None = None,
-        submitted_at_utc: datetime | str | None = None,
     ) -> dict[str, Any]:
         """Tool 6: Append a timestamped forecast + evidence citations to the SQLite ledger."""
         if self.ledger is None:
@@ -460,7 +459,7 @@ class CausalFabricService:
                 item["entity_id"] = self._unmask_entity(item["entity_id"])
             resolved_citations.append(item)
 
-        submitted_at = submitted_at_utc if submitted_at_utc is not None else self.pinned_as_of
+        # pinned_as_of caps information access; only the ledger timestamps writes.
         entry = self.ledger.submit_forecast(
             pod_id=self.pod_view.pod_id,
             entity_id=real_eid,
@@ -469,7 +468,6 @@ class CausalFabricService:
             prob_estimate=prob_estimate,
             rationale_citations=resolved_citations,
             crowd_baseline=crowd_baseline,
-            submitted_at=submitted_at,
         )
         return {
             "forecast_id": entry.forecast_id,
@@ -554,7 +552,6 @@ def create_mcp_server(
         prob_estimate: float,
         rationale_citations: list[dict[str, Any]],
         crowd_baseline: float | None = None,
-        submitted_at_utc: str | None = None,
     ) -> dict[str, Any]:
         return service.register_prospective_forecast(
             entity_id,
@@ -563,7 +560,6 @@ def create_mcp_server(
             prob_estimate,
             rationale_citations,
             crowd_baseline=crowd_baseline,
-            submitted_at_utc=submitted_at_utc,
         )
 
     server.add_tool(

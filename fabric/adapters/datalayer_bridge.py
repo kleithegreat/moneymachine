@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,11 +19,12 @@ from ingest import datalayer, live, terms
 
 
 def _parse_timestamp(raw: Any) -> datetime:
-    if isinstance(raw, (int, float)):
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         secs = float(raw) / 1000.0 if abs(float(raw)) > 1e11 else float(raw)
         return datetime.fromtimestamp(secs, tz=UTC)
     if isinstance(raw, str):
-        return ensure_utc(raw)
+        timestamp: datetime = ensure_utc(raw)
+        return timestamp
     raise ValueError(f"unsupported timestamp value: {raw!r}")
 
 
@@ -63,16 +65,12 @@ def _extract_body_bytes(live_dir: Path, digest: str) -> bytes | None:
         return None
 
 
-def _coerce_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [dict(item) for item in records]
-
-
 def ingest_datalayer(
     live_dir: Path | str,
     *,
     cas: CASStore,
     catalog: FabricCatalog,
-    prefix: str = "fetch",
+    prefix: str = "datalayer",
     feeds: Sequence[str] | None = None,
     limit: int | None = None,
     search_index: PitSearchIndex | None = None,
@@ -83,17 +81,19 @@ def ingest_datalayer(
     stats = {"records": 0, "skipped": 0, "observations": 0, "documents": 0}
     entity_cache: dict[str, str] = {}
 
-    raw_records = _coerce_records(live.read(root, prefix))
-    for item in raw_records:
+    for item in live.read(root, prefix):
         if limit is not None and stats["records"] >= limit:
             break
-        feed = str(item.get("feed") or "")
-        if not feed or (feed_filter is not None and feed not in feed_filter):
+        if not isinstance(item, dict) or not isinstance(item.get("feed"), str) or not item["feed"]:
+            stats["skipped"] += 1
+            continue
+        feed = item["feed"]
+        if feed_filter is not None and feed not in feed_filter:
             continue
         digest = str(item.get("sha256") or "")
         url = str(item.get("url") or "")
         status_code = item.get("status")
-        if not digest:
+        if not re.fullmatch("[0-9a-f]{64}", digest):
             stats["skipped"] += 1
             continue
 
@@ -103,18 +103,22 @@ def ingest_datalayer(
             continue
 
         actual_hash = hashlib.sha256(body_bytes).hexdigest()
-        if actual_hash != digest.lower():
+        if actual_hash != digest:
             stats["skipped"] += 1
             continue
 
-        recv_ts = _parse_timestamp(item["recv"])
-        sent_ts = _parse_timestamp(item.get("sent", item["recv"]))
-        event_ts = sent_ts if sent_ts <= recv_ts else recv_ts
+        try:
+            recv_ts = _parse_timestamp(item["recv"])
+            event_ts = _parse_timestamp(item.get("sent", item["recv"]))
+        except (KeyError, ValueError, OSError, OverflowError):
+            stats["skipped"] += 1
+            continue
+        known_ts = max(event_ts, recv_ts)
         license_tag = terms.license_class(feed)
         source_id = f"datalayer.{feed}"
 
         cas_rec = cas.put(body_bytes)
-        catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_tag, ingested_at=recv_ts)
+        catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_tag, ingested_at=known_ts)
 
         entity_id = entity_cache.get(feed)
         if entity_id is None:
@@ -122,12 +126,12 @@ def ingest_datalayer(
                 entity_type="DATA_FEED",
                 canonical_name=feed,
                 external_ids={"url": url} if url else None,
-                updated_at=recv_ts,
+                updated_at=known_ts,
             )
             entity_cache[feed] = entity_id
 
         obs_id_status = canonical_uuid(
-            "obs", entity_id, source_id, "http_status", event_ts.isoformat(), recv_ts.isoformat(), "1"
+            "obs", entity_id, source_id, "http_status", event_ts.isoformat(), known_ts.isoformat(), "1"
         )
         if isinstance(status_code, (int, float)) and not _exists_pk(
             catalog, "core.fact_observations", "obs_id", obs_id_status
@@ -140,7 +144,7 @@ def ingest_datalayer(
                 value_num=float(status_code),
                 unit="CODE",
                 event_time=event_ts,
-                known_at=recv_ts,
+                known_at=known_ts,
                 license_class=license_tag,
                 raw_hash=cas_rec.sha256,
             )
@@ -156,7 +160,7 @@ def ingest_datalayer(
         if parsed_json is not None:
             for metric_name, metric_val in _extract_numeric_metrics(parsed_json):
                 obs_id = canonical_uuid(
-                    "obs", entity_id, source_id, metric_name, event_ts.isoformat(), recv_ts.isoformat(), "1"
+                    "obs", entity_id, source_id, metric_name, event_ts.isoformat(), known_ts.isoformat(), "1"
                 )
                 if not _exists_pk(catalog, "core.fact_observations", "obs_id", obs_id):
                     catalog.add_observation(
@@ -166,7 +170,7 @@ def ingest_datalayer(
                         metric=metric_name,
                         value_num=metric_val,
                         event_time=event_ts,
-                        known_at=recv_ts,
+                        known_at=known_ts,
                         license_class=license_tag,
                         raw_hash=cas_rec.sha256,
                     )
@@ -178,7 +182,7 @@ def ingest_datalayer(
             entity_id,
             "datalayer_payload",
             event_ts.isoformat(),
-            recv_ts.isoformat(),
+            known_ts.isoformat(),
             cas_rec.sha256,
             "1",
         )
@@ -193,7 +197,7 @@ def ingest_datalayer(
                 body_text=body_excerpt,
                 sections={"url": url} if url else None,
                 event_time=event_ts,
-                known_at=recv_ts,
+                known_at=known_ts,
                 license_class=license_tag,
                 raw_hash=cas_rec.sha256,
             )
@@ -204,7 +208,7 @@ def ingest_datalayer(
                     body=body_excerpt,
                     source_id=source_id,
                     doc_type="datalayer_payload",
-                    known_at=recv_ts,
+                    known_at=known_ts,
                     raw_hash=cas_rec.sha256,
                     entity_id=entity_id,
                     license_class=license_tag,
@@ -213,4 +217,6 @@ def ingest_datalayer(
 
         stats["records"] += 1
 
+    if not stats["records"]:
+        raise ValueError(f"No usable polls in {root}/{prefix}-*.jsonl (feeds={feeds}, skipped={stats['skipped']})")
     return stats

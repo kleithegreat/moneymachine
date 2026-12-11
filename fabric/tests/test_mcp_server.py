@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,8 @@ from fabric.views import PodView
 
 def test_mcp_six_tools_causal_isolation_and_blinding(tmp_path: Path) -> None:
     cas = CASStore(tmp_path)
-    ledger = ForecastLedger(tmp_path / "ledger.sqlite")
+    now = datetime(2026, 3, 5, tzinfo=UTC)
+    ledger = ForecastLedger(tmp_path / "ledger.sqlite", clock=lambda: now)
     with FabricCatalog() as cat:
         h_v1 = cas.put(b"v1-sec").sha256
         h_v2 = cas.put(b"v2-sec").sha256
@@ -136,6 +138,8 @@ def test_mcp_six_tools_causal_isolation_and_blinding(tmp_path: Path) -> None:
         assert tensor["summary"]["mean"] == pytest.approx(18.5)
 
         # 6. Register prospective forecast -> ledger records canonical entity ID & citations
+        with pytest.raises(ValueError, match="strictly after"):
+            service.register_prospective_forecast(masked_nvda, "past", "2026-03-03T00:00:00Z", 0.9, [])
         reg = service.register_prospective_forecast(
             entity_id=masked_nvda,
             target_event="COWOS_SHORTAGE_Q2",
@@ -143,8 +147,8 @@ def test_mcp_six_tools_causal_isolation_and_blinding(tmp_path: Path) -> None:
             prob_estimate=0.81,
             rationale_citations=[{"doc_id": hit["doc_id"], "entity_id": masked_nvda}],
             crowd_baseline=0.55,
-            submitted_at_utc="2026-02-28T00:00:00Z",
         )
+        assert reg["submitted_at"] == now.isoformat()
         assert reg["entity_id"] == masked_nvda
         assert ledger.verify_chain() is True
         assert ledger.count_forecasts("pod_alpha") == 1
@@ -152,6 +156,8 @@ def test_mcp_six_tools_causal_isolation_and_blinding(tmp_path: Path) -> None:
         # Verify FastMCP server registers all 6 tools
         server = create_mcp_server(service)
         tools = asyncio.run(server.list_tools())
+        register = next(t for t in tools if t.name == "register_prospective_forecast")
+        assert "submitted_at_utc" not in register.inputSchema["properties"]
         assert {t.name for t in tools} == {
             "resolve_entity",
             "query_pit_series",

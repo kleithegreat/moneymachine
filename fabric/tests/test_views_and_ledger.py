@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -44,7 +47,8 @@ def test_pod_view_validation() -> None:
 
 def test_forecast_ledger_append_only_hash_chain_and_scoring(tmp_path: Path) -> None:
     db_path = tmp_path / "ledger.sqlite"
-    ledger = ForecastLedger(db_path)
+    now = datetime(2026, 1, 10, tzinfo=UTC)
+    ledger = ForecastLedger(db_path, clock=lambda: now)
 
     f1 = ledger.submit_forecast(
         pod_id="pod_a",
@@ -54,8 +58,8 @@ def test_forecast_ledger_append_only_hash_chain_and_scoring(tmp_path: Path) -> N
         prob_estimate=0.8,
         crowd_baseline=0.5,
         rationale_citations=[{"doc_id": "d1", "raw_hash": "abc"}],
-        submitted_at="2026-01-10T00:00:00Z",
     )
+    now += timedelta(days=1)
     f2 = ledger.submit_forecast(
         pod_id="pod_a",
         entity_id="ent_2",
@@ -64,7 +68,6 @@ def test_forecast_ledger_append_only_hash_chain_and_scoring(tmp_path: Path) -> N
         prob_estimate=0.2,
         crowd_baseline=0.4,
         rationale_citations=[{"doc_id": "d2"}],
-        submitted_at="2026-01-11T00:00:00Z",
     )
     assert f1.prev_hash == ForecastLedger.GENESIS_HASH
     assert f2.prev_hash == f1.entry_hash
@@ -77,9 +80,12 @@ def test_forecast_ledger_append_only_hash_chain_and_scoring(tmp_path: Path) -> N
         with pytest.raises(sqlite3.DatabaseError, match="DELETE on forecasts forbidden"):
             con.execute("DELETE FROM forecasts WHERE forecast_id = ?", (f1.forecast_id,))
 
-    ledger.resolve_forecast(f1.forecast_id, 1, "h1", resolved_at="2026-12-31T01:00:00Z")
-    ledger.resolve_forecast(f2.forecast_id, 0, "h2", resolved_at="2026-06-30T01:00:00Z")
+    now = datetime(2026, 6, 30, tzinfo=UTC)
+    ledger.resolve_forecast(f2.forecast_id, 0, hashlib.sha256(b"second").hexdigest())
+    now = datetime(2026, 12, 31, 1, tzinfo=UTC)
+    ledger.resolve_forecast(f1.forecast_id, 1, hashlib.sha256(b"first").hexdigest())
     summary = ledger.score_summary("pod_a")
+    assert summary["simulation"] is True
     assert summary["resolved_count"] == 2
     assert summary["mean_brier"] == pytest.approx(0.04)
     assert summary["crowd_mean_brier"] == pytest.approx(0.205)
@@ -91,3 +97,71 @@ def test_forecast_ledger_append_only_hash_chain_and_scoring(tmp_path: Path) -> N
         con.execute("UPDATE forecasts SET prob_estimate = 0.55 WHERE forecast_id = ?", (f1.forecast_id,))
         con.commit()
     assert ledger.verify_chain() is False
+
+
+def _submit(ledger: ForecastLedger, horizon: datetime) -> str:
+    return ledger.submit_forecast(
+        pod_id="pod",
+        entity_id="e",
+        target_event="event",
+        horizon_end=horizon,
+        prob_estimate=0.5,
+        rationale_citations=[],
+    ).forecast_id
+
+
+def test_submission_and_settlement_boundaries(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    ledger = ForecastLedger(tmp_path / "sim.sqlite", clock=lambda: now)
+    tick = timedelta(microseconds=1)
+    for horizon in (now - tick, now):
+        with pytest.raises(ValueError, match="strictly after"):
+            _submit(ledger, horizon)
+    fid = _submit(ledger, now + tick)
+    evidence = hashlib.sha256(b"settlement").hexdigest()
+    with pytest.raises(ValueError, match="horizon_end"):
+        ledger.resolve_forecast(fid, 1, evidence)
+    now += tick
+    for bad in ("", "a" * 63, "z" * 64, evidence + "\n"):
+        with pytest.raises(ValueError, match="SHA-256"):
+            ledger.resolve_forecast(fid, 1, bad)
+    ledger.resolve_forecast(fid, 1, evidence)
+    with pytest.raises(sqlite3.IntegrityError):
+        ledger.resolve_forecast(fid, 0, evidence)
+    assert ledger.score_summary()["resolved_count"] == 1
+    now -= tick
+    with pytest.raises(ValueError, match="backwards"):
+        _submit(ledger, now + tick)
+    assert ledger.count_forecasts() == 1
+    with pytest.raises(ValueError, match="separate"):
+        ForecastLedger(ledger.db_path)
+
+
+def test_live_ledger_and_untrusted_legacy_history(tmp_path: Path) -> None:
+    path = tmp_path / "live.sqlite"
+    ledger = ForecastLedger(path)
+    assert "submitted_at" not in inspect.signature(ledger.submit_forecast).parameters
+    assert "resolved_at" not in inspect.signature(ledger.resolve_forecast).parameters
+    with pytest.raises(ValueError, match="separate"):
+        ForecastLedger(path, clock=lambda: datetime(2000, 1, 1, tzinfo=UTC))
+    with pytest.raises(ValueError, match="strictly after"):
+        _submit(ledger, datetime(2000, 1, 1, tzinfo=UTC))
+    fid = _submit(ledger, datetime.now(UTC) + timedelta(days=1))
+    # Emulate an old database with a hash-valid forecast and invalid settlement.
+    with sqlite3.connect(path) as con:
+        con.execute("DROP TABLE ledger_origin")
+        con.execute(
+            "INSERT INTO resolutions (forecast_id, resolved_at, outcome, evidence_hash) VALUES (?, ?, 1, ?)",
+            (fid, "2000-01-01T00:00:00Z", "bogus"),
+        )
+    upgraded = ForecastLedger(path)
+    _submit(upgraded, datetime.now(UTC) + timedelta(days=2))
+    reopened = ForecastLedger(path)
+    assert reopened.verify_chain()
+    summary = reopened.score_summary()
+    assert summary["total_forecasts"] == 2
+    assert summary["excluded_count"] == 1
+    assert summary["resolved_count"] == 0
+    assert "mean_brier" not in summary
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT evidence_hash FROM resolutions").fetchall() == [("bogus",)]
