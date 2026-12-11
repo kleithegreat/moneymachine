@@ -1,5 +1,9 @@
 # Findings index
 
+**December follow-up:** [recompute the descriptive selection diagnostics](../pods/selection.py)
+from the Study 1 records below. See “Finding a candidate versus keeping it”
+in the paper. The exercise uses previously observed judgments; it adds no test.
+
 One row per completed study: its question, where the paper ([`docs/whitepaper.tex`](whitepaper.tex)) synthesizes its result, named by section title, and the audit record behind it. The paper names no file, so this table is the only bridge between them. It holds no number of its own: the numbers are in the paper and the record. Study 2 gets a row when it reports.
 
 | Study | Question | In the paper | Audit record | Stands |

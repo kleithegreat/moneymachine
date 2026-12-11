@@ -425,7 +425,7 @@
             '';
             installPhase = "touch $out";
           };
-          fabric = pytestCheck { name = "fabric"; paths = "fabric/tests"; py = fabricPython; };
+          fabric = pytestCheck { name = "fabric"; paths = "fabric/tests pods"; py = fabricPython; };
           fabric-proofs = self.packages.${system}.fabric-proofs;
           mmfabric-tests = (mmfabricFor pkgs).tests;
           fabric-ocaml-style = (mmfabricFor pkgs).style;

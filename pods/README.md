@@ -1,18 +1,26 @@
-# Agentic Strategy Pods (`pods/`)
+# Runnable experiments
 
-Strategy Pods are isolated quantitative research workspaces mounted over a scoped, point-in-time view (`PodView`) of the unified Data Fabric (`fabric/`).
+From the repository root, no keys or recordings required:
 
-## How a Pod Operates
+```sh
+nix develop -c python -m pods.smoke
+nix develop -c python -m pods.selection
+nix develop -c pytest -n 2 -q fabric/tests pods
+```
 
-1. **Mount a Scoped Read View (`fabric/views.py`):**
-   - Configure `PodView(pod_id=..., allowed_sources=..., allowed_licenses=..., min_confidence=..., min_quality=..., blinding_mode=..., blind_salt=...)`.
-   - Use `blinding_mode="NONE"` during exploratory hypotheses and `blinding_mode="BLINDED_ENTITIES"` to test whether an agent reasons from causal fundamentals/filings rather than memorized ticker names or calendar dates.
-2. **Connect via the Causal MCP Server (`fabric/mcp_server.py`):**
-   - Launch `python -m fabric --root data/fabric mcp --pod-id <name> --as-of <iso> --blinding <mode>` (or instantiate `CausalFabricService` directly in Python scripts/notebooks).
-   - Six causal tools are exposed: `resolve_entity`, `query_pit_series`, `search_documents`, `diff_document_versions`, `sample_spatial_tensor`, and `register_prospective_forecast`.
-3. **Score Prospective Forecasts (`fabric/ledger.py`):**
-   - Predictions and evidence hashes are appended to the SQLite `ForecastLedger` (protected by `BEFORE UPDATE`/`BEFORE DELETE` triggers and SHA-256 hash chaining) and scored out-of-sample by `mean_brier`, `mean_log_loss`, and `brier_skill_vs_crowd`.
-4. **Graduate Execution Strategies (`fabric/adapters/kernel2_pod.py`):**
-   - Systematic or bar-executable strategies graduate via `export_kernel2_bar_market(...)` into [`../subprojects/confirmation-wall/kernel2/`](../subprojects/confirmation-wall/kernel2/KERNEL.md) for verified A18 fill/fee/funding replay.
+**[Pod E smoke](smoke.py)** writes two synthetic recorder frames in a temporary
+directory. An as-of view supplies bid/ask sizes for a probability of a higher
+mid in one minute. Only after submission does the settlement frame arrive.
+The run checks the raw bytes, catalog and simulation ledger. Its one outcome
+is constructed; the scores test plumbing.
 
-See [`../docs/future-work.md`](../docs/future-work.md) for the five initial exploratory research pods (Pods A–E).
+**[Study 1 selection](selection.py)** pairs the committed, stopped results
+with the same manifest prefix of G100's recorded changes of leader. It
+reports final picks, hindsight diagnostics and agent input groups. It does
+not regenerate or rejudge the strategies. See the [paper](../docs/whitepaper.pdf).
+
+For a new experiment, scope reads with [`PodView`](../fabric/views.py) and
+pin the [service](../fabric/mcp_server.py) to the decision time. This limits
+reads; it cannot backdate a live forecast. Injected clocks require a separate
+simulation database. A digest identifies evidence; a resolver still has to
+verify the observation against the registered target. [Research plan](../docs/future-work.md).
