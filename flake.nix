@@ -67,7 +67,7 @@
         };
         session = linux.writeShellApplication {
           name = "session";
-          runtimeInputs = [ linux.coreutils linux.util-linux linux.procps ];
+          runtimeInputs = [ linux.coreutils linux.jq ];
           text = builtins.readFile ./ops/session.sh;
         };
         # Heavy work on this PC (CLAUDE.md): `nix run .#heavy -- 8G pytest ...`.
@@ -349,9 +349,7 @@
           toolsFor = py: [ py pkgs.git pkgs.sqlite pkgs.jq pkgs.openssh pkgs.rsync pkgs.procps pkgs.util-linux ];
           prose = [
             ./docs
-            ./audit/reviews
-            ./audit/decisions.md
-            ./audit/erasure
+            ./audit
             ./CLAUDE.md
             ./PROGRESS.md
             ./AGENTS.md
@@ -405,7 +403,7 @@
           test-session = pkgs.runCommand "test-session"
             {
               src = fs.toSource { root = ./ops; fileset = fs.unions [ ./ops/session.sh ./ops/test-session.sh ]; };
-              nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.util-linux pkgs.procps pkgs.findutils ];
+              nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq ];
             }
             ''
               cp -r $src ops && chmod -R u+w ops
@@ -464,6 +462,7 @@
               nix flake check -L "$@"
               nix develop -c pytest -m local
               ops/test-gpt.sh
+              ops/context.sh check
               ops/check-times.sh
               ops/test-hooks.sh
               ops/test-workloads.sh

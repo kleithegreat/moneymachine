@@ -1,4 +1,4 @@
-"""The files that must pass `ruff format`, `ruff check` and `mypy --strict` (CLAUDE.md §2, "Write for the reader"),
+"""The files that must pass `ruff format`, `ruff check` and `mypy --strict`,
 one per line; the flake check `style` runs the three over them.
 
 The code the deployed recorder image loads (the modules `ingest.sources_record` and `ingest.datalayer` import) is

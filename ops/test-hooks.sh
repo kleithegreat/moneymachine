@@ -17,7 +17,7 @@ git clone -q --no-hardlinks "$repo" "$scratch/c"
 c=$scratch/c
 git -C "$c" config user.name t
 git -C "$c" config user.email t@t
-for f in ops/check-times.sh .githooks/commit-msg .githooks/pre-commit; do
+for f in ops/check-times.sh ops/context.sh .githooks/commit-msg .githooks/pre-commit; do
   [ -e "$repo/$f" ] && cp "$repo/$f" "$c/$f"
 done
 [ -e "$c/ops/check-times.sh" ] || { fail "ops/check-times.sh exists"; exit 1; }
@@ -77,6 +77,11 @@ hook_case "2c. a staged PROGRESS.md over 12,288 bytes is refused" refuse "head -
 hook_case "2d. a staged unpaired line of audit/decisions.md is refused" refuse "echo '$bare' >> audit/decisions.md; git add audit/decisions.md"
 hook_case "2e. the same line in audit/reviews/ is accepted" accept "mkdir -p audit/reviews; echo '$bare' > audit/reviews/x-test.md; git add audit/reviews/x-test.md"
 hook_case "2f. an untracked unpaired line under audit/ is refused" refuse "echo '$bare' > audit/untracked-test.md"
+hook_case "2g. historical rewrites fail" refuse "echo replaced > audit/decisions.md; git add audit/decisions.md"
+hook_case "2h. deleting an audit file fails" refuse "git rm -q audit/criteria.md"
+hook_case "2i. appended corrections pass" accept "echo correction >> audit/decisions.md; git add audit/decisions.md"
+hook_case "2j. divergent agent instructions fail" refuse "rm CLAUDE.md; echo divergent > CLAUDE.md; git add CLAUDE.md"
+hook_case "2k. a forced data commit fails" refuse "mkdir -p data; touch data/fixture; git add -f data/fixture"
 
 # refuses <name> <command...>: the command must exit nonzero (the scan fails closed, as the Python did).
 refuses() {
