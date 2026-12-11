@@ -178,6 +178,8 @@ def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
         assert header["venue"]["stale"] == 120_000
         assert header["sources"]["bars"]["span"] == 60_000
         btc_bars = pq.read_table(exported.parquet_paths["BTC"]).to_pylist()
+        assert [bar["time"] for bar in btc_bars] == [t0 + 60_000, t0 + 120_000]
+        assert btc_bars[1]["open"] == 100200.0
         assert btc_bars[0]["open"] == pytest.approx(100000.0)
         assert btc_bars[0]["close"] == pytest.approx(100100.0)
 
@@ -190,3 +192,50 @@ def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
                 end_utc="2026-05-01T10:05:00Z",
                 as_of_utc="2026-05-01T10:03:00Z",
             )
+
+
+def test_bar_replay_freezes_each_close_before_ranking_revisions(tmp_path: Path) -> None:
+    start = datetime(2026, 3, 1, tzinfo=UTC)
+    end = start + timedelta(minutes=2)
+    cas = CASStore(tmp_path)
+    with FabricCatalog() as cat:
+        entity = cat.upsert_entity(entity_type="CRYPTO_ASSET", canonical_name="TEST")
+        for event, known, price, state in [
+            (0, 0, 100, "ORIGINAL"),
+            (0, 61, 999, "RESTATED"),
+            (10, 11, 250, "ORIGINAL"),
+            (10, 60, 0, "RETRACTED"),
+            (20, 60, 105, "ORIGINAL"),
+            (30, 61, 150, "ORIGINAL"),
+            (60, 62, 104, "ORIGINAL"),
+            (120, 120, 200, "ORIGINAL"),
+        ]:
+            raw = cas.put(f"{event}:{known}:{price}".encode())
+            cat.record_artifact(raw, source_id="test", ingested_at=start + timedelta(seconds=known))
+            cat.add_observation(
+                entity_id=entity,
+                source_id="test",
+                metric="mid_px",
+                event_time=start + timedelta(seconds=event),
+                known_at=start + timedelta(seconds=known),
+                value_num=price,
+                revision_state=state,
+                revision_id=1 if state == "ORIGINAL" else 2,
+                raw_hash=raw.sha256,
+            )
+        export = export_kernel2_bar_market(
+            cat,
+            tmp_path / "bars",
+            coins=[Kernel2CoinSpec("TEST", entity)],
+            start_utc=start,
+            end_utc=end,
+            as_of_utc=end,
+            extra_observation_metrics=[(entity, "mid_px", "USD", 2000)],
+        )
+        bars = pq.read_table(export.parquet_paths["TEST"]).to_pylist()
+        assert [(b["open"], b["high"], b["low"], b["close"]) for b in bars] == [
+            (100, 105, 100, 105),
+            (104, 104, 104, 104),
+        ]
+        observations = pq.read_table(export.parquet_paths["obs:mid_px"]).to_pylist()
+        assert [r["value"] for r in observations] == [100, 250, 104]

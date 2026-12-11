@@ -1,11 +1,11 @@
-"""Adapter exporting PIT-safe PodViews into verified `kernel2` A18 Bar Markets."""
+"""Price-only A18 staging tables. The engine's binary event reader is separate."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +43,7 @@ class Kernel2ExportResult:
 
 
 def _to_ms(ts: datetime) -> int:
-    return int(round(ts.timestamp() * 1000))
+    return (ts - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
 
 
 def _bucket_bars(
@@ -59,11 +59,9 @@ def _bucket_bars(
         if val is None:
             continue
         et_ms = _to_ms(row["event_time"])
-        if et_ms < start_ms or et_ms > end_ms:
+        if not start_ms <= et_ms < end_ms:
             continue
-        bucket_close = ((et_ms - start_ms) // bar_span_ms) * bar_span_ms + start_ms
-        if bucket_close < start_ms:
-            continue
+        bucket_close = (et_ms // bar_span_ms + 1) * bar_span_ms
         buckets.setdefault(bucket_close, []).append(float(val))
 
     bars: list[dict[str, Any]] = []
@@ -76,7 +74,7 @@ def _bucket_bars(
                 "high": max(vals),
                 "low": min(vals),
                 "close": vals[-1],
-                "volume": float(len(vals)),
+                "volume": 0.0,  # Snapshot counts are not traded coin quantities.
             }
         )
     return bars
@@ -116,7 +114,7 @@ def export_kernel2_bar_market(
     fill_mode: str = "pessimistic",
     extra_observation_metrics: Sequence[tuple[str, str, str, int]] = (),
 ) -> Kernel2ExportResult:
-    """Export a leak-free PIT slice of `FabricCatalog` to a `kernel2` A18 Bar Market directory."""
+    """Stage complete [open, close) bars frozen at close. No traded volume is inferred."""
     start_ts = ensure_utc(start_utc)
     end_ts = ensure_utc(end_utc)
     as_of_ts = ensure_utc(as_of_utc)
@@ -126,6 +124,8 @@ def export_kernel2_bar_market(
         raise ValueError(f"start_utc {start_ts.isoformat()} must precede end_utc {end_ts.isoformat()}")
     if bar_span_ms <= 0:
         raise ValueError(f"bar_span_ms must be > 0, got {bar_span_ms}")
+    if any(t.microsecond % 1000 or _to_ms(t) % bar_span_ms for t in (start_ts, end_ts)):
+        raise ValueError("start and end must align to the UTC bar grid")
 
     effective_stale = stale_ms if stale_ms is not None else 2 * bar_span_ms
     if not (bar_span_ms < effective_stale <= 2 * bar_span_ms):
@@ -144,8 +144,10 @@ def export_kernel2_bar_market(
         if spec.sz_decimals > 6 or spec.figures < 1 or spec.decimals > 8:
             raise ValueError(f"invalid A18 coin precision constraints on {spec.name}")
         pit_rows = catalog.pit_latest(
-            as_of_ts, pod_view=pod_view, entity_id=spec.entity_id, metric=spec.metric, polarity="OBS"
+            as_of_ts, pod_view=pod_view, entity_id=spec.entity_id, metric=spec.metric, bar_span_ms=bar_span_ms
         )
+        if len({r["source_id"] for r in pit_rows if start_ts <= r["event_time"] < end_ts}) > 1:
+            raise ValueError("select one price source per coin with PodView")
         bars = _bucket_bars(pit_rows, start_ms=start_ms, end_ms=end_ms, bar_span_ms=bar_span_ms)
         bar_path = out_root / f"{spec.name}.parquet"
         _write_bar_parquet(bar_path, bars)
@@ -165,13 +167,16 @@ def export_kernel2_bar_market(
     obs_names: list[str] = []
     for entity_id, metric_name, unit, lag_ms in extra_observation_metrics:
         obs_rows = catalog.pit_latest(
-            as_of_ts, pod_view=pod_view, entity_id=entity_id, metric=metric_name, polarity="OBS"
+            as_of_ts, pod_view=pod_view, entity_id=entity_id, metric=metric_name, max_lag_ms=lag_ms
         )
         obs_path = out_root / f"obs_{metric_name}.parquet"
         obs_records = [
-            {"time": _to_ms(r["event_time"]), "value": float(r["value_num"])}
+            {
+                "time": _to_ms(r["event_time"]) + int(r["event_time"].microsecond % 1000 != 0),
+                "value": float(r["value_num"]),
+            }
             for r in obs_rows
-            if r["value_num"] is not None and start_ms <= _to_ms(r["event_time"]) <= end_ms
+            if r["value_num"] is not None and start_ts <= r["event_time"] < end_ts
         ]
         obs_schema = pa.schema([pa.field("time", pa.int64()), pa.field("value", pa.float64())])
         pq.write_table(pa.Table.from_pylist(obs_records, schema=obs_schema), obs_path)
@@ -199,8 +204,6 @@ def export_kernel2_bar_market(
             "observations": obs_specs,
         },
         "aliases": {"coins": {c.name: c.entity_id for c in coins}, "sources": {}},
-        "exported_at": datetime.now(UTC).isoformat(),
-        "as_of_utc": as_of_ts.isoformat(),
     }
     header_path = out_root / "header.json"
     header_path.write_text(json.dumps(header, indent=2, sort_keys=False) + "\n")

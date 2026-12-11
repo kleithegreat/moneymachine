@@ -725,13 +725,33 @@ class FabricCatalog:
         metric: str | None = None,
         polarity: str | None = "OBS",
         include_fcst: bool = False,
+        bar_span_ms: int | None = None,
+        max_lag_ms: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Query the latest non-retracted revision of observations known at or before `as_of`."""
+        """Snapshot, optionally limited to each event's bar close or publication deadline.
+
+        Bound availability *inside* the macro, before ranking: filtering a final
+        snapshot would lose the vintage that was visible before a late correction.
+        """
         as_of_ts = ensure_utc(as_of)
         sources, licenses, min_q = _pod_filters(pod_view)
         effective_polarity = None if include_fcst else polarity
         clauses = ["1 = 1"]
-        params: list[Any] = [as_of_ts, sources, licenses, min_q, effective_polarity]
+        cutoff = "CAST(? AS TIMESTAMPTZ)"
+        params: list[Any] = [as_of_ts]
+        if bar_span_ms is not None:
+            if bar_span_ms <= 0 or max_lag_ms is not None:
+                raise ValueError("choose a positive bar span or an event lag, not both")
+            cutoff = f"""least({cutoff},
+                time_bucket(to_milliseconds(?), event_time, TIMESTAMPTZ '1970-01-01 00:00:00+00')
+                + to_milliseconds(?))"""
+            params.extend([bar_span_ms, bar_span_ms])
+        if max_lag_ms is not None:
+            if max_lag_ms < 0:
+                raise ValueError("max_lag_ms must be nonnegative")
+            cutoff = f"least({cutoff}, event_time + to_milliseconds(?))"
+            params.append(max_lag_ms)
+        params.extend([sources, licenses, min_q, effective_polarity])
         if entity_id is not None:
             clauses.append("entity_id = CAST(? AS UUID)")
             params.append(entity_id)
@@ -741,7 +761,7 @@ class FabricCatalog:
         sql = f"""
             SELECT *
             FROM core.pit_latest(
-                CAST(? AS TIMESTAMPTZ),
+                {cutoff},
                 CAST(? AS VARCHAR[]),
                 CAST(? AS VARCHAR[]),
                 ?,
