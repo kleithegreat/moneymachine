@@ -43,6 +43,17 @@
         xarray
       ]);
       linux = nixpkgs.legacyPackages.x86_64-linux;
+      researchTool = pkgs: pname: src: extra:
+        pkgs.ocamlPackages.buildDunePackage ({
+          inherit pname src;
+          version = "0";
+          duneVersion = "3";
+          buildInputs = [ pkgs.ocamlPackages.yojson ];
+          nativeCheckInputs = [ pkgs.ocamlPackages.ocamlformat ];
+          DUNE_CACHE = "disabled";
+          doCheck = true;
+          checkPhase = "dune build @fmt @runtest";
+        } // extra);
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
       apps64 = {
         # The deployer (CLUSTER.md): the caller's kubectl, skopeo and nix; the manifests and the image come from this flake.
@@ -249,6 +260,7 @@
 
       packages = forAll (pkgs: let system = pkgs.stdenv.hostPlatform.system; in {
         ty = pkgs.callPackage ./ops/ty.nix { };
+        mmpods = researchTool pkgs "mmpods" ./pods/ocaml { meta.mainProgram = "selection"; };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
         manifests = pkgs.runCommand "manifests" { } ''
           mkdir $out
@@ -354,6 +366,7 @@
             ./PROGRESS.md
             ./AGENTS.md
             ./pods/README.md
+            ./pods/ocaml
             ./wiki
             ./flake.nix
             ./flake.lock
@@ -431,6 +444,7 @@
             installPhase = "touch $out";
           };
           fabric = pytestCheck { name = "fabric"; paths = "fabric/tests pods"; py = fabricPython; };
+          pod-experiments = self.packages.${system}.mmpods;
           fabric-proofs = self.packages.${system}.fabric-proofs;
           mmfabric-tests = (mmfabricFor pkgs).tests;
           fabric-ocaml-style = (mmfabricFor pkgs).style;
@@ -454,6 +468,7 @@
         builtins.mapAttrs (_: app) apps64
         // {
           mmfabric = app (mmfabricFor pkgs).package;
+          selection = app self.packages.x86_64-linux.mmpods;
           mmwiki = app (mmwikiFor pkgs).package;
           wiki = app (pkgs.writeShellApplication {
             name = "wiki";

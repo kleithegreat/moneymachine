@@ -7,7 +7,7 @@ can trade it. A simulation with a planted answer tests the apparatus.
 ## Next experiments, in order
 
 **1. Separate proposing from choosing.** [Study 1](findings.md) gave the
-agent a guide illustrating the shape of the plant. The [follow-up](../pods/selection.py)
+agent a guide illustrating the shape of the plant. The [follow-up](../pods/ocaml/selection.ml)
 shows that G100 sometimes replaced an earning leader, but a single earlier
 stopping budget recovers at most one additional market in that sample.
 Do not tune on these labels again. The published records do not include

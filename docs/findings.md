@@ -1,6 +1,6 @@
 # Findings index
 
-**December follow-up:** [recompute the descriptive selection diagnostics](../pods/selection.py)
+**December follow-up:** [recompute the descriptive selection diagnostics](../pods/ocaml/selection.ml)
 from the Study 1 records below. See “Finding a candidate versus keeping it”
 in the paper. The exercise uses previously observed judgments; it adds no test.
 

@@ -4,7 +4,7 @@ From the repository root, no keys or recordings required:
 
 ```sh
 nix develop -c python -m pods.smoke
-nix develop -c python -m pods.selection
+nix run .#selection
 nix develop -c python -m pods.selector_trial --calibrate
 nix develop -c pytest -n 2 -q fabric/tests pods
 ```
@@ -15,7 +15,7 @@ mid in one minute. Only after submission does the settlement frame arrive.
 The run checks the raw bytes, catalog and simulation ledger. Its one outcome
 is constructed; the scores test plumbing.
 
-**[Study 1 selection](selection.py)** pairs the committed, stopped results
+**[Study 1 selection](ocaml/selection.ml)** pairs the committed, stopped results
 with the same manifest prefix of G100's recorded changes of leader. It
 reports final picks, hindsight diagnostics and agent input groups. It does
 not regenerate or rejudge the strategies. See the [paper](../docs/whitepaper.pdf).

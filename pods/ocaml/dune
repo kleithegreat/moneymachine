@@ -1,0 +1,15 @@
+(library
+ (name selection)
+ (modules selection)
+ (libraries yojson))
+
+(executable
+ (name report)
+ (public_name selection)
+ (modules report)
+ (libraries selection yojson))
+
+(test
+ (name selection_test)
+ (modules selection_test)
+ (libraries selection yojson))

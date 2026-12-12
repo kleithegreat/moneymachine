@@ -11,7 +11,10 @@ nix develop
 # Root sandbox checks, then the offline experiments
 nix flake check --builders '' --cores 3 --max-jobs 2
 python -m pods.smoke
-python -m pods.selection
+nix run .#selection
+
+# Type-check retained Python with the pinned ty 1.0 and run Ruff
+nix build --no-link .#checks.x86_64-linux.style
 
 # Verify moved confirmation-wall Kernel v2 sub-flake
 nix flake check -L ./subprojects/confirmation-wall/kernel2
