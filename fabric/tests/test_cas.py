@@ -65,3 +65,25 @@ def test_cas_rejects_invalid_digest(tmp_path: Path) -> None:
     store = CASStore(tmp_path)
     with pytest.raises(ValueError, match="invalid SHA-256"):
         store.path_for("deadbeef")
+
+
+def test_legacy_frame_and_interrupted_repair(tmp_path: Path) -> None:
+    store = CASStore(tmp_path / "space #")
+    raw = bytes(range(256)) * 2048
+    digest = hashlib.sha256(raw).hexdigest()
+    dest = store.path_for(digest)
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(zstd.compress(raw[:123]) + zstd.compress(raw[123:]))
+    assert store.get(digest.upper()) == raw
+    assert store.put(raw).uri == dest.as_uri()
+
+    # Crash after quarantine link creation, before publication.
+    torn = dest.read_bytes()[:-1]
+    dest.write_bytes(torn)
+    damaged = dest.with_name(dest.name + ".damaged-" + hashlib.sha256(torn).hexdigest()[:16])
+    damaged.hardlink_to(dest)
+    (dest.parent / ".cas-orphan.tmp").write_bytes(b"unfinished")
+    with pytest.raises(ValueError, match="truncated"):
+        store.get(digest)
+    assert not store.put(raw).existed
+    assert store.get(digest) == raw and damaged.read_bytes() == torn

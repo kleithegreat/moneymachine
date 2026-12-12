@@ -246,6 +246,7 @@
               libnotify
               tools.lean
               tools.ty
+              tools.mmfabric
               kubectl
               skopeo
               bubblewrap
@@ -393,7 +394,7 @@
             { name, paths, src ? srcAll, select ? "not local", env ? { }, py ? python }:
             pkgs.stdenv.mkDerivation ({
               inherit name src env;
-              nativeBuildInputs = toolsFor py;
+              nativeBuildInputs = toolsFor py ++ lib.optional (name == "fabric") self.packages.${system}.mmfabric;
               dontConfigure = true;
               buildPhase = ''
                 export HOME=$TMPDIR SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt

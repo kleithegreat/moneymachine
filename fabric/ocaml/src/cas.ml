@@ -1,3 +1,4 @@
+module Posix = Unix
 open Core
 
 exception Zstd_error of string
@@ -37,8 +38,20 @@ let path_for ~root ~digest =
     Ok (join_parts [ "cas"; "sha256"; p1; p2; norm ^ ".zst" ] ~init:root)
 ;;
 
-let abs_path path =
-  if Filename.is_relative path then Filename.concat (Core_unix.getcwd ()) path else path
+let file_uri path =
+  let rec absolute p =
+    match Posix.realpath p with
+    | resolved -> resolved
+    | exception Posix.Unix_error (Posix.ENOENT, _, _) ->
+      Filename.concat (absolute (Filename.dirname p)) (Filename.basename p)
+  in
+  let escaped =
+    String.concat_map (absolute path) ~f:(function
+      | ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '/' | '.' | '-' | '_' | '~') as c ->
+        String.of_char c
+      | c -> sprintf "%%%02X" (Char.to_int c))
+  in
+  "file://" ^ escaped
 ;;
 
 let uri_for ?uri_prefix ~root digest =
@@ -52,11 +65,10 @@ let uri_for ?uri_prefix ~root digest =
        let clean = String.rstrip prefix ~drop:(Char.equal '/') in
        Ok (sprintf "%s/%s/%s/%s.zst" clean p1 p2 norm)
      | None ->
-       let abs_root = abs_path root in
-       let abs_file =
-         join_parts [ "cas"; "sha256"; p1; p2; norm ^ ".zst" ] ~init:abs_root
-       in
-       Ok ("file://" ^ abs_file))
+       let path = join_parts [ "cas"; "sha256"; p1; p2; norm ^ ".zst" ] ~init:root in
+       (try Ok (file_uri path) with
+        | Posix.Unix_error (err, fn, arg) ->
+          Error (sprintf "%s(%s): %s" fn arg (Posix.error_message err))))
 ;;
 
 let exists ~root ~digest =
@@ -79,11 +91,46 @@ let decompress_checked ~digest blob =
   | Zstd_error msg -> Error (sprintf "zstd error for %s: %s" digest msg)
 ;;
 
-let quarantine_corrupt path =
-  let bad = In_channel.read_all path in
+let quarantine_corrupt path bad =
   let bad_prefix = String.prefix (sha256_hex bad) 16 in
   let damaged = sprintf "%s.damaged-%s" path bad_prefix in
-  Core_unix.rename ~src:path ~dst:damaged
+  (* Preserve the original until replacement is durable; an earlier attempt
+     may already have made the quarantine link. *)
+  try Posix.link path damaged with
+  | Posix.Unix_error (Posix.EEXIST, _, _) ->
+    if not (String.equal (In_channel.read_all damaged) bad)
+    then raise (Sys_error ("CAS quarantine collision: " ^ damaged))
+;;
+
+let publish parent dest compressed =
+  let tmp, out =
+    Stdlib.Filename.open_temp_file
+      ~temp_dir:parent
+      ~mode:[ Stdlib.Open_binary ]
+      ".cas-"
+      ".tmp"
+  in
+  Exn.protect
+    ~finally:(fun () ->
+      Stdlib.close_out_noerr out;
+      try Posix.unlink tmp with
+      | Posix.Unix_error (Posix.ENOENT, _, _) -> ())
+    ~f:(fun () ->
+      Out_channel.output_string out compressed;
+      Out_channel.flush out;
+      Posix.fsync (Posix.descr_of_out_channel out);
+      Out_channel.close out;
+      Posix.rename tmp dest)
+;;
+
+let with_parent parent f =
+  Core_unix.mkdir_p parent;
+  let dir = Posix.openfile parent [ Posix.O_RDONLY; Posix.O_CLOEXEC ] 0 in
+  Exn.protect
+    ~finally:(fun () -> Posix.close dir)
+    ~f:(fun () ->
+      Core_unix.flock_blocking dir Core_unix.Flock_command.lock_exclusive;
+      f dir)
 ;;
 
 let put ?uri_prefix ?(level = 9) ~root raw =
@@ -92,43 +139,39 @@ let put ?uri_prefix ?(level = 9) ~root raw =
   | Error msg, _ | _, Error msg -> Error msg
   | Ok dest, Ok uri ->
     (try
-       let already_valid =
-         match Sys_unix.file_exists ~follow_symlinks:true dest with
-         | `No | `Unknown -> None
-         | `Yes ->
-           let blob = In_channel.read_all dest in
-           (match decompress_checked ~digest blob with
-            | Ok _ -> Some (String.length blob)
-            | Error _ ->
-              quarantine_corrupt dest;
-              None)
-       in
-       match already_valid with
-       | Some compressed_size ->
-         Ok
-           { sha256 = digest
-           ; uri
-           ; byte_size = String.length raw
-           ; compressed_size
-           ; existed = true
-           }
-       | None ->
-         let parent = Filename.dirname dest in
-         Core_unix.mkdir_p parent;
-         let compressed = zstd_compress raw level in
-         let pid = Core_unix.getpid () |> Pid.to_int in
-         let tmp =
-           Filename.concat parent (sprintf ".%s.%d.tmp" (Filename.basename dest) pid)
+       let parent = Filename.dirname dest in
+       with_parent parent (fun dir ->
+         let already_valid =
+           match Sys_unix.file_exists ~follow_symlinks:true dest with
+           | `No | `Unknown -> None
+           | `Yes ->
+             let blob = In_channel.read_all dest in
+             (match decompress_checked ~digest blob with
+              | Ok _ -> Some (String.length blob)
+              | Error _ ->
+                quarantine_corrupt dest blob;
+                None)
          in
-         Out_channel.write_all tmp ~data:compressed;
-         Core_unix.rename ~src:tmp ~dst:dest;
-         Ok
-           { sha256 = digest
-           ; uri
-           ; byte_size = String.length raw
-           ; compressed_size = String.length compressed
-           ; existed = false
-           }
+         match already_valid with
+         | Some compressed_size ->
+           Ok
+             { sha256 = digest
+             ; uri
+             ; byte_size = String.length raw
+             ; compressed_size
+             ; existed = true
+             }
+         | None ->
+           let compressed = zstd_compress raw level in
+           publish parent dest compressed;
+           Posix.fsync dir;
+           Ok
+             { sha256 = digest
+             ; uri
+             ; byte_size = String.length raw
+             ; compressed_size = String.length compressed
+             ; existed = false
+             })
      with
      | Zstd_error msg -> Error (sprintf "zstd compression failed: %s" msg)
      | Sys_error msg -> Error msg
