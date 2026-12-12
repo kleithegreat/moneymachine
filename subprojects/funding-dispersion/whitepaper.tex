@@ -1,0 +1,167 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{black!30},
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  commentstyle=\color{black!55},
+  morecomment=[l]{--},
+  literate={<=}{{$\le$}}1
+}
+
+\newcommand{\Shat}{\hat{S}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{Cross-Venue Predicted-Funding Dispersion and Short-Horizon Relative Perpetual Returns: A Literature Review and Proposed Identification Design}
+\author{moneymachine research lab}
+\date{Literature review and proposed study, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This is a literature review and proposed study. It reports no empirical laboratory results. We ask whether a 15-minute increase in Binance predicted funding, measured relative to OKX and Bybit, forecasts a higher next 15-minute relative Binance mid return in a fixed cross-section of co-listed USDT linear perpetuals, beyond order-book imbalance and momentum. Existing theory explains how funding anchors perpetual prices to spot. It does not sign short-horizon physical returns, and it does not establish cross-sectional predictability. We set out competing explanations that could produce a spurious signal: formula and interval mechanics, asynchronous or stale feeds, depth aliasing, and common cross-currency components. We then propose a receipt-aware design with a matched-information deterministic comparator, explicit missingness rules, placebo controls, delay stress tests, and staged stop, inconclusive, and continue regions. Any positive result would be a gross forecasting statistic, not evidence of executable or net profitability.
+\end{abstract}
+
+\section{Motivation and question}\label{sec:intro}
+
+Perpetual futures have no expiry. They are tied to an underlying index through periodic funding payments between long and short holders. Several of the largest venues list the same contracts, and each venue publishes a predicted funding rate during the accrual interval. If collateral constraints, venue-specific margin rules, or asynchronous funding schedules let positioning diverge across venues, a change in one venue's predicted funding relative to its peers might carry information about near-term relative price pressure. The same pattern can also appear without any predictive content. Slow feeds, unit mismatches, and differences in funding formulas can each generate apparent dispersion.
+
+Our primary question is narrow. Does a quarter-hour increase in Binance predicted funding relative to a freshness- and volume-weighted OKX/Bybit average forecast a higher next quarter-hour cross-sectionally demeaned, volatility-scaled Binance mid log return? The comparison is against a baseline that already contains multi-venue order-book imbalance, momentum, realized volatility, and time to settlement. This paper reviews what prior work does and does not establish (Section~\ref{sec:prior}). It also defines the signal and target (Section~\ref{sec:notation}), sets out competing explanations (Section~\ref{sec:rivals}), and proposes a design with predeclared decision rules (Sections~\ref{sec:design}--\ref{sec:stages}).
+
+\section{Prior evidence and its limits}\label{sec:prior}
+
+Three strands of the checked literature bear directly on the question. Ackerer, Hugonnier, and Jermann derive no-arbitrage prices for perpetual futures and show how the funding mechanism anchors the perpetual to the underlying \cite{ackerer2024}. Their results concern prices under risk-neutral valuation. They do not imply a sign for physical returns over any horizon, so a positive relation between funding changes and subsequent returns is not a theoretical prediction. Kim and Park study how funding rates can be designed and examine path-dependent funding rules and their alignment with a target value \cite{kim2025}. For our purposes, their framing shows that a predicted funding rate is a mechanical function of a premium path under a venue-chosen rule. Cross-venue differences in that rule can therefore generate dispersion that reflects design choices rather than positioning. He, Manela, Ross, and von Wachter characterize frictionless perpetual prices and the bounds implied by trading costs. They report that deviations from those prices comove across currencies and diminish over time \cite{he2022}. Comovement motivates removing the common cross-sectional component before any test. Diminution over time warns that relations estimated in one period may not persist.
+
+None of these works tests cross-sectional prediction of short-horizon returns from cross-venue predicted funding. We therefore treat the hypothesis as open. It is weakly motivated by plausible positioning channels and exposed to well-understood mechanical rivals. We make no claim about whether related tests exist outside the checked sources.
+
+\section{Notation and signal}\label{sec:notation}
+
+Index symbols by $i$, venues by $v\in\{B,O,Y\}$ for Binance, OKX, and Bybit, and UTC quarter-hour decision times by $t$. Let $f_{i,v,t}$ be the most recent predicted funding rate for the current interval, expressed as a fraction per interval and received at or before $t$. Let $h_{i,v,t}$ be the interval length in hours that was applicable and known at $t$. Final settled funding is never substituted. The hourly rate is $\tilde f_{i,v,t}=f_{i,v,t}/h_{i,v,t}$. Let $P_{i,t}\subseteq\{O,Y\}$ denote peers that pass validity checks at $t$, and let $P^{*}_{i,t}=P_{i,t}\cap P_{i,t-1}$. Peer weights are
+\begin{equation}
+w_{i,v,t}=\frac{a_{i,v,t}\,q_{i,v}}{\sum_{u\in P^{*}_{i,t}}a_{i,u,t}\,q_{i,u}},\qquad a_{i,v,t}=1-\frac{\mathrm{age}_{i,v,t}}{120\,\mathrm{s}},
+\end{equation}
+where $q_{i,v}$ is venue $v$'s share of peer volume in the prior completed UTC day, as known at each timestamp. Age is measured from the original funding publication, not the latest update of an unrelated field. Missing volume, unverified clocks or zero total weight make the signal unavailable. Dispersion and signal are
+\begin{equation}
+D_{i,t}=\tilde f_{i,B,t}-\sum_{v\in P^{*}_{i,t}}w_{i,v,t}\,\tilde f_{i,v,t},\qquad S_{i,t}=D_{i,t}-D_{i,t-1},
+\end{equation}
+with both terms computed on the common peer set $P^{*}_{i,t}$. If $P^{*}_{i,t}$ is empty, $S_{i,t}$ is missing. Let $m_{i,t}$ be the Binance mid. The target on a roster $R_t$ fixed at decision is
+\begin{equation}
+y_{i,t}=\frac{r_{i,t}-\bar r_t}{\hat\sigma_{i,t}},\qquad r_{i,t}=\log\frac{m_{i,t+1}}{m_{i,t}},\quad \bar r_t=\frac{1}{|R_t|}\sum_{j\in R_t}r_{j,t},
+\end{equation}
+where $\hat\sigma_{i,t}$ is realized volatility over the preceding 24 hours. For a forecast $\hat y$, the block statistic $\mathrm{IC}_t$ is the Spearman correlation of $\hat y_{\cdot,t}$ and $y_{\cdot,t}$, computed with average ranks. Let $\Delta_t=\mathrm{IC}^{\mathrm{full}}_t-\mathrm{IC}^{\mathrm{base}}_t$, and let $\bar\Delta_d$ be its mean over the quarter-hours of day $d$.
+
+\section{Competing explanations}\label{sec:rivals}
+
+Table~\ref{tab:rivals} sets out the explanations we must separate. The positioning channel does not fix the sign. Informed demand concentrated on one venue would suggest continuation. A funding increase that taxes crowded longs, or a Binance premium that already reflects information Binance priced first, would suggest no continuation or reversal. The primary test is one-sided, as the question requires. A significant negative coefficient would be reported as evidence against the stated hypothesis and would not be reinterpreted as support.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Explanations that could produce a nonzero relation between $S_{i,t}$ and $y_{i,t}$, and the proposed discriminating check for each.}
+\label{tab:rivals}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Explanation & Expected signature & Discriminating check \\
+\midrule
+Cross-venue positioning divergence (hypothesis of interest) & Lift survives baseline, reconciliation, and delays; absent in placebos & Paired IC and loss tests versus baseline and controls \\
+Formula, interval, or cap mechanics & Lift concentrated near rule changes, settlements, or pinned rates & Deterministic reconciliation with identical metadata; rule-change flags \\
+Stale or asynchronous feeds & Lift depends on age; decays under injected delay & Funding delays of 0.5, 2, and 10 s; 5 s single-peer delay; 1 s quote cap \\
+Depth or imbalance aliasing of premia & Lift vanishes once five-level imbalance enters & Baseline with top and five-level imbalance across venues \\
+Common cross-currency component & Signal tracks aggregate premia, not symbol ranks & Cross-sectional demeaning; volume-matched unrelated symbols \\
+Calendar or settlement-clock artifacts & Equal lift under time displacement & Past-only whole-week lagged peer funding \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A further rival comes from the price references themselves. If venues compute premia against different spot index references, an index-component lag can shift one venue's premium with no change in perpetual order books. Where the purchased data carry mark and index prices, we will add contemporaneous index and mark basis spreads as a predeclared sensitivity. Where they do not, this rival remains unaddressed and we will state so.
+
+\section{An identification example}\label{sec:example}
+
+Consider a hypothetical symbol $X$ whose predicted funding is $f$ per interval on all three venues and whose intervals are all eight hours at $t-1$, so $D_{X,t-1}=0$. Between $t-1$ and $t$, a logged rule message shortens Binance's interval for $X$ to four hours. Suppose the reported per-interval rate stays at $f$. Then $\tilde f_{X,B,t}=f/4$, the peers remain at $f/8$, and $S_{X,t}=f/8$. Positioning has not changed at all. If $X$ also tends to move during such rule changes, perhaps because they coincide with stress, the raw signal will show predictive content that belongs to the metadata.
+
+The design handles this in three ways. First, the deterministic reconciliation arm receives the same rule log the agent sees and flags the quarter-hour. Second, flagged quarter-hours are excluded from the primary estimand and analyzed separately. Third, an agent-assisted pipeline that ``discovers'' the unit change earns no credit, because credit is measured only against the deterministic arm. A second variant illustrates the stale-feed rival. Suppose OKX funding for $X$ is 100 seconds old at $t$, which is still under the cap, while Binance's mid has risen. Then $D_{X,t}$ partly encodes Binance's own recent return. The momentum features and the 10-second funding-delay stress test whether the lift depends on this age gap.
+
+\section{Proposed design}\label{sec:design}
+
+\textit{Roster.} At each month start, using only information available then, we select the 20 co-listed USDT linear perpetuals with the highest trailing 30-day Binance volume. Each must have at least 14 days of listing, normal trading, and a validated instrument crosswalk. Auctions, suspensions, and Binance outages are excluded. Each symbol-quarter-hour requires Binance and at least one valid peer. The universe is never rebuilt from survivors.
+
+\textit{Clock and receipt.} Require publication, capture and laboratory receipt before $t$ for laboratory decisions. A historical vendor-clock replay requires publication and vendor capture before $t$ and is reported separately. Flag fallback timestamps. Quotes are rejected at age $\geq 2$ seconds and funding at age $\geq 120$ seconds. An outage begins on a disconnect, consecutive errors, an active suspension, or five seconds of venue-wide quote silence. It ends after 60 seconds of continuous sequenced recovery. Outage status is determined causally; outage knowledge from later records is never applied in advance.
+
+\textit{Missingness.} A missing predicted funding value stays missing and is never forward-filled beyond its age cap or replaced with final funding. A missing outcome, for example from an outage before $t+1$, is recorded as missing under a rule locked before any evaluation. We will report outcome missingness by signal quintile to detect selection. A block with fewer than a predeclared minimum of jointly valid symbols, which we propose as ten, has an undefined IC, not a zero IC. Ties, including those that arise when a formula pins predicted funding at a constant, are retained, and the share of tied values is reported.
+
+\textit{Models and comparators.} We fit expanding-window ridge regressions and shallow trees. Fitting uses only labels resolved before each decision. The baseline features are top and five-level imbalance on all three venues, momentum over 1, 5, 15, and 60 minutes, realized volatility, and time to settlement. Three signal arms are compared: raw dispersion, deterministic reconciliation, and agent-assisted metadata reconciliation. The deterministic arm is the matched-information non-agent comparator. It receives exactly the field definitions, rule logs, and crosswalks available to the agent. Agent work is confined to training folds and produces at most five frozen interaction variants, which are adjusted by the Holm procedure.
+
+\textit{Controls and stress.} The first control uses unrelated volume-matched symbols. The second uses peer funding displaced by a past-only whole-week lag, which preserves weekday and quarter-hour and requires eligible history. Delay stress shifts funding inputs alone by 0.5, 2, and 10 seconds, and shifts one peer's funding by 5 seconds. Quotes are stressed separately under a stricter one-second cap. A uniform two-second receipt shift would make every quote fail a two-second cap by construction, so it is not used. For each condition we report attrition, the matched sample of symbol-quarter-hours eligible under all conditions, and the available sample. An empty matched intersection indicates a machinery or coverage failure, not zero IC.
+
+\section{Inference and power}\label{sec:inference}
+
+The primary statistic is the mean of $\bar\Delta_d$ across test days, with heteroskedasticity- and autocorrelation-robust standard errors and a day-block bootstrap as a sensitivity. Secondary statistics are out-of-sample $R^2$ against a zero forecast, paired squared-loss differences with dependence adjustment, and a gross top-minus-bottom quintile spread in $y$. Neither the roughly 5{,}760 quarter-hour blocks in 60 days nor the 20 symbols per block are independent observations. Days are the planning unit.
+
+Let $s$ be the standard deviation of paired daily differences. The normal approximation requires $n=\lceil((z_{0.99}+z_{0.80})\,s/\delta)^2\rceil$ independent days for a one-sided 1\% test with 80\% power. With the planning value $s=0.035$ and $\delta=0.008$, $n=\lceil((2.32635+0.84162)\times 0.035/0.008)^2\rceil=193$ before multiplicity. Sixty test days target a lift of about $0.0143$. The agent-versus-raw contrast of $0.003$ must be sized separately. If its paired standard deviation also equaled $0.035$, about 1{,}367 days would be required. That contrast is feasible only if same-family pairing makes $s$ much smaller, and $s$ must be measured from paired differences in training data, not from standalone daily IC.
+
+\section{Staged decisions}\label{sec:stages}
+
+\textit{Stage 0: preliminary check.} We will not request the sealed November 1, 2026 sample, and no data after October 31, 2026 enter this design. Scattered single days cannot supply 30-day selection volume, continuous 24-hour volatility, outage recovery history, or lagged placebos. Stage 0 therefore first validates field definitions against synthetic fixtures, then freezes a wholly eligible roster before any sample access. It confirms four things in the exact purchased format. Predicted funding fields must have the same meaning across venues and carry the then-applicable interval. Publication times must be distinguishable from future settlement times. Missing predictions must stay missing. Rule messages, outage indicators, and book sizes must be available. Without separate eligible warm-up coverage, Stage 0 is narrowed to schema, clocks, and common coverage, and no returns are evaluated. The existing single-venue synthetic book probe serves only as a timing control.
+
+\textit{Stage 1: historical test.} This stage uses 60 training and validation days and 60 test days chosen before access. Stage 1 stops if any of the following holds: lift $\leq 0.005$; adjusted loss-test $p\geq 0.05$; failure to beat either control; or loss of more than half the lift at two seconds of funding delay. All of the following must hold to proceed to the design of a separate execution study:
+\begin{itemize}[nosep]
+\item lift $\geq 0.008$ over the baseline and $\geq 0.003$ over the raw arm;
+\item corrected loss-test $p\leq 0.01$, and $p\leq 0.005$ against both controls;
+\item at least 75\% lift retention under both symmetric and asymmetric stress;
+\item a gross spread above 2.5 times estimated round-trip friction;
+\item gains in at least four of six ten-day blocks;
+\item seven days of read-only clock parity.
+\end{itemize}
+We define parity as the relative difference between laboratory-receipt and vendor-capture eligibility rates over the same symbol-quarter-hours, which must not exceed 5\%. The rank correlation of the two resulting signals is reported alongside it. Every outcome between the stop and proceed regions is inconclusive. Because 60 days cannot power a lift of 0.008, an inconclusive or marginal proceed result calls for extending the test to fresh days within a homogeneous rule regime. It never calls for retuning on test data.
+
+\section{What would count as new evidence}\label{sec:evidence}
+
+Prior evidence establishes pricing mechanics, design-dependent funding paths, and comoving deviations \cite{ackerer2024,kim2025,he2022}. New evidence would be a reconciled, receipt-aware lift that exceeds both controls, survives delay, and outperforms the matched deterministic comparator. A null or negative result under the same machinery would also be informative. A lift present only in the raw arm would point to mechanics. A lift that decays under delay would point to staleness.
+
+\section{Limitations}\label{sec:limits}
+
+Every score here is gross. No orders are placed, no fills are observed, and friction is an estimate, so no result bears on net profitability. Vendor capture times approximate but do not equal laboratory receipt. Venue rules change over time, and declining deviations \cite{he2022} imply possible nonstationarity. Index-reference differences may remain uncontrolled. Finally, venue formula details are treated as hypotheses to verify, not as established facts.
+
+\begin{thebibliography}{9}
+\bibitem{ackerer2024}
+D.~Ackerer, J.~Hugonnier, and U.~Jermann.
+\newblock Perpetual futures pricing.
+\newblock arXiv:2310.11771v2, 2024.
+\newblock \url{https://doi.org/10.48550/arXiv.2310.11771}
+
+\bibitem{kim2025}
+J.~Kim and H.~Park.
+\newblock Designing funding rates for perpetual futures in cryptocurrency markets.
+\newblock arXiv:2506.08573, 2025.
+\newblock \url{https://doi.org/10.48550/arXiv.2506.08573}
+
+\bibitem{he2022}
+S.~He, A.~Manela, O.~Ross, and V.~von~Wachter.
+\newblock Fundamentals of perpetual futures.
+\newblock arXiv:2212.06888, 2022, revised 2026.
+\newblock \url{https://doi.org/10.48550/arXiv.2212.06888}
+\end{thebibliography}
+
+\end{document}

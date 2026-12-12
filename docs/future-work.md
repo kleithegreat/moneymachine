@@ -6,12 +6,12 @@ can trade it. A simulation with a planted answer tests the apparatus.
 
 ## Next experiments, in order
 
-**Wave 6 intake.** The [five web proposals and feasibility reviews](../subprojects/README.md)
+**Wave 7.** The [five papers and feasibility reviews](../subprojects/README.md)
 give each pod a specific target. For the first data check, prioritize
 [D's weather-only screen](../subprojects/weather-markets/proposal.md).
 It tests whether reading adds to a numerical forecast without buying or
-handling exchange quotes. Start with one station, one horizon and synthetic
-receipt, correction and late-response cases. Then inventory eligible
+handling exchange quotes. The [one-station synthetic check](../subprojects/weather-markets/README.md)
+passed receipt, correction and late-response cases. Next freeze coverage criteria and inventory eligible
 AFD versions, forecast runs and station-day definitions before scoring.
 Historical replay cannot establish a live market advantage.
 
@@ -113,14 +113,21 @@ over the equal prior. Estimating it from the training counts alone gained
 .00409 ± .00015. The known mix changed 2.715 decisions per packet but
 missed the .005 spending threshold. Stop this design before selector calls.
 The [Agent Selection paper](../subprojects/agent-selection/whitepaper.pdf)
-connects the three experiments.
+connects the selection experiments to the proposal check.
 
-**Next: hold selection fixed and vary the proposer.** Can an agent
+**S4a, [missing pairs](../audit/context/2026-12-12-proposer-results.md).**
+Across 2,000 synthetic markets per family, expanding the library on
+missing pairs gained .21776 ± .00287. Screening all pairs on separate
+discovery rounds and keeping four beat a fixed four by .18056 ± .00328.
+The screen cost .002395 on existing drivers and .000735 on noise versus
+base. All four design gates passed. No agent proposed candidates.
+
+**Next: design S4b.** Can an agent
 identify a missing predictor when the supplied candidate library cannot
 express it? Compare a predeclared library expansion, equal-budget search
 and an unhinted agent. Count failed proposals and include a null family
-with no missing signal. Start with a cheap check that the expanded
-library helps on independent synthetic markets before buying calls.
+with no missing signal. Match discovery evaluations as well as proposal
+slots. The public S4a tasks are unsuitable for a blind comparison.
 
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.

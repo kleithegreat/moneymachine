@@ -1,5 +1,8 @@
 # Gemini Deep Research · six literature surveys
 
+All six [reports received and reviewed](literature-receipts.md).
+The original prompts below document the scope.
+
 Run **one code block per new Gemini Deep Research chat**. Each is
 self-contained. Start with [D](#d-weather-markets) and [S](#s-agent-selection)
 if runs are limited. The other four can run independently. The research

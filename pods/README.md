@@ -12,6 +12,10 @@ nix run .#factorial
 nix run .#pilot -- packet main
 nix run .#pilot -- grade AADAcAaCcBBBDACADCCDDACB CDBAADBABDBACCCdDbBdBABB
 nix run .#shift
+nix run .#proposer
+nix run .#weather
+nix run .#milestones
+nix run .#fabric-bench
 nix run .#book-probe
 nix run .#book-probe -- --control noise
 nix run .#book-probe -- --lag-ms 6000
@@ -19,6 +23,13 @@ nix run .#registration
 nix develop -c python -m pods.selector_trial --calibrate
 nix develop -c pytest -n 2 -q fabric/tests pods
 ```
+
+**[S4a](../audit/context/2026-12-12-proposer.md)** replays 6,000 synthetic
+markets with fixed selection. `proposer --test` runs hand controls only.
+The [weather](../subprojects/weather-markets/README.md) and
+[milestone](../subprojects/milestone-delays/README.md) programs exercise
+invented clocks and outcomes. The [fabric benchmark](../wiki/operations.md#synthetic-retrieval)
+measures checked operations on temporary objects.
 
 **[Pod D registration](../fabric/transition/registration.ml)** submits a
 baseline and a deterministic document rule to a disposable OCaml ledger.

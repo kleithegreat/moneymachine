@@ -33,6 +33,16 @@ both trees independently, verify the original lists plus unlisted files,
 and test the readers and backup before considering any local replacement.
 The table measures potential savings; no files were removed.
 
+Wave 7: `nix build --no-link --print-out-paths .#checks.x86_64-linux.archive-fixture`
+returns a log. The [OCaml fixture](../ops/archive_fixture.ml) compares two
+SquashFS images built with data compression off. Duplicate elimination
+reduced 1,052,672 to 790,528 bytes, exactly one 256 KiB duplicate. Different
+modes, near-duplicates and manifests survived separate extractions. Changing
+one restored copy left the other intact. This verifies a method on invented
+bytes only. The local `.#diskguard -- --test-alarm` failed with D-Bus
+`ServiceUnknown` for `org.freedesktop.Notifications`; verify desktop delivery
+before bulk work. A successful non-alarm service run does not exercise delivery.
+
 **Secondary candidate: derived book tables.** Metadata for 3,379
 pre-November 2026 Parquet snapshots accounts for 14.35 GiB allocated.
 3,298 have 24 nonempty raw hour files, 64 have 23 and 17 have 13.
@@ -42,6 +52,29 @@ rejects absent tables when raw hours exist. Keep these in place until an
 offline rebuild from eligible inputs preserves hours, values and any
 referenced artifact hashes. Preserve original recordings. Local build
 caches in the checked source directories were under 3 MiB.
+
+## Synthetic retrieval
+
+`nix run .#fabric-bench` writes 512 deterministic 8 KiB objects in a
+temporary store and checks returned bytes, revisions and retraction fallback.
+ASOF previously ran a full PIT scan per candidate. It now resolves each
+visible key once per query, retaining the last input on equal ranks and
+equal event times. Filter quality and withdrawals **after** ranking so a
+bad winner cannot resurrect an earlier version. See [parity cases](../fabric/ocaml/test/pit_test.ml).
+
+One local run per implementation, operations/s including validation and
+warm payload fetch, 1,024 queries per size:
+
+| Rows | ASOF before | ASOF after | PIT after |
+|---:|---:|---:|---:|
+| 64 | 8,668 | 18,751 | 22,214 |
+| 256 | 1,349 | 15,263 | 22,884 |
+| 512 | 363 | 11,196 | 20,822 |
+
+Warm reads alone also varied (12,505 vs 21,043/s); the timing ratios
+are indicative, not controlled speedup estimates. After the change new
+and repeated puts measured 10,789 and 9,678/s. No cold storage, indexing
+across queries, text search or production traffic was measured.
 
 ## 1. Development Environment & Full Verification
 

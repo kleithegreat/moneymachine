@@ -1,7 +1,7 @@
 (* pods/ocaml/weather.ml - Wave 7 D: weather-only feasibility apparatus (synthetic).
-   One synthetic station (KSYN), one observation day (D0), one horizon (same-day
-   morning, window 05:00-11:00 LST, >=4h before an assumed 15:00 peak). Times are
-   integer seconds after local-standard midnight of D0. No I/O except stdout.
+   One synthetic station (KSYN), one observation day (D0), one horizon (next
+   day, window 17:00-23:00 LST on D-1). Times are integer seconds after
+   local-standard noon of D-1. No I/O except stdout.
    Assumptions and uncertainty, not verified against real feeds:
    - Revision order uses issuer sequence numbers within one station and target.
      Real AFD/NBM archives may need issue time plus correction tags instead.

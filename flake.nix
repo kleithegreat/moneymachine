@@ -54,6 +54,10 @@
           doCheck = true;
           checkPhase = "dune build @fmt @runtest";
         } // extra);
+      paperProjects = [
+        "confirmation-wall" "agent-selection" "payroll-revisions" "milestone-delays"
+        "panama-canal" "weather-markets" "funding-dispersion"
+      ];
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
       feedPlan = import ./ops/feed-plan.nix { lib = nixpkgs.lib; };
       manifestJSON = builtins.mapAttrs (_: builtins.toJSON) workloads.manifests;
@@ -249,7 +253,7 @@
         manuscript = project: ./subprojects + "/${project}/whitepaper.tex";
         original = builtins.readFile (manuscript "confirmation-wall");
         preamble = builtins.head (pkgs.lib.splitString "\\title{" original);
-        papers = pkgs.lib.genAttrs [ "confirmation-wall" "agent-selection" ] (project:
+        papers = pkgs.lib.genAttrs paperProjects (project:
           assert pkgs.lib.assertMsg
             (pkgs.lib.hasPrefix (preamble + "\\title{") (builtins.readFile (manuscript project)))
             "${project}: use Confirmation Wall's preamble through the title command";
@@ -394,6 +398,7 @@
             ./pods/README.md
             ./pods/ocaml
             ./ops/ocaml
+            ./ops/archive_fixture.ml
             ./ops/deploy
             ./wiki
             ./flake.nix
@@ -407,6 +412,7 @@
             ./ops/feed-plan-test.nix
             ./ops/validate-workloads.nix
             ./subprojects/confirmation-wall
+            (fs.fileFilter (file: file.hasExt "md" || file.hasExt "tex" || file.hasExt "pdf") ./subprojects)
             ./fabric/lean
             ./fabric/ocaml
             ./fabric/transition
@@ -449,7 +455,17 @@
             touch $out
           '';
           workload-boundaries = self.packages.${system}.manifests;
+          archive-fixture = pkgs.runCommand "archive-fixture" {
+            nativeBuildInputs = [ pkgs.ocamlPackages.ocaml pkgs.squashfsTools ];
+          } ''
+            ocaml -I +unix unix.cma ${./ops/archive_fixture.ml} > "$out"
+          '';
           inherit (self.packages.${system}) whitepapers;
+          whitepaper-copies = pkgs.runCommand "whitepaper-copies" { } (
+            lib.concatMapStrings (project: ''
+              cmp ${self.packages.${system}.whitepapers}/${project}.pdf ${./subprojects + "/${project}/whitepaper.pdf"}
+            '') paperProjects + "touch $out"
+          );
           feed-plan = assert import ./ops/feed-plan-test.nix { inherit lib; };
             pkgs.writeText "feed-plan.json" (builtins.toJSON feedPlan);
           deployer = self.packages.${system}.mmdeploy;
@@ -493,6 +509,10 @@
         builtins.mapAttrs (_: app) apps64
         // {
           mmfabric = app (mmfabricFor pkgs).package;
+          fabric-bench = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmfabric}/bin/fabric-bench";
+          };
           selection = app self.packages.x86_64-linux.mmpods;
           registration = {
             type = "app";
@@ -513,6 +533,18 @@
           shift = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/shift";
+          };
+          weather = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/weather";
+          };
+          milestones = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/milestones";
+          };
+          proposer = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/proposer";
           };
           book-probe = {
             type = "app";

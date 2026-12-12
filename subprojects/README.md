@@ -5,7 +5,22 @@
 | Question | Project | Paper | Source |
 |---|---|---|---|
 | How much evidence does it take to confirm an edge after a search? | [Confirmation Wall](confirmation-wall/README.md) | [52 pages](confirmation-wall/whitepaper.pdf) | [TeX](confirmation-wall/whitepaper.tex) |
-| Does an agent choose better than a rule given the same information? | [Agent Selection](agent-selection/README.md) | [4 pages](agent-selection/whitepaper.pdf) | [TeX](agent-selection/whitepaper.tex) |
+| Does an agent choose better than a rule given the same information? | [Agent Selection](agent-selection/README.md) | [6 pages](agent-selection/whitepaper.pdf) | [TeX](agent-selection/whitepaper.tex) |
+
+## Literature reviews and proposed studies
+
+| Question | Project and feasibility | Paper | Source |
+|---|---|---|---|
+| Do revision details predict release-day drift? | [A · Payroll revisions](payroll-revisions/README.md) | [7 pages](payroll-revisions/whitepaper.pdf) | [TeX](payroll-revisions/whitepaper.tex) |
+| Do public edits anticipate timetable slippage? | [B · Milestone delays](milestone-delays/README.md) | [6 pages](milestone-delays/whitepaper.pdf) | [TeX](milestone-delays/whitepaper.tex) |
+| Do shipping delays predict importer returns? | [C · Panama Canal](panama-canal/README.md) | [6 pages](panama-canal/whitepaper.pdf) | [TeX](panama-canal/whitepaper.tex) |
+| Does forecaster prose improve bracket probabilities? | [D · Weather markets](weather-markets/README.md) | [5 pages](weather-markets/whitepaper.pdf) | [TeX](weather-markets/whitepaper.tex) |
+| Does funding dispersion predict relative returns? | [E · Funding dispersion](funding-dispersion/README.md) | [6 pages](funding-dispersion/whitepaper.pdf) | [TeX](funding-dispersion/whitepaper.tex) |
+
+[Survey identities and verification limits](../docs/literature-receipts.md).
+The five papers report proposals. Synthetic examples test mechanics only.
+
+## Building and reviewing papers
 
 Each project owns its `whitepaper.tex`, `whitepaper.pdf` and a README that
 connects the claims to the experiments. Build one from the repository root

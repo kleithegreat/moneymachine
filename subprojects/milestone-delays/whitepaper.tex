@@ -1,0 +1,201 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{black!30},
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  commentstyle=\color{black!55},
+  morecomment=[l]{--},
+  literate={<=}{{$\le$}}1
+}
+
+\newcommand{\Shat}{\hat{S}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{Do Public Registry and Filing Changes Anticipate Biopharma Milestone Delays? A Literature Review and Proposed Study}
+\author{moneymachine research lab}
+\date{Literature review and proposed study, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document is a literature review and proposed study. It reports no empirical lab results. We ask whether dated changes in public ClinicalTrials.gov metadata and in SEC filings forecast publicly disclosed slippage of guided Phase 2/3 milestones better than a model built from calendar facts, issuer history, and market prices. The target is the timing of public corporate disclosures. It is not a medical outcome, and it is not a return. Prior evidence is indirect. Corporate announcements of important trial findings have preceded journal or complete registry reporting by long intervals, and changes in periodic-report language have been linked to later firm outcomes. We propose a design with one origin per milestone, set on the first eligible Monday 30--45 days before the guided deadline. Labels resolve within 90 days, including a 45-day post-deadline grace period, and ascertainment is kept separate from the target window. Decisions use only information that had been received by the origin. A matched-information non-agent comparator isolates any contribution from language-model reading. We also specify placebo controls, missingness rules, clustered paired uncertainty, and stop/continue criteria.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+Clinical-stage biopharma issuers often guide investors toward milestones such as topline readouts or enrollment completion within stated windows. The same programs also appear in a public trial registry, where sponsors update administrative fields on their own schedules and under their own obligations. These two public channels serve different audiences and need not move together. If registry updates sometimes reveal operational change before the issuer acknowledges a delay, a forecaster reading both channels could anticipate slippage earlier than one relying on the calendar and on prices. The opposite pattern is also plausible: issuers may disclose first and update the registry later.
+
+This paper reviews the limited checked evidence, states competing explanations, and proposes a concrete historical forecasting study. All proposed data would be restricted to records available on or before October 31, 2026.
+
+\section{Prior evidence}\label{sec:prior}
+
+Three checked sources bear on the question, each only indirectly.
+
+Qunaj et al.\ \cite{qunaj2018} followed 100 press releases announcing important oncology trial findings. They report a median of roughly 300 days between the press release and either journal publication or complete results posting in the public registry. This is evidence on the ordering of \emph{results} dissemination: the corporate channel came first. It does not address whether administrative date edits in the registry lead corporate delay disclosures. That is a different quantity, and we treat it as open.
+
+Cohen, Malloy, and Nguyen \cite{cohen2020} show that changes in the language of periodic reports are associated with later firm operations and returns. This supports treating revisions to 10-K and 10-Q text as potentially informative. Their study concerns broad report changes, not milestone timetables, so any transfer to milestone timing is a hypothesis.
+
+Compliance with results reporting at ClinicalTrials.gov has itself been studied \cite{anderson2015}. We cite that work only to note that registry completeness and timeliness are empirical questions in their own right. We do not attribute specific findings to it, and it does not study corporate guidance. For our design, the implication is that missing or stale registry records must be measured as such, not read as silence about a program.
+
+\section{Question and competing explanations}\label{sec:question}
+
+Our primary question is whether changes in public registry metadata and SEC disclosures forecast a publicly reported delay sooner than a calendar and market-expectations model.
+
+Several explanations predict that such changes will add little or no lift.
+\begin{enumerate}[label=(\alph*)]
+\item \emph{Registry lag.} Registry fields may be updated after operational events, often well after them, so they would trail the issuer's own disclosure.
+\item \emph{Issuer priority.} Securities-disclosure incentives may lead issuers to announce first, consistent with the ordering seen for results \cite{qunaj2018}.
+\item \emph{Market absorption.} Prices and volume may already reflect information visible in filings and registry records.
+\item \emph{Housekeeping.} Many registry edits may be routine verifications or formatting changes unrelated to program health.
+\item \emph{Commitment.} Sponsors that postpone completion dates may still deliver on revised plans, so postponements need not signal a missed corporate window.
+\end{enumerate}
+One further explanation applies only to language-model readers. An apparent gain could come from memorized outcomes rather than from reading the documents.
+
+\section{Proposed design}\label{sec:design}
+
+\subsection{Roster and origin}\label{sec:roster}
+
+Each Monday at 10:00 New York time, the roster would include U.S. SEC-reporting issuers in SIC codes 2833--2836 that have an explicit Phase 2/3 milestone window. We would exclude imprecise guidance, delays already disclosed, out-of-scope studies, and diversified issuers above a \$15 billion size threshold. The roster would be reconstructed historically and would retain firms that later delisted, transferred sponsorship, or were acquired.
+
+Let $i$ index issuers and $m$ index milestones, and let $D_m$ be the end of the guided window. The origin $t_m$ is the first Monday 10:00 at which $30 \le D_m - t_m \le 45$ days and the milestone is eligible. Each milestone contributes exactly one origin, so repeated Mondays are never counted as independent outcomes.
+
+\subsection{Target and ascertainment}\label{sec:target}
+
+The target window is $W_m=(t_m,\,t_m+90]$. Because $D_m \le t_m+45$, the post-deadline grace date $D_m+45$ falls inside $W_m$. This repairs the label clock in the original web design, under which a deadline 120 days away could not silently lapse within 90 days.
+
+We set $Y_m=1$ for any of the following:
+\begin{itemize}
+\item an explicit extension disclosed in $W_m$;
+\item a discontinuation disclosed in $W_m$;
+\item a \emph{silent miss}, meaning no public delivery report by $D_m+45$ despite documented monitoring of the issuer's complete EDGAR filing record.
+\end{itemize}
+We set $Y_m=0$ only when a dated disclosure shows achievement on or before $D_m$. Delivery reported as occurring after $D_m$ counts as a miss. If monitoring is incomplete, the label is \emph{unknown}; it is never treated as proof of noncompletion. Acquisitions, bankruptcies, and delistings are recorded as separate competing states. As secondary outcomes, explicit pre-deadline delays, post-deadline misses, and discontinuations are reported separately.
+
+Ascertainment is distinct from the target. Evidence about events dated within $W_m$, including SEC corrections, withdrawals, and late-posted registry versions, is collected until $a_m=t_m+90+A$. We propose $A=60$ days. Records received after $t_m$ can inform labels but never features. Only origins with $a_m$ on or before October 31, 2026 are eligible.
+
+\subsection{Receipt-aware information}\label{sec:receipt}
+
+Let $\mathcal{F}_m$ denote the records both publicly disseminated and actually received before $t_m$. EDGAR acceptance and registry posting dates do not certify local receipt. Track corrections and withdrawals as separate events. Submission dates and typical refresh schedules are not sufficient. When posting is known only from periodic snapshots, use the receipt of the earliest snapshot containing that version and report lead times as intervals. Sponsor links use aliases known and valid at $t_m$.
+
+\subsection{Comparators}\label{sec:models}
+
+Table~\ref{tab:ladder} lists the nested models. All models score the same roster and use the same origins. The primary contrast is $M_3$ against $M_1$. The agent contrast, $M_4$ against $M_3$, is secondary and holds the information set fixed, so that any difference reflects the reading method rather than access to additional information. The agent has no browsing or retrieval beyond $\mathcal{F}_m$. Every extracted statement must cite an accession number and an acceptance time earlier than $t_m$. Statements with invalid citations are discarded and counted.
+
+\begin{table}[ht]
+\centering
+\caption{Proposed model ladder. Each row adds information to the row above, except $M_4$, which replaces $M_3$'s deterministic text features with agent readings of the identical documents.}
+\label{tab:ladder}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Model & Information in $\mathcal{F}_m$ & Method & Contrast identified \\
+\midrule
+$M_0$ & Days to deadline, phase, milestone type, prior issuer delays & Regularized logistic; shallow tree & Calendar baseline \\
+$M_1$ & $M_0$ plus 30/90-day sector-relative returns, abnormal volume, options term structure if licensed & As $M_0$ & Market expectations \\
+$M_2$ & $M_1$ plus structured study metadata and mechanical registry diffs & As $M_0$ & Registry increment \\
+$M_3$ & $M_2$ plus deterministic diffs of timetable phrases (added, hedged, removed) in 8-K, 10-Q, 10-K & As $M_0$ & Matched-information non-agent comparator; primary test against $M_1$ \\
+$M_4$ & Same documents as $M_3$ & Agent links aliases and reads timetable language with timestamped citations & Value of agent reading \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Worked example}\label{sec:example}
+
+Consider a hypothetical issuer that guides a topline readout ``in the third quarter of 2025,'' so $D_m$ is September 30, 2025. The first eligible Monday is August 18, 2025, which is 43 days before the deadline. The target window then ends on November 16, 2025, and the grace date is November 14.
+
+Suppose a registry version that lowers the enrollment target and postpones the estimated completion date was submitted on July 30. Its dated version record shows posting on August 4, while monthly snapshots bracket it between July 28 and August 25. If receipt on August 4 is verified, the edit enters $\mathcal{F}_m$. If the only evidence is the snapshots received on the stated dates, the edit becomes available on August 25, after the origin, and is excluded.
+
+Next, suppose a 10-Q accepted and received on August 12 keeps the ``third quarter'' language but drops an earlier statement that the program was on track. Both $M_3$ and $M_4$ could register this as a hedge. Finally, suppose an 8-K accepted and received on October 6 moves the readout to the fourth quarter. Under our definitions this is a post-deadline explicit miss, so $Y_m=1$. The registry lead is 63 days with direct receipts, or 42 days to act on snapshot evidence alone. The latter bounds the posting lead between 42 and 70 days.
+
+This single case identifies nothing on its own. Informativeness depends on how often comparable edits and hedges appear among milestones delivered on time, and on whether $M_1$ already captured the information through, for example, a decline in relative returns before the origin.
+
+\section{Controls and falsification}\label{sec:controls}
+
+The design includes three controls.
+\begin{itemize}
+\item \emph{Swap placebo.} Registry diffs are exchanged across comparable but unrelated records in the same quarter. Any gain that survives the swap indicates leakage or confounding by period.
+\item \emph{Formatting test.} Updates that change only formatting should carry no lift.
+\item \emph{Masking comparison.} For $M_4$, readings with identities blinded are compared against unblinded readings.
+\end{itemize}
+Masking can reveal reliance on identity. It cannot rule out memorized outcomes, era cues, or distinctive trial fingerprints that survive redaction, and heavier redaction removes covariates needed to judge whether a timetable is realistic. For historical claims, the deterministic $M_3$ therefore remains the primary engine. Mechanical registry diffs are always computed separately from agent readings.
+
+\section{Evaluation and decision rules}\label{sec:eval}
+
+For model $k$ with forecasts $p^{(k)}_m$, define the Brier score $\mathrm{BS}_k=n^{-1}\sum_m (p^{(k)}_m-Y_m)^2$ and the skill of $k$ relative to $j$ as $\mathrm{BSS}_{k|j}=1-\mathrm{BS}_k/\mathrm{BS}_j$. Paired log-loss differences are $\delta_m=\ell(p^{(j)}_m,Y_m)-\ell(p^{(k)}_m,Y_m)$. Calibration error is a secondary measure.
+
+Fitting proceeds walk-forward over the three most recent test years whose labels resolve by the data limit. Any milestone whose ascertainment date $a_m$ crosses a fit boundary is purged from training. Intervals come from a bootstrap clustered by issuer and calendar quarter.
+
+Missing registry histories, ambiguous sponsor links, and unknown labels are retained in coverage counts. Missing features enter as indicators and are never back-filled from later versions. Primary estimates use resolved labels. For bounds on mean paired loss differences, take the smaller and larger differences over the two possible labels separately for each unknown case before averaging. All-zero and all-one assignments are sensitivity scenarios only.
+
+Provisional planning targets are 250 milestones, 120 issuers, and a smallest effect of interest of $\mathrm{BSS}_{3|1}=0.03$. The required sample size would be estimated from the variance of clustered paired losses in the development years, rather than assumed from event counts.
+
+Work would stop under any of the following conditions:
+\begin{itemize}
+\item no Brier gain for $M_3$ over $M_1$;
+\item a clustered interval for the mean of $\delta_m$ that spans zero;
+\item placebo gains comparable to the real gains;
+\item for agent claims, more than half of the lift lost under masking, since prospective recovery lies outside this proposal.
+\end{itemize}
+An interval spanning zero would be reported as low precision, and an interval lying entirely below zero as harm.
+
+\section{Feasibility check}\label{sec:check}
+
+Before building any models, a short check would sample 100 known delays, at least 20 of them from issuers that later delisted. It would also draw a comparison cohort from the same at-risk roster before any outcomes are read, because a sample of cases alone cannot estimate false alarms.
+
+The check would continue only if an eligible posted registry update preceded the first public delay disclosure by at least 14 days in at least 20\% of cases, and if the same update appeared materially less often in the comparison cohort. Repricing before the disclosure would be measured separately. Lead time alone would not be read as a relationship.
+
+\section{Limitations and financial interpretation}\label{sec:limits}
+
+The checked literature does not test this forecasting task, so every hypothesis here remains to be tested. Any of the following would count as new evidence: a positive clustered paired gain of $M_3$ over $M_1$ that survives the placebo controls, or a documented lead-time distribution paired with an estimated false-alarm rate. Interval-censored posting dates, unresolved labels, and sponsor-alias errors limit precision. Market variables depend on data rights that have not yet been checked.
+
+Most importantly, forecasting the timing of a disclosure is not the same as forecasting returns. Text changes have been linked to returns in a broader setting \cite{cohen2020}, but this design does not test returns, transaction costs, or tradability, and a positive result would not imply a trading strategy.
+
+\section{Conclusion}\label{sec:conclusion}
+
+We propose a receipt-aware test, with one origin per milestone and a separate ascertainment period, of whether public registry and filing changes improve forecasts of disclosed milestone slippage beyond calendar and market information. The test includes a matched non-agent comparator and explicit rules for stopping.
+
+\begin{thebibliography}{9}
+
+\bibitem{qunaj2018}
+L.~Qunaj et al.
+\newblock Delays in the publication of important clinical trial findings in oncology.
+\newblock \emph{JAMA Oncology}, 2018.
+\newblock \url{https://doi.org/10.1001/jamaoncol.2018.0264}.
+
+\bibitem{cohen2020}
+L.~Cohen, C.~Malloy, and Q.~Nguyen.
+\newblock Lazy prices.
+\newblock \emph{Journal of Finance}, 2020.
+\newblock \url{https://doi.org/10.1111/jofi.12885}.
+
+\bibitem{anderson2015}
+M.~L.~Anderson et al.
+\newblock Compliance with results reporting at ClinicalTrials.gov.
+\newblock \emph{New England Journal of Medicine}, 2015.
+\newblock \url{https://doi.org/10.1056/NEJMsa1409364}.
+
+\end{thebibliography}
+
+\end{document}

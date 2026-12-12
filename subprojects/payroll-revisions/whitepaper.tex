@@ -1,0 +1,247 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{black!30},
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  commentstyle=\color{black!55},
+  morecomment=[l]{--},
+  literate={<=}{{$\le$}}1
+}
+
+\newcommand{\Shat}{\hat{S}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{Slow Pricing of Multi-Month Payroll Revisions in Two-Year Treasury Futures: A Literature Review and Proposed Receipt-Aware Study}
+\author{moneymachine research lab}
+\date{Literature review and proposed study, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document is a literature review and proposed study. It reports no empirical lab results. We ask whether information in the detailed tables of the U.S.\ Employment Situation release predicts the drift of front-month two-year Treasury note futures between 08:45 and 15:00 New York time. The candidate information is multi-month streaks of payroll revisions, changes in survey collection rates, and the breadth of revisions across cyclical private industries. The test conditions on the headline surprises, the net two-month revision, the early price reaction, and pre-release momentum. Prior evidence documents serial correlation in initial-to-final employment revisions and rapid Treasury price adjustment to public news. Neither establishes delayed directional pricing. We specify a receipt-aware forecasting design with a fixed lock time and a matched-information non-agent comparator for text-derived features. The design also includes calendar and permutation placebos, block-dependent inference, explicit missingness rules, and staged stop or continue criteria. We state which outcomes would count as new evidence and why a forecast gain would not, by itself, support a financial interpretation.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+The Employment Situation release contains much more than its headline payroll change. It also reports revisions to the two prior months, industry detail, and occasional notes on strikes, collection, or methods. Our primary question is whether this detail contains information that the two-year Treasury futures market (contract \texttt{ZT}) prices slowly. The information of interest is the pattern of revisions over three to six months, changes in collection rates, and cyclical private-sector revision breadth. Slow pricing would mean that the detail predicts the 08:45--15:00 move after the headline, the scalar net revision, and the first minutes of trading have already been absorbed.
+
+The proposed mechanism is slower digestion of detailed tables relative to headline numbers. Serial correlation in revisions is not the mechanism. A predictable revision process could be fully priced at 08:30. Conversely, an unpredictable revision process could still be priced slowly. The design therefore treats revision persistence and delayed pricing as separate claims.
+
+A secondary literature survey was supplied to us. We used it only to generate hypotheses, competing explanations, and design choices. We do not rely on its factual or numerical claims, and we cite only sources whose scope we could check.
+
+\section{Prior Evidence}
+\label{sec:prior}
+
+Lubik and Titcomb~\cite{lubik2026} discuss data revisions and policy uncertainty. In their discussion of patterns and recession indicators, they report that revisions to payroll employment are positively serially correlated. Their revisions are measured from the initial release to the final value. This measure differs from the quantities our design uses. An initial-to-final revision pools several distinct steps: the first-to-second and second-to-third monthly sample updates, and later benchmark and seasonal re-estimation. Persistence in the pooled measure therefore says little about persistence in the early revisions that a trader observes at 08:45. One competing explanation is that benchmark adjustments spread across adjacent months could induce positive correlation in initial-to-final revisions even if early sample revisions were close to unpredictable. The brief does not study Treasury futures.
+
+Fleming and Remolona~\cite{fleming1999} study the Treasury market's response to public information. They describe an almost immediate price adjustment accompanied by widening spreads, followed by a period of elevated trading and volatility. This pattern matters for our target. Heightened activity after an announcement is not evidence of directional drift. A test of slow pricing must predict the sign of the later move, not its magnitude.
+
+Andersen, Bollerslev, Diebold and Vega~\cite{andersen2007} place this question in the broader setting of real-time price discovery across stock, bond, and foreign exchange markets in response to macroeconomic news. We cite this work only for that scope.
+
+Together these sources motivate the question but do not answer it. New evidence would require three things. First, the predictive features must be shown to be available before the lock time. Second, they must reduce out-of-sample forecast loss for the post-lock move relative to a matched baseline. Third, the gain must survive placebos designed to detect calendar effects, leakage, and spurious fit. A finding that revisions are persistent, or that next-day daily yields respond, would not by itself qualify.
+
+\section{Notation and Target}
+\label{sec:notation}
+
+We index Employment Situation releases by $t$. Let $L_t$ denote the lock time, 08:45 New York time on the release day. Let $D_t$ be the contract's DV01 in dollars per basis point, frozen from information available at the prior close. Let $\Delta P_t$ be the dollar price change per contract between two midquotes. The target is
+\begin{equation}
+y_t = -\frac{\Delta P_t}{D_t},
+\label{eq:target}
+\end{equation}
+with the sign convention that a higher price implies a lower yield, so that $y_t>0$ is a yield increase. The starting midquote is the first eligible fresh quote at or after $L_t$, and the ending midquote is the last quote at or before 15:00.
+
+The early reaction $r_t$ uses the same normalization. It runs from 08:29 to the last midquote strictly before $L_t$. The forecaster therefore never receives the target's starting quote, retroactively or otherwise.
+
+The remaining notation is as follows:
+\begin{itemize}[leftmargin=*]
+\item $m_t^{(k)}$, $k\in\{5,20,60\}$: trailing session momentum.
+\item $s_t$: payroll, unemployment, and hourly earnings surprises relative to consensus snapshots frozen before release.
+\item $n_t$: the scalar net two-month revision.
+\item $R^{(1)}_t$ and $R^{(2)}_t$: the first-to-second and second-to-third revisions published in release $t$.
+\end{itemize}
+
+Streaks are lagged cumulative revisions,
+\begin{equation}
+S_t^{(h,v)} = \sum_{i=1}^{h} R^{(v)}_{t-i}, \qquad h\in\{3,6\},\; v\in\{1,2\}.
+\label{eq:streak}
+\end{equation}
+Signed-count versions serve as a sensitivity check. Revision breadth $B_t$ is the share of cyclical private industries in Table B-1 whose prior-month changes were revised upward. $C_t$ is the change in a published collection rate. $A_t$ denotes agent-coded tags for strike, collection, and methodological notes, and $A_t^{\dagger}$ denotes rule-based tags extracted from the same text.
+
+\section{Proposed Design}
+\label{sec:design}
+
+\subsection{Sample, contract, and exclusions}
+
+The lab design suggests releases from 2006 onward, ending no later than October 31, 2026. It uses a ten-year initial training window and expanding monthly refits. Before any quotes are examined, we freeze the following:
+\begin{itemize}[leftmargin=*]
+\item a single predetermined contract for each release, chosen by a fixed roll rule;
+\item the delivery conversion and DV01 source;
+\item the sign convention in~\eqref{eq:target}.
+\end{itemize}
+
+Primary exclusions use only information known at $L_t$. These are scheduled benchmark re-estimation releases, the March--June 2020 period, schedule disruptions announced before the release, and scheduled Federal Reserve events overlapping the window. News arriving after $L_t$ enters only a sensitivity analysis. Releases on days with a scheduled 10:00 data release are flagged and additionally scored on the 08:45--09:55 sub-window. Results that include benchmark and pandemic releases are reported alongside the primary results. Every excluded date is listed, and none is sealed. The lab's estimate of roughly 110--120 test decisions after exclusions is a planning figure, not a verified count.
+
+\subsection{Receipt and missingness}
+
+A feature is eligible for release $t$ only with timestamped proof of publication and receipt strictly before $L_t$. Date-only vintages cannot establish availability at 08:45 and do not qualify. Missingness takes three forms, each handled by a pre-specified rule:
+\begin{enumerate}[leftmargin=*]
+\item A feature that was not published, or whose receipt is uncertified, is set to its training-window mean and accompanied by an indicator.
+\item A complete-case variant is reported for comparison.
+\item A release lacking a fresh quote within a pre-specified tolerance after $L_t$ or near 15:00 is dropped from scoring and listed.
+\end{enumerate}
+Drop rates are tabulated by year and separately for release days and control days, because differential gaps could bias comparisons. Missing coverage is a feasibility outcome, not evidence against the market hypothesis.
+
+\subsection{Nested models and the matched comparator}
+
+All models are ridge regressions. Features are standardized, and penalties are chosen using training-window data only. The nested sequence is:
+\begin{itemize}[leftmargin=*]
+\item $M_0$, the baseline, on $(s_t, n_t, r_t, m_t^{(k)})$;
+\item $M_1$, which adds the deterministic table features $R^{(1)}_t$, $R^{(2)}_t$, $S_t^{(h,v)}$, and $B_t$;
+\item $M_2$, which adds $C_t$ with its indicator;
+\item $M_3^{\dagger}$, which adds the rule-based tags $A_t^{\dagger}$;
+\item $M_3$, which instead adds the agent tags $A_t$.
+\end{itemize}
+
+The comparison of $M_3$ with $M_3^{\dagger}$ is the matched-information non-agent comparison. Both models receive identical text with identical receipt timestamps. Any difference therefore reflects reading rather than access. Deterministic features enter before agent tags so that the contribution of text is identified separately from the contribution of table content. A further sensitivity variant moves $R^{(1)}_t$ and $R^{(2)}_t$ into the baseline to isolate the streaks themselves. Table~\ref{tab:design} summarizes the design.
+
+\begin{table}[t]
+\centering
+\caption{Summary of the proposed design. Each block lists its specification and the threat to identification it is meant to address. Notation follows Section~\ref{sec:notation}.}
+\label{tab:design}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Block & Specification & Threat addressed \\
+\midrule
+Target & $y_t$ from first fresh mid at or after $L_t$ to 15:00 mid; positive means higher yield & Retroactive starting quote; roll and sign errors \\
+Baseline $M_0$ & $s_t$, $n_t$, $r_t$ ending before $L_t$, $m_t^{(k)}$ & Drift that merely continues the headline or trend \\
+Tables $M_1$ & Adds $R^{(v)}_t$, $S_t^{(h,v)}$, $B_t$ & Separates table content from text \\
+Collection $M_2$ & Adds $C_t$ only if receipt is certified; indicator otherwise & Availability bias from date-only vintages \\
+Text $M_3$ vs.\ $M_3^{\dagger}$ & Agent tags vs.\ rule tags from identical text and timestamps & Crediting the agent for access rather than reading \\
+Controls & Matched non-release Fridays; blocked permutation; past-only placebo inputs & Calendar effects, leakage, spurious fit \\
+Inference & Expanding-window squared loss, out-of-sample $R^2$, one-sided DM, block bootstrap & Overlapping streaks; small sample \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{An Identifying Example}
+\label{sec:example}
+
+Consider a hypothetical release with the following features:
+\begin{itemize}[leftmargin=*]
+\item The payroll surprise is negative, and $n_t$ is negative.
+\item Yields fall between 08:29 and 08:45, so $r_t<0$, and momentum also points toward lower yields.
+\item The three prior second-to-third revisions were all upward, so $S_t^{(3,2)}>0$, and $B_t$ is high.
+\end{itemize}
+
+The slow-digestion mechanism predicts $y_t>0$: a partial retracement as the detailed tables, which signal more strength than the headline, are absorbed. Hedging-driven or trend continuation predicts $y_t<0$. The post-announcement activity pattern described by Fleming and Remolona~\cite{fleming1999} predicts a large $|y_t|$ with a sign unrelated to $S_t^{(3,2)}$.
+
+Releases in which the table features oppose both the headline and momentum therefore discriminate among these explanations. We report this opposed subset as a secondary analysis.
+
+A further diagnostic addresses whether the detail was simply priced early. If so, $S_t^{(h,v)}$ should predict $r_t$ but not $y_t$. If a 10:00 release falls on the same day, the 08:45--09:55 sub-window separates the two information events.
+
+\section{Controls, Inference, and Stopping}
+\label{sec:inference}
+
+\subsection{Loss comparison and inference}
+
+The primary metric is the expanding-window squared-loss differential between nested models. It is summarized as
+\begin{equation}
+R^2_{\mathrm{OOS}} = 1 - \frac{\sum_t (y_t - \hat y_{1,t})^2}{\sum_t (y_t - \hat y_{0,t})^2},
+\label{eq:roos}
+\end{equation}
+where $\hat y_{0,t}$ and $\hat y_{1,t}$ are the forecasts from the smaller and larger model. Significance is assessed with a one-sided Diebold--Mariano (DM) statistic using a HAC variance. We also report an adjustment for the estimation noise that nested comparisons induce.
+
+Streaks overlap across up to six releases, which weakens independence. Uncertainty is therefore estimated by a moving-block bootstrap over releases, with blocks at least as long as the longest streak. Secondary metrics are Spearman rank correlation, a directional Brier score, and the opposed-subset results.
+
+\subsection{Placebos}
+
+Three placebos are applied:
+\begin{itemize}[leftmargin=*]
+\item \emph{Calendar placebo.} The models are applied to non-release Fridays matched by month and trailing volatility, using the most recent release's features. This detects calendar effects.
+\item \emph{Permutation placebo.} Revision features are permuted within blocks while $r_t$ and $m_t^{(k)}$ are kept in place. This detects spurious fit.
+\item \emph{Past-only placebo inputs.} Features are built from information that predates the release, such as revision features lagged one additional release. This detects leakage.
+\end{itemize}
+
+\subsection{Staged stopping rules}
+
+Stage~0 is a coverage gate. We obtain a small matched sample or vendor coverage report for the actual intraday interval, without purchasing history. We also inventory archived releases, vintages, errata, collection-rate publication times, proof of receipt, and timestamped consensus snapshots. No timestamped consensus source has yet been confirmed. A Stage~0 failure pauses the study but does not reject the hypothesis.
+
+Two other proposed screens are reported as diagnostics, not gates. The first forecasts the next first revision from streaks. The second tests next-day changes in the daily two-year yield. Neither is necessary for intraday drift. A move completed by 15:00 and flat thereafter would pass the target test and fail the daily proxy.
+
+Stage~1 compares $M_1$ with $M_0$. The study stops if any of the following holds:
+\begin{itemize}[leftmargin=*]
+\item $R^2_{\mathrm{OOS}}\le 0$;
+\item the one-sided DM test gives $p>0.10$;
+\item the lift vanishes once interactions between $r_t$ and $s_t$ are added;
+\item any placebo shows positive predictive correlation at $p<0.10$.
+\end{itemize}
+Stage~2 adds $M_2$ only if certified coverage meets a threshold fixed before outcomes are seen. Stage~3 compares $M_3$ with $M_3^{\dagger}$.
+
+\subsection{Thresholds and power}
+
+The $0.10$ thresholds are continuation screens, not evidence. A confirmatory claim would require a one-sided $0.05$ test on the primary loss metric, using releases accrued after the model is frozen.
+
+The original proposal's power calculation must also be reconciled with these thresholds. Under independence, the Fisher-$z$ approximation gives a detectable correlation of $\tanh\!\big((1.645+0.842)/\sqrt{115-3}\big)\approx 0.231$ at 80\% power. That figure does not size a paired loss comparison with overlapping features. We therefore make no power claim and propose simulation under block dependence before Stage~1.
+
+\section{Limitations}
+\label{sec:limits}
+
+The sample is small, and the post-2015 regime may differ from earlier years. Receipt certification may be unavailable for much of the history, particularly for collection rates. That would confine $M_2$ to a short span.
+
+A pretrained agent may embed knowledge of later data. Historical agent tags are therefore at best upper bounds, and a credible estimate of the agent's contribution requires prospective use. Consensus snapshots without timestamps would add measurement error to $s_t$ and could load onto the revision features.
+
+A reduction in forecast loss is not a tradable return. The design involves no orders, no execution, and no cost accounting. Spreads, tick size, capacity, and simultaneous news could eliminate any gain. A positive result would indicate delayed incorporation of public detail under stated conditions. It would not establish a profitable strategy.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+The cited evidence supports two facts: initial-to-final payroll revisions are persistent~\cite{lubik2026}, and Treasury prices respond rapidly to public news~\cite{fleming1999,andersen2007}. Neither fact settles whether payroll detail is priced slowly. We propose a receipt-aware, nested out-of-sample test with a matched non-agent comparator, blocked inference, and explicit stopping rules. The design separates feasibility failures from evidence against the hypothesis, and diagnostics from confirmatory tests.
+
+\begin{thebibliography}{9}
+
+\bibitem{lubik2026}
+T.~A. Lubik and J.~Titcomb.
+\newblock How data revisions and uncertainty affect monetary policy.
+\newblock Federal Reserve Bank of Richmond Economic Brief 26-01, 2026.
+\newblock \url{https://www.richmondfed.org/publications/research/economic_brief/2026/eb_26-01}.
+
+\bibitem{fleming1999}
+M.~J. Fleming and E.~M. Remolona.
+\newblock Price formation and liquidity in the {U.S.} {T}reasury market: The response to public information.
+\newblock \emph{Journal of Finance}, 1999.
+\newblock \url{https://doi.org/10.1111/0022-1082.00172}.
+
+\bibitem{andersen2007}
+T.~G. Andersen, T.~Bollerslev, F.~X. Diebold, and C.~Vega.
+\newblock Real-time price discovery in global stock, bond and foreign exchange markets.
+\newblock \emph{Journal of International Economics}, 2007.
+\newblock \url{https://doi.org/10.1016/j.jinteco.2007.02.004}.
+
+\end{thebibliography}
+
+\end{document}

@@ -41,7 +41,10 @@ let category path =
     || path = "pods/README.md"
     || (starts path "subprojects/" && ends path "/README.md")
   then "reference"
-  else if starts path "docs/" || (starts path "subprojects/" && ends path "/proposal.md")
+  else if
+    starts path "docs/"
+    || (starts path "subprojects/"
+        && List.exists (ends path) [ "/proposal.md"; "/feasibility.md" ])
   then "proposal"
   else "contract"
 ;;

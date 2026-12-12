@@ -51,6 +51,39 @@ An earlier experiment, Study~1 in \emph{The Confirmation Wall in Agentic Trading
 
 Here we give every selector the same four candidates, isolating the choice. Section~\ref{sec:design} describes the markets and shows that ranking and entry can pull in opposite directions. Section~\ref{sec:s2} compares two language models with a Bayesian baseline that uses the same information. Section~\ref{sec:s3a} asks whether adapting to a shifted mix of market types is worth testing with agents, and Section~\ref{sec:limits} states the decision and its limits.
 
+\subsection{Relation to program search and the next test}\label{sec:related}
+
+Language models have recently been used to propose candidates inside larger search procedures. FunSearch pairs a pretrained language model with a systematic evaluator in an evolutionary loop and reports mathematical discoveries obtained by searching over programs \cite{romera2024}. LLM-FE applies a similar pattern to feature engineering for tabular data. The model proposes programs iteratively, receives data-driven feedback, and is evaluated on tabular benchmarks \cite{abhyankar2026}. In both designs the model works within a loop that also contains an evaluator, a selection step and a history of attempts. End-to-end results of this kind show that the complete procedure works. By construction, they do not show which component is responsible.
+
+Study~1 had the same limitation in a trading setting. The present paper therefore fixes the candidate list and varies only the selector. Table~\ref{tab:scope} compares the designs.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Scope of the comparisons. Entries describe each design, not its performance.}
+\label{tab:scope}
+\begin{tabularx}{\linewidth}{@{}lXXX@{}}
+\toprule
+Design & What varies & What is held fixed & What it can attribute\\
+\midrule
+FunSearch \cite{romera2024} & Programs proposed in an evolutionary loop & Systematic evaluator & Complete procedure\\
+LLM-FE \cite{abhyankar2026} & Programs proposed iteratively with data feedback & Benchmark data and evaluation & Complete procedure\\
+Study~1 & Entire search procedure and its information & Synthetic markets & Complete procedure\\
+S2 (this paper) & Selector & Candidates, data, mechanism, priors & Selection\\
+Proposed test & Proposer & Selector, entry rule, data, information, budget & Proposal, if information and budget match\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The S2 comparison shows why this separation matters. The language models outscored the training leader. Their advantage disappeared, however, once a baseline received the same mechanism and priors (Section~\ref{sec:posterior}). An apparent agent effect can therefore be an information effect. We call a comparison \emph{matched-information} when every arm receives the same training data, the same description of the generating mechanism, the same candidate representation and the same cost of acting. Without that match, a gain attributed to the agent may instead reflect a better prompt, a richer hint or a larger evaluation budget.
+
+Two further controls follow from earlier work. First, entry is a reject option. Selective classification studies predictors that may abstain, trading coverage against the risk incurred on accepted cases \cite{geifman2017}. Our net payoff counts abstentions as zeros, so a selector that trades less can score better without ranking better. Table~\ref{tab:s1} shows the two decisions moving separately. Reporting the rank and entry contributions separately, as in Section~\ref{sec:observed}, is the analogue of reporting coverage alongside risk.
+
+Second, a proposer that generates many candidates and keeps the best is engaged in specification search. White's reality check addresses the resulting data-snooping problem. When one data set is reused to search over many models, the best performer can look superior by chance, so inference must account for the search \cite{white2000}. A fixed selector does not remove this problem. Suppose proposals are screened on the same training rounds that the selector later uses. The selector's posterior then does not account for how the candidates were found.
+
+These points shape the next agent test, which we have not run. All arms would share a selector and entry rule, using separate rounds for proposal and selection. A language-model proposer would be compared with non-agent proposers that receive the same data and candidate grammar under equal proposal budgets. Every attempted candidate would be counted, including failures and duplicates. Fresh evaluation rounds would stay sealed during proposal. Markets without a driver would be retained, because a proposer that adds candidates also adds opportunities for false entry. A full-library reference could distinguish proposal failure from finite-sample selection error.
+
+The limits are substantial. Our markets are synthetic, the mechanism is disclosed, and the evidence on selection comes from one small pilot. FunSearch and LLM-FE concern mathematical and tabular problems, not trading. We draw on them only for the structure of their search loops. A positive result in the proposed design would show that a model can usefully extend a short list when the selector is held fixed. It would not show profitability in real markets, where costs, nonstationarity and leakage are not controlled as they are here.
 \section{Design}\label{sec:design}
 
 \subsection{Markets and payoffs}\label{sec:markets}
@@ -152,12 +185,62 @@ Overall & .17922 & $+.00409\pm.00015$ & $+.00472\pm.00018$\\
 \end{tabular}
 \end{table}
 
+\section{Adding missing candidates (S4a)}\label{sec:s4a}
+
+We next held selection fixed. In a separate simulation we drew 2,000 independent markets per row of Table~\ref{tab:s4a}. Each round has eight independent fair signs. The driver, drawn uniformly within its family once per market, is a pair product, a single sign, or absent. With probability .30 the return copies the driver and otherwise is a fresh fair sign; without a driver it is always fresh. Only positive orientations are allowed. Orthogonality gives exact expected fresh net: .29 for entering with the driver, $-.01$ for another entry and zero for abstention.
+
+Base offers the eight signs. Fixed adds the first four of 28 pairs in lexicographic order. Screen evaluates all 28 on 64 discovery rounds and adds the four with highest mean signed payoff. Full adds all 28. On the same 96 fresh selection rounds for every arm, enter with the highest mean payoff only if it exceeds .20. Ties favour earlier candidates. Screen has four slots but does considerably more search than Fixed.
+
+\begin{table}[ht]
+\centering\small
+\caption{S4a. Expected fresh net per round, averaged over all packets. The last column is a paired difference with one standard error.}
+\label{tab:s4a}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Driver & Base & Fixed & Screen & Full & Screen minus Base\\
+\midrule
+Pair & $-.00183$ & .03067 & .21123 & .21593 & $+.21306\pm.00290$\\
+Single & .24070 & .23791 & .23830 & .22553 & $-.00240\pm.00058$\\
+None & $-.00183$ & $-.00268$ & $-.00256$ & $-.00625$ & $-.00074\pm.00006$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On pairs, Full beat Base by $.21776\pm.00287$ and Screen beat Fixed by $.18056\pm.00328$, above the respective .05 and .02 gates. Screen lost less than .005 against Base in each remaining family. Full entered 1,250 noise markets against Screen's 512 and Base's 365. Adding candidates creates both opportunities and false entries. The gates justify designing a new comparison, not attributing value to a model. No agent proposed candidates here.
+
 \section{Decision and limits}\label{sec:limits}
 
-Before simulation we required both a gain of .005 per market-round from knowing the mix and one actionable change per packet. The reference changed 2.715 decisions per packet but gained only .00472. The estimate is close enough to .005 that sampling uncertainty matters. The rule was a spending decision based on the point estimate, not a statistical test of whether the true gain is below .005. We stopped without agent calls.
+Before S3a we required both a gain of .005 per market-round from knowing the mix and one actionable change per packet. The reference changed 2.715 decisions per packet but gained only .00472. The estimate is close enough to .005 that sampling uncertainty matters. The rule was a spending decision based on the point estimate, not a statistical test of whether the true gain is below .005. We stopped that design without agent calls.
 
 The fitted rule came within $.00063\pm.00010$ of the reference. A more informative next question is whether an agent can propose a missing predictor, holding the selector fixed. That requires new evidence and a budget for unsuccessful proposals.
 
 Reproduction commands, the locked pilot decision vectors, revision identifiers, protocols and qualifications are documented in the companion README.
 
+\begin{thebibliography}{4}
+
+\bibitem{romera2024}
+B.~Romera-Paredes et al.
+\newblock Mathematical discoveries from program search with large language models.
+\newblock \emph{Nature}, 2024.
+\newblock \url{https://doi.org/10.1038/s41586-023-06924-6}.
+
+\bibitem{abhyankar2026}
+N.~Abhyankar, P.~Shojaee and C.~K.~Reddy.
+\newblock {LLM-FE}: Automated feature engineering for tabular data with {LLMs} as evolutionary optimizers.
+\newblock arXiv:2503.14434v3, 2026.
+\newblock \url{https://arxiv.org/abs/2503.14434v3}.
+
+\bibitem{geifman2017}
+Y.~Geifman and R.~El-Yaniv.
+\newblock Selective classification for deep neural networks.
+\newblock arXiv:1705.08500, 2017.
+\newblock \url{https://arxiv.org/abs/1705.08500}.
+
+\bibitem{white2000}
+H.~White.
+\newblock A reality check for data snooping.
+\newblock 2000.
+\newblock \url{https://doi.org/10.1111/1468-0262.00152}.
+
+\end{thebibliography}
 \end{document}

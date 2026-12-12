@@ -1,0 +1,209 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{black!30},
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  commentstyle=\color{black!55},
+  morecomment=[l]{--},
+  literate={<=}{{$\le$}}1
+}
+
+\newcommand{\Shat}{\hat{S}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{Panama Canal Capacity Cuts and the Return Spread Between East and West Coast Importers: A Literature Review and Proposed Study}
+\author{moneymachine research lab}
+\date{Literature review and proposed study, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document is a literature review and proposed study. It reports no empirical lab results, and every quantity below is a design parameter or a clearly marked hypothetical. Our primary question is whether a capacity cut at the Panama Canal predicts lower 20-trading-day returns for U.S.\ importers that route East Asian cargo to East or Gulf Coast ports, relative to matched importers that route such cargo to the West Coast. Prior evidence shows that the 2022--23 drought delayed Panama voyages in Asia--U.S.\ trade, with heterogeneity by product. That evidence concerns shipments, not equity prices. We propose a receipt-aware, episode-level design built on a fixed matching rule. It includes a blinded audit of route precision, explicit accounting for missing manifests, and placebo comparisons. It also compares an audited agent extraction pipeline against a non-agent pipeline that receives the same information. We state staged stop and continue rules as pilot spending choices, and we state what would and would not count as new evidence.
+\end{abstract}
+
+\section{Motivation}\label{sec:intro}
+
+A capacity cut at a maritime chokepoint is a physical event. Its consequences for a firm reach investors only through slow and partly hidden channels: longer voyages, inventory drawdowns, surcharges, and eventually margins reported at the next earnings call. Many U.S.\ importers do not disclose port routing directly. If routing exposure is costly to observe, prices may incorporate a canal shock unevenly across firms.
+
+We ask a narrow question. On a decision date when the canal is under a qualifying capacity restriction, does a portfolio of importers whose East Asian cargo lands mainly on the East or Gulf Coast underperform a matched portfolio whose East Asian cargo lands mainly on the West Coast over the next 20 trading days? The question is predictive and retrospective. We place no orders and run no live or protected-window experiments, and the sample window ends no later than 31 October 2026.
+
+\section{Prior Evidence}\label{sec:prior}
+
+The physical premise has direct support. Using micro-level shipment records matched to vessel trajectories, Jung et al.\ \cite{jung2025} find that the 2022--23 Panama Canal drought significantly delayed Panama voyages in Asia--U.S.\ trade. The delays were largest for metals and light manufactures, with no significant effect on food shipments. We take this as evidence that the treatment we study can bind on the relevant trade lane. We also take it as a source of a testable gradient across product mixes. It is not equity evidence, and we do not read it as such.
+
+Equity responses to trade shocks have been studied in a different setting. Amiti et al.\ \cite{amiti2021} examine trade protection, stock-market returns and welfare. Their subject is policy-driven protection, whereas ours is physical delay. We cite the work to mark that boundary. Trade-policy news is a competing explanation that our controls must absorb, not a result we borrow.
+
+Firm disclosures matter in their own right. Cohen et al.\ \cite{cohen2020} associate changes in company filings with future operations and returns. Our treated and control firms are therefore matched and controlled on filing-change measures. Otherwise, a spread attributed to routing could reflect information firms had already placed in their reports.
+
+Taken together, the three sources leave the bridge between physical delay and short-horizon equity returns untested within our checked scope. We make no claim about the wider literature.
+
+\section{Notation and Hypotheses}\label{sec:notation}
+
+Let $t$ index weekly decision times, each fixed at Tuesday 16:30 New York time. Let $i$ index firms. Each input document $d$ carries a receipt time $\tau_d$, the earliest archived time at which we can show it was available. The information set is $\mathcal{I}_t=\{d:\tau_d\le t\}$. Using only manifests in $\mathcal{I}_t$, we define three trailing 12-month shares by weight of a firm's East Asian waterborne imports:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item $s_{i,t}$, the share unloaded on the East or Gulf Coast;
+\item $w_{i,t}$, the share unloaded on the West Coast;
+\item $u_{i,t}$, the share whose route or consignee cannot be resolved.
+\end{itemize}
+
+The treated set is $T_t=\{i:s_{i,t}>0.5\}$ and the control pool is $C_t=\{j:w_{j,t}>0.8\}$. A fixed rule $m_t(i)\in C_t$ assigns each treated firm one control. The rule uses only values in $\mathcal{I}_t$.
+
+Let $D_t\in\{0,1\}$ be the shock indicator defined in Section~\ref{sec:shock}. Let $R_i(t)$ be the cumulative return from the close of the next eligible Wednesday through 20 trading days later, including delisting returns. For an episode $k$ with first qualifying decision time $t_k$ and matched pair set $P_k$, the primary statistic is the raw matched spread
+\begin{equation}
+S_k=\frac{1}{|P_k|}\sum_{(i,m(i))\in P_k}\bigl[R_i(t_k)-R_{m(i)}(t_k)\bigr],
+\qquad \bar S=\frac{1}{K}\sum_{k=1}^{K}S_k .\label{eq:spread}
+\end{equation}
+The primary hypothesis is $H_1:\mathbb{E}[S_k]<0$, tested against $H_0:\mathbb{E}[S_k]\ge 0$. A factor-adjusted spread is a prespecified secondary outcome. It subtracts each pair's difference in market and industry loadings, estimated on data ending before $t_k$. We designate the raw spread as primary because the matching already conditions on industry and size, and because the raw spread cannot be altered by later choices of factor model.
+
+We also state a gradient hypothesis that follows from \cite{jung2025}. If the canal channel operates, $S_k$ should be more negative for pairs whose treated firm imports mainly metals or light manufactures than for pairs whose treated firm imports mainly food.
+
+\section{Proposed Design}\label{sec:design}
+
+\subsection{Roster and receipt timing}\label{sec:roster}
+
+The roster covers U.S.\ common stocks in consumer and industrial sectors with capitalization between \$300M and \$10B. Each firm needs at least two analysts, at least 12 months of identifiable manifests, and trailing average daily dollar volume of at least \$2M. Freight intermediaries and infrastructure operators are excluded.
+
+Consignees are linked to firms through dated SEC Exhibit 21 subsidiary rosters, using only the roster filed before $t$. Canal advisories, waiting data and traffic counts enter only as dated, unrevised snapshots. A superseding advisory takes effect at its own receipt time, not at its stated effective date. Today's revised traffic series cannot establish what was known historically. Where no dated snapshot exists, the component is marked missing rather than reconstructed, and revised series serve only as diagnostics.
+
+\subsection{Exposure, route precision and missingness}\label{sec:route}
+
+A port pair does not prove canal transit. Cargo loaded in East Asia and unloaded at an East Coast port may have travelled via Suez, or overland after a West Coast landing. We therefore audit route precision on a blinded, stratified subset of shipments. Adjudicators who do not see the pipeline's labels classify each shipment from vessel identity and dated schedules as Panama, other sea route, intermodal, or unresolved.
+
+Unresolved tonnage enters $u_{i,t}$ and is reported for every firm. We report $\bar S$ under three allocations of $u_{i,t}$: all to East or Gulf routing, all to West Coast routing, and proportional to resolved shares. Group membership is recomputed under each allocation with the same thresholds.
+
+Missing records fall into four categories: confidential manifest treatment, masking by intermediaries, failed subsidiary links, and unresolved routes. All four are flagged as missing, never as zero exposure. We report missingness rates by group and test whether missingness predicts membership in $T_t$. A firm may be excluded only for events announced before the decision date that fall within the forecast window, such as a scheduled merger completion.
+
+\subsection{Shock episodes}\label{sec:shock}
+
+$D_t=1$ requires four conditions, all in $\mathcal{I}_t$:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item a contemporaneous capacity advisory, covering a lock, draft or slot cut;
+\item elevated non-booked waiting times;
+\item transit counts low relative to trailing seasonal history;
+\item East-minus-West U.S.\ throughput that is not rising.
+\end{itemize}
+Before examining returns, merge consecutive qualifying weeks into episodes using a fixed minimum gap. Only the first decision time of each episode enters \eqref{eq:spread}. Do not start another episode until the previous 20-session observation window has ended. Freeze this chronological list before scoring.
+
+Diagnostics record coverage loss, lake levels, U.S.\ demand indicators and West Coast disruptions. If the Wednesday is not a trading day, the forecast starts at the next trading close under a holiday convention frozen in advance. The number of qualifying episodes is unknown until the rule is applied to dated data. Planning counts are unverified.
+
+\subsection{Matching and inference}\label{sec:inference}
+
+The matching rule pairs each treated firm with the nearest control in the same industry classification. Distance is measured on log capitalization, inventory to cost of goods sold, East Asia import intensity, and a filing-change measure in the spirit of \cite{cohen2020}. Matching is with replacement, and the caliper is fixed before data access. Firms in $T_t$ without a match within the caliper are reported, not silently dropped.
+
+With few episodes, standard errors from large firm panels would overstate precision, because many firms do not substitute for many shocks. Confirmation therefore rests on episode-level evidence. We report each $S_k$. We compute a calendar-time randomization $p$-value, which compares $\bar S$ with spreads computed at pseudo-episodes drawn from non-shock decision times in the same season. We also report a sign-flip test as a secondary check, and leave-one-episode-out values of $\bar S$.
+
+\subsection{Agent and non-agent comparators}\label{sec:agent}
+
+Forecast comparison is separate from the primary test. The non-agent comparator is a ridge panel. It predicts $R_i(t)$ from the wait anomaly interacted with exact-name exposure, from West Coast arrivals, and from industry and size controls. Its features come from deterministic parsing of the documents in $\mathcal{I}_t$.
+
+The agent pipeline receives the identical documents and timestamps. It additionally extracts superseding advisories, subsidiary links and conflicting coverage evidence, which then enter the same ridge specification. Matching the information sets means any lift reflects extraction, not access. Agent extractions are audited blind against human coding on a sample. The audit includes seeded trap links that would be valid only after the document date, which tests for look-ahead leakage from model pretraining. Gains are attributed by component.
+
+Secondary scores are rank IC, defined as the cross-sectional Spearman correlation between forecast and realized return; a directional Brier score for the sign of each pair spread; and paired forecast losses.
+
+\subsection{Controls and falsification}\label{sec:controls}
+
+Importers shipping from Europe to the East Coast, observed on the same dates, test whether an East Coast effect exists without the canal. Shock dates shifted by 13 weeks serve as timing placebos. Future-shifted versions are diagnostic only. West Coast controls may themselves absorb diverted traffic, which would bias $S_k$ toward zero. A secondary comparison of treated firms against low-import firms in the same industries bounds this concern.
+
+Trade-policy exposure is a separate risk, given the setting studied in \cite{amiti2021}. Tariff-sensitive import shares are therefore reported as balance diagnostics.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Status of each link in the argument: what prior evidence supports, what we propose, and what would count as new evidence.}
+\label{tab:evidence}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Link & Prior evidence & Proposed test & New evidence if \\
+\midrule
+Drought delays Panama voyages & Shown for 2022--23, heterogeneous by product \cite{jung2025} & Not retested; used for gradient & Not applicable \\
+Port pair implies canal route & None in checked sources & Blinded route audit; allocations of $u_{i,t}$ & Precision reported; $\bar S$ stable across allocations \\
+Shock lowers matched returns & Not addressed in checked scope & Episode-level $\bar S$, randomization, leave-one-out & Negative $\bar S$ survives all prespecified checks \\
+Effect is not filing news & Filing changes predict returns \cite{cohen2020} & Filing-change matching and control & Spread persists after control \\
+Effect is not trade policy & Separate subject \cite{amiti2021} & Tariff exposure balance & Balance holds; spread persists \\
+Agent adds value & None in checked sources & Matched-information ridge comparison & Audited lift at or above stated threshold \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{An Identification Example}\label{sec:example}
+
+The following example is hypothetical. Consider three housewares importers in the same industry group. Firm $E$ lands 70\% of its East Asian weight on the East Coast. Firm $W$ lands 90\% of its East Asian weight on the West Coast. Firm $F$ sources from Europe into the East Coast. Episode $k$ is triggered by a slot-cut advisory received before Tuesday 16:30, and returns are measured from Wednesday's close.
+
+Three patterns are distinguishable.
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item If $E$ underperforms $W$ while $F$ does not, the canal channel is supported.
+\item If $E$ and $F$ both underperform $W$, the likelier explanation is an East Coast port or demand factor.
+\item If the route audit shows that much of $E$'s East Coast cargo moved via another sea route, $E$'s underperformance cannot be attributed to the canal.
+\end{itemize}
+Suppose further that 20 percentage points of $E$'s 70\% are unresolved. Reallocating those points to the West Coast leaves $E$ at 50\% East Coast exposure, so $E$ no longer meets the $s>0.5$ threshold. The result must then be reported as fragile to allocation.
+
+Finally, if a metals-heavy analogue of $E$ shows a larger shortfall than a food-heavy analogue, the equity pattern matches the physical gradient in \cite{jung2025}. If the two show the same shortfall, the canal mechanism is weakened.
+
+\section{Staged Decisions}\label{sec:stages}
+
+The first stage tests linkage. It uses 60 importers that disclose East Asian sourcing, together with their subsidiary lists and a one-month manifest sample. We count redactions, masking by intermediaries, and agreement with disclosed distribution centers. The study continues only if at least 24 of the 60 firms (40\%) yield clean matches. One month tests linkage only, not the stability of annual exposure. Stability is assessed later on the trailing window.
+
+The pilot stage stops expansion under any of the following conditions:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item the one-sided randomization $p\ge .10$, or rank IC $<.02$;
+\item the absolute placebo statistic is at least half the main statistic;
+\item agent lift is below $.015$ in rank IC.
+\end{itemize}
+These are spending rules. A stop is not evidence that no effect exists, and passing them is not confirmation.
+
+\section{Limits of Interpretation}\label{sec:limits}
+
+Even a negative $\bar S$ that passes every check would establish only an association over a small number of episodes. It would be conditional on route precision, linkage quality and the shock definition. A gross matched spread is not a trading result. We do not model borrowing availability, borrowing costs, bid-ask spreads, price impact or data acquisition rights, and we make no claim of tradability or profitability.
+
+Competing explanations limit attribution even in favorable outcomes. These include concurrent disruptions on other routes, labor risk at ports, and residual sector imbalances between coasts. The Europe placebo and the gradient test narrow these explanations but cannot rule them out.
+
+\section{Conclusion}\label{sec:conclusion}
+
+Prior evidence establishes that canal drought delayed Asia--U.S.\ voyages. It does not establish that the delay reached equity prices. We propose a precise, falsifiable bridge between the two: a frozen episode list, a fixed matching rule, a raw matched spread as the primary outcome, and an audit of route and receipt timing. Agent extraction is judged against a pipeline with the same information. Each link either earns its place in the argument or is reported as unresolved.
+
+\begin{thebibliography}{3}
+
+\bibitem{jung2025}
+P.~H. Jung et al.
+\newblock Panama Canal drought and supply chain disruptions in Asia--US trade: Evidence from micro-level trade shipments and vessel trajectory data.
+\newblock ADB Economics Working Paper 822, Asian Development Bank, 2025.
+\newblock \url{https://doi.org/10.22617/WPS250475-2}.
+
+\bibitem{amiti2021}
+M.~Amiti, M.~Gomez, S.~H. Kong, and D.~Weinstein.
+\newblock Trade protection, stock-market returns, and welfare.
+\newblock NBER Working Paper 28758, 2021.
+\newblock \url{https://doi.org/10.3386/w28758}.
+
+\bibitem{cohen2020}
+L.~Cohen, C.~Malloy, and Q.~Nguyen.
+\newblock Lazy prices.
+\newblock \emph{The Journal of Finance}, 2020.
+\newblock \url{https://doi.org/10.1111/jofi.12885}.
+
+\end{thebibliography}
+
+\end{document}

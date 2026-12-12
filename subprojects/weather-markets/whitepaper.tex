@@ -1,0 +1,157 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{black!30},
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  commentstyle=\color{black!55},
+  morecomment=[l]{--},
+  literate={<=}{{$\le$}}1
+}
+
+\newcommand{\Shat}{\hat{S}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{Reading Forecast Discussions Against Blended Guidance:\\ A Receipt-Aware Design for Daily-High Bracket Probabilities}
+\author{moneymachine research lab}
+\date{Literature review and proposed study, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document is a literature review and proposed study. It reports no empirical lab results; every number in it is either a design parameter, a piece of arithmetic, or an explicitly hypothetical illustration. We ask whether a language-model reader of National Weather Service Area Forecast Discussions (AFDs) can improve probability forecasts of a city's daily maximum temperature over statistically post-processed guidance and, in a later and separately gated stage, over a market-implied distribution. We review three sources that bound what prior evidence can and cannot say. We then specify a single-station, single-horizon design: inputs frozen at logged receipt, outputs locked within a bounded inference interval, and the reader compared with a matched-information mechanical text model and a placebo reader that sees seasonal text. Forecasts are scored with strictly proper scores on a full distribution over mutually exclusive temperature bins. We state stop and continue rules, a missingness protocol, and the limits on any financial interpretation.
+\end{abstract}
+
+\section{Motivation}\label{sec:motivation}
+
+Local forecasters sometimes qualify numerical guidance in prose. A discussion may note that a marine layer is expected to linger, that cloud debris will slow morning heating, or that a lake breeze will arrive early. If such qualifications carry information that blended guidance lacks, a reader of the text might sharpen the forecast distribution of the daily high. Our primary question is therefore whether an AFD reader improves on numerical guidance, and ultimately on the market, for a city's daily high. The forecast target is the whole distribution over mutually exclusive temperature bins, scored against the bin that occurs. We do not score one independent binary trial per threshold.
+
+A secondary survey we consulted was treated as untrusted background. We used it only to generate hypotheses and competing explanations, and we rely on none of its quantitative claims. Nothing below depends on any judgement about whether this question has been studied elsewhere.
+
+\section{Prior evidence}\label{sec:prior}
+
+Baars and Mass~\cite{baars2005} compared National Weather Service forecasts at 29 US locations from August 2003 to August 2004 with individual, consensus and weighted Model Output Statistics (MOS). Consensus MOS was competitive with or superior to human forecasters at nearly every location, and weighted MOS improved on consensus. The human forecasters' relative performance was strongest on the first forecast day and when temperatures departed substantially from climatology. That study evaluated human point forecasts, not discussion text, and it preceded the modern National Blend of Models (NBM). It motivates a directional hypothesis rather than an expectation. If prose carries value, the value should concentrate at short lead times and in large-departure regimes.
+
+Craven, Rudack and Shafer~\cite{craven2020} describe the NBM as a statistically post-processed multi-model ensemble and document its blending and post-processing for versions 3.1 and 3.2. We cite that work for the design principle of the baseline, a calibrated blend of many models. We do not cite it for the algorithms of the current version or for which archived fields are available today, and both must be checked directly. The relevance of this source is that our baseline is a post-processed blend, closer in kind to the weighted MOS that outperformed humans in~\cite{baars2005} than to raw model output.
+
+Gneiting and Raftery~\cite{gneiting2007} supply the scoring framework. Under a strictly proper scoring rule, a forecaster maximises expected score only by reporting their true belief. The logarithmic score is strictly proper and local: it depends only on the probability assigned to the realised outcome. That makes it sensitive to tail calibration and also severe on near-zero probabilities, which is why our probability floor must be frozen in advance. The quadratic (Brier) score is also strictly proper and bounded, and we use it as a secondary score.
+
+These sources leave the central question open. They show that calibrated statistical blends are a demanding benchmark for human judgement on routine temperature forecasts. They say nothing directly about machine reading of discussion text or about market prices.
+
+\section{Question and notation}\label{sec:notation}
+
+Let $d$ index target dates. Temperature bins $k=1,\dots,K$ are predefined, exhaustive and mutually exclusive, and they are tied to a locked station and a locked observation day. $Y_d\in\{1,\dots,K\}$ denotes the realised bin. For the discussion selected on date $d$ (Section~\ref{sec:design}), let $r_d$ be its logged local receipt time, $s_d=r_d$ the input snapshot time, and $L_d=r_d+60$\,s the lock time. The information set $\mathcal{I}_d$ contains only items received by $s_d$: the latest NBM guidance, station readings, the discussion text, and its difference from the previous discussion. Forecast model $m$ outputs a vector $p^m_d$ in the simplex $\Delta_K$. Before scoring, every vector is floored and renormalised,
+\begin{equation}
+\tilde p^m_{d,k}=\frac{\max(p^m_{d,k},\varepsilon)}{\sum_{j=1}^K \max(p^m_{d,j},\varepsilon)},
+\end{equation}
+with a common $\varepsilon$ fixed before any outcome is examined. The paired log-score gain of model $m$ over baseline $b$ is
+\begin{equation}
+\Delta^{m,b}_d=\log \tilde p^m_{d,Y_d}-\log \tilde p^b_{d,Y_d},
+\end{equation}
+and the multiclass Brier score is $B(p,y)=\sum_k\left(p_k-\mathbf{1}\{y=k\}\right)^2$. The primary hypothesis is one-sided, $H_0:\mathbb{E}\,\Delta^{m,b}_d\le 0$, where the expectation is taken over target dates.
+
+\section{Proposed design}\label{sec:design}
+
+\subsection{Station, horizon and clock}\label{sec:clock}
+
+We fix one station and one horizon. The candidate station is a Chicago site with a published daily high; its identity, time zone, observation-day definition and any relationship to a settlement source remain unverified and must be confirmed per contract expiry before Phase~2. The horizon is the next-day high, forecast from a discussion received on the preceding afternoon or evening and at least four hours before the expected peak heating of the target day. The selection rule must use only information available at the time. We take the first new discussion, amendment or correction received in a fixed local window on day $d-1$. Later issuances on the same date are logged but not scored in the primary analysis, so that the choice of issuance cannot depend on the outcome. Issue, receipt and supersession times are recorded for every text and guidance product. A late reading is never backfilled.
+
+\subsection{Forecasts compared}\label{sec:models}
+
+Table~\ref{tab:models} lists the forecasts. The key comparator is M1, a non-agent model with matched information. It receives the same discussion difference that the reader sees and converts directional flags into a fixed shift of the M0 distribution. These flags are added or removed phrases about cooler or warmer highs, cloud, marine or lake influence, and frontal timing, and the size of the shift is estimated on training dates and then frozen. The reader, M2, sees the difference, the guidance and the M1 output. It returns a probability vector and quotes the clauses that support each change it makes. Any gain of M2 over M1 is therefore incremental to a mechanical reading of the same text. The placebo reader, M3, is identical except that the difference is replaced by same-station discussion text from an earlier year near the same calendar date, chosen by a fixed rule.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Forecasts in the proposed design. M0--M3 are weather-only (Phase~1); M4--M6 require written exchange permission (Phase~2). All inputs are restricted to $\mathcal{I}_d$ at snapshot $s_d$ unless stated otherwise.}
+\label{tab:models}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+ID & Forecast & Inputs & A gain over it would indicate \\
+\midrule
+M0 & Calibrated NBM quantile and station model & Guidance, station readings & Value beyond blended guidance \\
+M1 & M0 plus fixed directional text flags & M0 inputs and discussion difference & Value beyond a mechanical text reading \\
+M2 & Reader (agent) & M1 inputs and M1 output & Test model; scored against M1 and M5 \\
+M3 & Placebo reader & As M2, with seasonal text in place of the difference & Generic recalibration or leakage if M3 also gains \\
+M4 & Normalised fresh bin midpoints & Market quotes at $s_d$ & Market benchmark \\
+M5 & Fixed blend of M4 and M1 & M1 and M4 & Primary market-conditional baseline \\
+M6 & Deadline quote at $L_d$ & Market quotes at $L_d$ & Scored separately; not available to M2 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The timing separation in the table is deliberate. A model cannot read the quote at the deadline and also have its forecast locked by that deadline. The reader and the market blend M5 therefore share the frozen snapshot at $s_d$, and the deadline quote M6 is reported as its own row. If the reader's output arrives after $L_d$, the case is logged as late and M1 is substituted for both M2 and M3. That fallback is included in every summary over eligible dates.
+
+\subsection{Scoring and dependence}\label{sec:scoring}
+
+The primary statistic is the mean paired log-score gain $\bar\Delta$ of M2 over M1 in Phase~1. In Phase~2 the same statistic is computed against M1 and against M5, and the Brier score is secondary in both phases. A market midpoint observed 60 minutes after the lock is a diagnostic of price movement and is never treated as the outcome. Weather regimes persist across days, so consecutive values of $\Delta_d$ are dependent. We would estimate their autocorrelation, report an effective sample size, and form intervals with a moving-block bootstrap over consecutive target dates. The block length is fixed in advance and its sensitivity is reported.
+
+The following power calculation is arithmetic, not a claim of adequacy. Under a one-sided 5\% normal approximation, detecting a hypothetical standardised paired gain of 0.35 with 80\% power requires about $((1.645+0.842)/0.35)^2\approx 51$ independent dates for a single comparison. Splitting $\alpha$ across the two Phase~2 baselines raises this to about 65. A 90-day window yields at most 90 correlated dates at one station, so its adequacy depends on the measured effective sample size. The single-station, single-horizon design needs two calls per date, one real and one placebo. The six-city, two-horizon variant in our original brief would need up to $6\times 90\times 2\times 2=2{,}160$ calls before exclusions, which is a further reason to begin with one horizon.
+
+\subsection{An illustrative case}\label{sec:example}
+
+The following case is hypothetical. Suppose that on day $d-1$ the bins are $\le 77$, 78--79, 80--81, 82--83, 84--85 and $\ge 86^\circ$F, and that M0 assigns $(.03,.07,.15,.30,.30,.15)$. The new discussion adds a clause stating that an earlier lake breeze will hold highs near the shore in the upper 70s. M1 detects a cooler flag and shifts the distribution to $(.05,.10,.20,.30,.25,.10)$. The reader cites the clause and returns $(.10,.20,.25,.25,.15,.05)$. If the high falls in 78--79, then $\Delta^{\mathrm{M2,M1}}_d=\log(.20/.10)\approx 0.69$ nats.
+
+A single case like this identifies nothing; identification comes from the structure of the design. Because M1 and M2 receive the same $\mathcal{I}_d$, a systematic M2 advantage cannot be attributed to fresher guidance. Because M3 sees the same guidance and seasonal prose, a gain shared by M3 would point to generic recalibration of M0 rather than to the content of the clause. Because the snapshot excludes guidance issued after $s_d$, the reader cannot recover a numerical update that the text merely echoes. Guidance outside the NBM is not in $\mathcal{I}_d$, so such echoing remains an uncontrolled alternative (Section~\ref{sec:rivals}).
+
+\section{Staged plan and stopping}\label{sec:stages}
+
+\paragraph{Phase 1: weather-only screen.} We would use 100 historical target dates at the chosen station, stratified by season, with archived NBM, discussion text and station highs. The first task is to confirm that compatible versions of all three exist. Historical issue times support only a replay with modelled latency. Such a replay is neither a live receipt nor a prospective test, and the bins do not imply any contract settlement. Unavailable cases are recorded by category: no qualifying discussion, missing or incompatible guidance, missing station reading, and late output. We also check whether missingness concentrates in particular weather regimes. A retrospective replay with a language model faces an additional threat. The model may have encountered the discussion, or reports of the outcome, during pretraining, so gains in Phase~1 cannot qualify as new prospective evidence.
+
+\paragraph{Decision after Phase 1.} We would stop if compatible archives are unavailable or if the unavailable fraction exceeds a threshold fixed before data access. We would also stop if M3 matches M2, because a placebo gain implies leakage or recalibration rather than reading. A null result for M2 against M1 may justify stopping on cost grounds, but it does not refute conditional skill relative to a market. We would continue only if M2's point gain over M1 is positive and the placebo shows no comparable gain. This is a screening criterion, not a significance claim.
+
+\paragraph{Phase 2: gated prospective test.} Phase~2 proceeds only after written permission for exchange data capture, storage and use with AI. Before it begins we would verify the daily-high contract rules directly, since rules for other weather contracts are not a substitute, and fix the normalisation, the floor, the blend weight, the analysis of sequential looks and the dependence model. The test would run prospectively for 90 days. At day 45 we would check for futility against the mechanical forecast. We would halt if more than 5\% of locks show unreconciled discrepancies between logged and source data, and we would stop on any credible placebo gain. M4 enters only when every bin is fresh and support is complete. For the modal bin we propose filters on spread, resting depth on each side, recency of updates or trades, and a price within $[.05,.95]$. Later disputes, voids and changes of source are recorded as resolution states and are not excluded retroactively.
+
+\section{Competing explanations}\label{sec:rivals}
+
+Four alternatives could produce an apparent gain for the reader. First, the text may restate guidance from products outside $\mathcal{I}_d$; adding such guidance to M0 in a sensitivity analysis is the falsification test. Second, M0 may simply be miscalibrated; the placebo M3 and a reliability analysis of M0 address this. Third, the result may reflect pretraining contamination, which only a prospective phase can rule out. Fourth, gains may be confined to the regimes highlighted by~\cite{baars2005}, short leads and large departures from climatology. We would test this by stratifying on predeclared departures of the M0 median from station normals. Such a pattern would be consistent with the human-value hypothesis without proving it.
+
+\section{Limits on interpretation}\label{sec:limits}
+
+A positive Phase~1 result would be evidence of skill relative to M0 and M1 at one station and one horizon. It would not establish skill relative to a market. A positive Phase~2 result against M5 would show conditional forecasting skill at the snapshot, but it would not show market underreaction, because prices might adjust within the inference interval. Midpoints are not executable prices. Fees, spreads, fill depth and adverse selection belong to a separate study, so no result here supports a claim of profitability. Generalising to coastal sites, to other horizons or to later versions of the NBM would require repeating the design. Evidence would count as new only if it consists of prospective, receipt-logged forecasts locked before the outcome under a protocol frozen in advance.
+
+\begin{thebibliography}{9}
+
+\bibitem{baars2005}
+J.~A. Baars and C.~F. Mass.
+\newblock Performance of National Weather Service forecasts compared to operational, consensus, and weighted Model Output Statistics.
+\newblock \emph{Weather and Forecasting}, 2005.
+\newblock \url{https://doi.org/10.1175/WAF896.1}
+
+\bibitem{craven2020}
+J.~P. Craven, D.~E. Rudack, and P.~E. Shafer.
+\newblock National Blend of Models: A statistically post-processed multi-model ensemble.
+\newblock \emph{Journal of Operational Meteorology}, 2020.
+\newblock \url{https://doi.org/10.15191/nwajom.2020.0801}
+
+\bibitem{gneiting2007}
+T.~Gneiting and A.~E. Raftery.
+\newblock Strictly proper scoring rules, prediction, and estimation.
+\newblock \emph{Journal of the American Statistical Association}, 2007.
+\newblock \url{https://doi.org/10.1198/016214506000001437}
+
+\end{thebibliography}
+
+\end{document}
