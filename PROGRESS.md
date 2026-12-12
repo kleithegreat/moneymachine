@@ -12,20 +12,26 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   an earning leader. Agent trajectories beyond final picks need the missing
   original ledgers. [Kernel2](subprojects/confirmation-wall/README.md) is
   partial. No executable replay or Study 2 result.
-- **Verification:** Wave 5 root Nix checks on x86_64-linux, including
+- **Verification:** Wave 6 root Nix checks on x86_64-linux, including
   Lean, OCaml, ty and 341 Python passes with one expected failure.
-  [Feed preflight](ops/feed-plan.nix) and all 74 workload mutations passed.
+  [Feed preflight](ops/feed-plan.nix) passed; Wave 5 covered all 74 workload mutations.
   Kernel2's separate Wave 3 check still skips step 2 test 5 (protected-date
   admission and shared attempt/result rows).
-- **Next:** design a comparison with unknown or misspecified signal structure,
-  matched-information baselines and independent packets. Freeze the budget,
-  uncertainty and stopping rules before exposure. Measure end-to-end
-  ingestion and search cost before scaling.
+- **Next:** [weather-only feasibility](subprojects/weather-markets/proposal.md):
+  test one station and horizon with synthetic timing, then check eligible
+  coverage. For search, hold selection fixed and compare proposing a missing
+  predictor with a cheap library expansion. Freeze before exposure.
 - **Operations:** during Dec 11 maintenance all three nodes rebooted in sequence.
   Allow for a roughly two-minute recorder interruption on `prodesk7`; pods
   recovered and subsequent mirror and vault jobs succeeded. No payload review.
   The [new capacity guard](CLUSTER.md#capacity-guard) awaits Home Manager activation.
   Keep forward data sealed, including the former Oracle VM's `~/embargo/` copy.
+  Dec 12: a raw-path Nix lookup briefly filled local storage; scratch
+  disappeared on interruption. See [incident](audit/decisions.md) and
+  [Git-only flake rule](AGENTS.md). Local free space remains below the
+  20% reserve (76 GiB free). The earlier `mm-diskguard.service` alarm
+  failed to deliver via `notify-send`. Restore headroom and test notification
+  delivery before bulk work.
 
 ## Wave 6 · research subprojects and adapting to a shifted prior
 
@@ -35,9 +41,9 @@ Base `8eccf3a`. Astra coordinates. Use Git for authorship, the
 
 | ID · scope | State | Next action → evidence needed to close |
 |---|---|---|
-| W1 · papers | Astra · in progress | Give each research subproject its own paper and build target. Verify the original paper survives byte for byte. |
-| P1 · proposals | Astra · recovered `ff4aa41:docs/future-work.md` | Request Neon drafts for the five exploratory pods. Distinguish the recovered agenda from the original web conversation. |
-| S3 · selector | Astra · design review | Measure the value of adapting to an unknown mixture before spending calls on a judged run. |
+| W1 · papers | Astra · `4b32ce3` · [project index](subprojects/README.md) | Both papers built with `.#whitepapers`. The original PDF matches byte for byte. |
+| P1 · proposals | User · Gemini web session · Astra review | [Five briefs](subprojects/README.md) received and reviewed. Source access, rights, cost and power are estimates; no judged runs. |
+| S3a · selector | Astra · lock `9d8cb87`, code `05e3ea4` · [results](audit/context/2026-12-12-shift.md) | Stopped. Knowing the mixture gained .00472 vs .005 required. No selector calls. |
 
 ## Wave 5 · evidence coverage and unscreened agent selection
 

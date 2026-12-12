@@ -19,7 +19,32 @@ build its target, copy the PDF into that directory, and link both here.
 Use a proposal until there is evidence to report. Shared infrastructure
 lives in the [data fabric](../wiki/architecture.md).
 
-## Research agenda
+## Proposals from the Gemini web session
+
+| Pod | Forecast | What to check before spending |
+|---|---|---|
+| [A · Payroll revisions](payroll-revisions/proposal.md) | Release-day two-year Treasury futures drift | Can we reconstruct vintages, expectations and quotes by the deadline? |
+| [B · Milestone delays](milestone-delays/proposal.md) | Public guidance slippage within 90 days | Does the registry lead filings, and can silence be distinguished from missing coverage? |
+| [C · Panama Canal](panama-canal/proposal.md) | 20-day importer return spread | Can manifests establish which firms actually use the canal? |
+| [D · Weather markets](weather-markets/proposal.md) | Daily high-temperature bracket probabilities | Can forecasts be locked on time, and does local prose add to numerical guidance? |
+| [E · Funding dispersion](funding-dispersion/proposal.md) | 15-minute relative perpetual returns | Are the three venues' predicted rates comparable and fresh? |
+
+These are edited research briefs from the five **user-supplied Gemini
+web results** of December 12, 2026. Each separates the web design from
+the lab review. The prompts supplied the questions; the web replies
+selected specific instruments, mechanisms, gates and budgets. Source
+links are leads, not independent verification. Prices, rights, power and
+coverage estimates are provisional. Nothing here authorizes spending or
+opens the protected interval. No project has registered or scored a claim.
+
+For every brief, require a dated source and license, content hash, publication
+and actual receipt before use. A correction supersedes a version only when
+known. Keep forecasts distinct from observations. Historical agent replays
+are exploratory; freeze judged designs before fresh evidence. A failed
+feasibility check, inadequate precision and evidence against the hypothesis
+are different outcomes. Execution requires its own test.
+
+### Background
 
 `git show ff4aa41:docs/future-work.md` recovers five research themes:
 macro revisions, biotech disclosures, supply chains, prediction markets

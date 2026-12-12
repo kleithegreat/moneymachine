@@ -1768,3 +1768,27 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   design rather than retuning this one. Per the user's follow-up, the
   Gemini web session is the source for forthcoming proposals. Discarded
   the earlier CLI draft and its edits; retain only the web prompts.
+- 2026-12-12, GPT-6.3 Astra. During a paper-check tooling lookup around
+  17:13–17:19 UTC (12:13–12:19 EST), I used an impure directory-based
+  `getFlake` rather than the Git flake, contrary to `wiki/quirks.md`.
+  The local filesystem reached zero available space and a documentation
+  patch failed. I interrupted the lookup. Nix removed the temporary
+  directory for its worker (PID 46042); `df` showed 76 GiB available
+  afterwards. Ignored files, potentially including protected material,
+  may have entered local scratch. I did not inspect the copied contents
+  or use them for research. Exact contents and effects on concurrent
+  writes unknown. Move the Git-only restriction into `AGENTS.md`.
+- 2026-12-12, GPT-6.3 Astra. The user supplied the five Gemini web
+  proposals. Preserve [edited briefs with separate lab reviews](../subprojects/README.md)
+  rather than chat transcripts. Prioritize D's weather-only feasibility
+  screen: one station and one horizon can test the reader against numerical
+  guidance without exchange data. Require compatible versions, receipt
+  clocks and resolution rules. Do not infer market underreaction from a
+  weather-only result. E's proposed November sample is protected; scattered
+  dates also lack continuous warm-up. No data acquisition or spending.
+- 2026-12-12, GPT-6.3 Astra, capacity follow-up. The installed
+  `mm-diskguard.service` journal at 17:00 UTC (12:00 EST), before the
+  lookup, reported 16.6% free on the shared local filesystem and a
+  `notify-send` failure. The hourly timer remains active. Flag the
+  under-reserve condition directly; avoid bulk work until headroom
+  and visible alarm delivery are restored. No recordings removed.

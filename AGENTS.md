@@ -11,6 +11,9 @@ failed machinery, inconclusive evidence and evidence against a hypothesis.
   `[2026-11-01, 2027-01-31)` across copies and derivatives. No research access
   before explicit release. Use synthetic fixtures. Never commit payloads, secrets
   or transcripts. Preserve recordings; `audit/` and forecast ledgers are append-only.
+- Use Git-filtered Nix flake references (`.#target`). Never import the working
+  tree as a raw path (`path:.` or `getFlake (toString ./.)`): this can copy
+  ignored data into the store. See [tooling pitfalls](wiki/quirks.md).
 - Use what was **known at each decision**, including revisions, retractions and
   receipt delays. Keep forecasts separate from observations; preserve raw hashes
   and license tags. Freeze judged claims before exposure to evaluation data.
