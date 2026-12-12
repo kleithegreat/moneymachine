@@ -22,9 +22,10 @@ nix flake check -L ./subprojects/confirmation-wall/kernel2
 
 `nix run .#test` also runs machine-local tests, some requiring real data.
 Use only eligible inputs. For a fresh clone, `nix develop` enables the repo's Git hooks. Check the
-staged audit trail against HEAD with `ops/context.sh check` or against a
-branch point with `ops/context.sh check <base>`. List the documentation in
-any revision (role, bytes, path) with `ops/context.sh inventory [revision]`.
+staged audit trail against HEAD with `nix run .#guard -- check` or against a
+branch point with `nix run .#guard -- check <base>`. List the documentation in
+any revision (role, bytes, path) with `nix run .#guard -- inventory [revision]`.
+`nix run .#guard-tests` exercises the refusal cases in disposable clones.
 See [pitfalls](quirks.md) for new files and local-only builds.
 
 ## 2. Offline Wiki & Docs Server (`mmwiki`)

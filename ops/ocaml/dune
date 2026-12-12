@@ -1,4 +1,16 @@
 (executable
+ (name guard)
+ (public_name guard)
+ (modules guard)
+ (libraries unix str))
+
+(executable
+ (name guard_test)
+ (public_name guard-tests)
+ (modules guard_test)
+ (libraries unix))
+
+(executable
  (name session)
  (public_name session)
  (modules session)

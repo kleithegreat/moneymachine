@@ -1643,3 +1643,15 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
     descriptive Study 1 diagnostics. No new judged claim or change to release
     conditions. Reconsider selection if fresh balanced trials show no added
     value over cheap rules. [Next tests](../docs/future-work.md).
+- 2026-12-11, user direction, GPT-6.3 Astra coordinating: default to functional
+  implementations. Python and shell scripts only when strictly necessary.
+  [ADR 0002](../wiki/adrs/0002-polyglot-language-hierarchy.md) now supersedes
+  the Python-for-analytics default. Use Astral `ty` 1.0 for remaining Python.
+  - Replaced the style discovery script with a Nix file set and migrated
+    the Study 1 diagnostics, packet runner and Git checks to OCaml. Preserve
+    replay identities; the original `ops/context.sh inventory` command in
+    the context pilot is now `nix run .#guard -- inventory ff4aa41`. Its
+    output matched byte for byte. [Migration boundaries](../wiki/architecture.md).
+  - [Three training-selected disagreements](context/2026-12-11-disagreement.md)
+    exercised two selectors and one agent. The next step is unscreened
+    calibration before any comparative claim. No change to judged criteria.

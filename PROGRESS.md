@@ -12,11 +12,11 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   an earning leader. Agent trajectories beyond final picks need the missing
   original ledgers. [Kernel2](subprojects/confirmation-wall/README.md) is
   partial. No executable replay or Study 2 result.
-- **Next:** [two synthetic packets](audit/context/2026-12-11-selector.md)
-  gave identical correct picks across all selectors. Run `nix develop -c
-  python -m pods.selector_trial --calibrate`; design a harder disagreement
-  case and balance single, composite and null markets before judging agents.
-  Pod D's next probe is successful on-time registration with and without documents.
+- **Next:** replay the [disagreement probe](audit/context/2026-12-11-disagreement.md)
+  with `nix run .#probe -- grade B A B`. Both plants were picked; this tiny
+  screened sample cannot establish skill. Calibrate unscreened markets and
+  abstention before spending on a comparison. [Parallel ports](wiki/architecture.md#functional-migration-independent-work-packets)
+  can run alongside it. OCaml and Nix by default; retained Python uses `ty`.
 - **Operations:** last documented rollout `d8bbc35` on Nov 25, not a current
   health check. [Runbook](CLUSTER.md). Check recorder freshness, mirror,
   disk headroom and power recovery on `prodesk7` (Nov 22 outage, ~4 h gap).

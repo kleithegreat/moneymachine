@@ -7,7 +7,8 @@ against evidence; `ctx` is a locator. The November 11 decision counted six
 
 ## Divide work
 
-GPT-6.3 Astra coordinates and can take difficult subproblems in fresh sessions.
+GPT-6.3 Astra coordinates. Prefer scoped Opus and Neon workers when needed;
+reserve fresh Astra sessions for difficult subproblems.
 Give each worker a disjoint write set or a clean worktree. For a self-contained
 second opinion, pipe a sanitized packet to `nix run .#session -- opus` (Claude
 Opus 5.5 high) or `nix run .#session -- neon` (Gemini 4 Neon high).

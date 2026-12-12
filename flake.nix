@@ -461,6 +461,14 @@
         // {
           mmfabric = app (mmfabricFor pkgs).package;
           selection = app self.packages.x86_64-linux.mmpods;
+          guard = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmops}/bin/guard";
+          };
+          guard-tests = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmops}/bin/guard-tests";
+          };
           probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/probe";
@@ -478,9 +486,8 @@
               nix flake check -L "$@"
               nix develop -c pytest -m local
               ops/test-gpt.sh
-              ops/context.sh check
-              ops/check-times.sh
-              ops/test-hooks.sh
+              ${self.packages.x86_64-linux.mmops}/bin/guard pre-commit
+              ${self.packages.x86_64-linux.mmops}/bin/guard-tests
               ops/test-workloads.sh
             '';
           });

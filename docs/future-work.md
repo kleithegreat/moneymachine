@@ -16,12 +16,16 @@ in the [review](../audit/reviews/2026-11-22-opus-study1-evidence.md) on Dec 11.
 
 In [two disposable trials](../audit/context/2026-12-11-selector.md), the
 training leader, a simplicity penalty and both agents chose the planted
-signal. The controls worked but the selectors never differed. Next exercise
-a packet where the cheap policies disagree. Vary which structure wins:
-single input, composite or no signal. Hide the family and randomize labels.
-Give each selector the same candidates, costs and training diagnostics.
-Lock picks before revealing fresh and null twin scores. Stop if the packet
-reveals the answer or a selector cannot submit. This is still a harness trial.
+signal. The [second probe](../audit/context/2026-12-11-disagreement.md)
+selected three disagreements on training data alone. The agent chose the
+planted rule on both non-null packets. This shows the policies can be
+distinguished, not how often one is better. The noise case forced a pick.
+
+Next calibrate **unscreened** markets without model calls. Measure effect
+sizes and variance of paired policy differences by signal family, then
+estimate how many independent markets a meaningful improvement would take.
+Include a zero-return abstention option for all arms and define its cost
+before sampling. Use fresh seeds for any subsequently judged run.
 
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
