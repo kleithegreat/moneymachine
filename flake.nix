@@ -74,11 +74,7 @@
             registry=${workloads.registry}
           '' + builtins.readFile ./ops/push.sh;
         };
-        session = linux.writeShellApplication {
-          name = "session";
-          runtimeInputs = [ linux.coreutils linux.jq ];
-          text = builtins.readFile ./ops/session.sh;
-        };
+        session = self.packages.x86_64-linux.mmops;
         # Heavy work on this PC (CLAUDE.md): `nix run .#heavy -- 8G pytest ...`.
         heavy = linux.writeShellApplication {
           name = "heavy";
@@ -261,6 +257,12 @@
       packages = forAll (pkgs: let system = pkgs.stdenv.hostPlatform.system; in {
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml { meta.mainProgram = "selection"; };
+        mmops = researchTool pkgs "mmops" ./ops/ocaml {
+          meta.mainProgram = "session";
+          postPatch = ''
+            substituteInPlace session.ml --replace-fail '@timeout@' '${pkgs.coreutils}/bin/timeout'
+          '';
+        };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
         manifests = pkgs.runCommand "manifests" { } ''
           mkdir $out
@@ -367,6 +369,7 @@
             ./AGENTS.md
             ./pods/README.md
             ./pods/ocaml
+            ./ops/ocaml
             ./wiki
             ./flake.nix
             ./flake.lock
@@ -418,18 +421,7 @@
             bash ${./ops/check-workloads.sh} ${self.packages.${system}.manifests}
             touch $out
           '';
-          # ops/test-session.sh drives ops/session.sh from outside with its tools stubbed (no network, no namespaces).
-          test-session = pkgs.runCommand "test-session"
-            {
-              src = fs.toSource { root = ./ops; fileset = fs.unions [ ./ops/session.sh ./ops/test-session.sh ]; };
-              nativeBuildInputs = [ pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.jq ];
-            }
-            ''
-              cp -r $src ops && chmod -R u+w ops
-              patchShebangs ops
-              ops/test-session.sh
-              touch $out
-            '';
+          test-session = self.packages.${system}.mmops;
           style = pkgs.stdenv.mkDerivation {
             name = "style";
             src = srcAll;

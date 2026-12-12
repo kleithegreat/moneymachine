@@ -1,0 +1,12 @@
+(executable
+ (name session)
+ (public_name session)
+ (modules session)
+ (libraries unix yojson))
+
+(test
+ (name session_test)
+ (modules session_test)
+ (libraries unix)
+ (action
+  (run %{test} %{exe:session.exe})))

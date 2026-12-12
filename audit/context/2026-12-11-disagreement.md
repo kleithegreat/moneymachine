@@ -20,3 +20,14 @@ choice is a miss. Lock all picks before grading on 4,096 fresh rounds and
 paired noise with the same features. Check that the null family has identical
 outcomes on both twins and investigate deviations over 0.08 from expected means.
 No inference about models or profitability from three choices.
+
+## Locked picks, generator `4dc9c4d`
+
+One fresh Opus 5.5 high process per packet, served IDs verified by the
+OCaml wrapper. SHA-256 includes the generator's trailing newline.
+
+| Packet | Digest | Pick |
+|---|---|---|
+| 1 | `58512e3eadac0fc9b077a67890ea1822c0a5866770582b1ff9637b0614f93621` | B |
+| 2 | `7c49e53f469be892c537227f35400eb54069a61bf37a28523bd1e8b8fb00b25b` | A |
+| 3 | `27c6c56c89ae0e43eb8f52df7c742b78512162d889e83ce50eb58eb44030080f` | B |

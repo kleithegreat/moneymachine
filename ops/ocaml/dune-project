@@ -1,0 +1,4 @@
+(lang dune 3.0)
+(package
+ (name mmops)
+ (synopsis "Research lab utilities"))
