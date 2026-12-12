@@ -1,0 +1,26 @@
+(library
+ (name ledger)
+ (modules ledger)
+ (libraries unix sqlite3 yojson digestif.c))
+
+(executable
+ (name ledger_test)
+ (public_name ledger-fixture)
+ (modules ledger_test)
+ (libraries ledger unix sqlite3 yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:ledger_test.exe})))
+
+(executable
+ (name registration)
+ (public_name registration)
+ (modules registration)
+ (libraries ledger unix yojson sqlite3))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:registration.exe})))

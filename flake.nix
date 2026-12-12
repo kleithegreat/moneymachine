@@ -233,6 +233,7 @@
             inputsFrom = [ (mmrecFor pkgs).style (mmfabricFor pkgs).style (mmwikiFor pkgs).style ];
             packages = with pkgs; [
               ocamlPackages.ocaml-lsp
+              ocamlPackages.ocaml_sqlite3
               sqlite
               python
               duckdb
@@ -257,6 +258,10 @@
       packages = forAll (pkgs: let system = pkgs.stdenv.hostPlatform.system; in {
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml { meta.mainProgram = "selection"; };
+        mmledger = researchTool pkgs "mmledger" ./fabric/transition {
+          buildInputs = with pkgs.ocamlPackages; [ ocaml_sqlite3 digestif yojson ];
+          meta.mainProgram = "ledger-fixture";
+        };
         mmops = researchTool pkgs "mmops" ./ops/ocaml {
           meta.mainProgram = "session";
           postPatch = ''
@@ -387,6 +392,7 @@
             ./subprojects/confirmation-wall
             ./fabric/lean
             ./fabric/ocaml
+            ./fabric/transition
           ];
           # The tracked tree minus prose and non-Python subtrees so non-Python edits leave Python checks cached.
           srcAll = fs.toSource { root = ./.; fileset = fs.difference ./. (fs.unions prose); };
@@ -441,6 +447,7 @@
           };
           fabric = pytestCheck { name = "fabric"; paths = "fabric/tests pods"; py = fabricPython; };
           pod-experiments = self.packages.${system}.mmpods;
+          ledger-transitions = self.packages.${system}.mmledger;
           fabric-proofs = self.packages.${system}.fabric-proofs;
           mmfabric-tests = (mmfabricFor pkgs).tests;
           fabric-ocaml-style = (mmfabricFor pkgs).style;
@@ -465,6 +472,10 @@
         // {
           mmfabric = app (mmfabricFor pkgs).package;
           selection = app self.packages.x86_64-linux.mmpods;
+          registration = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmledger}/bin/registration";
+          };
           calibrate = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/calibrate";
