@@ -204,6 +204,39 @@ def test_bitemporal_asof_join_and_edge_validity_windows(tmp_path: Path) -> None:
         assert len(cat.pit_edges("2026-05-01T00:00:00Z", pod_view=strict_view)) == 0
 
 
+def test_shared_bytes_require_matching_source_license_and_timely_receipt(tmp_path: Path) -> None:
+    record = CASStore(tmp_path).put(b"identical response")
+    early, late = "2024-02-01T00:00:00Z", "2024-02-02T00:00:00Z"
+    with FabricCatalog() as cat:
+        eid = cat.upsert_entity(entity_type="DATA_FEED", canonical_name="shared", updated_at=early)
+        cat.add_observation(
+            entity_id=eid,
+            source_id="alpha",
+            license_class="PUBLIC_DOMAIN",
+            metric="rate",
+            event_time=early,
+            known_at=early,
+            raw_hash=record.sha256,
+            value_num=1.0,
+        )
+        for source, terms, when in [
+            ("beta", "PUBLIC_DOMAIN", early),
+            ("alpha", "RESTRICTED_INTERNAL", early),
+            ("alpha", "PUBLIC_DOMAIN", late),
+        ]:
+            cat.record_artifact(record, source_id=source, license_class=terms, ingested_at=when)
+            audit = cat.audit_invariants(now=late)
+            assert not audit["passed"] and audit["unverified_provenance"] == 1
+            assert audit["orphan_raw_hash_violations"] == 0
+
+        for _ in range(2):
+            cat.record_artifact(record, source_id="alpha", license_class="PUBLIC_DOMAIN", ingested_at=early)
+        audit = cat.audit_invariants(now=late)
+        assert audit["passed"]
+        assert audit["counts"]["raw_artifacts"] == 1
+        assert audit["counts"]["artifact_receipts"] == 4
+
+
 def test_audit_detects_orphan_raw_hash(tmp_path: Path) -> None:
     orphan = hashlib.sha256(b"never-registered").hexdigest()
     with FabricCatalog() as cat:

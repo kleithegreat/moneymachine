@@ -22,6 +22,7 @@ _VALID_POLARITIES = frozenset({"OBS", "FCST", "SCHED"})
 _SCHEMA_SQL = """
 CREATE SCHEMA IF NOT EXISTS core;
 
+-- One immutable object. The attribution here is the first registration only.
 CREATE TABLE IF NOT EXISTS core.raw_artifacts (
     raw_hash VARCHAR PRIMARY KEY,
     source_id VARCHAR NOT NULL,
@@ -30,6 +31,15 @@ CREATE TABLE IF NOT EXISTS core.raw_artifacts (
     compressed_size BIGINT NOT NULL,
     ingested_at TIMESTAMPTZ NOT NULL,
     license_class VARCHAR NOT NULL
+);
+
+-- A digest can recur at many times, under different sources and terms.
+CREATE TABLE IF NOT EXISTS core.artifact_receipts (
+    raw_hash VARCHAR NOT NULL,
+    source_id VARCHAR NOT NULL,
+    license_class VARCHAR NOT NULL,
+    ingested_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (raw_hash, source_id, license_class, ingested_at)
 );
 
 -- Audit only: a container may include later records. Never join this into pod responses.
@@ -443,15 +453,19 @@ class FabricCatalog:
         license_class: str = "PERSONAL_RESEARCH",
         ingested_at: datetime | str | None = None,
     ) -> None:
-        """Register an immutable CAS artifact digest and provenance URI."""
+        """Deduplicate bytes without replacing the history of who provided them and when."""
         ts = ensure_utc(ingested_at) if ingested_at is not None else datetime.now(UTC)
         self.conn.execute(
             """
-            INSERT OR REPLACE INTO core.raw_artifacts (
+            INSERT OR IGNORE INTO core.raw_artifacts (
                 raw_hash, source_id, uri, byte_size, compressed_size, ingested_at, license_class
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             [record.sha256, source_id, record.uri, record.byte_size, record.compressed_size, ts, license_class],
+        )
+        self.conn.execute(
+            "INSERT OR IGNORE INTO core.artifact_receipts VALUES (?, ?, ?, ?)",
+            [record.sha256, source_id, license_class, ts],
         )
 
     def upsert_entity(
@@ -1206,6 +1220,27 @@ class FabricCatalog:
             )
         )
 
+        # Containers can include later records: check their tags but only
+        # impose the decision deadline on the evidence cited by each fact.
+        unverified_provenance = self._scalar_count(
+            """
+            WITH citations AS (
+                SELECT raw_hash, source_id, license_class, known_at FROM core.fact_observations
+                UNION ALL SELECT raw_hash, source_id, license_class, known_at FROM core.fact_documents
+                UNION ALL SELECT raw_hash, source_id, license_class, known_at FROM core.fact_expectations
+                UNION ALL SELECT raw_hash, source_id, license_class, known_at FROM core.rel_entity_edge
+                UNION ALL SELECT unnest([file_hash, payload_hash, evidence_hash]), source_id, license_class, NULL
+                    FROM core.book_lineage
+            ), origins AS (
+                SELECT raw_hash, source_id, license_class, min(ingested_at) AS first_seen
+                FROM core.artifact_receipts GROUP BY raw_hash, source_id, license_class
+            )
+            SELECT count(*) FROM citations
+            LEFT JOIN origins USING (raw_hash, source_id, license_class)
+            WHERE first_seen IS NULL OR first_seen > known_at
+            """
+        )
+
         resurrected_retractions = self._scalar_count(
             """
             WITH retracted_keys AS (
@@ -1241,6 +1276,8 @@ class FabricCatalog:
 
         counts = {
             "raw_artifacts": self._scalar_count("SELECT COUNT(*) FROM core.raw_artifacts"),
+            "artifact_receipts": self._scalar_count("SELECT COUNT(*) FROM core.artifact_receipts"),
+            "entity_updates": self._scalar_count("SELECT COUNT(*) FROM core.entity_updates"),
             "dim_entity": self._scalar_count("SELECT COUNT(*) FROM core.dim_entity"),
             "rel_entity_edge": self._scalar_count("SELECT COUNT(*) FROM core.rel_entity_edge"),
             "fact_observations": self._scalar_count("SELECT COUNT(*) FROM core.fact_observations"),
@@ -1251,6 +1288,7 @@ class FabricCatalog:
             future_known_at_violations == 0
             and lookahead_obs_violations == 0
             and orphan_hashes == 0
+            and unverified_provenance == 0
             and resurrected_retractions == 0
             and out_of_bounds_scores == 0
         )
@@ -1260,6 +1298,7 @@ class FabricCatalog:
             "future_known_at_violations": future_known_at_violations,
             "lookahead_obs_violations": lookahead_obs_violations,
             "orphan_raw_hash_violations": orphan_hashes,
+            "unverified_provenance": unverified_provenance,
             "resurrected_retractions": resurrected_retractions,
             "out_of_bounds_scores": out_of_bounds_scores,
             "counts": counts,
