@@ -21,11 +21,26 @@ selected three disagreements on training data alone. The agent chose the
 planted rule on both non-null packets. This shows the policies can be
 distinguished, not how often one is better. The noise case forced a pick.
 
-Next calibrate **unscreened** markets without model calls. Measure effect
-sizes and variance of paired policy differences by signal family, then
-estimate how many independent markets a meaningful improvement would take.
-Include a zero-return abstention option for all arms and define its cost
-before sampling. Use fresh seeds for any subsequently judged run.
+**Unscreened calibration** (`386048b`, `nix run .#calibrate`). No agent
+choices. Each policy could abstain for zero if its best score was nonpositive.
+All 2,000 markets per family retained. Each has 96 training rounds and 4,096
+fresh rounds, paired with a noise-only twin. Net returns include 0.01 per
+active round. Δ is penalized minus training leader, averaged over markets.
+
+| Plant | Leader | Penalized | Δ | Paired SD | Disagree | Planning n |
+|---|---:|---:|---:|---:|---:|---:|
+| Majority vote | 0.26369 | 0.20636 | −0.05733 | 0.07990 | 36.05% | 502 |
+| None | −0.00862 | −0.00398 | +0.00465 | 0.01198 | 51.15% | 12 |
+| Single | 0.27447 | 0.27437 | −0.00010 | 0.04893 | 6.80% | 188 |
+
+The penalty traded on 37.15% of noise markets versus 85.25% for the
+leader, saving costs. Both lost to always abstaining there. The penalty
+hurt most when the best candidate used all three inputs. Next separate
+the decision to trade from ranking: compare both ranks under a common
+entry rule. Use fresh seeds. Planning n uses the observed paired SD for
+a hypothetical 0.01 difference (normal approximation, two-sided 5%, 80%
+power). The small null n is especially tenuous: the target exceeds the
+leader's mean loss. These numbers cannot size an agent comparison.
 
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
@@ -46,9 +61,9 @@ it does not replay orders. Defer execution work until a result needs it.
 
 **3. Pod D: test what reading adds.** Start with one class of scheduled public
 releases, a precise binary outcome (e.g. first release above the prior
-published value), and a dated base rate. First run invented packets through
-both arms, verifying successful registration, abstention, scoring and evidence
-retrieval. Then measure eligible independent events per week on a permitted
+published value), and a dated base rate. The [invented packet](../fabric/transition/registration.ml)
+registered both arms before the deadline, abstained on late-only input,
+and retrieved evidence by digest. Next measure independent events per week on a permitted
 source outside the protected interval. Use a dated crowd probability only
 where available and licensed. Record forecasts separately from actuals.
 

@@ -12,15 +12,16 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   an earning leader. Agent trajectories beyond final picks need the missing
   original ledgers. [Kernel2](subprojects/confirmation-wall/README.md) is
   partial. No executable replay or Study 2 result.
-- **Next:** replay the [disagreement probe](audit/context/2026-12-11-disagreement.md)
-  with `nix run .#probe -- grade B A B`. Both plants were picked; this tiny
-  screened sample cannot establish skill. Calibrate unscreened markets and
-  abstention before spending on a comparison. [Parallel ports](wiki/architecture.md#functional-migration-independent-work-packets)
-  can run alongside it. OCaml and Nix by default; retained Python uses `ty`.
-- **Operations:** last documented rollout `d8bbc35` on Nov 25, not a current
-  health check. [Runbook](CLUSTER.md). Check recorder freshness, mirror,
-  disk headroom and power recovery on `prodesk7` (Nov 22 outage, ~4 h gap).
-  Keep forward data sealed. No deployment implied by a code change.
+- **Next:** `nix run .#calibrate` found a [tradeoff](docs/future-work.md)
+  between abstaining on noise and missing composite signals. Test a common
+  abstention rule before spending on agents. `nix run .#registration` checks
+  Pod D using invented releases. Next measure eligible independent events
+  from a permitted historical calendar. [Parallel ports](wiki/architecture.md#functional-migration-independent-work-packets).
+- **Operations:** during Dec 11 maintenance all three nodes rebooted in sequence.
+  Allow for a roughly two-minute recorder interruption on `prodesk7`; pods
+  recovered and subsequent mirror and vault jobs succeeded. No payload review.
+  The [new capacity guard](CLUSTER.md#capacity-guard) awaits Home Manager activation.
+  Keep forward data sealed, including the former Oracle VM's `~/embargo/` copy.
 
 For historical qualifications see [findings](docs/findings.md),
 [criteria](audit/criteria.md) and [decisions](audit/decisions.md). The previous

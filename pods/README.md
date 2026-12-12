@@ -7,9 +7,16 @@ nix develop -c python -m pods.smoke
 nix run .#selection
 nix run .#probe -- packet 1
 nix run .#probe -- grade B A B
+nix run .#calibrate
+nix run .#registration
 nix develop -c python -m pods.selector_trial --calibrate
 nix develop -c pytest -n 2 -q fabric/tests pods
 ```
+
+**[Pod D registration](../fabric/transition/registration.ml)** submits a
+baseline and a deterministic document rule to a disposable OCaml ledger.
+A late-only packet must abstain. The constructed outcome tests settlement
+and evidence retrieval, not reading skill.
 
 **[Pod E smoke](smoke.py)** writes two synthetic recorder frames in a temporary
 directory. An as-of view supplies bid/ask sizes for a probability of a higher
@@ -25,6 +32,10 @@ not regenerate or rejudge the strategies. See the [paper](../docs/whitepaper.pdf
 **[Disagreement probe](ocaml/probe.ml)** compares two policies on three
 synthetic markets selected only on training results. It uses an unfitted
 majority vote. The grading command replays [locked choices](../audit/context/2026-12-11-disagreement.md).
+
+**[Unscreened calibration](ocaml/calibration.ml)** keeps 6,000 markets,
+allows both policies to abstain and reports paired differences by family.
+[Results and interpretation](../docs/future-work.md).
 
 **[Selector v1 replay](selector_trial.py)** retains the Python RNG and exact
 packet formatting required by the published hashes. It generates synthetic training
