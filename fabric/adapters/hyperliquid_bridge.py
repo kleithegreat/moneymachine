@@ -64,7 +64,8 @@ def _parse_book(record: bytes | dict[str, Any], default_coin: str, lag: timedelt
     else:
         row = obj
         symbol = row.get("coin") or default_coin
-        received = _timestamp(row.get("recv", row["time"]))
+        # Only archive snapshots may use modeled arrival at exchange time.
+        received = _timestamp(row["recv"] if isinstance(record, bytes) else row.get("recv", row["time"]))
     if not isinstance(symbol, str) or not symbol.strip():
         raise ValueError
     event = _timestamp(row["time"])
@@ -83,13 +84,6 @@ def _parse_book(record: bytes | dict[str, Any], default_coin: str, lag: timedelt
     else:
         raise ValueError
     return _Book(symbol.upper(), event, known, mid, bid_px, bid_sz, ask_px, ask_sz)
-
-
-def _obs_exists(catalog: FabricCatalog, obs_id: str) -> bool:
-    row = catalog.conn.execute(
-        "SELECT 1 FROM core.fact_observations WHERE obs_id = CAST(? AS UUID)", [obs_id]
-    ).fetchone()
-    return row is not None
 
 
 def _emit_tick_metrics(
@@ -120,7 +114,12 @@ def _emit_tick_metrics(
         oid = canonical_uuid(
             "obs", entity_id, source_id, metric_name, book.event.isoformat(), book.known.isoformat(), "1"
         )
-        if _obs_exists(catalog, oid):
+        prior = catalog.conn.execute(
+            "SELECT raw_hash, license_class FROM core.fact_observations WHERE obs_id = CAST(? AS UUID)", [oid]
+        ).fetchone()
+        if prior is not None:
+            if prior != (raw_hash, license_class):
+                raise ValueError("Conflicting book evidence or legacy container citation; rebuild in a fresh catalog")
             continue
         catalog.add_observation(
             obs_id=oid,
@@ -167,15 +166,6 @@ def ingest_archive_parquet(
     )
 
 
-def _read_jsonl_bytes(path: Path) -> bytes:
-    raw = path.read_bytes()
-    if path.suffix == ".zst":
-        dctx = zstd.ZstdDecompressor()
-        with dctx.stream_reader(io.BytesIO(raw)) as reader:
-            return reader.read()
-    return raw
-
-
 def ingest_ws_jsonl(
     jsonl_path: Path | str,
     *,
@@ -189,11 +179,15 @@ def ingest_ws_jsonl(
 ) -> dict[str, int]:
     """Ingest Hyperliquid WebSocket `.jsonl` / `.jsonl.zst` tick messages into CAS + DuckDB."""
     path = Path(jsonl_path)
-    payload_bytes = _read_jsonl_bytes(path)
+    raw = payload_bytes = path.read_bytes()
+    if path.suffix == ".zst":
+        with zstd.ZstdDecompressor().stream_reader(io.BytesIO(raw)) as reader:
+            payload_bytes = reader.read()
     return _ingest_books(
         path,
         payload_bytes,
         io.BytesIO(payload_bytes),
+        original=raw,
         cas=cas,
         catalog=catalog,
         default_coin=default_coin or path.parent.name,
@@ -209,6 +203,7 @@ def _ingest_books(
     payload: bytes,
     records: Iterable[bytes | dict[str, Any]],
     *,
+    original: bytes | None = None,
     cas: CASStore,
     catalog: FabricCatalog,
     default_coin: str,
@@ -223,7 +218,7 @@ def _ingest_books(
     sampled = []
     valid = skipped = 0
     latest = datetime.min.replace(tzinfo=UTC)
-    for record in records:
+    for number, record in enumerate(records, 1):
         try:
             book = _parse_book(record, default_coin, lag)
         except (KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
@@ -231,15 +226,37 @@ def _ingest_books(
             continue
         latest = max(latest, book.known)
         if valid % stride == 0:
-            sampled.append(book)
+            # JSONL retains exact record bytes. Parquet has no standalone row bytes:
+            # project only the typed fields used here, never file or batch metadata.
+            evidence = (
+                record
+                if isinstance(record, bytes)
+                else json.dumps(
+                    {"book": book._asdict(), "recv": record.get("recv"), "lag_ms": known_lag_ms},
+                    sort_keys=True,
+                    default=datetime.isoformat,
+                    allow_nan=False,
+                ).encode()
+            )
+            sampled.append((number, book, evidence))
         valid += 1
     if not sampled:
         raise ValueError(f"No usable L2 books in {path} (skipped={skipped})")
     cas_rec = cas.put(payload)
     catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_class, ingested_at=latest)
+    file_rec = cas_rec
+    if original is not None and original is not payload:
+        file_rec = cas.put(original)
+        catalog.record_artifact(file_rec, source_id=source_id, license_class=license_class, ingested_at=latest)
     entity_cache: dict[str, str] = {}
     obs_count = 0
-    for book in sampled:
+    for number, book, evidence in sampled:
+        rec = cas.put(evidence)
+        catalog.record_artifact(rec, source_id=source_id, license_class=license_class, ingested_at=book.known)
+        catalog.conn.execute(
+            "INSERT OR IGNORE INTO core.book_lineage VALUES (?, ?, ?, ?, ?, ?)",
+            [source_id, license_class, file_rec.sha256, cas_rec.sha256, number, rec.sha256],
+        )
         symbol = book.symbol
         entity_id = entity_cache.get(symbol)
         if entity_id is None:
@@ -256,7 +273,7 @@ def _ingest_books(
             entity_id=entity_id,
             source_id=source_id,
             license_class=license_class,
-            raw_hash=cas_rec.sha256,
+            raw_hash=rec.sha256,
             book=book,
         )
     return {"rows": len(sampled), "observations": obs_count, "skipped": skipped}

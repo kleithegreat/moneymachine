@@ -32,6 +32,17 @@ CREATE TABLE IF NOT EXISTS core.raw_artifacts (
     license_class VARCHAR NOT NULL
 );
 
+-- Audit only: a container may include later records. Never join this into pod responses.
+CREATE TABLE IF NOT EXISTS core.book_lineage (
+    source_id VARCHAR NOT NULL,
+    license_class VARCHAR NOT NULL,
+    file_hash VARCHAR NOT NULL,
+    payload_hash VARCHAR NOT NULL,
+    record_number BIGINT NOT NULL,
+    evidence_hash VARCHAR NOT NULL,
+    PRIMARY KEY (source_id, license_class, file_hash, record_number, evidence_hash)
+);
+
 CREATE TABLE IF NOT EXISTS core.dim_entity (
     entity_id UUID PRIMARY KEY,
     entity_type VARCHAR NOT NULL,
@@ -1128,6 +1139,12 @@ class FabricCatalog:
             + self._orphan_hash_count("core.fact_observations")
             + self._orphan_hash_count("core.fact_documents")
             + self._orphan_hash_count("core.fact_expectations")
+            + self._scalar_count(
+                """SELECT count(*) FROM core.book_lineage
+                   WHERE file_hash NOT IN (SELECT raw_hash FROM core.raw_artifacts)
+                      OR payload_hash NOT IN (SELECT raw_hash FROM core.raw_artifacts)
+                      OR evidence_hash NOT IN (SELECT raw_hash FROM core.raw_artifacts)"""
+            )
         )
 
         resurrected_retractions = self._scalar_count(

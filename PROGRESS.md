@@ -25,16 +25,17 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
 
 ## Wave 4 · from synthetic checks to a feasible comparison
 
-Base `5ab8a9b`. E1, S1, D1, L1 and O1 can start independently. E2 can develop
-against fixtures in parallel; require E1 before scoring multi-frame replay.
+Plan `e00d823`. Astra owns E1, D1 and F1; Opus owns E2, S1, L1 and O1
+implementations in progress. Require E1 before scoring multi-frame replay.
 The coordinator owns shared build wiring and the [research decisions](audit/decisions.md).
 
 | ID · scope | State | Next action → evidence needed to close |
 |---|---|---|
-| E1 · fabric observations | Defect reproduced | [Future quotes change earlier citations](docs/future-work.md#pod-e-replay-blocker). Make decision packets identical across future variants and retain resolvable provenance. |
-| E2 · Pod E | Replay blocked by E1 | Build a 60-second imbalance comparison in OCaml. Pass lag, missing-quote and null controls; verify eligible history and receipt times before any historical score. |
-| S1 · selector | Baseline replayed | Cross the two rankings with the two entry rules on fresh synthetic markets. Report paired differences by family and matched entry rule. |
-| D1 · Pod D | Source lead only | Count distinct BLS release dates with verifiable first releases and pre-deadline documents. Report exclusions and projected event rate before commissioning forecasts. |
+| E1 · fabric observations | Astra · 27 fabric tests + style passed | [Future mutation/removal](fabric/tests/test_adapters.py) preserves full packets. Rebuild legacy catalogs and isolate histories; benchmark per-frame CAS before scaling. |
+| E2 · Pod E | Opus · fixture implementation | Pass lag, missing-quote and null controls; verify eligible history and receipt times before any historical score. |
+| S1 · selector | `a641060` · 6,000 fresh markets | [Factorial](docs/future-work.md): abstention saves costs on noise; ranking effect flips by plant. Keep both decisions separate. |
+| D1 · Pod D | Astra · [35 calendar dates](docs/future-work.md#pod-d-feasibility), two delays, one cancellation | Prior archive pair found; direct BLS 403, zero certified receipts. Defer judged study pending prospective capture. |
+| F1 · feed expansion | 642 polls configured; 607 from Fed DDP and Treasury yields | Add independent Canadian and Brazilian series. Verify historical schemas, receipt-gated revisions, licenses and invalid-response exclusions on fixtures. |
 | L1 · `fabric/transition` | One fixture matched | Compare OCaml/Python hashes, settlement and rejection across a wider [parity set](wiki/architecture.md#functional-migration-independent-work-packets). Block cutover on silent differences. |
 | O1 · `ops/` | Validator complete | Replace `apply.sh`, `push.sh` and their harness with OCaml/Nix. Require all 74 mutations and stubbed deployment checks; no live rollout. |
 

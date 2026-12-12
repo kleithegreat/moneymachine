@@ -68,6 +68,23 @@ Report coverage, paired net differences and uncertainty by family, with
 the same noise twins. Check the original diagonal policies reproduce the
 old calibration on old seeds before interpreting fresh results.
 
+`nix run .#factorial` (`a641060`) passed the old diagonal checks; markets
+2000–3999 per family had zero diagonal mismatches. Each contrast below is
+adjusted minus raw net **per market-round**, including abstentions, ± one
+paired SE over markets. Columns fix the other decision at raw / adjusted.
+
+| Family | Entry coverage raw → adjusted | Change rank (raw / adjusted entry) | Change entry (raw / adjusted rank) |
+|---|---:|---:|---:|
+| Majority | 99.95 → 97.15% | −.04817±.00157 / −.04523±.00154 | −.00717±.00097 / −.00423±.00059 |
+| None | 85.35 → 34.15% | −.00006±.00011 / −.00015±.00007 | +.00547±.00027 / +.00537±.00027 |
+| Single | 99.80 → 98.10% | +.00534±.00074 / +.00495±.00072 | −.00368±.00071 / −.00406±.00077 |
+
+The penalty saves costs on noise by skipping markets. Its ranking hurts the
+majority signal but helps the single signal, where abstention offsets much
+of the gain. On the planted families' noise twins, absolute rank effects
+were ≤.00022 and entry saved .00010–.00033. Preserve separate decisions
+and family-level reporting in agent comparisons; no universal winner.
+
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
 Randomize packet order and balance signal families. Score paired differences
@@ -104,6 +121,17 @@ reference when the eligible quote changes. Verify the cited bytes can be
 retrieved without exposing the later frames. This is a metadata timing
 defect; no prediction from the hash has been demonstrated.
 
+**Wave 4 repair:** [regression](../fabric/tests/test_adapters.py) passes for
+both changes and omission, with a positive control changing the eligible frame.
+WS evidence is one exact decompressed line, including its terminator; `recv`
+is required. Archive evidence is a typed projection of a single row, not
+original bytes; absent archive receipt still means modeled timing. Audit
+`core.book_lineage` maps each sampled occurrence (one-based, including skipped
+lines in the numbering) to its evidence, payload and original file CAS objects.
+Keep containers, lineage and raw CAS access outside the pod. Rebuild old catalogs
+from recordings; conflicting citations fail on reimport. Use a fresh catalog
+per history: importing a shorter history cannot undo previously ingested facts.
+
 **E2:** Compare paired Brier scores at nonoverlapping decisions, with
 uncertainty by time block. Start with a planted imbalance effect and a
 noise control. Delay quotes past the decision and verify they cannot
@@ -130,6 +158,28 @@ The [current API](../venue/sources.toml) cannot reconstruct those vintages.
 Even a complete monthly schedule supplies only about 36 releases in three
 years, before exclusions or dependence. Use this to decide whether a
 prospective comparison is feasible, without grading historical model picks.
+
+**D1 inventory (announcement year, 08:30 Eastern).** The [BLS archive](https://www.bls.gov/bls/news-release/empsit.htm)
+and calendars for [2023](https://www.bls.gov/schedule/2023/),
+[2024](https://www.bls.gov/schedule/2024/) and [2025](https://www.bls.gov/schedule/2025/)
+give 12 + 12 + 11 = **35 announcement dates**, about 0.22/week. Each
+has an indexed preceding release as a candidate pre-deadline document
+(start with November 2022 data). Use the preceding *published* rate, not
+the revised prior month in a new report. [BLS](https://www.bls.gov/bls/2025-lapse-revised-release-dates.htm)
+moved Oct 3 to Nov 20 and Dec 5 to Dec 16 in 2025, canceled Nov 7 and
+never collected October household data. Requiring consecutive reference
+months would exclude Dec 16 too (34 candidates).
+
+One verified archive pair: [Nov 20](https://www.bls.gov/news.release/archives/empsit_11202025.htm)
+states September's 4.4%, explains the missing month and announces Dec 16;
+[Dec 16](https://www.bls.gov/news.release/archives/empsit_12162025.htm)
+reports November's 4.6%. The [Jan 2024 report](https://www.bls.gov/news.release/archives/empsit_01052024.htm)
+separates original and revised rates; the [April 2025 correction](https://www.bls.gov/bls/errata/cps-corrections-april-2025.htm)
+illustrates why archived pages alone cannot certify exact earlier bytes.
+Direct recorder-style archive pulls returned HTTP 403 here. **Zero
+receipt-certified pairs** in this review; 35 is a calendar ceiling, not a
+verified corpus. Defer a standalone judged monthly study. First demonstrate
+prospective capture of notices, dated independent inputs and initial releases.
 
 Give both arms the baseline and the same deadline; give one primary documents
 available by that deadline. Freeze the event roster, cutoff before release,

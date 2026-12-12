@@ -13,6 +13,7 @@ import pyarrow.parquet as pq
 import pytest
 import zstandard as zstd
 
+from fabric import CausalFabricService, PodView
 from fabric.adapters import (
     Kernel2CoinSpec,
     export_kernel2_bar_market,
@@ -23,6 +24,7 @@ from fabric.adapters import (
 from fabric.cas import CASStore
 from fabric.catalog import FabricCatalog
 from ingest import live
+from pods.smoke import _frame
 
 
 def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> None:
@@ -99,15 +101,46 @@ def test_hyperliquid_mmrec(tmp_path: Path, channel: str, delay_ms: int) -> None:
         known = event + timedelta(milliseconds=max(0, delay_ms) + 50)
         assert not cat.pit_latest(known - timedelta(milliseconds=1))
         rows = cat.pit_latest(known)
-        digest = hashlib.sha256(bad + line).hexdigest()
+        digest = hashlib.sha256(line).hexdigest()
         assert {(r["event_time"], r["known_at"], r["raw_hash"]) for r in rows} == {(event, known, digest)}
-        assert cas.get(digest) == bad + line
+        assert cas.get(digest) == line
+        [(file_hash, payload_hash, number)] = cat.conn.execute(
+            "SELECT file_hash, payload_hash, record_number FROM core.book_lineage WHERE evidence_hash = ?", [digest]
+        ).fetchall()
+        assert number == 4
+        assert cas.get(file_hash) == path.read_bytes()
+        assert cas.get(payload_hash) == bad + line
         assert {r["metric"]: r["value_num"] for r in rows}["mid_px"] == 3001
         assert ingest_hyperliquid_path(root, cas=cas, catalog=cat, known_lag_ms=50)["observations"] == 0
         assert cat.audit_invariants(now="2026-05-01T10:05:00Z")["passed"]
+        cat.conn.execute("DELETE FROM core.raw_artifacts WHERE raw_hash = ?", [file_hash])
+        assert cat.audit_invariants(now="2026-05-01T10:05:00Z")["orphan_raw_hash_violations"] == 1
         path.write_bytes(zstd.compress(bad))
         with pytest.raises(ValueError, match="No usable L2 books"):
             ingest_hyperliquid_path(root, cas=cas, catalog=cat)
+
+
+def test_future_frames_cannot_change_decision_packet(tmp_path: Path) -> None:
+    t = datetime(2020, 1, 1, 12, tzinfo=UTC)
+    path = tmp_path / "quote.jsonl"
+    cas = CASStore(tmp_path)
+    packets = []
+    for mid, future in [(100, 102), (100, 98), (100, None), (101, 102)]:
+        first = _frame(t - timedelta(seconds=1), mid, 3, 1)
+        path.write_bytes(first + (_frame(t + timedelta(seconds=60), future, 1, 3) if future else b""))
+        with FabricCatalog() as cat:
+            ingest_hyperliquid_path(path, cas=cas, catalog=cat)
+            service = CausalFabricService(cat, pod_view=PodView(pod_id="synthetic"), pinned_as_of=t)
+            entity = service.resolve_entity("SYN", as_of_utc=t)["entities"][0]["entity_id"]
+            packet = service.query_pit_series(entity, ["mid_px", "top_bid_sz", "top_ask_sz"], as_of_utc=t)
+            assert packet["count"] == 3
+            assert {cas.get(r["raw_hash"]) for r in packet["observations"]} == {first}
+            packets.append(packet)
+            path.write_bytes(_frame(t - timedelta(seconds=1), 105, 3, 1))
+            with pytest.raises(ValueError, match="Conflicting book evidence"):
+                ingest_hyperliquid_path(path, cas=cas, catalog=cat)
+    assert packets[0] == packets[1] == packets[2]
+    assert packets[0]["observations"][0]["raw_hash"] != packets[3]["observations"][0]["raw_hash"]
 
 
 def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
@@ -143,6 +176,7 @@ def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
             {
                 "coin": "ETH",
                 "time": t0,
+                "recv": t0,
                 "levels": [[{"px": "3000.0", "sz": "4.0"}], [{"px": "3002.0", "sz": "5.0"}]],
             }
         )
@@ -156,7 +190,9 @@ def test_hyperliquid_bridge_and_kernel2_a18_export(tmp_path: Path) -> None:
         assert not cat.pit_latest("2026-05-01T10:00:00.049Z")
         archive_rows = cat.pit_latest("2026-05-01T10:00:00.050Z")
         assert len(archive_rows) == 6
-        assert cas.get(archive_rows[0]["raw_hash"]) == pq_file.read_bytes()
+        evidence = json.loads(cas.get(archive_rows[0]["raw_hash"]))
+        assert evidence["book"]["mid"] == 100000 and evidence["recv"] is None
+        assert cas.get(hashlib.sha256(pq_file.read_bytes()).hexdigest()) == pq_file.read_bytes()
         assert ingest_archive_parquet(pq_file, cas=cas, catalog=cat, known_lag_ms=50)["observations"] == 0
         res_walk = ingest_hyperliquid_path(tmp_path / "eth_ws.jsonl", cas=cas, catalog=cat, known_lag_ms=50)
         assert res_walk["files"] == 1
