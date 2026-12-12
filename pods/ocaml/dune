@@ -18,3 +18,19 @@
  (name probe)
  (public_name probe)
  (modules probe))
+
+(library
+ (name calibration)
+ (modules calibration)
+ (libraries yojson))
+
+(executable
+ (name calibrate)
+ (public_name calibrate)
+ (modules calibrate)
+ (libraries calibration yojson))
+
+(test
+ (name calibrate_test)
+ (modules calibrate_test)
+ (libraries calibration))

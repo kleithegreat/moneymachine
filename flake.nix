@@ -462,6 +462,10 @@
         // {
           mmfabric = app (mmfabricFor pkgs).package;
           selection = app self.packages.x86_64-linux.mmpods;
+          calibrate = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/calibrate";
+          };
           guard = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmops}/bin/guard";
