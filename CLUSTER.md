@@ -88,7 +88,7 @@ anything newer.
 
 ### Capacity guard
 
-`ops/diskguard.py`, run hourly by `mm-diskguard.timer` (declared in `ops/units.nix`, the flake's `homeManagerModules.default`, running `nix run .#diskguard`), alarms when
+`ops/ocaml/diskguard.ml`, run hourly by `mm-diskguard.timer` (declared in `ops/units.nix`, the flake's `homeManagerModules.default`, also available as `nix run .#diskguard`), alarms when
 **available bytes or inodes are at or below 20% of the filesystem's total**. One fifth is a precautionary choice, not a
 response guarantee: it leaves a substantial minority of each filesystem for intervention and scales with the real
 filesystem, unlike a fixed byte allowance, at the cost of earlier alarms. At constant growth g on capacity C it leaves
@@ -111,13 +111,15 @@ that the human actually sees the alarm.
 Daily `mirror-verify` integrity failures still appear in Kubernetes job status/logs; this is a capacity/freshness alarm,
 not a new integrity-verification guarantee.
 
-Rolling `mirror` and `mirror-verify` back is re-applying their previous digest to those two. Changing the guard: merge into this PC's
-main checkout, which the timer runs; a manifest-format change also needs a new image for those two CronJobs, applied
-before the merge, since old manifests alarm. Verify by one normal invocation and the synthetic alarm below, seen by the human.
+Rolling `mirror` and `mirror-verify` back is re-applying their previous digest to those two. Changing the guard requires
+updating the flake input and reactivating Home Manager. Check the service's `ExecStart`:
+older generations run `python ops/diskguard.py` from this checkout, so keep that entry point until they retire.
+The Python mirror also imports `capacity` and `VOLUMES`. A manifest-format change needs a new image for both CronJobs
+before activation, since old manifests alarm. Verify by one normal invocation and the synthetic alarm below, seen by the human.
 
 For the visible alarm check, this injects only an in-memory test result (expected exit 1):
 ```
-nix develop -c python -c 'from ops import diskguard as d; d.check = lambda *a: ["SYNTHETIC TEST: filesystem at 19% available"]; raise SystemExit(d.main())'
+nix run .#diskguard -- --test-alarm
 ```
 
 ## 6. Tests (no live workloads)

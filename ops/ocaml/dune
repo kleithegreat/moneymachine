@@ -1,3 +1,22 @@
+(library
+ (name capacity)
+ (modules capacity)
+ (libraries yojson))
+
+(executable
+ (name diskguard)
+ (public_name diskguard)
+ (modules diskguard)
+ (libraries capacity unix)
+ (foreign_stubs
+  (language c)
+  (names statvfs_stubs)))
+
+(test
+ (name capacity_test)
+ (modules capacity_test)
+ (libraries capacity yojson))
+
 (executable
  (name guard)
  (public_name guard)

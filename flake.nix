@@ -84,11 +84,8 @@
             exec systemd-run --user --scope -p MemoryMax="$memory" -p MemorySwapMax=1G choom -n 1000 -- nix develop -c "$@"
           '';
         };
-        # The timers' jobs (ops/units.nix): they run the working directory's files with this flake's Python.
-        diskguard = linux.writeShellApplication {
-          name = "diskguard";
-          runtimeInputs = [ (pythonFor linux) linux.libnotify ];
-          text = "exec python ops/diskguard.py";
+        diskguard = self.packages.x86_64-linux.mmops // {
+          meta.mainProgram = "diskguard";
         };
       };
       # The websocket recorder (recorder/RECORDER.md): OCaml 5 with Jane Street's stack.
@@ -262,6 +259,10 @@
           meta.mainProgram = "session";
           postPatch = ''
             substituteInPlace session.ml --replace-fail '@timeout@' '${pkgs.coreutils}/bin/timeout'
+            substituteInPlace diskguard.ml \
+              --replace-fail '@timeout@' '${pkgs.coreutils}/bin/timeout' \
+              --replace-fail '@notify@' '${pkgs.libnotify}/bin/notify-send' \
+              --replace-fail '@volumes@' '${pkgs.lib.concatMapStringsSep "," (v: v.name) workloads.mirrored}'
           '';
         };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
