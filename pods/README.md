@@ -11,6 +11,7 @@ nix run .#calibrate
 nix run .#factorial
 nix run .#pilot -- packet main
 nix run .#pilot -- grade AADAcAaCcBBBDACADCCDDACB CDBAADBABDBACCCdDbBdBABB
+nix run .#shift
 nix run .#book-probe
 nix run .#book-probe -- --control noise
 nix run .#book-probe -- --lag-ms 6000
@@ -38,7 +39,7 @@ limit, so the run should produce no scores.
 **[Study 1 selection](ocaml/selection.ml)** pairs the committed, stopped results
 with the same manifest prefix of G100's recorded changes of leader. It
 reports final picks, hindsight diagnostics and agent input groups. It does
-not regenerate or rejudge the strategies. See the [paper](../docs/whitepaper.pdf).
+not regenerate or rejudge the strategies. See the [Confirmation Wall paper](../subprojects/confirmation-wall/whitepaper.pdf).
 
 **[Disagreement probe](ocaml/probe.ml)** compares two policies on three
 synthetic markets selected only on training results. It uses an unfitted
@@ -54,6 +55,10 @@ on 6,000 additional markets with the original generator.
 agent ranks and abstentions on 24 fresh markets against three baselines.
 The example grades the Opus main packet and measures control stability;
 the audit includes the Neon pair and both output hashes.
+
+**[S3a mixture shifts](../audit/context/2026-12-12-shift.md)** compares
+fixed, fitted and known mixture weights over 3,000 independent synthetic
+packets, without model calls. See the [Agent Selection paper](../subprojects/agent-selection/whitepaper.pdf).
 
 **[Selector v1 replay](selector_trial.py)** retains the Python RNG and exact
 packet formatting required by the published hashes. It generates synthetic training

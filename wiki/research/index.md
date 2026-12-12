@@ -3,9 +3,12 @@
 **Current:** [agenda](../../docs/future-work.md) · [experiments](../../pods/README.md)
 · [architecture](../architecture.md).
 
-**Evidence:** [paper](../../docs/whitepaper.pdf) · [source](../../docs/whitepaper.tex)
-· [study-by-study record](../../docs/findings.md) · [Study 1](../../audit/control-1/report.md)
-· [execution project](../../subprojects/confirmation-wall/README.md).
+**[Subproject papers and proposals](../../subprojects/README.md)**
+
+- [Confirmation Wall](../../subprojects/confirmation-wall/whitepaper.pdf) ·
+  [study-by-study record](../../docs/findings.md) · [Study 1](../../audit/control-1/report.md).
+- [Agent Selection](../../subprojects/agent-selection/whitepaper.pdf) ·
+  [experiments and replay](../../subprojects/agent-selection/README.md).
 
 **Prior proposals:** [earlier-cutoff arm](../../audit/program/briefs/5-earlier-cutoff.md)
 · [unhinted search](../../audit/program/briefs/6-unhinted-search-dsl.md).

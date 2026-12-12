@@ -243,7 +243,22 @@
           };
         });
 
-      packages = forAll (pkgs: let system = pkgs.stdenv.hostPlatform.system; in {
+      packages = forAll (pkgs: let
+        system = pkgs.stdenv.hostPlatform.system;
+        papers = pkgs.lib.genAttrs [ "confirmation-wall" "agent-selection" ] (project:
+          pkgs.runCommand "${project}.pdf" {
+            nativeBuildInputs = [
+              (pkgs.texliveBasic.withPackages (ps: with ps; [
+                latexmk lm microtype amsmath booktabs tools enumitem listings xcolor pgf hyperref geometry
+              ]))
+            ];
+          } ''
+            cp ${./subprojects + "/${project}/whitepaper.tex"} whitepaper.tex
+            latexmk -pdf -interaction=nonstopmode -halt-on-error whitepaper.tex
+            cp whitepaper.pdf $out
+          '');
+        targets = pkgs.lib.mapAttrs' (k: v: pkgs.lib.nameValuePair "whitepaper-${k}" v) papers;
+      in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml { meta.mainProgram = "selection"; };
         mmledger = researchTool pkgs "mmledger" ./fabric/transition {
@@ -348,17 +363,9 @@
         mmrec = (mmrecFor pkgs).package;
         mmfabric = (mmfabricFor pkgs).package;
         mmwiki = (mmwikiFor pkgs).package;
-        whitepaper = pkgs.runCommand "whitepaper.pdf" {
-          nativeBuildInputs = [
-            (pkgs.texliveBasic.withPackages (ps: with ps; [
-              latexmk lm microtype amsmath booktabs tools enumitem listings xcolor pgf hyperref geometry
-            ]))
-          ];
-        } ''
-          cp ${./docs/whitepaper.tex} whitepaper.tex
-          latexmk -pdf -interaction=nonstopmode -halt-on-error whitepaper.tex
-          cp whitepaper.pdf $out
-        '';
+        whitepaper = papers.confirmation-wall; # original target, for existing callers
+        whitepapers = pkgs.linkFarm "whitepapers"
+          (pkgs.lib.mapAttrsToList (k: path: { name = "${k}.pdf"; inherit path; }) papers);
       });
 
       # Tests as checks: `nix run .#test` builds them, then runs what stays on this PC (`-m local`).
@@ -435,6 +442,7 @@
             touch $out
           '';
           workload-boundaries = self.packages.${system}.manifests;
+          inherit (self.packages.${system}) whitepapers;
           feed-plan = assert import ./ops/feed-plan-test.nix { inherit lib; };
             pkgs.writeText "feed-plan.json" (builtins.toJSON feedPlan);
           deployer = self.packages.${system}.mmdeploy;

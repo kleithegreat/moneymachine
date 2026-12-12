@@ -1,0 +1,193 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,booktabs,xcolor}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink}{HTML}{154D54}
+\definecolor{rulegray}{HTML}{B0C3C3}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\emergencystretch}{1em}
+\newcommand{\heading}[1]{\par\medskip{\large\bfseries\color{ink}#1}\par}
+\newcommand{\masthead}[1]{%
+  {\small\color{ink}\textsc{moneymachine \quad / \quad Agent Selection}\hfill #1}\par
+  {\color{rulegray}\hrule}\medskip}
+\hypersetup{pdftitle={What does an agent add to strategy selection?},
+  pdfauthor={moneymachine research lab}}
+\begin{document}
+\masthead{Working paper \quad December 2026}
+{\LARGE\bfseries What does an agent add to strategy selection?\par}
+{\large Ranking, abstention and the value of a prior in synthetic markets\par}
+
+Two language models chose the same strategy and entry decision as a
+Bayesian rule in all 24 markets of a blinded pilot. They outscored a rule
+that simply took the training leader. Giving a cheap baseline the same
+information as the models accounted for the entire observed advantage.
+This is a result about choosing from a short list when the mechanism is
+known. It leaves open who could have proposed the right candidates.
+
+\heading{Why isolate the choice?}
+An earlier experiment, Study~1 in \emph{The Confirmation Wall in Agentic
+Trading Research}, compared complete search procedures. The agent finished
+with an earning rule in 18 of 43 synthetic markets, versus 7 for a genetic
+search. The guide showed an example resembling the planted signal. The
+comparison could not separate prior information, proposal quality and
+selection. Here we give every selector the same four candidates.
+
+\heading{One market, two decisions}
+In each round, three independent fair signs predict the return. A fourth
+predictor takes their majority vote. A market has either no driver, the
+vote as driver, or a single sign as driver. With a driver, the return
+copies it with probability .30 and is a fresh fair sign otherwise.
+Without a driver it is always a fresh fair sign. A correct prediction
+earns one unit and a wrong one loses one. Trading costs .01 per round;
+abstaining earns zero. Payoffs are synthetic units, not portfolio returns.
+
+After 96 training rounds the selector ranks a candidate and decides whether
+to trade it for the entire evaluation. These decisions can pull in opposite
+directions. In experiment S1, a penalty of $\sqrt{k/96}$ for $k$ inputs
+was subtracted from the training Sharpe ratio. We changed the rank while
+keeping the raw leader's entry decision, then separately changed entry
+while keeping its rank. Each contrast uses 2,000 fresh markets per family
+and 4,096 evaluation rounds per market.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Driver & Change rank alone & Change entry alone\\
+\midrule
+Vote   & $-.04817\pm.00157$ & $-.00717\pm.00097$\\
+None   & $-.00006\pm.00011$ & $+.00547\pm.00027$\\
+Single & $+.00534\pm.00074$ & $-.00368\pm.00071$\\
+\bottomrule
+\end{tabular}
+\end{center}
+{\small S1. Penalized minus raw net per market-round, including abstentions,
+$\pm$ one paired standard error. Each column holds the other decision at
+raw; the columns need not add to the joint effect.}
+
+The penalty saved fees on noise. It also steered the selector away from
+the three-input vote precisely when the vote was the driver.
+
+\newpage
+\masthead{S2 \quad / \quad A supplied model}
+{\LARGE\bfseries What the training table tells us\par}
+
+The S2 pilot retained eight new markets per family without screening for
+disagreement. We randomized the order of the markets and the labels of
+the four candidates. Each row identified the vote and listed the number
+of correct predictions for each label. The prompt supplied the mechanism
+and equal family priors. It did not reveal the family of a row or the
+exact balance of the sample.
+
+\heading{A baseline that uses all the supplied information}
+Conditional on being the driver, a predictor wins with probability
+$.30+.70/2=.65$. Relative to noise, the likelihood ratio for a candidate
+with $w$ wins is therefore
+\[
+ L(w)=1.3^w\,0.7^{96-w}.
+\]
+This uses the likelihood of the return conditional on the signs. It does
+not multiply four correlated win-count likelihoods together. Assign mass
+$1/3$ to noise, $L(w_v)/3$ to the vote and $L(w_i)/9$ to each single.
+Normalize these masses to posterior probabilities $p_0,p_v,p_1,p_2,p_3$.
+A single agrees with the majority three quarters of the time. Its sign
+correlation with the vote is thus one half. Expected net values are
+\[
+ V_v=.30p_v+.15\sum_{i=1}^3 p_i-.01,\qquad
+ V_i=.30p_i+.15p_v-.01 .
+\]
+Pick the largest value, breaking ties by displayed order. Enter only when
+it is positive. This baseline treats each row separately, as instructed.
+
+\heading{One observed policy}
+Claude Opus 5.5 and Gemini 4 Neon each returned a complete decision vector.
+We committed the choices before generating fresh outcomes. Both matched
+the posterior even on the ranks of the three skipped markets.
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Selector & Entries & Fresh net & Noise twin & Agent minus selector\\
+\midrule
+Training leader & 23 & .17961 & $-.00615$ & $+.01406\pm.00790$\\
+Complexity penalty & 18 & .16812 & $-.00465$ & $+.02554\pm.01011$\\
+Posterior & 21 & .19366 & $-.00434$ & $0$\\
+Either agent & 21 & .19366 & $-.00434$ & ---\\
+\bottomrule
+\end{tabular}
+\end{center}
+{\small S2. Mean per market-round. Each twin replaces the driver-dependent
+return with its underlying noise. Differences use paired market errors
+within families, then equal family weights.}
+
+Relative to the leader, changing rank at fixed entry contributed +.01308;
+changing entry added +.00098. The advantage was concentrated in vote
+markets. On noise, the agents still lost money on average. On single-driver
+markets the three baselines and the agents earned the same mean.
+
+In separate sessions with reversed row order and rotated labels, Opus
+changed one rank and Neon changed none. Neither changed entry. The control
+uses the same markets. The two matching main vectors are not independent
+replications, and the reported errors ignore shared prompt effects.
+
+\newpage
+\masthead{S3a \quad / \quad A shifted mix}
+{\LARGE\bfseries Is adaptation worth testing here?\par}
+
+The equal prior in S2 made the calculation unusually well specified.
+Suppose instead that a group of markets shares a different mix. A
+researcher can pool their training results to estimate how often each
+kind of signal occurs. How much would perfect knowledge of those
+frequencies buy, and how much can a simple estimator recover?
+
+\heading{A test before buying more model calls}
+We generated 3,000 independent packets of 16 markets, 1,000 for each
+dominant family. Within a packet the dominant family had probability
+.8 and the other two .1 each. The fixed rule kept the S2 prior. A fitted
+rule estimated the three weights from the packet's training rows. Starting
+at thirds, it recomputed family posterior probabilities for each row,
+summed by family, added one pseudo-count to each sum and divided by 19.
+It repeated this update 32 times. A privileged reference knew the three
+true weights but not the driver of any market.
+
+After selection we calculated the exact expected fresh payoff conditional
+on each hidden driver. Gross payoff is .30 for the driver, .15 for a
+vote--single overlap, and zero otherwise. We subtract .01 only on entry.
+This removes simulation noise from future rounds. It still leaves
+uncertainty about which drivers and training counts a packet contains.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Dominant family & Fixed net & Fitted minus fixed & Known mix minus fixed\\
+\midrule
+Vote   & .24701 & $+.00657\pm.00031$ & $+.00727\pm.00035$\\
+None   & .04987 & $+.00123\pm.00015$ & $+.00150\pm.00014$\\
+Single & .24078 & $+.00447\pm.00032$ & $+.00538\pm.00037$\\
+\midrule
+Overall & .17922 & $+.00409\pm.00015$ & $+.00472\pm.00018$\\
+\bottomrule
+\end{tabular}
+\end{center}
+{\small S3a. Paired standard errors use packets, not individual markets.
+Overall errors combine independent strata with equal weights. A noise-dominant
+packet still contains signal markets with probability .20 per row.}
+
+\heading{Decision and limits}
+Before simulation we required both a gain of .005 per market-round from
+knowing the mix and one actionable change per packet. The reference
+changed 2.715 decisions per packet but gained only .00472. The estimate
+is close enough to .005 that sampling uncertainty matters. The rule was
+a spending decision based on the point estimate, not a statistical test
+of whether the true gain is below .005. We stopped without agent calls.
+
+The fitted rule came within $.00063\pm.00010$ of the reference. A more
+informative next question is whether an agent can propose a missing
+predictor, holding the selector fixed. That requires new evidence and a
+budget for unsuccessful proposals.
+
+{\small\color{ink}Reproduction: \texttt{nix run .\#factorial}, the locked
+\texttt{pilot} vectors at \texttt{a554b87}, and \texttt{nix run .\#shift}
+at \texttt{05e3ea4}. See the project README for protocols and qualifications.}
+\end{document}

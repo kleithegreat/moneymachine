@@ -91,18 +91,28 @@ rule on all 24 new unscreened markets. Their +.01406 ± .00790 paired
 advantage over the training leader was mostly ranking, with no advantage
 over the posterior. On reordered, relabeled packets, one of 48 ranks
 changed and no entry changed. Four calls are not 48 independent trials.
-Next vary whether the structural prior is given and whether it is correct.
-Give a deterministic estimator the same training evidence and stated
-prior as the agent. Report the true-generator rule separately as a reference
-when its information is privileged. Replicate by independent packet and
-estimate uncertainty over packets, pairing arms within packet.
+
+**S3a, [shifted mixture](../audit/context/2026-12-12-shift.md).**
+Across 3,000 packets of 16 synthetic markets, knowing the packet's true
+mix of drivers improved expected net per market-round by .00472 ± .00018
+over the equal prior. Estimating it from the training counts alone gained
+.00409 ± .00015. The known mix changed 2.715 decisions per packet but
+missed the .005 spending threshold. Stop this design before selector calls.
+The [Agent Selection paper](../subprojects/agent-selection/whitepaper.pdf)
+connects the three experiments.
+
+**Next: hold selection fixed and vary the proposer.** Can an agent
+identify a missing predictor when the supplied candidate library cannot
+express it? Compare a predeclared library expansion, equal-budget search
+and an unhinted agent. Count failed proposals and include a null family
+with no missing signal. Start with a cheap check that the expanded
+library helps on independent synthetic markets before buying calls.
 
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
 Randomize packet order and balance signal families. Score paired differences
-by independent market, count misses and cost per success. Then hold the
-selector fixed and vary the proposer (simple library, search, unhinted
-agent). Only a new experiment can distinguish a prior from search skill.
+by independent packet when markets share a prompt, count misses and cost
+per success. Only a new experiment can distinguish a prior from search skill.
 
 **2. Pod E: check the observation path.** [Run the synthetic loop](../pods/README.md).
 For an eligible, unprotected sample, inventory receipt delays, gaps, duplicates,

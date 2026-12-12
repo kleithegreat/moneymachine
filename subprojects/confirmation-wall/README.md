@@ -24,6 +24,7 @@ checks are needed before claiming executable replay. See the
 
 ## Research Record
 
-- Overview paper: [`../../docs/whitepaper.pdf`](../../docs/whitepaper.pdf) ([LaTeX source](../../docs/whitepaper.tex))
+- [The Confirmation Wall in Agentic Trading Research](whitepaper.pdf) ([LaTeX](whitepaper.tex)).
+  Build from the repository root with `nix build .#whitepaper-confirmation-wall`.
 - Study index: [`../../docs/findings.md`](../../docs/findings.md)
 - Append-only audit trail: [`../../audit/decisions.md`](../../audit/decisions.md), [`../../audit/criteria.md`](../../audit/criteria.md)

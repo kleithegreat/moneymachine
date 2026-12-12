@@ -1760,3 +1760,11 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   Move the original paper to its owning subproject and give independent
   results their own papers. Recover proposal themes from `ff4aa41`'s
   agenda; the original Gemini conversation has not been identified here.
+- 2026-12-12, GPT-6.3 Astra, Wave 6. [S3a](context/2026-12-12-shift.md)
+  at `05e3ea4` cleared the change-count threshold (2.715 versus 1) but
+  missed the net threshold (.004718 versus .005). Honor the stop; no
+  selector calls, extra seeds or post-hoc strata. The difference is
+  uncertain. Try changing the proposer with a fixed selector in a new
+  design rather than retuning this one. Per the user's follow-up, the
+  Gemini web session is the source for forthcoming proposals. Discarded
+  the earlier CLI draft and its edits; retain only the web prompts.

@@ -23,7 +23,11 @@ let ends s suffix = String.ends_with ~suffix s
 let category path =
   let under = List.exists (starts path) in
   let is = List.mem path in
-  if under [ "audit/"; "docs/research/"; "docs/whitepaper." ] || path = "docs/findings.md"
+  if
+    under [ "audit/"; "docs/research/"; "docs/whitepaper." ]
+    || path = "docs/findings.md"
+    || (starts path "subprojects/"
+        && List.exists (ends path) [ "/whitepaper.tex"; "/whitepaper.pdf" ])
   then "evidence"
   else if
     is [ "AGENTS.md"; "CLAUDE.md"; "GEMINI.md" ]
@@ -37,7 +41,7 @@ let category path =
     || path = "pods/README.md"
     || (starts path "subprojects/" && ends path "/README.md")
   then "reference"
-  else if starts path "docs/"
+  else if starts path "docs/" || (starts path "subprojects/" && ends path "/proposal.md")
   then "proposal"
   else "contract"
 ;;
