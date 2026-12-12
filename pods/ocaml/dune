@@ -34,3 +34,14 @@
  (name calibrate_test)
  (modules calibrate_test)
  (libraries calibration))
+
+(executable
+ (name factorial)
+ (public_name factorial)
+ (modules factorial)
+ (libraries calibration yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:factorial.exe} --test)))

@@ -480,6 +480,10 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/calibrate";
           };
+          factorial = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/factorial";
+          };
           guard = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmops}/bin/guard";
