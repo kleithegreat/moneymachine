@@ -1,0 +1,12 @@
+source_id: datalayer.boc-fx
+domain: foreign_exchange
+modality: tabular
+storage_tier: local_hot_ducklake
+temporal_semantics: restatable_vintage
+temporal_polarity: OBS
+license_class: RESTRICTED_INTERNAL
+cadence: 12h
+entity_resolvers:
+  - local_key: feed
+    target_node_type: DATA_FEED
+    resolver_pipeline: deterministic_feed_slug

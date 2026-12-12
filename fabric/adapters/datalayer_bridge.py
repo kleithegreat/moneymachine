@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 import zlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -80,6 +81,7 @@ def ingest_datalayer(
     feed_filter = set(feeds) if feeds is not None else None
     stats = {"records": 0, "skipped": 0, "observations": 0, "documents": 0}
     entity_cache: dict[str, str] = {}
+    configured = {f["name"]: f for f in datalayer.feeds()["feeds"]}
 
     for item in live.read(root, prefix):
         if limit is not None and stats["records"] >= limit:
@@ -93,7 +95,9 @@ def ingest_datalayer(
         digest = str(item.get("sha256") or "")
         url = str(item.get("url") or "")
         status_code = item.get("status")
-        if not re.fullmatch("[0-9a-f]{64}", digest):
+        # Failed polls (including error bodies and partial responses) stay in
+        # the recorder log, never in the pod's evidence or document search.
+        if status_code != 200 or not re.fullmatch("[0-9a-f]{64}", digest):
             stats["skipped"] += 1
             continue
 
@@ -103,7 +107,7 @@ def ingest_datalayer(
             continue
 
         actual_hash = hashlib.sha256(body_bytes).hexdigest()
-        if actual_hash != digest:
+        if actual_hash != digest or item.get("bytes", len(body_bytes)) != len(body_bytes):
             stats["skipped"] += 1
             continue
 
@@ -113,9 +117,41 @@ def ingest_datalayer(
         except (KeyError, ValueError, OSError, OverflowError):
             stats["skipped"] += 1
             continue
-        known_ts = max(event_ts, recv_ts)
-        license_tag = terms.license_class(feed)
+        if recv_ts < event_ts:
+            stats["skipped"] += 1
+            continue
+        known_ts = recv_ts
+        spec = configured.get(feed.removesuffix("/index"))
+        license_tag = terms.license_class(spec["source"] if spec else feed)
         source_id = f"datalayer.{feed}"
+
+        points: list[dict[str, Any]] = []
+        text_body = body_bytes.decode("utf-8", errors="replace")
+        if feed in {"boc-fx", "bcb-selic"}:
+            if (
+                not spec
+                or url != spec["url"]
+                or not all(type(item.get(k)) is int and item[k] > 10**11 for k in ("sent", "recv"))
+            ):
+                stats["skipped"] += 1
+                continue
+            decoded = subprocess.run(
+                ["mmfabric", "daily", feed, known_ts.date().isoformat()], input=body_bytes, capture_output=True
+            )
+            if decoded.returncode == 2:
+                stats["skipped"] += 1
+                continue
+            decoded.check_returncode()
+            points = json.loads(decoded.stdout)
+        else:
+            try:
+                parsed_json = json.loads(text_body)
+            except json.JSONDecodeError:
+                parsed_json = None
+            points = [
+                {"metric": name, "value_num": value, "event_time": event_ts}
+                for name, value in _extract_numeric_metrics(parsed_json)
+            ]
 
         cas_rec = cas.put(body_bytes)
         catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_tag, ingested_at=known_ts)
@@ -130,51 +166,32 @@ def ingest_datalayer(
             )
             entity_cache[feed] = entity_id
 
-        obs_id_status = canonical_uuid(
-            "obs", entity_id, source_id, "http_status", event_ts.isoformat(), known_ts.isoformat(), "1"
-        )
-        if isinstance(status_code, (int, float)) and not _exists_pk(
-            catalog, "core.fact_observations", "obs_id", obs_id_status
-        ):
+        points.insert(0, {"metric": "http_status", "value_num": 200.0, "unit": "CODE", "event_time": event_ts})
+        for point in points:
+            observed = ensure_utc(point["event_time"])
+            oid = canonical_uuid(
+                "obs", entity_id, source_id, point["metric"], observed.isoformat(), known_ts.isoformat(), "1"
+            )
+            prior = catalog.conn.execute(
+                "SELECT raw_hash FROM core.fact_observations WHERE obs_id = CAST(? AS UUID)", [oid]
+            ).fetchone()
+            if prior is not None:
+                if prior[0] != digest:
+                    raise ValueError(f"Conflicting poll evidence for {feed} at {known_ts}")
+                continue
             catalog.add_observation(
-                obs_id=obs_id_status,
+                obs_id=oid,
                 entity_id=entity_id,
                 source_id=source_id,
-                metric="http_status",
-                value_num=float(status_code),
-                unit="CODE",
-                event_time=event_ts,
+                metric=point["metric"],
+                value_num=point["value_num"],
+                unit=point.get("unit"),
+                event_time=observed,
                 known_at=known_ts,
                 license_class=license_tag,
                 raw_hash=cas_rec.sha256,
             )
             stats["observations"] += 1
-
-        text_body = body_bytes.decode("utf-8", errors="replace")
-        parsed_json: Any = None
-        try:
-            parsed_json = json.loads(text_body)
-        except json.JSONDecodeError:
-            parsed_json = None
-
-        if parsed_json is not None:
-            for metric_name, metric_val in _extract_numeric_metrics(parsed_json):
-                obs_id = canonical_uuid(
-                    "obs", entity_id, source_id, metric_name, event_ts.isoformat(), known_ts.isoformat(), "1"
-                )
-                if not _exists_pk(catalog, "core.fact_observations", "obs_id", obs_id):
-                    catalog.add_observation(
-                        obs_id=obs_id,
-                        entity_id=entity_id,
-                        source_id=source_id,
-                        metric=metric_name,
-                        value_num=metric_val,
-                        event_time=event_ts,
-                        known_at=known_ts,
-                        license_class=license_tag,
-                        raw_hash=cas_rec.sha256,
-                    )
-                    stats["observations"] += 1
 
         doc_id = canonical_uuid(
             "doc",

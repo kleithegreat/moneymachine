@@ -52,10 +52,28 @@ let cas_verify =
          exit 1))
 ;;
 
+let daily =
+  Command.basic
+    ~summary:"normalize a daily central bank snapshot from stdin"
+    (let%map_open.Command feed = anon ("FEED" %: string)
+     and received_date = anon ("UTC-RECEIPT-DATE" %: string) in
+     fun () ->
+       let raw = In_channel.input_all In_channel.stdin in
+       match Mmfabric.Daily.decode ~feed ~received_date raw with
+       | Ok points -> print_endline (Yojson.Safe.to_string points)
+       | Error msg ->
+         eprintf "%s\n" msg;
+         exit 2)
+;;
+
 let () =
   Command_unix.run
     ~version:"0.1.0"
     (Command.group
        ~summary:"moneymachine data fabric CLI"
-       [ "cas-put", cas_put; "cas-get", cas_get; "cas-verify", cas_verify ])
+       [ "cas-put", cas_put
+       ; "cas-get", cas_get
+       ; "cas-verify", cas_verify
+       ; "daily", daily
+       ])
 ;;

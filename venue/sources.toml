@@ -784,6 +784,36 @@ notes = '''
 "By using the API, you agree to Wikimedia's terms of use and privacy policy." "The API requires an HTTP User-Agent
 header for all requests." "Clients making requests without a User-Agent header may be blocked without notice."'''
 
+[boc]
+license_class = "RESTRICTED_INTERNAL"
+description = '''
+Bank of Canada Valet daily indicative average exchange rates, CAD per USD and CAD per EUR.
+Independent fixing for comparing currency moves across publication windows; not tradable quotes.
+Keep five recent observations per poll to detect near-term changes, never backdate availability.'''
+
+[[boc.terms]]
+host = "www.bankofcanada.ca/valet/observations/"
+url = "https://www.bankofcanada.ca/terms/"
+retrieved = 2026-12-11
+basis = "permitting clause"
+quote = "You must attribute the Bank of Canada as the source of the content, and indicate if changes were made."
+notes = "Ensure accuracy; section 2.3 excludes third-party material. Internal research pending redistribution review."
+
+[bcb]
+license_class = "RESTRICTED_INTERNAL"
+description = '''
+Banco Central do Brasil SGS 11: effective overnight Selic rate, percent per business day.
+Use for local carry controls, not the annual policy target. Recent snapshots only; the observation
+date does not establish publication time.'''
+
+[[bcb.terms]]
+host = "api.bcb.gov.br/dados/serie/bcdata.sgs.11/"
+url = "https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic"
+retrieved = 2026-12-11
+basis = "permitting clause"
+quote = "Open Data Commons Open Database License (ODbL)"
+notes = "Attribute Banco Central do Brasil. Internal only pending ODbL share-alike and notice review for any publication."
+
 [philadelphia-fed-rtdsm]
 description = '''
 # Federal Reserve Bank of Philadelphia, Real-Time Data Set for Macroeconomists (data layer; stage 8 macro vintages)

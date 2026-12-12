@@ -23,7 +23,8 @@ from fabric.adapters import (
 )
 from fabric.cas import CASStore
 from fabric.catalog import FabricCatalog
-from ingest import live
+from fabric.manifest import load_all_manifests
+from ingest import datalayer, live, terms
 from pods.smoke import _frame
 
 
@@ -73,6 +74,58 @@ def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> N
         assert cat.audit_invariants(now="2026-05-01T12:05:00Z")["passed"] is True
         with pytest.raises(ValueError, match="No usable polls"):
             ingest_datalayer(live_dir, cas=cas, catalog=cat, prefix="fetch")
+
+
+def test_daily_snapshots_are_receipt_gated_and_revision_safe(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    spec = {f["name"]: f for f in datalayer.feeds()["feeds"]}
+    manifests = load_all_manifests(Path(__file__).parents[1] / "manifests")
+    t = live.ms("2024-05-10T13:00:00Z")
+
+    def poll(feed: str, payload: bytes, delay: int, status: int = 200) -> str:
+        digest = hashlib.sha256(payload).hexdigest()
+        (raw / f"{digest}.gz").write_bytes(gzip.compress(payload))
+        source = spec[feed]["source"]
+        assert manifests[f"datalayer.{feed}"].license_class == terms.license_class(source) == "RESTRICTED_INTERNAL"
+        item = {
+            "feed": feed,
+            "url": spec[feed]["url"],
+            "sha256": digest,
+            "status": status,
+            "sent": t,
+            "recv": t + delay,
+        }
+        live.append(tmp_path, "datalayer", t, item)
+        return digest
+
+    fx = b'{"observations":[{"d":"2024-05-09","FXUSDCAD":{"v":"1.2"},"FXEURCAD":{"v":"1.4"}}]}'
+    # Newer vintage first, to catch order-dependent restatement handling.
+    second = poll("boc-fx", fx.replace(b"1.2", b"1.3"), 3000)
+    first = poll("boc-fx", fx, 1000)
+    poll("bcb-selic", b'[{"data":"09/05/2024","valor":"0.04"}]', 2000)
+    poll("boc-fx", fx, -1000)
+    poll("boc-fx", fx, 4000, 429)
+    poll("boc-fx", fx.replace(b"1.4", b"NaN"), 5000)
+    poll("boc-fx", fx.replace(b"05-09", b"05-11"), 6000)
+    poll("bcb-selic", b'[{"data":"09/05/2024","valor":"1","valor":"2"}]', 7000)
+    poll("bcb-selic", b'[{"data":"31/04/2024","valor":"0.05"}]', 8000)
+    cas = CASStore(tmp_path)
+    with FabricCatalog() as cat:
+        stats = ingest_datalayer(tmp_path, cas=cas, catalog=cat)
+        assert stats == {"records": 3, "observations": 8, "documents": 3, "skipped": 6}
+        assert not cat.pit_latest("2024-05-10T13:00:00Z")
+        for sec, value, digest in [(1, 1.2, first), (3, 1.3, second)]:
+            [row] = cat.pit_latest(f"2024-05-10T13:00:0{sec}Z", metric="FXUSDCAD")
+            assert row["event_time"] == datetime(2024, 5, 9, tzinfo=UTC)
+            assert (row["value_num"], row["unit"], row["raw_hash"]) == (value, "CAD/USD", digest)
+            assert row["license_class"] == "RESTRICTED_INTERNAL"
+        [rate] = cat.pit_latest("2024-05-10T13:00:02Z", metric="selic_effective")
+        assert (rate["value_num"], rate["unit"]) == (0.04, "PERCENT_PER_BUSINESS_DAY")
+        view = PodView(pod_id="public", allowed_licenses=("PUBLIC_DOMAIN",))
+        assert not cat.pit_latest("2024-05-10T13:01:00Z", pod_view=view)
+        assert ingest_datalayer(tmp_path, cas=cas, catalog=cat)["observations"] == 0
+        assert cat.audit_invariants(now="2024-05-10T13:01:00Z")["passed"]
 
 
 @pytest.mark.parametrize(("channel", "delay_ms"), [("l2Book", 500), ("l2Book-fast", -100)])

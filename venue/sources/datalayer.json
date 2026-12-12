@@ -2,6 +2,18 @@
  "user_agent": "moneymachine-research-recorder (read-only)",
  "feeds": [
   {
+   "name": "boc-fx",
+   "source": "boc",
+   "every_h": 12,
+   "url": "https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json?recent=5"
+  },
+  {
+   "name": "bcb-selic",
+   "source": "bcb",
+   "every_h": 12,
+   "url": "https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados/ultimos/5?formato=json"
+  },
+  {
    "name": "ecb-exr",
    "source": "ecb",
    "every_h": 6,
