@@ -245,7 +245,14 @@
 
       packages = forAll (pkgs: let
         system = pkgs.stdenv.hostPlatform.system;
+        # Keep each TeX source standalone, with the original paper's typesetting.
+        manuscript = project: ./subprojects + "/${project}/whitepaper.tex";
+        original = builtins.readFile (manuscript "confirmation-wall");
+        preamble = builtins.head (pkgs.lib.splitString "\\title{" original);
         papers = pkgs.lib.genAttrs [ "confirmation-wall" "agent-selection" ] (project:
+          assert pkgs.lib.assertMsg
+            (pkgs.lib.hasPrefix (preamble + "\\title{") (builtins.readFile (manuscript project)))
+            "${project}: use Confirmation Wall's preamble through the title command";
           pkgs.runCommand "${project}.pdf" {
             nativeBuildInputs = [
               (pkgs.texliveBasic.withPackages (ps: with ps; [
@@ -253,7 +260,7 @@
               ]))
             ];
           } ''
-            cp ${./subprojects + "/${project}/whitepaper.tex"} whitepaper.tex
+            cp ${manuscript project} whitepaper.tex
             latexmk -pdf -interaction=nonstopmode -halt-on-error whitepaper.tex
             cp whitepaper.pdf $out
           '');

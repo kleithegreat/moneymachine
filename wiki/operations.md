@@ -2,6 +2,47 @@
 
 Quick-reference guide for building, testing, ingesting data, running the Wiki, and inspecting the live cluster.
 
+## Local space review
+
+December 12, 2026, after Docker cleanup: 105,989,840,896 bytes available
+out of 491,109,457,920 on the shared ext4 filesystem. The [20% reserve](../CLUSTER.md#capacity-guard)
+leaves **7.23 GiB** of working room. The hourly alarm previously failed to
+deliver via `notify-send`; verify a visible alert before a large job.
+
+**Best candidate: identical files in two frozen synthetic references.**
+`data/stage6/c64-reference` and `data/stage6/c64-reference-mpfr` have
+different numerical semantics. The original and MPFR runs are both
+evidence. Their `SHA256SUMS` hashes begin `1d5456ed` and `975cfa6f`
+respectively, matching the [historical record](../audit/decisions.md).
+Running `sha256sum --quiet --check --strict SHA256SUMS` in each succeeded.
+Grouping the verified `.zst` files across both lists by digest and byte
+length gives this estimate, before filesystem rounding and index costs:
+
+| Streams | Count | Bytes | GiB |
+|---|---:|---:|---:|
+| Stored (one link per file) | 12,480 | 50,529,946,063 | 47.06 |
+| Distinct content | 5,964 | 27,343,768,274 | 25.47 |
+| Repeated content | 6,516 | 23,186,177,789 | 21.59 |
+
+These are already Zstandard streams. Avoid in-place hard links: the
+trees have different write permissions and a write could alter both.
+Test an immutable deduplicating archive on synthetic duplicate and
+near-duplicate fixtures. Stage the full archive **on another volume**,
+keeping both path maps, modes, manifests, logs and checksums. Restore
+both trees independently, verify the original lists plus unlisted files,
+and test the readers and backup before considering any local replacement.
+The table measures potential savings; no files were removed.
+
+**Secondary candidate: derived book tables.** Metadata for 3,379
+pre-November 2026 Parquet snapshots accounts for 14.35 GiB allocated.
+3,298 have 24 nonempty raw hour files, 64 have 23 and 17 have 13.
+File presence does not establish rebuild parity. The [writer](../ingest/archive.py)
+records source hours and [Kernel2](../subprojects/confirmation-wall/kernel2/ocaml/archive/reader.ml)
+rejects absent tables when raw hours exist. Keep these in place until an
+offline rebuild from eligible inputs preserves hours, values and any
+referenced artifact hashes. Preserve original recordings. Local build
+caches in the checked source directories were under 3 MiB.
+
 ## 1. Development Environment & Full Verification
 
 ```bash

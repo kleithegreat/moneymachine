@@ -28,10 +28,29 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   Keep forward data sealed, including the former Oracle VM's `~/embargo/` copy.
   Dec 12: a raw-path Nix lookup briefly filled local storage; scratch
   disappeared on interruption. See [incident](audit/decisions.md) and
-  [Git-only flake rule](AGENTS.md). Local free space remains below the
-  20% reserve (76 GiB free). The earlier `mm-diskguard.service` alarm
-  failed to deliver via `notify-send`. Restore headroom and test notification
-  delivery before bulk work.
+  [Git-only flake rule](AGENTS.md). After the user's Docker cleanup, local
+  free space is 98.7 GiB (21.6%), only 7.2 GiB above reserve. The earlier
+  `mm-diskguard.service` alarm failed via `notify-send`. Verify visible
+  delivery and peak space before bulk work.
+
+## Wave 7 · literature, matched comparisons and storage
+
+Base `be2dc3d`. Astra coordinates. The surveys can run alongside the
+following independent, proposed work. Keep scoring and deployment gated.
+
+| Scope | Owner / state | Deliverable and next decision |
+|---|---|---|
+| Literature | User · [six Gemini Deep Research prompts](docs/literature-prompts.md) ready | D and S first if constrained. Return each report with primary links for verification. |
+| Papers | Claude Code Opus 5.5 high · Astra review | [Agent Selection](subprojects/agent-selection/README.md) restyled; Nix checks the shared preamble. Integrate each verified survey as it arrives. A–E are proposals. |
+| D · weather | Proposed first implementation | One station and horizon, synthetic AFD correction, delayed guidance and late response. Require the earlier decision and citations to survive future edits. Then check coverage. |
+| S4 · proposals | Design before trials | [Fixed selector](docs/future-work.md), unhinted proposer vs. fixed expansion and equal-budget search. Require cheap recovery and null controls before model calls. |
+| A/B/C/E · feasibility | Four independent checks | [Briefs](subprojects/README.md): release/quote clock matrix, milestone label timelines, canal route-link validation, funding-field equivalence and delay tests. No paid inputs. |
+| Fabric and kernel | Parallel engineering queue | Benchmark synthetic ingestion and repeated retrieval; fix protected-date and shared-row admission in Kernel2; work through ledger canonicalization parity before retiring Python callers. |
+| Storage | Astra · [verified inventory](wiki/operations.md#local-space-review) | Prove reversible, read-only deduplication on fixtures, then restore independently off-volume. Test the capacity alarm in a graphical session. No data removed. |
+
+Keep `flake.nix`, shared indexes and the decision log under one integrator.
+Per-project manuscripts and isolated fixtures can proceed concurrently.
+Schedule recorder maintenance separately from research.
 
 ## Wave 6 · research subprojects and adapting to a shifted prior
 

@@ -5,7 +5,7 @@
 | Question | Project | Paper | Source |
 |---|---|---|---|
 | How much evidence does it take to confirm an edge after a search? | [Confirmation Wall](confirmation-wall/README.md) | [52 pages](confirmation-wall/whitepaper.pdf) | [TeX](confirmation-wall/whitepaper.tex) |
-| Does an agent choose better than a rule given the same information? | [Agent Selection](agent-selection/README.md) | [3 pages](agent-selection/whitepaper.pdf) | [TeX](agent-selection/whitepaper.tex) |
+| Does an agent choose better than a rule given the same information? | [Agent Selection](agent-selection/README.md) | [4 pages](agent-selection/whitepaper.pdf) | [TeX](agent-selection/whitepaper.tex) |
 
 Each project owns its `whitepaper.tex`, `whitepaper.pdf` and a README that
 connects the claims to the experiments. Build one from the repository root
@@ -14,10 +14,22 @@ with `nix build .#whitepaper-agent-selection` or `nix build .#whitepaper-confirm
 The old `.#whitepaper` target and `docs/whitepaper.*` links point to
 Confirmation Wall for historical references.
 
-To add a paper, register its directory name in `papers` in [flake.nix](../flake.nix),
-build its target, copy the PDF into that directory, and link both here.
-Use a proposal until there is evidence to report. Shared infrastructure
-lives in the [data fabric](../wiki/architecture.md).
+Use the [Gemini Deep Research prompts](../docs/literature-prompts.md) for
+the literature pass. Claude Code integrates one reviewed survey at a time.
+Keep proposals as `proposal.md`; label a paper without lab results
+**Literature review and proposed study** on the title page and in the
+abstract. Keep reported results, our evidence and proposed tests distinct.
+
+Use [Confirmation Wall](confirmation-wall/whitepaper.tex) as the typesetting
+reference. Copy everything before `\title{` verbatim (checked at build time).
+Use `\maketitle`, an abstract, numbered sections with labels, captioned
+`booktabs` tables, equation references and `\cite` with `thebibliography`.
+Credit only documented contributors. Keep the provenance, checks and
+replay commands in the project README. Register the directory name in
+`papers` in [flake.nix](../flake.nix), add the standalone source to Git,
+build its target, inspect the rendered pages, copy the PDF alongside the
+source and link both here. Shared infrastructure lives in the
+[data fabric](../wiki/architecture.md).
 
 ## Proposals from the Gemini web session
 

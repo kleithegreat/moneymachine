@@ -1792,3 +1792,16 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   `notify-send` failure. The hourly timer remains active. Flag the
   under-reserve condition directly; avoid bulk work until headroom
   and visible alarm delivery are restored. No recordings removed.
+- 2026-12-12, GPT-6.3 Astra, Wave 7 at the user's request. Use
+  Confirmation Wall as the common style. Claude Code (Opus 5.5 high)
+  reformatted Agent Selection. Table rows agree with `be2dc3d` ignoring
+  spacing; inspected four rendered pages. The user runs the six Gemini
+  [literature surveys](../docs/literature-prompts.md). Verify key citations
+  before Claude integrates each; label A–E as proposed studies until there
+  are lab results. No new outcomes or changes to frozen comparisons.
+- 2026-12-12, GPT-6.3 Astra. After the user's cleanup, 21.6% free on
+  the local filesystem. Both frozen synthetic C6.4 reference checksum
+  lists verified. [Storage review](../wiki/operations.md#local-space-review):
+  21.59 GiB repeated compressed content. Preserve both trees. Direct links
+  would share write access and modes; test separate read-only storage and
+  restore first. No archive or recording changes.
