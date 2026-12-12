@@ -1812,3 +1812,25 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   [Freeze S4a](context/2026-12-12-proposer.md) before draws to test room
   for useful proposals at fixed selection, with existing-driver and noise
   harm limits. Keep S4b conditional on a new freeze. No new selector calls.
+- 2026-12-12, GPT-6.3 Astra. Applied the [S4a freeze](context/2026-12-12-proposer.md)
+  once at `5cf8b88`. [Results and hashes](context/2026-12-12-proposer-results.md):
+  Full − Base .217760 and Screen − Fixed .180560 on pairs. Screen − Base
+  −.002395 on singles and −.000735 on noise. All gates passed. Design S4b
+  on new tasks rather than buy calls on public pairs. Matching four slots
+  alone misses the cost of screening 28 candidates.
+- 2026-12-12, GPT-6.3 Astra, survey integration at the user's request.
+  [Six source identities and verification limits](../docs/literature-receipts.md).
+  Claude Code Opus 5.5 high integrated selected leads. Gemini 4 Neon high
+  requested for A/C/E feasibility drafts. `8e7c512` treats A–E as
+  proposed tests; no archival coverage, vendor rights or live forecast
+  advantage inferred. B and D synthetic probes passed. Prioritize D's
+  coverage gate before model comparisons. Reopen the others on verified
+  receipt histories, route links or field equivalence.
+- 2026-12-12, GPT-6.3 Astra. [Fabric and storage](../wiki/operations.md)
+  at `35b1fd7` and `8e7c512`: replace repeated PIT scans after checking
+  revision and tie parity. Preserve the Python ledger during migration.
+  Kernel2 `b6445ce` enforces the compiled date policy on step and replay;
+  shared database rows remain unimplemented. The SquashFS synthetic trial
+  restored two independent trees. Keep both full references intact until
+  off-volume recovery is verified and a visible alarm works; the synthetic
+  alarm returned D-Bus ServiceUnknown. No change to live recorders.

@@ -12,15 +12,13 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   an earning leader. Agent trajectories beyond final picks need the missing
   original ledgers. [Kernel2](subprojects/confirmation-wall/README.md) is
   partial. No executable replay or Study 2 result.
-- **Verification:** Wave 6 root Nix checks on x86_64-linux, including
-  Lean, OCaml, ty and 341 Python passes with one expected failure.
-  [Feed preflight](ops/feed-plan.nix) passed; Wave 5 covered all 74 workload mutations.
-  Kernel2's separate Wave 3 check still skips step 2 test 5 (protected-date
-  admission and shared attempt/result rows).
-- **Next:** [weather-only feasibility](subprojects/weather-markets/proposal.md):
-  test one station and horizon with synthetic timing, then check eligible
-  coverage. For search, hold selection fixed and compare proposing a missing
-  predictor with a cheap library expansion. Freeze before exposure.
+- **Verification:** Wave 7 root Nix checks passed on x86_64-linux, including
+  Lean, OCaml, ty, Python, archive recovery and seven PDF comparisons.
+  Kernel2 step 2 test 5 passes protected-date admission. Shared rows await step 9.
+- **Next:** [Weather-only feasibility](subprojects/weather-markets/README.md):
+  freeze a station, horizon and coverage gate before inventorying archives.
+  [S4a](audit/context/2026-12-12-proposer-results.md) passed for S4b design only.
+  Match search effort and keep proposal rounds separate from selection.
 - **Operations:** during Dec 11 maintenance all three nodes rebooted in sequence.
   Allow for a roughly two-minute recorder interruption on `prodesk7`; pods
   recovered and subsequent mirror and vault jobs succeeded. No payload review.
@@ -30,23 +28,24 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   disappeared on interruption. See [incident](audit/decisions.md) and
   [Git-only flake rule](AGENTS.md). After the user's Docker cleanup, local
   free space is 98.7 GiB (21.6%), only 7.2 GiB above reserve. The earlier
-  `mm-diskguard.service` alarm failed via `notify-send`. Verify visible
-  delivery and peak space before bulk work.
+  `mm-diskguard.service` alarm failed via `notify-send`. A synthetic test
+  reproduced a missing desktop notification service. Verify visible delivery
+  and remeasure free space and peak needs before bulk work.
 
 ## Wave 7 · literature, matched comparisons and storage
 
-Launch `96d4081`. Astra coordinates. User supplied all six surveys;
-engineering worktrees and scoped paper and review sessions launched.
+Launch `96d4081`. Astra integrated all 14 worker returns. Five new
+literature reviews propose studies; no market data scored or purchased.
 
 | Scope | Owner / state | Deliverable and next decision |
 |---|---|---|
-| Literature | User · [six Gemini Deep Research reports](docs/literature-prompts.md) received | Astra checks primary claims; scope citations to evidence actually verified. |
-| Papers | Claude Code Opus 5.5 high · Astra review | [Agent Selection](subprojects/agent-selection/README.md) restyled; Nix checks the shared preamble. Integrate each verified survey as it arrives. A–E are proposals. |
-| D · weather | Opus · synthetic probe | One station and horizon, synthetic AFD correction, delayed guidance and late response. Require the earlier decision and citations to survive future edits. Then check coverage. |
-| S4 · proposals | Astra · [S4a freeze](audit/context/2026-12-12-proposer.md) | Test fixed expansion and discovery screening at fixed selection, with existing-driver and null controls before model calls. |
-| A/B/C/E · feasibility | Neon A/C/E · Opus B | [Briefs](subprojects/README.md): release/quote clock matrix, milestone label timelines, canal route-link validation, funding-field equivalence and delay tests. No paid inputs. |
-| Fabric and kernel | Opus · three isolated worktrees | Benchmark synthetic ingestion and repeated retrieval; fix protected-date and shared-row admission in Kernel2; work through ledger canonicalization parity before retiring Python callers. |
-| Storage | Astra · [verified inventory](wiki/operations.md#local-space-review) | Prove reversible, read-only deduplication on fixtures, then restore independently off-volume. Test the capacity alarm in a graphical session. No data removed. |
+| Papers | User · Gemini Deep Research; Claude Code Opus 5.5 high · Astra · `8e7c512` | [Survey receipts and checked claims](docs/literature-receipts.md); [seven papers](subprojects/README.md) built. Original PDF matches byte for byte. |
+| D · weather | Opus/Astra · `5cf8b88`, `8e7c512` | [Synthetic clock](subprojects/weather-markets/README.md) passed correction, delayed guidance and fallback controls. Next measure eligible coverage. |
+| S4 · proposals | Astra · `70d6c55`, `5cf8b88` | [Results](audit/context/2026-12-12-proposer-results.md): screening recovered 97.8% of Full's gain on missing pairs. Freeze new tasks before agent evaluation. |
+| A/B/C/E · feasibility | Neon requested for A/C/E, Opus B · Astra review · `8e7c512` | [Plans](subprojects/README.md) for quote eligibility, route linkage and funding clocks; B passed 27 synthetic timelines. Source access and coverage unverified. |
+| Fabric | Opus/Astra · `35b1fd7` | [Synthetic retrieval](wiki/operations.md#synthetic-retrieval) improved after eliminating repeated scans. Numeric fixtures passed. Keep Python until migration and unsupported inputs are resolved. |
+| Kernel2 | Opus/Astra · `b6445ce` | Compiled protected windows checked before ledger replay. Step 9 SQLite storage still absent. |
+| Storage | Astra · `8e7c512` | [Fixture](wiki/operations.md#local-space-review) saved one 256 KiB duplicate and restored independently. Full test needs separate storage and a working visible alarm. |
 
 Keep `flake.nix`, shared indexes and the decision log under one integrator.
 Per-project manuscripts and isolated fixtures can proceed concurrently.
