@@ -87,36 +87,35 @@ let rec latest_revision rows view ~as_of key =
     else tail
 ;;
 
+let usable view o =
+  match o.state with
+  | Retracted -> false
+  | Original | Restated -> admits view o
+;;
+
 let pit_latest rows view ~as_of key =
-  match latest_revision rows view ~as_of key with
-  | None -> None
-  | Some o ->
-    (match o.state with
-     | Retracted -> None
-     | Original | Restated -> Option.some_if (admits view o) o)
-;;
-
-let asof_candidate_valid all_rows view ~as_of ~left_event_time r =
-  r.key.event_time <= left_event_time
-  &&
-  match pit_latest all_rows view ~as_of r.key with
-  | None -> false
-  | Some winner -> equal_obs winner r
-;;
-
-let pick_asof cand = function
-  | None -> Some cand
-  | Some cur -> if cur.key.event_time < cand.key.event_time then Some cand else Some cur
+  Option.filter (latest_revision rows view ~as_of key) ~f:(usable view)
 ;;
 
 let asof_match right_rows view ~as_of ~left_event_time =
-  let rec loop = function
-    | [] -> None
-    | r :: rest ->
-      let tail = loop rest in
-      if asof_candidate_valid right_rows view ~as_of ~left_event_time r
-      then pick_asof r tail
-      else tail
-  in
-  loop right_rows
+  (* Resolve each key once. The original right folds prefer the last input
+     on both rank ties and event-time ties; retain positions explicitly.
+     Quality and retraction are checked only AFTER choosing the revision. *)
+  let winners = Hashtbl.Poly.create () in
+  List.iteri right_rows ~f:(fun i r ->
+    if r.key.event_time <= left_event_time && r.known_at <= as_of && in_scope view r
+    then
+      Hashtbl.update winners r.key ~f:(function
+        | Some ((prev, _) as old) when ranks_higher prev r -> old
+        | _ -> r, i));
+  Hashtbl.fold winners ~init:None ~f:(fun ~key:_ ~data:((r, i) as row) best ->
+    if not (usable view r)
+    then best
+    else (
+      match best with
+      | Some (cur, j)
+        when cur.key.event_time > r.key.event_time
+             || (cur.key.event_time = r.key.event_time && j > i) -> best
+      | _ -> Some row))
+  |> Option.map ~f:fst
 ;;

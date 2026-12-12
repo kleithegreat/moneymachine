@@ -83,6 +83,42 @@ let%expect_test "ASOF join selects latest visible event_time <= left_event_time"
   [%expect {| ev=90 |}]
 ;;
 
+let%test_unit "indexed ASOF agrees with per-row PIT, including simultaneous events" =
+  let open Mmfabric.Pit in
+  let a = make_obs ~event_time:10 ~known_at:11 ~revision_id:1 () in
+  let b = { a with key = { a.key with entity = "other" } } in
+  let rows =
+    [ a
+    ; b
+    ; { a with state = Retracted }
+    ; { a with known_at = 12; quality = 0 }
+    ; { b with known_at = 12; license = "hidden" }
+    ; { b with known_at = 13; state = Retracted }
+    ; make_obs ~event_time:9 ~known_at:9 ~revision_id:1 ()
+    ]
+  in
+  let view =
+    { default_view with min_quality = 1; allowed_licenses = Some [ "PUBLIC_DOMAIN" ] }
+  in
+  List.iter
+    [ rows; List.rev rows; [ b; a ]; [ a; b ] ]
+    ~f:(fun rows ->
+      List.iter [ 8; 9; 10 ] ~f:(fun left_event_time ->
+        List.iter [ 8; 9; 11; 12; 13 ] ~f:(fun as_of ->
+          let expected =
+            List.fold rows ~init:None ~f:(fun best r ->
+              if
+                r.key.event_time <= left_event_time
+                && Option.equal equal_obs (pit_latest rows view ~as_of r.key) (Some r)
+                && Option.for_all best ~f:(fun prev ->
+                  prev.key.event_time <= r.key.event_time)
+              then Some r
+              else best)
+          in
+          assert (
+            Option.equal equal_obs expected (asof_match rows view ~as_of ~left_event_time)))))
+;;
+
 let%test_unit "pit_latest future non-interference (quickcheck)" =
   Base_quickcheck.Test.run_exn
     ~config:{ Base_quickcheck.Test.default_config with test_count = 200 }

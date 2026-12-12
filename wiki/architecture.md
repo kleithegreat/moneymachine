@@ -100,7 +100,7 @@ owns common Nix wiring and the final switch. Workers can proceed concurrently:
 | Operations · `ops/ocaml` | Retire the old capacity alarm after [activation](../CLUSTER.md#capacity-guard) | Check the installed service and visible alarm; the mirror still imports Python counters |
 | Deployment · `ops/` | [OCaml deployers](../ops/deploy/) consume [Nix-validated manifests](../ops/validate-workloads.nix) | `nix run .#workload-tests` exercises all 74 mutations, stubbed apply/push and dirty revision refusal |
 | Data · `fabric/ocaml` | [Compatibility binding](../fabric/cas.py) batches per-frame writes; `nix develop` supplies `mmfabric` | Measure end-to-end ingest and per-query index rebuild cost on a representative eligible workload |
-| Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores | Keep Python callers until unsupported float, integer and timestamp forms and caller migration are resolved |
+| Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores; [fixtures](../fabric/transition/ledger_test.ml) cover large integer literals and all 2,098 positive binary64 powers of two against a CPython digest | Keep Python callers pending negative zero, unsupported timestamp forms and migration checks |
 
 Leave the deployed recorder, CLI and mirror together until a crash-recovery
 and image transition is ready. Port the kernel's shell test drivers against

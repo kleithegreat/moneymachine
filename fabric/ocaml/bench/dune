@@ -1,0 +1,8 @@
+(executable
+ (name fabric_bench)
+ (public_name fabric-bench)
+ (package mmfabric)
+ (modules fabric_bench)
+ (libraries mmfabric unix)
+ (lint
+  (pps ppx_js_style)))

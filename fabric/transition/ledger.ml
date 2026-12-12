@@ -14,16 +14,23 @@
    Explicit constraints (rejected with [Unsupported], never approximated)
    - Canonical hash JSON matches Python json.dumps(sort_keys=True,
      separators=(",", ":"), ensure_ascii=True) only for: valid UTF-8 strings,
-     OCaml-range ints, bools, null and finite floats other than -0.0.
+     ints, bools, null and finite floats other than -0.0.
+     Ints: OCaml-range ints print as Python does. Out-of-range literals (Yojson
+     `Intlit) are emitted verbatim only if already in Python int-repr spelling,
+     no leading zero or "-0", and at most 4300 digits (Python's default
+     int_max_str_digits; json.dumps/json.loads raise beyond it). Anything else is
+     rejected; no literal is ever converted through a float.
      Strings: non-ASCII is escaped as lowercase \uXXXX, astral code points as UTF-16
      surrogate pairs, as Python does. Invalid UTF-8 (stray or truncated bytes,
      overlong forms, encoded surrogates, > U+10FFFF) is rejected. Object keys sort
      by UTF-8 bytes, which is Python's code-point order.
-     Floats: Python repr = shortest round-trip digits (printf %e searched upwards,
-     checked with strtod), fixed notation for decimal exponents in [-4, 15],
-     otherwise d[.ddd]e+XX / e-XX. A power of two needing >= 16 digits is
-     rejected: its asymmetric rounding interval is where this search could
-     disagree with Python's dtoa.
+     Floats: Python repr = shortest round-trip digits, nearest among those (dtoa
+     mode 0). For each length p the correctly rounded printf %e candidate d0 is
+     checked with strtod; if d0 < x fails, its upward p-digit neighbour is also
+     tried. That neighbour can only win at a power of two, whose gap below is half
+     the gap above; elsewhere it is provably no closer than d0 and also fails.
+     Fixed notation for decimal exponents in [-4, 15], otherwise d[.ddd]e+XX /
+     e-XX. If nothing round-trips by 17 digits the float is rejected.
    - Stored rationale JSON containing lone surrogates (Python can write them) is
      rejected when re-read, so verify_chain returns an error rather than a verdict.
    - forecast_id, pod_id, entity_id and target_event must not contain NUL.
@@ -361,25 +368,55 @@ end = struct
       then if Float.sign_bit f then unsupported "negative zero" else "0.0"
       else (
         let a = Float.abs f in
-        let rec shortest p =
+        (* (digits, exp): value = 0.d1d2..dp * 10^(exp+1), exactly p digits. *)
+        let nearest p =
           let s = Printf.sprintf "%.*e" (p - 1) a in
-          if p >= 17 || float_of_string s = a then p, s else shortest (p + 1)
+          let e = String.index s 'e' in
+          ( String.concat "" (String.split_on_char '.' (String.sub s 0 e))
+          , int_of_string (String.sub s (e + 1) (String.length s - e - 1)) )
         in
-        let p, s = shortest 1 in
-        (* Below a power of two the gap halves, so the nearest p-digit decimal can
-           miss while a farther one (Python's choice) round-trips. That needs ~17
-           digits; refuse from 16 on. *)
-        if p >= 16 && fst (Float.frexp a) = 0.5
-        then unsupported (Printf.sprintf "power-of-two float %h needs %d digits" f p);
-        let e = String.index s 'e' in
-        let exp = int_of_string (String.sub s (e + 1) (String.length s - e - 1)) in
+        let value (d, exp) =
+          float_of_string (Printf.sprintf "%se%d" d (exp - String.length d + 1))
+        in
+        (* Add one unit in the last place, keeping p digits. *)
+        let up (d, exp) =
+          let b = Bytes.of_string d in
+          let rec carry i =
+            if i < 0
+            then false
+            else if Bytes.get b i = '9'
+            then (
+              Bytes.set b i '0';
+              carry (i - 1))
+            else (
+              Bytes.set b i (Char.chr (Char.code (Bytes.get b i) + 1));
+              true)
+          in
+          if carry (Bytes.length b - 1)
+          then Bytes.to_string b, exp
+          else "1" ^ String.make (Bytes.length b - 1) '0', exp + 1
+        in
+        (* d0 is the nearest p-digit decimal. If it misses below x, the only other
+           p-digit decimal that can round-trip is its upward neighbour, and only
+           when the gap below x is narrower than the gap above (x a power of two). *)
+        let rec shortest p =
+          if p > 17
+          then unsupported (Printf.sprintf "no round-trip repr found for %h" f)
+          else (
+            let d0 = nearest p in
+            let v0 = value d0 in
+            if v0 = a
+            then d0
+            else if v0 < a && value (up d0) = a
+            then up d0
+            else shortest (p + 1))
+        in
+        let raw, exp = shortest 1 in
         let rec strip d =
           let l = String.length d in
           if l > 1 && d.[l - 1] = '0' then strip (String.sub d 0 (l - 1)) else d
         in
-        let digits =
-          strip (String.concat "" (String.split_on_char '.' (String.sub s 0 e)))
-        in
+        let digits = strip raw in
         let nd = String.length digits in
         let body =
           if exp < -4 || exp > 15
@@ -437,12 +474,43 @@ end = struct
       Buffer.add_char buf '"'
     ;;
 
+    (* Python's default sys.int_info.default_max_str_digits. *)
+    let max_int_digits = 4300
+
+    (* Emit an integer literal only if it already is Python's int repr. *)
+    let add_intlit buf s =
+      let n = String.length s in
+      let digits = if n > 0 && s.[0] = '-' then String.sub s 1 (n - 1) else s in
+      let nd = String.length digits in
+      if
+        nd = 0
+        || not
+             (String.for_all
+                (function
+                  | '0' .. '9' -> true
+                  | _ -> false)
+                digits)
+      then unsupported "malformed integer literal"
+      else if nd > 1 && digits.[0] = '0'
+      then unsupported "integer literal with a leading zero"
+      else if digits = "0" && nd < n
+      then unsupported "negative zero integer literal"
+      else if nd > max_int_digits
+      then
+        unsupported
+          (Printf.sprintf
+             "integer literal with %d digits (Python limit %d)"
+             nd
+             max_int_digits)
+      else Buffer.add_string buf s
+    ;;
+
     let rec add buf (j : Yojson.Safe.t) =
       match j with
       | `Null -> Buffer.add_string buf "null"
       | `Bool b -> Buffer.add_string buf (if b then "true" else "false")
       | `Int i -> Buffer.add_string buf (string_of_int i)
-      | `Intlit _ -> unsupported "integer outside the OCaml int range"
+      | `Intlit s -> add_intlit buf s
       | `Float f -> Buffer.add_string buf (float_repr f)
       | `String s -> add_string buf s
       | `List l ->

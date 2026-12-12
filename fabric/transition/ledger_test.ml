@@ -275,12 +275,8 @@ let fixture_test path =
     "crowd_baseline out of range rejected"
     is_bad_prob
     (submit_forecast ledger (simple ~crowd_baseline:2.0 later));
-  (* Exponent floats and valid non-ASCII are now supported (see canonical_test);
-     these are the remaining fail-closed cases. *)
-  expect
-    "power-of-two float needing 16+ digits unsupported"
-    is_unsupported
-    (submit_forecast ledger (simple ~prob:(Float.ldexp 1.0 (-30)) later));
+  (* Exponent floats, powers of two, big ints and valid non-ASCII are now
+     supported (see canonical_test, numeric_test); these still fail closed. *)
   expect
     "negative zero unsupported"
     is_unsupported
@@ -311,13 +307,15 @@ let fixture_test path =
        ledger
        (simple ~citations:[ `Assoc [ "k", `Int 1; "k", `Int 2 ] ] later));
   expect
-    "out-of-range int literal unsupported"
+    "int literal beyond Python's 4300 digits unsupported"
     is_unsupported
     (submit_forecast
        ledger
-       (simple
-          ~citations:[ `Assoc [ "n", `Intlit "123456789012345678901234567890" ] ]
-          later));
+       (simple ~citations:[ `Assoc [ "n", `Intlit (String.make 4301 '9') ] ] later));
+  expect
+    "non-canonical int literal unsupported"
+    is_unsupported
+    (submit_forecast ledger (simple ~citations:[ `Assoc [ "n", `Intlit "0123" ] ] later));
   expect
     "live mode refused on simulation db"
     (( = ) Separate_databases)
@@ -603,20 +601,37 @@ let canonical_test () =
     ; 1e22, "1e+22"
     ; 1e100, "1e+100"
     ; 1.7976931348623157e308, "1.7976931348623157e+308"
+      (* Powers of two (asymmetric rounding interval), formerly rejected. *)
+    ; Float.ldexp 1.0 (-30), "9.313225746154785e-10"
+    ; Float.ldexp 1.0 60, "1.152921504606847e+18"
+    ; Float.ldexp 1.0 (-1022), "2.2250738585072014e-308"
+    ; Float.ldexp 1.0 53, "9007199254740992.0"
+    ; Float.ldexp 1.0 (-1074), "5e-324"
+      (* 2^-44 = 5.684341886080801486968994140625e-14. The nearest 16-digit
+         decimal ...801e-14 lies outside the narrow lower half-gap; the upward
+         neighbour ...802e-14 is inside the wider upper one, so Python prints 16
+         digits where a nearest-only search would print 17 (...8015e-14). *)
+    ; Float.ldexp 1.0 (-44), "5.684341886080802e-14"
+    ; -.Float.ldexp 1.0 (-44), "-5.684341886080802e-14"
     ];
+  check
+    "2^-44 nearest 16-digit decimal does not round-trip (probe is live)"
+    (float_of_string "5.684341886080801e-14" <> Float.ldexp 1.0 (-44));
+  (* CPython 3.13.15: SHA-256 of repr(2.**i) plus LF, i=-1074..1023. *)
+  let powers =
+    List.init 2098 (fun n ->
+      get "power" (canonical_json (`Float (Float.ldexp 1. (n - 1074)))) ^ "\n")
+  in
+  check
+    "canonical Python spelling across all binary64 powers of two"
+    (sha256_hex (String.concat "" powers)
+     = "8aba9d55b380187da683ba0518d653e2e387aac2acf8b9f563a8e2d01a9ccecd");
   List.iter
     (fun f ->
        check
          (Printf.sprintf "float %h rejected" f)
          (is_unsupported_result (canonical_json (`Float f))))
-    [ Float.ldexp 1.0 (-30)
-    ; Float.ldexp 1.0 60
-    ; Float.ldexp 1.0 (-1022)
-    ; -0.0
-    ; Float.nan
-    ; Float.infinity
-    ; Float.neg_infinity
-    ];
+    [ -0.0; Float.nan; Float.infinity; Float.neg_infinity ];
   (* Code-point order, not UTF-16 order: U+FFFF sorts before U+1F600. *)
   encodes
     "nested objects sort keys by code point"
@@ -636,7 +651,58 @@ let canonical_test () =
     ; "nested negative zero", `List [ `Assoc [ "k", `List [ `Float (-0.0) ] ] ]
     ; "nested infinity", `Assoc [ "k", `Assoc [ "x", `Float Float.infinity ] ]
     ; "nested duplicate key", `Assoc [ "o", `Assoc [ "k", `Int 1; "k", `Int 2 ] ]
-    ; "nested big int", `Assoc [ "o", `List [ `Intlit "123456789012345678901234567890" ] ]
+    ; "nested 4301-digit int", `Assoc [ "o", `List [ `Intlit (String.make 4301 '7') ] ]
+    ];
+  (* Big ints: json.dumps prints int repr; literals are passed through only when
+     already in that spelling. *)
+  let big4300 = "1" ^ String.make 4299 '0' in
+  List.iter
+    (fun s ->
+       check
+         (Printf.sprintf
+            "int literal %s (%d chars) printed verbatim"
+            (String.sub s 0 (min 24 (String.length s)))
+            (String.length s))
+         (canonical_json (`Intlit s) = Ok s))
+    [ "123456789012345678901234567890"
+    ; "-123456789012345678901234567890"
+    ; "4611686018427387904"
+    ; "-4611686018427387905"
+    ; "9223372036854775808"
+    ; "0"
+    ; "7"
+    ; big4300
+    ; "-" ^ big4300
+    ];
+  encodes
+    "big int nested in sorted object"
+    (`Assoc
+        [ "z", `Intlit "-99999999999999999999"
+        ; "a", `List [ `Intlit "18446744073709551616" ]
+        ])
+    {|{"a":[18446744073709551616],"z":-99999999999999999999}|};
+  List.iter
+    (fun s ->
+       check
+         ("int literal rejected: "
+          ^ String.escaped (String.sub s 0 (min 24 (String.length s))))
+         (is_unsupported_result (canonical_json (`Intlit s))))
+    [ ""
+    ; "-"
+    ; "-0"
+    ; "00"
+    ; "0123"
+    ; "-0123"
+    ; "+5"
+    ; " 5"
+    ; "5 "
+    ; "1e5"
+    ; "12.0"
+    ; "0x10"
+    ; "1_000"
+    ; "\xd9\xa3"
+    ; String.make 4301 '9'
+    ; "-" ^ String.make 4301 '9'
     ];
   (* verify_chain re-reads stored rationale JSON with Yojson and re-encodes it. *)
   let reencode raw =
@@ -658,14 +724,25 @@ let canonical_test () =
     (match reencode stored with
      | Ok p -> contains p ({|"rationale_citations":|} ^ stored ^ ",")
      | Error _ -> false);
+  let stored_num =
+    {|[{"b":123456789012345678901234567890,"m":-9223372036854775809,"p":[5.684341886080802e-14,1.152921504606847e+18,2.2250738585072014e-308]}]|}
+  in
+  check
+    "stored big ints and powers of two re-encode byte for byte"
+    (match reencode stored_num with
+     | Ok p -> contains p ({|"rationale_citations":|} ^ stored_num ^ ",")
+     | Error _ -> false);
   List.iter
     (fun raw ->
-       check ("stored JSON rejected: " ^ raw) (is_unsupported_result (reencode raw)))
+       check
+         ("stored JSON rejected: " ^ String.sub raw 0 (min 40 (String.length raw)))
+         (is_unsupported_result (reencode raw)))
     [ {|[{"k":"\ud800"}]|}
     ; {|[{"k":"\udc00"}]|}
     ; {|[{"k":-0.0}]|}
     ; {|[{"k":NaN}]|}
-    ; {|[{"k":123456789012345678901234567890}]|}
+    ; {|[{"k":1e400}]|}
+    ; {|[{"k":|} ^ String.make 4301 '9' ^ "}]"
     ; {|[{"k":1}|}
     ]
 ;;
@@ -847,6 +924,57 @@ let unicode_test path =
   check "stored lone surrogate fails closed" (is_unsupported_result (verify_chain ledger))
 ;;
 
+(* Formerly unsupported numerics through a full submit / verify cycle. The payload
+   is the hand-written Python json.dumps(sort_keys=True, separators=(",", ":")). *)
+let numeric_test path =
+  let now = ref (time "2025-01-01T00:00:00Z") in
+  let ledger = get "open numeric" (open_ledger (sim now) path) in
+  let rationale =
+    {|[{"big":-123456789012345678901234567890,"p60":1.152921504606847e+18,"tiny":2.2250738585072014e-308}]|}
+  in
+  let payload =
+    {|{"crowd_baseline":9.313225746154785e-10,"entity_id":"e","forecast_id":"num-0001","horizon_end":"2025-01-02T00:00:00+00:00","pod_id":"pod","prev_hash":"|}
+    ^ genesis_hash
+    ^ {|","prob_estimate":5.684341886080802e-14,"rationale_citations":|}
+    ^ rationale
+    ^ {|,"submitted_at":"2025-01-01T00:00:00+00:00","target_event":"event"}|}
+  in
+  let e =
+    get
+      "submit numeric"
+      (submit_forecast
+         ledger
+         (simple
+            ~forecast_id:"num-0001"
+            ~prob:(Float.ldexp 1.0 (-44))
+            ~crowd_baseline:(Float.ldexp 1.0 (-30))
+            ~citations:
+              [ `Assoc
+                  [ "tiny", `Float (Float.ldexp 1.0 (-1022))
+                  ; "big", `Intlit "-123456789012345678901234567890"
+                  ; "p60", `Float (Float.ldexp 1.0 60)
+                  ]
+              ]
+            (time "2025-01-02T00:00:00Z")))
+  in
+  check "numeric entry_hash = sha256(Python payload)" (e.entry_hash = sha256_hex payload);
+  check
+    "numeric rationale stored with exact spellings"
+    (List.nth (List.hd (dump path "forecasts")) 9 = Some rationale);
+  check
+    "numeric chain verifies after re-reading REAL columns"
+    (verify_chain ledger = Ok true);
+  expect
+    "malformed int literal still rejected without a write"
+    (function
+      | Unsupported _ -> true
+      | _ -> false)
+    (submit_forecast
+       ledger
+       (simple ~citations:[ `Assoc [ "n", `Intlit "-0" ] ] (time "2025-01-03T00:00:00Z")));
+  check "numeric count unchanged by rejection" (count_forecasts ledger = Ok 1)
+;;
+
 let guard name f =
   try f () with
   | e -> check (name ^ " raised " ^ Printexc.to_string e) false
@@ -873,7 +1001,8 @@ let () =
        guard "legacy" (fun () -> legacy_test (in_dir "legacy.sqlite"));
        guard "canonical" canonical_test;
        guard "timestamps" time_test;
-       guard "unicode" (fun () -> unicode_test (in_dir "unicode.sqlite")));
+       guard "unicode" (fun () -> unicode_test (in_dir "unicode.sqlite"));
+       guard "numeric" (fun () -> numeric_test (in_dir "numeric.sqlite")));
   if !failures > 0
   then (
     Printf.printf "%d check(s) failed\n" !failures;
