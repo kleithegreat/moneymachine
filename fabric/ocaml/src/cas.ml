@@ -123,14 +123,26 @@ let publish parent dest compressed =
       Posix.rename tmp dest)
 ;;
 
-let with_parent parent f =
-  Core_unix.mkdir_p parent;
+let with_dir parent f =
   let dir = Posix.openfile parent [ Posix.O_RDONLY; Posix.O_CLOEXEC ] 0 in
-  Exn.protect
-    ~finally:(fun () -> Posix.close dir)
-    ~f:(fun () ->
-      Core_unix.flock_blocking dir Core_unix.Flock_command.lock_exclusive;
-      f dir)
+  Exn.protect ~finally:(fun () -> Posix.close dir) ~f:(fun () -> f dir)
+;;
+
+let with_parent ~root parent f =
+  Core_unix.mkdir_p parent;
+  with_dir parent (fun dir ->
+    Core_unix.flock_blocking dir Core_unix.Flock_command.lock_exclusive;
+    let result = f dir in
+    (* A prior writer may have died after rename. Also sync on deduplication,
+       including the directory entries leading from the store root to the shard. *)
+    Posix.fsync dir;
+    let rec sync_parents p =
+      let above = Filename.dirname p in
+      with_dir above Posix.fsync;
+      if not (String.equal above root || String.equal above p) then sync_parents above
+    in
+    sync_parents parent;
+    result)
 ;;
 
 let put ?uri_prefix ?(level = 9) ~root raw =
@@ -140,38 +152,42 @@ let put ?uri_prefix ?(level = 9) ~root raw =
   | Ok dest, Ok uri ->
     (try
        let parent = Filename.dirname dest in
-       with_parent parent (fun dir ->
-         let already_valid =
-           match Sys_unix.file_exists ~follow_symlinks:true dest with
-           | `No | `Unknown -> None
-           | `Yes ->
-             let blob = In_channel.read_all dest in
-             (match decompress_checked ~digest blob with
-              | Ok _ -> Some (String.length blob)
-              | Error _ ->
-                quarantine_corrupt dest blob;
-                None)
-         in
-         match already_valid with
-         | Some compressed_size ->
-           Ok
-             { sha256 = digest
-             ; uri
-             ; byte_size = String.length raw
-             ; compressed_size
-             ; existed = true
-             }
-         | None ->
-           let compressed = zstd_compress raw level in
-           publish parent dest compressed;
-           Posix.fsync dir;
-           Ok
-             { sha256 = digest
-             ; uri
-             ; byte_size = String.length raw
-             ; compressed_size = String.length compressed
-             ; existed = false
-             })
+       with_parent
+         ~root:(Filename.dirname (Filename.concat root "cas"))
+         parent
+         (fun dir ->
+            let already_valid =
+              match Posix.lstat dest with
+              | exception Posix.Unix_error (Posix.ENOENT, _, _) -> None
+              | { st_kind = Posix.S_REG; _ } ->
+                let blob = In_channel.read_all dest in
+                (match decompress_checked ~digest blob with
+                 | Ok _ -> Some (String.length blob)
+                 | Error _ ->
+                   quarantine_corrupt dest blob;
+                   Posix.fsync dir;
+                   None)
+              | _ -> raise (Sys_error ("not a regular CAS object: " ^ dest))
+            in
+            match already_valid with
+            | Some compressed_size ->
+              Ok
+                { sha256 = digest
+                ; uri
+                ; byte_size = String.length raw
+                ; compressed_size
+                ; existed = true
+                }
+            | None ->
+              let compressed = zstd_compress raw level in
+              publish parent dest compressed;
+              Ok
+                { sha256 = digest
+                ; uri
+                ; byte_size = String.length raw
+                ; compressed_size = String.length compressed
+                ; existed = false
+                })
      with
      | Zstd_error msg -> Error (sprintf "zstd compression failed: %s" msg)
      | Sys_error msg -> Error msg
