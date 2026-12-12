@@ -13,3 +13,8 @@
  (name selection_test)
  (modules selection_test)
  (libraries selection yojson))
+
+(executable
+ (name probe)
+ (public_name probe)
+ (modules probe))

@@ -469,6 +469,10 @@
         // {
           mmfabric = app (mmfabricFor pkgs).package;
           selection = app self.packages.x86_64-linux.mmpods;
+          probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/probe";
+          };
           mmwiki = app (mmwikiFor pkgs).package;
           wiki = app (pkgs.writeShellApplication {
             name = "wiki";
