@@ -48,6 +48,9 @@ python -m fabric --root data/fabric init
 # Validate YAML source manifests
 python -m fabric validate-manifests
 
+# Static endpoint counts, registry coverage and credential checks (no keys)
+nix eval --raw .#checks.x86_64-linux.feed-plan.text | jq .
+
 # Inspect table counts and ledger status
 python -m fabric --root data/fabric status
 
@@ -60,6 +63,10 @@ python -m fabric --root data/fabric ingest-datalayer --live-dir "$POLL_FIXTURE"
 # Ingest Hyperliquid Parquet archives or WS .jsonl(.zst) captures
 python -m fabric --root data/fabric ingest-hl-ws --input "$BOOK_FIXTURE"
 
+# Pre-score inventory: one synthetic or explicitly released single-coin
+# mmrec l2Book JSONL stream, half-open event interval and gap threshold in ms
+nix run .#mmfabric -- book-coverage TEST 1700000000000 1700000060000 5000 < "$ONE_COIN_JSONL"
+
 # Launch scoped FastMCP server for an agent pod
 python -m fabric --root data/fabric mcp --pod-id pod_b --blinding BLINDED_ENTITIES
 
@@ -68,6 +75,27 @@ printf 'raw-bytes' | nix run .#mmfabric -- cas-put --root data/fabric
 nix run .#mmfabric -- cas-verify --root data/fabric <sha256>
 nix run .#mmfabric -- cas-get --root data/fabric <sha256>
 ```
+
+The [feed plan](../ops/feed-plan.nix) runs when evaluating the image.
+It checks unique names and literal endpoints, positive polling periods,
+HTTPS, credential destinations and the GDELT discovery rule. A registry
+entry ending in `/` covers that directory; a named endpoint matches exactly.
+Review `unregistered` before rollout: missing attribution on anonymous
+polls is reported, not blocked. Counts say nothing about key availability,
+successful polls or license eligibility.
+
+`book-coverage` accepts pre-November 2026 clocks. Select eligible inputs
+before invoking it. For one recorder channel containing multiple coins use
+`--multiplexed` to count and skip other coins. Keep fast and deep channels
+separate. Otherwise mixed coins fail, as do malformed envelopes or invalid
+timestamps in either mode. Only envelope timing is checked, not depth or tradability.
+Group by coin and exchange millisecond, compare serialized `msg.data` and
+exclude conflicting groups from gap calculations. This can count distinct
+same-ms updates as conflicts. Consistent copies use earliest receipt.
+Event gaps include records without receipts. Known gaps use `max(event,recv)`
+strictly before stop; both include the two edges. Empty coverage is a
+full-window gap. A negative lag is a clock diagnostic. The whole-window
+inventory must never be used to filter historical decisions.
 
 ## 4. Live Homelab Cluster (`moneymachine-live`)
 

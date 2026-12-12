@@ -9,6 +9,8 @@ nix run .#probe -- packet 1
 nix run .#probe -- grade B A B
 nix run .#calibrate
 nix run .#factorial
+nix run .#pilot -- packet main
+nix run .#pilot -- grade AADAcAaCcBBBDACADCCDDACB CDBAADBABDBACCCdDbBdBABB
 nix run .#book-probe
 nix run .#book-probe -- --control noise
 nix run .#book-probe -- --lag-ms 6000
@@ -47,6 +49,11 @@ allows both policies to abstain and reports paired differences by family.
 The [factorial](ocaml/factorial.ml) separates the entry and ranking decisions
 on 6,000 additional markets with the original generator.
 [Results and interpretation](../docs/future-work.md).
+
+**[S2 pilot](../audit/context/2026-12-12-selector.md)** replays locked
+agent ranks and abstentions on 24 fresh markets against three baselines.
+The example grades the Opus main packet and measures control stability;
+the audit includes the Neon pair and both output hashes.
 
 **[Selector v1 replay](selector_trial.py)** retains the Python RNG and exact
 packet formatting required by the published hashes. It generates synthetic training

@@ -1728,3 +1728,27 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   Require a receipt inventory before historical book scores. Public dated
   schema probes and mock polls cannot verify rolling capture; keep the
   protected period sealed.
+- 2026-12-12, GPT-6.3 Astra, Wave 5 under the user's research authorization.
+  After lock `a554b87`, [S2](context/2026-12-12-selector.md) found both
+  selectors matched the supplied-model posterior on all 24 main decisions.
+  The +.01406 ± .00790 paired SE versus training leader therefore supplies
+  no evidence of added value over that rule. One reordered rank changed,
+  with no entry changes. Stop at the planned four calls. Reopen with fresh
+  independent packets, a matched-information baseline and a frozen test of
+  unknown or misspecified structure. Do not infer real-market skill here.
+  E3 (`c290a9e`, `3e53869`) passed synthetic two-clock and multi-coin tests;
+  require released receipts and gap counts before scoring historical books.
+- 2026-12-12, GPT-6.3 Astra, same authorization. Prepare a datalayer-only
+  rollout rather than restart the sole recorder during sealed capture.
+  The Ready workload's last observed digest (rollback reference)
+  `sha256:a30690f1b9f7a24f5c74c8dac22d0538ffaa333c0d00beeb549a9ca17695c430`
+  maps to `d8bbc35` (642 feeds). The new image would also change runtime
+  URL checks from registry certification to HTTPS/hostname. `91028a5`
+  checks the shipped plan before image builds: 644 unique feeds, 17 sources,
+  19 hosts, zero attribution gaps, nine credential routes and one reviewed
+  discovery pattern. Keep anonymous attribution gaps reportable. The shared
+  contact header is documented for BLS and SEC; restrict it to those two
+  exact URLs. Dated samples and `a5be721` mock polls support decoding and
+  receipt handling only. No registry push or rollout. At maintenance,
+  recheck the deployed digest and recovery path, capture interruption times
+  and verify readiness; assess actual delivery only on released inputs.

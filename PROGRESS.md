@@ -12,12 +12,14 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   an earning leader. Agent trajectories beyond final picks need the missing
   original ledgers. [Kernel2](subprojects/confirmation-wall/README.md) is
   partial. No executable replay or Study 2 result.
-- **Verification:** Wave 4 root Nix checks on x86_64-linux, including
-  Lean, OCaml, ty and 340 Python passes with one expected failure.
+- **Verification:** Wave 5 root Nix checks on x86_64-linux, including
+  Lean, OCaml, ty and 341 Python passes with one expected failure.
+  [Feed preflight](ops/feed-plan.nix) and all 74 workload mutations passed.
   Kernel2's separate Wave 3 check still skips step 2 test 5 (protected-date
   admission and shared attempt/result rows).
-- **Next:** establish receipt, clock and gap coverage on explicitly eligible
-  inputs. Freeze the next comparison before scoring. Measure end-to-end
+- **Next:** design a comparison with unknown or misspecified signal structure,
+  matched-information baselines and independent packets. Freeze the budget,
+  uncertainty and stopping rules before exposure. Measure end-to-end
   ingestion and search cost before scaling.
 - **Operations:** during Dec 11 maintenance all three nodes rebooted in sequence.
   Allow for a roughly two-minute recorder interruption on `prodesk7`; pods
@@ -32,9 +34,9 @@ and [research plan](docs/future-work.md) for evidence from earlier waves.
 
 | ID · scope | State | Next action → evidence needed to close |
 |---|---|---|
-| S2 · selector | Astra · protocol `7fae617`, generator `2e4f2f2` · [locked decisions](audit/context/2026-12-12-selector.md) | Both main vectors agree. Grade after commit; compare entry, ranking and control stability. |
-| E3 · Pod E | Opus/Astra · `c290a9e` · [synthetic inventory](fabric/ocaml/test/coverage_test.ml) | Clock, conflict and gap probes passed. Need eligible receipts before historical replay. |
-| F3 · daily feeds | Astra · `a5be721` · May 1–7 2024 requests decoded 5+5 FX and 4 Selic dates | Synthetic recorder → CAS → PIT passed. Deployed digest maps to `d8bbc35`, before the new feeds; no live bank capture established. |
+| S2 · selector | Astra · protocol `7fae617`, generator `2e4f2f2`, lock `a554b87` · [scores](audit/context/2026-12-12-selector.md) | Closed. Both agents matched the posterior on 24/24 main decisions. One control rank flip, no entry flips. No incremental value shown. |
+| E3 · Pod E | Opus/Astra · `c290a9e`, `3e53869` · [synthetic inventory](fabric/ocaml/test/coverage_test.ml) | Clock, conflict, multiplexing and gap checks passed. Historical scoring awaits eligible receipt-bearing captures. |
+| F3 · daily feeds | Astra · `a5be721`, `91028a5` · [dated samples and mock polls](wiki/architecture.md#daily-central-bank-snapshots) | 644 configured; 642 deployed (`d8bbc35`). Plan a datalayer-only cutover at a maintenance window. Verify bank receipt coverage on released inputs. |
 
 Wave 4 closed at `88a2122`: [factorial and book controls](docs/future-work.md),
 [644 feeds and receipt attribution](wiki/architecture.md), OCaml deployment

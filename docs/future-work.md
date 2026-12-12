@@ -85,6 +85,18 @@ of the gain. On the planted families' noise twins, absolute rank effects
 were ≤.00022 and entry saved .00010–.00033. Preserve separate decisions
 and family-level reporting in agent comparisons; no universal winner.
 
+**S2, [frozen pilot and replay](../audit/context/2026-12-12-selector.md).**
+With the signal model supplied, both selectors matched a simple posterior
+rule on all 24 new unscreened markets. Their +.01406 ± .00790 paired
+advantage over the training leader was mostly ranking, with no advantage
+over the posterior. On reordered, relabeled packets, one of 48 ranks
+changed and no entry changed. Four calls are not 48 independent trials.
+Next vary whether the structural prior is given and whether it is correct.
+Give a deterministic estimator the same training evidence and stated
+prior as the agent. Report the true-generator rule separately as a reference
+when its information is privileged. Replicate by independent packet and
+estimate uncertainty over packets, pairing arms within packet.
+
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
 Randomize packet order and balance signal families. Score paired differences
@@ -151,6 +163,12 @@ lagged; paired differences −.01485 ± .00273 and −.00966 ± .00272 (day-bloc
 SE). The size-noise twin lost to both (.28186). At +2s, 3,554 matched with
 .23668 imbalance Brier; +6s left zero matches. The lag changes the eligible
 sample. No historical capture or execution claim.
+
+**E3, `c290a9e`.** The [inventory command](../wiki/operations.md#3-data-fabric-cli-python--m-fabric--mmfabric)
+measures event and availability gaps separately. The synthetic probe now
+applies stress lag *after* clamping negative skew, as the bridge does.
+At +2s the same 3,554 decisions matched (Brier .23668). A timestamped
+archive without receipts cannot establish real-time eligibility.
 
 ### Pod D feasibility
 

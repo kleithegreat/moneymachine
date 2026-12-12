@@ -74,6 +74,19 @@ license filtering. To check a new deployment, compare logged status, body
 schema, lag and PIT coverage on **released inputs only**; configuration and
 historical endpoint checks do not prove capture.
 
+**Wave 5 checks.** Dated queries for 2024-05-01 through 2024-05-07
+returned HTTP 200. Each FX series decoded five dates; Selic decoded four.
+Response SHA-256s (identities of these samples, not guarantees across revisions):
+
+- [BoC](https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json?start_date=2024-05-01&end_date=2024-05-07)
+  `41c7f2e20cbe98cbbc543f6d39075679c15cd501fa6d5b50821f7aa0153ee63a`
+- [BCB](https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados?formato=json&dataInicial=01/05/2024&dataFinal=07/05/2024)
+  `dfd13ed545349d6aecacd806a15f98e3d763a4550890cafa5f5a4c7266b593ea`
+
+The [mock polls](../fabric/tests/test_adapters.py) use the configured
+rolling endpoints. They cross midnight between send and receipt and check
+CAS, point-in-time selection, scoped search and exclusion of HTTP 503.
+
 ## Functional migration: independent work packets
 
 Use [ADR 0002](adrs/0002-polyglot-language-hierarchy.md) for language choices.
