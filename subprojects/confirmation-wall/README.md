@@ -10,6 +10,9 @@ partial. Study 2 has no reported result.
   ```bash
   nix flake check -L ./subprojects/confirmation-wall/kernel2
   ```
+  `Ledger.step` and `Ledger.replay` now check fill and funding times against
+  the compiled half-open windows before invoking the ledger. The shared
+  attempt/result row half of step 2 test 5 still awaits step 9 persistence.
 - [`reference/`](reference/): Stage 6 Lean 4 reference kernel (`refmm` executable & `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`.
 - [`kernel-v1/`](kernel-v1/): Archived v1 pilot DSL, canonical semantics, invariants documentation, and `admitted/` / `adversarial/` regression test fixtures (`CANONICAL.md`, `DSL.md`, `INVARIANTS.md`).
 

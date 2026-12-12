@@ -342,11 +342,113 @@ let test_3 () =
     [ "0", "1"; "1", "1" ]
 ;;
 
-let test_5 () =
-  Printf.printf
-    "SKIP: step 2 test 5 waits on step 9: replay protected-date admission and the shared \
-     attempt/result SQLite rows are not built yet.\n\
-     %!"
+(* Test 5 has two halves. The first, protected-date admission, is built here:
+   Ledger.step and Ledger.replay refuse a dated event in an unreleased window of
+   the compiled-in policy with R_PROTECTED before the Lean ledger sees it. The
+   second, writing the replay's result through the shared attempt/result rows,
+   needs step 9's SQLite ledger and stays marked as waiting on it. All dates are
+   synthetic boundary values; no protected recording is read. *)
+
+let refused name result =
+  match result with
+  | Error "R_PROTECTED" -> ()
+  | Error code ->
+    failwith (Printf.sprintf "FAIL: %s: got %s, expected R_PROTECTED" name code)
+  | Ok _ -> failwith ("FAIL: " ^ name ^ ": protected-dated event admitted")
+;;
+
+let canonical windows =
+  "["
+  ^ String.concat
+      ","
+      (List.map
+         (fun (w : L.window) ->
+            Printf.sprintf
+              "{\"start\":%Ld,\"end\":%Ld,\"released\":%b}"
+              w.start_ms
+              w.end_ms
+              w.released)
+         windows)
+  ^ "]"
+;;
+
+let malformed text =
+  match L.windows_of_json text with
+  | _ -> false
+  | exception Failure _ -> true
+  | exception Yojson.Json_error _ -> true
+;;
+
+let test_5_admission () =
+  let policy = L.protected_windows () in
+  check
+    "admission reads the engine's compiled policy text faithfully"
+    (canonical policy = Mm2_lean.Machine.windows_json ());
+  let window =
+    match List.filter (fun (w : L.window) -> not w.released) policy with
+    | w :: _ -> w
+    | [] -> failwith "FAIL: no unreleased window in the policy; test 5 is vacuous"
+  in
+  let before = Int64.pred window.start_ms
+  and after = window.end_ms in
+  check
+    "boundary times outside every unreleased window"
+    (not (L.protected_at policy before || L.protected_at policy after));
+  let cash = "1000", "1" in
+  let bad : L.tier = { base with name = "bad"; maker = "2", "1" } in
+  List.iter
+    (fun inside ->
+       let context = Printf.sprintf "time %Ld" inside in
+       let dated = fill inside 0 (q 1) (q 100) in
+       refused
+         (context ^ " replay of one fill")
+         (L.replay ~cash ~coins:2 [ free ] [ dated ]);
+       refused
+         (context ^ " replay after an admitted fill")
+         (L.replay ~cash ~coins:2 [ free ] [ fill before 0 (q 1) (q 100); dated ]);
+       refused
+         (context ^ " funding event")
+         (L.replay ~cash ~coins:2 [ free ] [ funding inside 0 (q 100) Q.zero ]);
+       refused
+         (context ^ " before the schedule is judged")
+         (L.replay ~cash ~coins:2 [ base; bad ] [ dated ]);
+       refused (context ^ " step") (L.step [ free ] (L.initial cash 2) dated))
+    [ window.start_ms; Int64.pred window.end_ms ];
+  let rows =
+    replay
+      [ free ]
+      [ fill before 0 (q 1) (q 100); fill ~role:L.Taker after 0 (q (-1)) (q 102) ]
+  in
+  check "both boundary fills admitted" (List.length rows = 2);
+  expect_q
+    "boundary replay is the ordinary ledger"
+    (L.view (List.nth rows 1).state).cash
+    (q 1002);
+  let everything : L.window =
+    { start_ms = Int64.min_int; end_ms = Int64.max_int; released = false }
+  in
+  check "absorption carries no date" (L.admit ~windows:[ everything ] [ L.Absorb ] = Ok ());
+  let synthetic : L.window = { start_ms = 10L; end_ms = 20L; released = false } in
+  List.iter
+    (fun (time, expected) ->
+       check
+         (Printf.sprintf "synthetic window [10, 20) at %Ld" time)
+         (L.admit ~windows:[ synthetic ] [ fill time 0 (q 1) (q 1) ] = expected))
+    [ 9L, Ok (); 10L, Error "R_PROTECTED"; 19L, Error "R_PROTECTED"; 20L, Ok () ];
+  let released = { synthetic with released = true } in
+  check
+    "a released window admits"
+    (L.admit ~windows:[ released ] [ fill 15L 0 (q 1) (q 1) ] = Ok ());
+  List.iter
+    (fun text -> check ("policy text refused: " ^ text) (malformed text))
+    [ "{}"
+    ; "[1]"
+    ; "[{\"start\":1,\"end\":2}]"
+    ; "[{\"start\":1,\"end\":2,\"released\":false,\"note\":0}]"
+    ; "[{\"start\":2,\"end\":2,\"released\":false}]"
+    ; "[{\"start\":1,\"end\":2,\"released\":0}]"
+    ; "[{\"start\":\"1\",\"end\":2,\"released\":false}]"
+    ]
 ;;
 
 let () =
@@ -355,5 +457,9 @@ let () =
        test ();
        Printf.printf "ledger: step 2 test %d passed\n%!" number)
     [ 1, test_1; 2, test_2; 3, test_3 ];
-  test_5 ()
+  test_5_admission ();
+  print_endline "ledger: step 2 test 5, protected-date admission half, passed";
+  print_endline
+    "SKIP: step 2 test 5, shared-rows half, waits on step 9: the replay's result is not \
+     yet written through the attempt/result SQLite rows, which are not built."
 ;;

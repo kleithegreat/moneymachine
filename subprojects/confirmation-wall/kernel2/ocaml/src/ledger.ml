@@ -194,33 +194,111 @@ let marked operation state marks =
 let equity = marked "ledger_equity"
 let unrealized = marked "ledger_unrealized"
 
+(* Protected-date admission (brief 3, step 2 test 5; A13). The windows are the
+   engine's compiled-in policy, read back through [Machine.windows_json], the
+   canonical text the identity hashes; nothing at run time chooses them. A dated
+   event (a fill's or a funding event's [time]) in an unreleased window [start,
+   end) is refused with R_PROTECTED, exactly the predicate MachineCore's [feed]
+   applies. The check runs before any event reaches the Lean ledger, so no
+   receipt is ever computed from a protected-dated value; it therefore precedes
+   E_FEE_SCHEDULE. [Absorb] carries no date and is never protected. *)
+type window =
+  { start_ms : int64
+  ; end_ms : int64
+  ; released : bool
+  }
+
+let windows_of_json text =
+  let refuse reason = failwith ("Ledger.windows_of_json: " ^ reason) in
+  let integer = function
+    | `Int n -> Int64.of_int n
+    | `Intlit s -> Int64.of_string s
+    | _ -> refuse "a window's start and end are integers"
+  in
+  match Yojson.Safe.from_string text with
+  | `List entries ->
+    List.map
+      (function
+        | `Assoc fields ->
+          let keys = List.sort compare (List.map fst fields) in
+          if keys <> [ "end"; "released"; "start" ]
+          then refuse "a window is exactly {start, end, released}";
+          let start_ms = integer (List.assoc "start" fields)
+          and end_ms = integer (List.assoc "end" fields) in
+          let released =
+            match List.assoc "released" fields with
+            | `Bool released -> released
+            | _ -> refuse "released is a boolean"
+          in
+          if Int64.compare start_ms end_ms >= 0 then refuse "window ends before it starts";
+          { start_ms; end_ms; released }
+        | _ -> refuse "a window is exactly {start, end, released}")
+      entries
+  | _ -> refuse "the policy is a list of windows"
+;;
+
+let compiled_windows = lazy (windows_of_json (Machine.windows_json ()))
+let protected_windows () = Lazy.force compiled_windows
+
+let protected_at windows time =
+  List.exists
+    (fun w ->
+       (not w.released)
+       && Int64.compare w.start_ms time <= 0
+       && Int64.compare time w.end_ms < 0)
+    windows
+;;
+
+let event_time = function
+  | Fill { time; _ } | Funding { time; _ } -> Some time
+  | Absorb -> None
+;;
+
+let admit ~windows events =
+  if
+    List.exists
+      (fun event ->
+         match event_time event with
+         | Some time -> protected_at windows time
+         | None -> false)
+      events
+  then Error "R_PROTECTED"
+  else Ok ()
+;;
+
 let step schedule state event =
-  let arguments = words (schedule_tokens schedule @ [ state ] @ event_tokens event) in
-  match call "ledger_step" arguments with
-  | "error" :: code :: _ -> Error code
-  | "ok" :: rest ->
-    let receipt, _ = read_receipt (coin_count state) rest in
-    Ok receipt
-  | _ -> failwith "Ledger.step: bad reply"
+  match admit ~windows:(protected_windows ()) [ event ] with
+  | Error code -> Error code
+  | Ok () ->
+    let arguments = words (schedule_tokens schedule @ [ state ] @ event_tokens event) in
+    (match call "ledger_step" arguments with
+     | "error" :: code :: _ -> Error code
+     | "ok" :: rest ->
+       let receipt, _ = read_receipt (coin_count state) rest in
+       Ok receipt
+     | _ -> failwith "Ledger.step: bad reply")
 ;;
 
 let replay ~cash ~coins schedule events =
-  let arguments =
-    words
-      ([ text cash; string_of_int coins ]
-       @ schedule_tokens schedule
-       @ (string_of_int (List.length events) :: List.concat_map event_tokens events))
-  in
-  match call "ledger_replay" arguments with
-  | "error" :: code :: _ -> Error code
-  | "ok" :: count :: rest ->
-    let rec receipts n rest =
-      if n = 0
-      then []
-      else (
-        let receipt, rest = read_receipt coins rest in
-        receipt :: receipts (n - 1) rest)
+  match admit ~windows:(protected_windows ()) events with
+  | Error code -> Error code
+  | Ok () ->
+    let arguments =
+      words
+        ([ text cash; string_of_int coins ]
+         @ schedule_tokens schedule
+         @ (string_of_int (List.length events) :: List.concat_map event_tokens events))
     in
-    Ok (receipts (int_of_string count) rest)
-  | _ -> failwith "Ledger.replay: bad reply"
+    (match call "ledger_replay" arguments with
+     | "error" :: code :: _ -> Error code
+     | "ok" :: count :: rest ->
+       let rec receipts n rest =
+         if n = 0
+         then []
+         else (
+           let receipt, rest = read_receipt coins rest in
+           receipt :: receipts (n - 1) rest)
+       in
+       Ok (receipts (int_of_string count) rest)
+     | _ -> failwith "Ledger.replay: bad reply")
 ;;

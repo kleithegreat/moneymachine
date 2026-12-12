@@ -23,7 +23,7 @@
 (test
  (name ledger_test)
  (modules ledger_test)
- (libraries mm2_lean ledger_test_support)
+ (libraries mm2_lean ledger_test_support yojson)
  (lint
   (pps ppx_js_style)))
 
