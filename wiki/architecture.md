@@ -17,6 +17,32 @@ and [source playbook](../docs/Data%20Fabric%20Source%20Implementation.pdf)
 are proposals. A manifest is not a deployed feed, a theorem about a model
 does not certify an adapter, and a hash does not establish when a fact was known.
 
+## Daily central-bank snapshots
+
+Two 12-hour [polls](../venue/sources/datalayer.json) use
+[`mmfabric daily`](../fabric/ocaml/src/daily.ml). `datalayer.boc-fx` is
+Bank of Canada's indicative daily `FXUSDCAD` and `FXEURCAD`, CAD per unit
+of foreign currency. `datalayer.bcb-selic` is Banco Central do Brasil's
+`selic_effective` (SGS 11), **percent per business day**, not an annual
+rate. Both are [internal research only](../venue/sources.toml).
+
+Each date is a label stored at midnight UTC; `known_at` is the poll receipt,
+even for older observations. Each receipt is a new original snapshot, not a
+publisher revision number. Query PIT at each decision to select the last
+eligible version per day. A missing date in the next five-point window
+does not retract it. This detects changes seen between polls, not intermediate
+versions or historical first publications. Compare the most recent event
+date and receipt to your own freshness limits before using a quote.
+
+The [bridge](../fabric/adapters/datalayer_bridge.py) keeps failed HTTP polls
+out of research results. Daily snapshots additionally require the configured
+URL, recorder millisecond timestamps, valid finite decimal strings, unique
+dates no later than receipt and all expected series. Invalid snapshots stay
+in the recorder, counted as skips. Tests exercise reverse import order and
+license filtering. To check a new deployment, compare logged status, body
+schema, lag and PIT coverage on **released inputs only**; configuration and
+historical endpoint checks do not prove capture.
+
 ## Functional migration: independent work packets
 
 Use [ADR 0002](adrs/0002-polyglot-language-hierarchy.md) for language choices.
@@ -26,11 +52,11 @@ owns common Nix wiring and the final switch. Workers can proceed concurrently:
 
 | Owner / boundary | Deliverable | Cutover evidence |
 |---|---|---|
-| Research · `pods/ocaml` | Separate ranking from abstention after [calibration](../docs/future-work.md) | New seeds, matched null, identical entry rule |
+| Research · `pods/ocaml` | [Factorial and order-book controls](../docs/future-work.md) | Freeze the next comparison before new evidence |
 | Operations · `ops/ocaml` | Retire the old capacity alarm after [activation](../CLUSTER.md#capacity-guard) | Check the installed service and visible alarm; the mirror still imports Python counters |
 | Deployment · `ops/` | Retire shell deployer and test harness; [Nix validation](../ops/validate-workloads.nix) now guards manifest construction | Preserve all 74 mutation cases, stubbed apply/push and refusal on dirty revisions |
 | Data · `fabric/ocaml` | Measure process cost of the [compatibility binding](../fabric/cas.py); `nix develop` supplies `mmfabric` | Check throughput on generated objects before adopting in a hot loop |
-| Forecasting · `fabric/transition` | Broaden OCaml ledger parity before switching Python callers | One simple ASCII fixture matches exactly. Expand float, timestamp, Unicode and citation coverage; reject unsupported inputs |
+| Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores | Keep Python callers until unsupported float, integer and timestamp forms and caller migration are resolved |
 
 Leave the deployed recorder, CLI and mirror together until a crash-recovery
 and image transition is ready. Port the kernel's shell test drivers against

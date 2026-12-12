@@ -31,12 +31,12 @@ The coordinator owns shared build wiring and the [research decisions](audit/deci
 
 | ID · scope | State | Next action → evidence needed to close |
 |---|---|---|
-| E1 · fabric observations | Astra · 27 fabric tests + style passed | [Future mutation/removal](fabric/tests/test_adapters.py) preserves full packets. Rebuild legacy catalogs and isolate histories; benchmark per-frame CAS before scaling. |
-| E2 · Pod E | Opus · fixture implementation | Pass lag, missing-quote and null controls; verify eligible history and receipt times before any historical score. |
+| E1 · fabric observations | Astra · `69628b6` | [Future mutation/removal](fabric/tests/test_adapters.py) preserves full packets. Rebuild legacy catalogs and isolate histories; benchmark per-frame CAS before scaling. |
+| E2 · Pod E | Opus/Astra · [3,553 matched](docs/future-work.md#pod-e-replay-blocker) on 32 synthetic days | Plant beats both controls; noise loses. Verify eligible history and receipt times before any historical score. |
 | S1 · selector | `a641060` · 6,000 fresh markets | [Factorial](docs/future-work.md): abstention saves costs on noise; ranking effect flips by plant. Keep both decisions separate. |
 | D1 · Pod D | Astra · [35 calendar dates](docs/future-work.md#pod-d-feasibility), two delays, one cancellation | Prior archive pair found; direct BLS 403, zero certified receipts. Defer judged study pending prospective capture. |
-| F1 · feed expansion | 642 polls configured; 607 from Fed DDP and Treasury yields | Add independent Canadian and Brazilian series. Verify historical schemas, receipt-gated revisions, licenses and invalid-response exclusions on fixtures. |
-| L1 · `fabric/transition` | One fixture matched | Compare OCaml/Python hashes, settlement and rejection across a wider [parity set](wiki/architecture.md#functional-migration-independent-work-packets). Block cutover on silent differences. |
+| F1 · feed expansion | Astra · [644 feeds configured](wiki/architecture.md#daily-central-bank-snapshots), up from 642 | Historical parser checks passed for three series, fixtures verify delayed revisions and exclusions. Pending deployment and capture verification. |
+| L1 · `fabric/transition` | Opus/Astra · [4 submissions, 3 settlements](fabric/tests/test_views_and_ledger.py) matched | Keep Python callers until unsupported inputs and cutover are resolved. |
 | O1 · `ops/` | Validator complete | Replace `apply.sh`, `push.sh` and their harness with OCaml/Nix. Require all 74 mutations and stubbed deployment checks; no live rollout. |
 
 Update each row at start, material result or blocker, and close. Include the

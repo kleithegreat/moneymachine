@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import json
 import sqlite3
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +14,41 @@ import pytest
 
 from fabric.ledger import ForecastLedger
 from fabric.views import EntityBlinder, PodView
+
+
+def test_native_ledger_replay(tmp_path: Path) -> None:
+    """Replay original inputs, not the OCaml-normalized timestamps or citation strings."""
+    native, reference = tmp_path / "native.db", tmp_path / "reference.db"
+    lines = subprocess.check_output(["ledger-parity", native]).splitlines()
+    opening, *steps, summary = map(json.loads, lines)
+    assert opening == {"op": "open", "simulation": True}
+    now = datetime.fromisoformat(steps[0]["clock"])
+    ledger = ForecastLedger(reference, clock=lambda: now)
+    for step in steps:
+        now = datetime.fromisoformat(step["clock"])
+        if step["op"] == "submit":
+            entry = ledger.submit_forecast(
+                forecast_id=step["forecast_id"],
+                pod_id=step["pod_id"],
+                entity_id=step["entity_id"],
+                target_event=step["target_event"],
+                horizon_end=step["horizon_end_input"],
+                prob_estimate=step["prob_estimate"],
+                crowd_baseline=step["crowd_baseline"],
+                rationale_citations=step["rationale_citations"],
+            )
+            assert entry.entry_hash == step["entry_hash"]
+        else:
+            assert step["op"] == "resolve"
+            ledger.resolve_forecast(step["forecast_id"], step["outcome"], step["evidence_hash_input"])
+    assert ledger.verify_chain() and summary["verify_chain"]
+    assert ledger.count_forecasts() == summary["count_forecasts"] == 4
+    assert ledger.score_summary()["resolved_count"] == 3
+    assert ledger.score_summary() == pytest.approx(summary["score_summary"], abs=1e-14)
+    with sqlite3.connect(reference) as py, sqlite3.connect(native) as ml:
+        for table in ("ledger_origin", "forecasts", "resolutions"):
+            query = f"SELECT * FROM {table} ORDER BY 1"
+            assert py.execute(query).fetchall() == ml.execute(query).fetchall()
 
 
 def test_entity_blinder_determinism_and_redaction() -> None:

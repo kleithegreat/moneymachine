@@ -247,6 +247,7 @@
               tools.lean
               tools.ty
               tools.mmfabric
+              tools.mmledger
               kubectl
               skopeo
               bubblewrap
@@ -406,7 +407,8 @@
             { name, paths, src ? srcAll, select ? "not local", env ? { }, py ? python }:
             pkgs.stdenv.mkDerivation ({
               inherit name src env;
-              nativeBuildInputs = toolsFor py ++ lib.optional (name == "fabric") self.packages.${system}.mmfabric;
+              nativeBuildInputs = toolsFor py ++ lib.optionals (name == "fabric")
+                (with self.packages.${system}; [ mmfabric mmledger ]);
               dontConfigure = true;
               buildPhase = ''
                 export HOME=$TMPDIR SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
@@ -483,6 +485,10 @@
           factorial = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/factorial";
+          };
+          book-probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/book-probe";
           };
           guard = {
             type = "app";

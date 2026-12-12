@@ -13,11 +13,20 @@
 
    Explicit constraints (rejected with [Unsupported], never approximated)
    - Canonical hash JSON matches Python json.dumps(sort_keys=True,
-     separators=(",", ":")) only for: ASCII strings, OCaml-range ints, bools, null,
-     and finite floats other than -0.0 whose Python repr uses fixed notation
-     (decimal exponent in [-4, 15]). Float digits are the shortest printf round trip.
-     Parity is claimed only for simple values such as the frozen fixture
-     (0.75, 0.5, []), NOT for arbitrary Python floats.
+     separators=(",", ":"), ensure_ascii=True) only for: valid UTF-8 strings,
+     OCaml-range ints, bools, null and finite floats other than -0.0.
+     Strings: non-ASCII is escaped as lowercase \uXXXX, astral code points as UTF-16
+     surrogate pairs, as Python does. Invalid UTF-8 (stray or truncated bytes,
+     overlong forms, encoded surrogates, > U+10FFFF) is rejected. Object keys sort
+     by UTF-8 bytes, which is Python's code-point order.
+     Floats: Python repr = shortest round-trip digits (printf %e searched upwards,
+     checked with strtod), fixed notation for decimal exponents in [-4, 15],
+     otherwise d[.ddd]e+XX / e-XX. A power of two needing >= 16 digits is
+     rejected: its asymmetric rounding interval is where this search could
+     disagree with Python's dtoa.
+   - Stored rationale JSON containing lone surrogates (Python can write them) is
+     rejected when re-read, so verify_chain returns an error rather than a verdict.
+   - forecast_id, pod_id, entity_id and target_event must not contain NUL.
    - Timestamps are abstract UTC instants in microseconds, years 0001-9999.
      Accepted ISO input: YYYY-MM-DDTHH:MM:SS[.f{1,6}][Z|+HH:MM|-HH:MM]. A timestamp
      with no offset is read as UTC. Output matches Python datetime.isoformat() in UTC.
@@ -354,9 +363,14 @@ end = struct
         let a = Float.abs f in
         let rec shortest p =
           let s = Printf.sprintf "%.*e" (p - 1) a in
-          if p >= 17 || float_of_string s = a then s else shortest (p + 1)
+          if p >= 17 || float_of_string s = a then p, s else shortest (p + 1)
         in
-        let s = shortest 1 in
+        let p, s = shortest 1 in
+        (* Below a power of two the gap halves, so the nearest p-digit decimal can
+           miss while a farther one (Python's choice) round-trips. That needs ~17
+           digits; refuse from 16 on. *)
+        if p >= 16 && fst (Float.frexp a) = 0.5
+        then unsupported (Printf.sprintf "power-of-two float %h needs %d digits" f p);
         let e = String.index s 'e' in
         let exp = int_of_string (String.sub s (e + 1) (String.length s - e - 1)) in
         let rec strip d =
@@ -366,11 +380,14 @@ end = struct
         let digits =
           strip (String.concat "" (String.split_on_char '.' (String.sub s 0 e)))
         in
-        if exp < -4 || exp > 15
-        then unsupported (Printf.sprintf "float %.17g needs exponent notation" f);
         let nd = String.length digits in
         let body =
-          if exp < 0
+          if exp < -4 || exp > 15
+          then
+            String.sub digits 0 1
+            ^ (if nd > 1 then "." ^ String.sub digits 1 (nd - 1) else "")
+            ^ Printf.sprintf "e%c%02d" (if exp < 0 then '-' else '+') (abs exp)
+          else if exp < 0
           then "0." ^ String.make (-exp - 1) '0' ^ digits
           else if nd > exp + 1
           then
@@ -382,24 +399,41 @@ end = struct
         (if f < 0.0 then "-" else "") ^ body)
     ;;
 
-    (* json.dumps default ensure_ascii escaping, restricted to ASCII input. *)
+    (* json.dumps default ensure_ascii escaping of strictly validated UTF-8. *)
     let add_string buf s =
+      let n = String.length s in
+      let u16 c = Printf.bprintf buf "\\u%04x" c in
+      let rec go i =
+        if i < n
+        then (
+          let b = Char.code s.[i] in
+          if b < 0x80
+          then (
+            (match s.[i] with
+             | '"' -> Buffer.add_string buf "\\\""
+             | '\\' -> Buffer.add_string buf "\\\\"
+             | '\n' -> Buffer.add_string buf "\\n"
+             | '\r' -> Buffer.add_string buf "\\r"
+             | '\t' -> Buffer.add_string buf "\\t"
+             | '\b' -> Buffer.add_string buf "\\b"
+             | '\012' -> Buffer.add_string buf "\\f"
+             | c when b < 0x20 || b = 0x7f -> u16 (Char.code c)
+             | c -> Buffer.add_char buf c);
+            go (i + 1))
+          else (
+            let decoded = String.get_utf_8_uchar s i in
+            if not (Uchar.utf_decode_is_valid decoded) then unsupported "invalid UTF-8";
+            let cp = Uchar.to_int (Uchar.utf_decode_uchar decoded) in
+            if cp < 0x10000
+            then u16 cp
+            else (
+              let v = cp - 0x10000 in
+              u16 (0xd800 lor (v lsr 10));
+              u16 (0xdc00 lor (v land 0x3ff)));
+            go (i + Uchar.utf_decode_length decoded)))
+      in
       Buffer.add_char buf '"';
-      String.iter
-        (fun c ->
-           match c with
-           | '"' -> Buffer.add_string buf "\\\""
-           | '\\' -> Buffer.add_string buf "\\\\"
-           | '\n' -> Buffer.add_string buf "\\n"
-           | '\r' -> Buffer.add_string buf "\\r"
-           | '\t' -> Buffer.add_string buf "\\t"
-           | '\b' -> Buffer.add_string buf "\\b"
-           | '\012' -> Buffer.add_string buf "\\f"
-           | c when Char.code c > 0x7f -> unsupported "non-ASCII text"
-           | c when Char.code c < 0x20 || Char.code c = 0x7f ->
-             Printf.bprintf buf "\\u%04x" (Char.code c)
-           | c -> Buffer.add_char buf c)
-        s;
+      go 0;
       Buffer.add_char buf '"'
     ;;
 
@@ -803,6 +837,14 @@ end = struct
         | Some id when id <> "" -> id
         | _ -> uuid4 ()
       in
+      List.iter
+        (fun (name, v) ->
+           if String.contains v '\000' then fail (Unsupported (name ^ " contains NUL")))
+        [ "forecast_id", forecast_id
+        ; "pod_id", f.pod_id
+        ; "entity_id", f.entity_id
+        ; "target_event", f.target_event
+        ];
       let citations =
         List.map
           (fun (c : Yojson.Safe.t) ->

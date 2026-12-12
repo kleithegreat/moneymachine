@@ -275,18 +275,31 @@ let fixture_test path =
     "crowd_baseline out of range rejected"
     is_bad_prob
     (submit_forecast ledger (simple ~crowd_baseline:2.0 later));
+  (* Exponent floats and valid non-ASCII are now supported (see canonical_test);
+     these are the remaining fail-closed cases. *)
   expect
-    "exponent-notation float unsupported"
+    "power-of-two float needing 16+ digits unsupported"
     is_unsupported
-    (submit_forecast ledger (simple ~prob:1e-5 later));
+    (submit_forecast ledger (simple ~prob:(Float.ldexp 1.0 (-30)) later));
   expect
     "negative zero unsupported"
     is_unsupported
     (submit_forecast ledger (simple ~prob:(-0.0) later));
-  expect
-    "non-ASCII text unsupported"
-    is_unsupported
-    (submit_forecast ledger (simple ~pod_id:"p\xc3\xa9" later));
+  List.iter
+    (fun (name, f) -> expect name is_unsupported (submit_forecast ledger f))
+    [ "invalid UTF-8 text unsupported", simple ~pod_id:"p\xe9" later
+    ; "UTF-8 encoded surrogate unsupported", simple ~pod_id:"p\xed\xa0\x80" later
+    ; "NUL in a text column unsupported", simple ~pod_id:"p\x00" later
+    ; "NUL in forecast_id unsupported", simple ~forecast_id:"f\x00" later
+    ; ( "invalid UTF-8 in a nested citation unsupported"
+      , simple
+          ~citations:[ `Assoc [ "m", `List [ `Assoc [ "q", `String "\xc0\xaf" ] ] ] ]
+          later )
+    ; ( "nested NaN citation unsupported"
+      , simple ~citations:[ `Assoc [ "m", `Assoc [ "x", `Float Float.nan ] ] ] later )
+    ; ( "nested duplicate key unsupported"
+      , simple ~citations:[ `Assoc [ "m", `Assoc [ "k", `Int 1; "k", `Int 2 ] ] ] later )
+    ];
   expect
     "non-object citation unsupported"
     is_unsupported
@@ -513,6 +526,327 @@ let legacy_test path =
     (List.map (fun r -> List.nth r 4) (dump path "resolutions") = [ Some "bogus" ])
 ;;
 
+let is_unsupported_result = function
+  | Error (Unsupported _) -> true
+  | _ -> false
+;;
+
+(* Expected strings are Python json.dumps(x, sort_keys=True, separators=(",", ":"))
+   and repr(float), written out by hand. *)
+let canonical_test () =
+  let encodes name j expected =
+    check (name ^ " -> " ^ expected) (canonical_json j = Ok expected)
+  in
+  List.iter
+    (fun (s, expected) -> encodes ("string " ^ String.escaped s) (`String s) expected)
+    [ "caf\u{e9}", {|"caf\u00e9"|}
+    ; "\u{80}\u{7ff}\u{800}", {|"\u0080\u07ff\u0800"|}
+    ; "\u{65e5}\u{672c}", {|"\u65e5\u672c"|}
+    ; "\u{2028}", {|"\u2028"|}
+    ; "\u{ffff}", {|"\uffff"|}
+    ; "\u{1F600}", {|"\ud83d\ude00"|}
+    ; "\u{1F4C8}", {|"\ud83d\udcc8"|}
+    ; "\u{10000}", {|"\ud800\udc00"|}
+    ; "\u{10FFFF}", {|"\udbff\udfff"|}
+    ; "\x00\x01\x1f\x7f", {|"\u0000\u0001\u001f\u007f"|}
+    ; "\"\\/\b\012\n\r\t", {|"\"\\/\b\f\n\r\t"|}
+    ];
+  List.iter
+    (fun s ->
+       let name = String.escaped s in
+       check
+         ("invalid UTF-8 rejected: " ^ name)
+         (is_unsupported_result (canonical_json (`String s)));
+       check
+         ("invalid UTF-8 key rejected: " ^ name)
+         (is_unsupported_result (canonical_json (`Assoc [ s, `Null ]))))
+    [ "\xe9"
+    ; "\x80"
+    ; "\xff"
+    ; "\xc0\xaf"
+    ; "\xc1\xbf"
+    ; "\xc3\x28"
+    ; "a\xc3"
+    ; "\xe2\x82"
+    ; "\xe0\x80\xaf"
+    ; "\xed\xa0\x80"
+    ; "\xed\xbf\xbf"
+    ; "\xf0\x80\x80\xaf"
+    ; "\xf0\x9f\x98"
+    ; "\xf4\x90\x80\x80"
+    ; "\xf5\x80\x80\x80"
+    ; "\xf8\x88\x80\x80\x80"
+    ];
+  List.iter
+    (fun (f, expected) ->
+       encodes (Printf.sprintf "float %h" f) (`Float f) expected;
+       check ("repr round-trips: " ^ expected) (float_of_string expected = f))
+    [ 0.5, "0.5"
+    ; 0.1, "0.1"
+    ; 1.0, "1.0"
+    ; 100.0, "100.0"
+    ; -1.5, "-1.5"
+    ; 0.30000000000000004, "0.30000000000000004"
+    ; 0.0001, "0.0001"
+    ; 0.00012345, "0.00012345"
+    ; 1e-05, "1e-05"
+    ; 1.5e-07, "1.5e-07"
+    ; 2.5e-16, "2.5e-16"
+    ; -2.5e-300, "-2.5e-300"
+    ; 5e-324, "5e-324"
+    ; 9.5367431640625e-07, "9.5367431640625e-07"
+    ; 123456789012345.6, "123456789012345.6"
+    ; 1e15, "1000000000000000.0"
+    ; 9999999999999998.0, "9999999999999998.0"
+    ; 1e16, "1e+16"
+    ; 1.5e16, "1.5e+16"
+    ; 1e22, "1e+22"
+    ; 1e100, "1e+100"
+    ; 1.7976931348623157e308, "1.7976931348623157e+308"
+    ];
+  List.iter
+    (fun f ->
+       check
+         (Printf.sprintf "float %h rejected" f)
+         (is_unsupported_result (canonical_json (`Float f))))
+    [ Float.ldexp 1.0 (-30)
+    ; Float.ldexp 1.0 60
+    ; Float.ldexp 1.0 (-1022)
+    ; -0.0
+    ; Float.nan
+    ; Float.infinity
+    ; Float.neg_infinity
+    ];
+  (* Code-point order, not UTF-16 order: U+FFFF sorts before U+1F600. *)
+  encodes
+    "nested objects sort keys by code point"
+    (`Assoc
+        [ "\u{e9}", `Int 1
+        ; "\u{1F600}", `Int 2
+        ; "\u{ffff}", `Int 3
+        ; "Z", `List [ `Assoc [ "y", `Null; "x", `Bool true ]; `List []; `Assoc [] ]
+        ; "a", `Assoc [ "n", `Int (-42); "f", `Float 1e-05; "s", `String "\t" ]
+        ])
+    {|{"Z":[{"x":true,"y":null},[],{}],"a":{"f":1e-05,"n":-42,"s":"\t"},"\u00e9":1,"\uffff":3,"\ud83d\ude00":2}|};
+  List.iter
+    (fun (name, j) ->
+       check (name ^ " rejected") (is_unsupported_result (canonical_json j)))
+    [ ( "nested invalid UTF-8"
+      , `List [ `Assoc [ "k", `List [ `String "ok"; `String "\xe9" ] ] ] )
+    ; "nested negative zero", `List [ `Assoc [ "k", `List [ `Float (-0.0) ] ] ]
+    ; "nested infinity", `Assoc [ "k", `Assoc [ "x", `Float Float.infinity ] ]
+    ; "nested duplicate key", `Assoc [ "o", `Assoc [ "k", `Int 1; "k", `Int 2 ] ]
+    ; "nested big int", `Assoc [ "o", `List [ `Intlit "123456789012345678901234567890" ] ]
+    ];
+  (* verify_chain re-reads stored rationale JSON with Yojson and re-encodes it. *)
+  let reencode raw =
+    hash_payload
+      ~forecast_id:"f"
+      ~pod_id:"p"
+      ~submitted_at:"s"
+      ~entity_id:"e"
+      ~target_event:"t"
+      ~horizon_end:"h"
+      ~prob_estimate:0.5
+      ~crowd_baseline:None
+      ~rationale_json:raw
+      ~prev_hash:genesis_hash
+  in
+  let stored = {|[{"e":"\ud83d\ude00","k":"caf\u00e9","n":[1e-05,1e+16,-42,0.0001]}]|} in
+  check
+    "stored escaped JSON re-encodes byte for byte"
+    (match reencode stored with
+     | Ok p -> contains p ({|"rationale_citations":|} ^ stored ^ ",")
+     | Error _ -> false);
+  List.iter
+    (fun raw ->
+       check ("stored JSON rejected: " ^ raw) (is_unsupported_result (reencode raw)))
+    [ {|[{"k":"\ud800"}]|}
+    ; {|[{"k":"\udc00"}]|}
+    ; {|[{"k":-0.0}]|}
+    ; {|[{"k":NaN}]|}
+    ; {|[{"k":123456789012345678901234567890}]|}
+    ; {|[{"k":1}|}
+    ]
+;;
+
+(* Expected values are Python datetime.fromisoformat(s).astimezone(UTC).isoformat().
+   Rejections include forms Python accepts (+05, +0530, space separator, 7 fraction
+   digits): the port fails closed on those. *)
+let time_test () =
+  List.iter
+    (fun (input, expected) ->
+       check
+         ("timestamp " ^ input ^ " -> " ^ expected)
+         (Result.map Time.to_iso (Time.of_iso input) = Ok expected))
+    [ "2024-02-28T23:59:59.5-01:00", "2024-02-29T00:59:59.500000+00:00"
+    ; "2024-12-31T23:30:00.123-05:45", "2025-01-01T05:15:00.123000+00:00"
+    ; "2025-06-30T12:00:00.000001+14:00", "2025-06-29T22:00:00.000001+00:00"
+    ; "2024-03-01T05:30:00+05:30", "2024-03-01T00:00:00+00:00"
+    ; "2020-01-01T00:00:00", "2020-01-01T00:00:00+00:00"
+    ; "2020-01-01T00:00:00.000000Z", "2020-01-01T00:00:00+00:00"
+    ; "2020-01-01T00:00:00.1+00:00", "2020-01-01T00:00:00.100000+00:00"
+    ; "2000-03-01T00:00:00+23:59", "2000-02-29T00:01:00+00:00"
+    ; "1900-03-01T00:00:00+00:01", "1900-02-28T23:59:00+00:00"
+    ; "2019-12-31T23:59:59.999999-00:00", "2019-12-31T23:59:59.999999+00:00"
+    ; "0001-01-01T00:00:00-00:01", "0001-01-01T00:01:00+00:00"
+    ; "9999-12-31T23:59:59.999999Z", "9999-12-31T23:59:59.999999+00:00"
+    ];
+  List.iter
+    (fun input ->
+       check ("timestamp rejected: " ^ input) (Result.is_error (Time.of_iso input)))
+    [ ""
+    ; "2020-1-01T00:00:00Z"
+    ; "2021-02-29T00:00:00Z"
+    ; "1900-02-29T00:00:00Z"
+    ; "2020-01-01T24:00:00Z"
+    ; "2020-01-01T00:60:00Z"
+    ; "2020-01-01T00:00:60Z"
+    ; "2020-01-01T00:00Z"
+    ; "2020-01-01T00:00:00.Z"
+    ; "2020-01-01T00:00:00.1234567Z"
+    ; "2020-01-01T00:00:00z"
+    ; "2020-01-01T00:00:00+24:00"
+    ; "2020-01-01T00:00:00+05"
+    ; "2020-01-01T00:00:00+0530"
+    ; "2020-01-01 00:00:00"
+    ; "0000-12-31T00:00:00Z"
+    ; "0001-01-01T00:00:00+00:01"
+    ; "9999-12-31T23:59:59-00:01"
+    ]
+;;
+
+let unicode_test path =
+  let now = ref (time "2024-02-28T23:59:59.5-01:00") in
+  let ledger = get "open unicode" (open_ledger (sim now) path) in
+  let citations =
+    [ `Assoc
+        [ "quote", `String "na\u{ef}ve \"q\"\t\\"
+        ; ( "meta"
+          , `Assoc
+              [ "tags", `List [ `String "\u{3b1}"; `String "\u{1F600}" ]
+              ; "score", `Float 1.5e-07
+              ] )
+        ]
+    ]
+  in
+  let rationale =
+    {|[{"meta":{"score":1.5e-07,"tags":["\u03b1","\ud83d\ude00"]},"quote":"na\u00efve \"q\"\t\\"}]|}
+  in
+  let payload =
+    {|{"crowd_baseline":0.5,"entity_id":"ent_\u65e5\u672c","forecast_id":"uni-0001","horizon_end":"2025-01-01T05:15:00.123000+00:00","pod_id":"pod_caf\u00e9","prev_hash":"|}
+    ^ genesis_hash
+    ^ {|","prob_estimate":1e-05,"rationale_citations":|}
+    ^ rationale
+    ^ {|,"submitted_at":"2024-02-29T00:59:59.500000+00:00","target_event":"EVENT_\ud83d\udcc8"}|}
+  in
+  let e =
+    get
+      "submit unicode"
+      (submit_forecast
+         ledger
+         (forecast
+            ~crowd_baseline:0.5
+            ~forecast_id:"uni-0001"
+            ~pod_id:"pod_caf\u{e9}"
+            ~entity_id:"ent_\u{65e5}\u{672c}"
+            ~target_event:"EVENT_\u{1F4C8}"
+            ~horizon_end:(time "2024-12-31T23:30:00.123-05:45")
+            ~prob_estimate:1e-05
+            ~rationale_citations:citations
+            ()))
+  in
+  check
+    "offset clock normalized to UTC submitted_at"
+    (e.submitted_at = "2024-02-29T00:59:59.500000+00:00");
+  check
+    "offset horizon normalized to UTC"
+    (e.horizon_end = "2025-01-01T05:15:00.123000+00:00");
+  check "unicode entry_hash = sha256(Python payload)" (e.entry_hash = sha256_hex payload);
+  check
+    "text columns keep raw UTF-8, rationale is ASCII-escaped"
+    (List.filteri (fun i _ -> List.mem i [ 2; 4; 5; 9 ]) (List.hd (dump path "forecasts"))
+     = [ Some "pod_caf\u{e9}"
+       ; Some "ent_\u{65e5}\u{672c}"
+       ; Some "EVENT_\u{1F4C8}"
+       ; Some rationale
+       ]);
+  check
+    "stored unicode rationale re-encodes to the same payload"
+    (hash_payload
+       ~forecast_id:e.forecast_id
+       ~pod_id:e.pod_id
+       ~submitted_at:e.submitted_at
+       ~entity_id:e.entity_id
+       ~target_event:e.target_event
+       ~horizon_end:e.horizon_end
+       ~prob_estimate:e.prob_estimate
+       ~crowd_baseline:e.crowd_baseline
+       ~rationale_json:rationale
+       ~prev_hash:e.prev_hash
+     = Ok payload);
+  let f2 =
+    get
+      "submit escaped"
+      (submit_forecast
+         ledger
+         (forecast
+            ~crowd_baseline:2.5e-16
+            ~forecast_id:"uni-0002"
+            ~pod_id:"pod"
+            ~entity_id:"ent\x01\x7f"
+            ~target_event:"tab\t\"q\" \\ /\b\012\r\n"
+            ~horizon_end:(time "2025-06-30T12:00:00.000001+14:00")
+            ~prob_estimate:0.30000000000000004
+            ~rationale_citations:
+              [ `Assoc [ "v", `List [ `Float 1e16; `Float 5e-324; `Int max_int ] ] ]
+            ()))
+  in
+  check "escaped entry chains onto the unicode entry" (f2.prev_hash = e.entry_hash);
+  check
+    "exponent floats stored in canonical rationale"
+    (List.nth (List.nth (dump path "forecasts") 1) 9
+     = Some {|[{"v":[1e+16,5e-324,4611686018427387903]}]|});
+  now := time "2025-01-01T05:15:00.123+00:00";
+  get
+    "resolve unicode"
+    (resolve_forecast
+       ledger
+       ~forecast_id:"uni-0001"
+       ~outcome:0
+       ~evidence_hash:(String.uppercase_ascii (sha256_hex "alpha")));
+  now := time "2025-06-29T22:00:00.000001Z";
+  get
+    "resolve escaped"
+    (resolve_forecast
+       ledger
+       ~forecast_id:"uni-0002"
+       ~outcome:1
+       ~evidence_hash:(sha256_hex "beta"));
+  check
+    "resolution rows at horizon with distinct lowercased evidence"
+    (List.map
+       (fun r -> List.nth r 1, List.nth r 2, List.nth r 4)
+       (dump path "resolutions")
+     = [ ( Some "uni-0001"
+         , Some "2025-01-01T05:15:00.123000+00:00"
+         , Some (sha256_hex "alpha") )
+       ; ( Some "uni-0002"
+         , Some "2025-06-29T22:00:00.000001+00:00"
+         , Some (sha256_hex "beta") )
+       ]);
+  check "unicode chain verifies" (verify_chain ledger = Ok true);
+  check "unicode pod count" (count_forecasts ~pod_id:"pod_caf\u{e9}" ledger = Ok 1);
+  check
+    "lone-surrogate tamper setup"
+    (raw_exec path "DROP TRIGGER forecasts_no_update" = Ok ()
+     && raw_exec
+          path
+          {|UPDATE forecasts SET rationale_citations = '[{"k":"\ud800"}]' WHERE seq = 1|}
+        = Ok ());
+  check "stored lone surrogate fails closed" (is_unsupported_result (verify_chain ledger))
+;;
+
 let guard name f =
   try f () with
   | e -> check (name ^ " raised " ^ Printexc.to_string e) false
@@ -536,7 +870,10 @@ let () =
          fixture_test (Option.value output ~default:(in_dir "fixture.sqlite")));
        guard "scoring" (fun () -> scoring_test (in_dir "scoring.sqlite"));
        guard "boundaries" (fun () -> boundary_test (in_dir "boundaries.sqlite"));
-       guard "legacy" (fun () -> legacy_test (in_dir "legacy.sqlite")));
+       guard "legacy" (fun () -> legacy_test (in_dir "legacy.sqlite"));
+       guard "canonical" canonical_test;
+       guard "timestamps" time_test;
+       guard "unicode" (fun () -> unicode_test (in_dir "unicode.sqlite")));
   if !failures > 0
   then (
     Printf.printf "%d check(s) failed\n" !failures;

@@ -139,6 +139,19 @@ affect that forecast. Report counts and exclusions before scores. If only
 exchange timestamps survive, label any simulated receipt lag explicitly
 and stop short of a claim about real-time availability.
 
+**Synthetic apparatus result.** The first eight days (`--days 8`, seed 1)
+matched 893/952; imbalance minus constant was −.01496 ± .00619, missing the
+three-SE planted-control check. Expanded to 32 days with the same seed and
+rules, including those eight. This is test development, not confirmation.
+`nix run .#book-probe` saw 451,594 quotes, 851 missing receipts, 2,306
+duplicates and 4,572 out-of-order arrivals. Of 3,808 decisions, 94 had stale
+features, 32 stale outcomes and 129 unchanged mids. Among 3,553 matched
+decisions, imbalance Brier was .23515 versus .25000 constant and .24481
+lagged; paired differences −.01485 ± .00273 and −.00966 ± .00272 (day-block
+SE). The size-noise twin lost to both (.28186). At +2s, 3,554 matched with
+.23668 imbalance Brier; +6s left zero matches. The lag changes the eligible
+sample. No historical capture or execution claim.
+
 ### Pod D feasibility
 
 **3. Pod D: test what reading adds.** Start with one class of scheduled public

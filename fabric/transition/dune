@@ -24,3 +24,9 @@
  (alias runtest)
  (action
   (run %{exe:registration.exe})))
+
+(executable
+ (name parity)
+ (public_name ledger-parity)
+ (modules parity)
+ (libraries ledger unix yojson))

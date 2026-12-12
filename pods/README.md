@@ -8,6 +8,10 @@ nix run .#selection
 nix run .#probe -- packet 1
 nix run .#probe -- grade B A B
 nix run .#calibrate
+nix run .#factorial
+nix run .#book-probe
+nix run .#book-probe -- --control noise
+nix run .#book-probe -- --lag-ms 6000
 nix run .#registration
 nix develop -c python -m pods.selector_trial --calibrate
 nix develop -c pytest -n 2 -q fabric/tests pods
@@ -24,6 +28,11 @@ mid in one minute. Only after submission does the settlement frame arrive.
 The run checks the raw bytes, catalog and simulation ledger. Its one outcome
 is constructed; the scores test plumbing.
 
+**[Book probe](ocaml/imbalance.ml)** compares 60-second imbalance, constant
+and lagged-direction forecasts on simulated days. The noise twin changes
+only the size tilt. A six-second delay exceeds the five-second freshness
+limit, so the run should produce no scores.
+
 **[Study 1 selection](ocaml/selection.ml)** pairs the committed, stopped results
 with the same manifest prefix of G100's recorded changes of leader. It
 reports final picks, hindsight diagnostics and agent input groups. It does
@@ -35,6 +44,8 @@ majority vote. The grading command replays [locked choices](../audit/context/202
 
 **[Unscreened calibration](ocaml/calibration.ml)** keeps 6,000 markets,
 allows both policies to abstain and reports paired differences by family.
+The [factorial](ocaml/factorial.ml) separates the entry and ranking decisions
+on 6,000 additional markets with the original generator.
 [Results and interpretation](../docs/future-work.md).
 
 **[Selector v1 replay](selector_trial.py)** retains the Python RNG and exact
