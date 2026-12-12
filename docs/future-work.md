@@ -42,6 +42,32 @@ a hypothetical 0.01 difference (normal approximation, two-sided 5%, 80%
 power). The small null n is especially tenuous: the target exceeds the
 leader's mean loss. These numbers cannot size an agent comparison.
 
+**What drove disagreement?** Replaying `nix run .#calibrate` at `5ab8a9b`:
+the penalty only lowers scores, so it cannot enter a market the leader
+skips. Thus the coverage difference counts entry disagreements exactly.
+Subtract that from total disagreement to count different active picks.
+
+| Family (2,000 each) | One abstained | Different active picks | Total disagreements |
+|---|---:|---:|---:|
+| Majority | 65 | 656 | 721 |
+| None | 962 | 61 | 1,023 |
+| Single | 43 | 93 | 136 |
+
+On noise, avoiding trades saves an expected `0.01 × 962 / 2000 = 0.00481`
+per round, close to the observed 0.00465. On majority, even giving the leader
+the maximum possible 0.99 on all 65 skipped markets explains at most 0.03218
+of its 0.05733 advantage. Different active picks account for the rest or more.
+These are diagnostics of the same simulation, not independent confirmation.
+
+**S1:** On new unscreened seeds cross two decisions: enter if the largest
+raw or penalty-adjusted training score is positive; conditional on entry,
+take the highest raw or adjusted rank. Compute the entry mask once per
+rule and share it across ranks. Retain all four combinations, abstentions
+included. Compare ranks at fixed entry and entry rules at fixed rank.
+Report coverage, paired net differences and uncertainty by family, with
+the same noise twins. Check the original diagonal policies reproduce the
+old calibration on old seeds before interpreting fresh results.
+
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
 Randomize packet order and balance signal families. Score paired differences
@@ -59,6 +85,34 @@ spread, fees, size and adverse fills before interpreting forecast value as
 money. The [bar adapter](../fabric/adapters/kernel2_pod.py) stages prices;
 it does not replay orders. Defer execution work until a result needs it.
 
+### Pod E replay blocker
+
+**E1, reproduced at `5ab8a9b` on synthetic bytes.** In two fresh catalogs,
+use [`pods.smoke._frame`](../pods/smoke.py) to write a single JSONL file per
+run. At decision `t = 2020-01-01T12:00:00Z` use the same first frame
+`(t−1s, 100, 3, 1)` and change only the second frame `(t+60s, 102, 1, 3)`
+to `(t+60s, 98, 1, 3)`. Ingest each file in full, then query `SYN` at `t`
+through the pinned service as in the smoke check. Both responses contained
+mid 100, bid size 3, ask size 1. All three `raw_hash` values changed.
+The [adapter](../fabric/adapters/hyperliquid_bridge.py) cites the whole
+file. The smoke check ingests settlement separately and cannot catch this.
+
+Keep the full artifact hash for audit. Give the decision maker a reference
+to evidence available by `t` only. Require identical full decision responses
+and citations when later frames change or disappear, and a different
+reference when the eligible quote changes. Verify the cited bytes can be
+retrieved without exposing the later frames. This is a metadata timing
+defect; no prediction from the hash has been demonstrated.
+
+**E2:** Compare paired Brier scores at nonoverlapping decisions, with
+uncertainty by time block. Start with a planted imbalance effect and a
+noise control. Delay quotes past the decision and verify they cannot
+affect that forecast. Report counts and exclusions before scores. If only
+exchange timestamps survive, label any simulated receipt lag explicitly
+and stop short of a claim about real-time availability.
+
+### Pod D feasibility
+
 **3. Pod D: test what reading adds.** Start with one class of scheduled public
 releases, a precise binary outcome (e.g. first release above the prior
 published value), and a dated base rate. The [invented packet](../fabric/transition/registration.ml)
@@ -66,6 +120,16 @@ registered both arms before the deadline, abstained on late-only input,
 and retrieved evidence by digest. Next measure independent events per week on a permitted
 source outside the protected interval. Use a dated crowd probability only
 where available and licensed. Record forecasts separately from actuals.
+
+**D1:** Start with the BLS Employment Situation calendar for 2023–2025.
+Use the [archive lead](../audit/stage8/sources-survey/opus-commodities-macro.md)
+to count distinct announcements, reschedules and missing releases. For a
+first-published unemployment rate above the previous first-published rate,
+check that both vintages and dated pre-release documents can be identified.
+The [current API](../venue/sources.toml) cannot reconstruct those vintages.
+Even a complete monthly schedule supplies only about 36 releases in three
+years, before exclusions or dependence. Use this to decide whether a
+prospective comparison is feasible, without grading historical model picks.
 
 Give both arms the baseline and the same deadline; give one primary documents
 available by that deadline. Freeze the event roster, cutoff before release,

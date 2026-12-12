@@ -34,6 +34,8 @@ unresolved choice. Never make unanimous model agreement the exit condition.
   actor and source of authority, choice, alternative, evidence, uncertainty,
   reversal or reopening trigger. Corrections append. For judged work preserve
   criteria, input identities, model actually served, scores and failures.
-- Replace stale state in `PROGRESS.md` with the verified checkpoint, next
-  executable step and any owner/blocker. Link evidence instead of copying it.
+- Update the active `PROGRESS.md` row when work starts, evidence changes,
+  a blocker appears or the item closes. Track owner, verified revision,
+  check or result link, and next decision. Condense closed waves at handoff.
+  Label failed machinery, inconclusive evidence and negative results separately.
   Keep disposable prompts, traces and work products outside the repo.

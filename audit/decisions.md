@@ -1674,3 +1674,12 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
     and `gpt-logs/` moved from `~/repos/` to the private local archive
     `~/.local/share/moneymachine/archive/2026-11-gpt/`. No change to release
     rules or to the sealed recordings.
+- 2026-12-11, GPT-6.3 Astra, user-requested Wave 4 planning and tracking.
+  At `5ab8a9b` changing a later synthetic quote changed earlier service
+  citations, not prices. Require [decision-time evidence isolation](../docs/future-work.md#pod-e-replay-blocker)
+  before scoring multi-frame Pod E replay. Reopen on identical earlier
+  responses under changed future inputs and verified evidence retrieval.
+  Replaying calibration separated entry disagreements (962/1,023 on noise)
+  from different active picks (656/721 on majority). Compare entry and
+  ranking separately before spending on agent evaluation. These are planning
+  diagnostics; no new judged claim. Track work in [PROGRESS](../PROGRESS.md).
