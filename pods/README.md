@@ -5,6 +5,8 @@ From the repository root, no keys or recordings required:
 ```sh
 nix develop -c python -m pods.smoke
 nix run .#selection
+nix run .#probe -- packet 1
+nix run .#probe -- grade B A B
 nix develop -c python -m pods.selector_trial --calibrate
 nix develop -c pytest -n 2 -q fabric/tests pods
 ```
@@ -20,7 +22,12 @@ with the same manifest prefix of G100's recorded changes of leader. It
 reports final picks, hindsight diagnostics and agent input groups. It does
 not regenerate or rejudge the strategies. See the [paper](../docs/whitepaper.pdf).
 
-**[Selector trial](selector_trial.py)** generates anonymous synthetic training
+**[Disagreement probe](ocaml/probe.ml)** compares two policies on three
+synthetic markets selected only on training results. It uses an unfitted
+majority vote. The grading command replays [locked choices](../audit/context/2026-12-11-disagreement.md).
+
+**[Selector v1 replay](selector_trial.py)** retains the Python RNG and exact
+packet formatting required by the published hashes. It generates synthetic training
 packets. `--calibrate` measures disagreement between two cheap policies without
 model calls. [Locked picks and replay commands](../audit/context/2026-12-11-selector.md)
 show where both agents and both policies agreed.
