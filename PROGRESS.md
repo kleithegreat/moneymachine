@@ -35,17 +35,17 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
 
 ## Wave 7 · literature, matched comparisons and storage
 
-Base `be2dc3d`. Astra coordinates. The surveys can run alongside the
-following independent, proposed work. Keep scoring and deployment gated.
+Launch `96d4081`. Astra coordinates. User supplied all six surveys;
+engineering worktrees and scoped paper and review sessions launched.
 
 | Scope | Owner / state | Deliverable and next decision |
 |---|---|---|
-| Literature | User · [six Gemini Deep Research prompts](docs/literature-prompts.md) ready | D and S first if constrained. Return each report with primary links for verification. |
+| Literature | User · [six Gemini Deep Research reports](docs/literature-prompts.md) received | Astra checks primary claims; scope citations to evidence actually verified. |
 | Papers | Claude Code Opus 5.5 high · Astra review | [Agent Selection](subprojects/agent-selection/README.md) restyled; Nix checks the shared preamble. Integrate each verified survey as it arrives. A–E are proposals. |
-| D · weather | Proposed first implementation | One station and horizon, synthetic AFD correction, delayed guidance and late response. Require the earlier decision and citations to survive future edits. Then check coverage. |
-| S4 · proposals | Design before trials | [Fixed selector](docs/future-work.md), unhinted proposer vs. fixed expansion and equal-budget search. Require cheap recovery and null controls before model calls. |
-| A/B/C/E · feasibility | Four independent checks | [Briefs](subprojects/README.md): release/quote clock matrix, milestone label timelines, canal route-link validation, funding-field equivalence and delay tests. No paid inputs. |
-| Fabric and kernel | Parallel engineering queue | Benchmark synthetic ingestion and repeated retrieval; fix protected-date and shared-row admission in Kernel2; work through ledger canonicalization parity before retiring Python callers. |
+| D · weather | Opus · synthetic probe | One station and horizon, synthetic AFD correction, delayed guidance and late response. Require the earlier decision and citations to survive future edits. Then check coverage. |
+| S4 · proposals | Astra · [S4a freeze](audit/context/2026-12-12-proposer.md) | Test fixed expansion and discovery screening at fixed selection, with existing-driver and null controls before model calls. |
+| A/B/C/E · feasibility | Neon A/C/E · Opus B | [Briefs](subprojects/README.md): release/quote clock matrix, milestone label timelines, canal route-link validation, funding-field equivalence and delay tests. No paid inputs. |
+| Fabric and kernel | Opus · three isolated worktrees | Benchmark synthetic ingestion and repeated retrieval; fix protected-date and shared-row admission in Kernel2; work through ledger canonicalization parity before retiring Python callers. |
 | Storage | Astra · [verified inventory](wiki/operations.md#local-space-review) | Prove reversible, read-only deduplication on fixtures, then restore independently off-volume. Test the capacity alarm in a graphical session. No data removed. |
 
 Keep `flake.nix`, shared indexes and the decision log under one integrator.

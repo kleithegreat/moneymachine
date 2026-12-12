@@ -1805,3 +1805,10 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   21.59 GiB repeated compressed content. Preserve both trees. Direct links
   would share write access and modes; test separate read-only storage and
   restore first. No archive or recording changes.
+- 2026-12-12, GPT-6.3 Astra. User requested all Wave 7 workstreams
+  concurrently. Six Gemini Deep Research reports supplied. Claude Code
+  Opus 5.5 high owns manuscripts, D/B controls and separate engineering
+  worktrees; Gemini 4 Neon high requested for A/C/E feasibility reviews.
+  [Freeze S4a](context/2026-12-12-proposer.md) before draws to test room
+  for useful proposals at fixed selection, with existing-driver and noise
+  harm limits. Keep S4b conditional on a new freeze. No new selector calls.
