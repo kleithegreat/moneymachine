@@ -14,7 +14,9 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   partial. No executable replay or Study 2 result.
 - **Verification:** Wave 7 root Nix checks passed on x86_64-linux, including
   Lean, OCaml, ty, Python, archive recovery and seven PDF comparisons.
-  Kernel2 step 2 test 5 passes protected-date admission. Shared rows await step 9.
+  Kernel2's separate Nix check also passed on x86_64-linux after two
+  timeouts. Step 2 test 5 passed protected-date admission and explicitly
+  skipped shared attempt/result rows pending step 9 SQLite support.
 - **Next:** [Weather-only feasibility](subprojects/weather-markets/README.md):
   freeze a station, horizon and coverage gate before inventorying archives.
   [S4a](audit/context/2026-12-12-proposer-results.md) passed for S4b design only.
