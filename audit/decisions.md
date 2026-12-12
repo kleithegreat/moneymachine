@@ -1683,3 +1683,41 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   from different active picks (656/721 on majority). Compare entry and
   ranking separately before spending on agent evaluation. These are planning
   diagnostics; no new judged claim. Track work in [PROGRESS](../PROGRESS.md).
+- 2026-12-11, GPT-6.3 Astra coordinating Wave 4 under the user's research,
+  data-source expansion and functional migration request. Claude Opus 5.5
+  high contributed S1/E2/L1/O1 implementations; Gemini 4 Neon high reviewed
+  history isolation and proposed a search counterexample. [Results and
+  exclusions](../docs/future-work.md).
+  - `a641060`: keep ranking and entry separate. Across 6,000 fresh synthetic
+    markets the adjusted rank helped the single plant but hurt majority;
+    abstention saved costs on noise. No agent was evaluated in this comparison.
+    Freeze new packets, budgets, power and stopping rules before judging.
+  - `69628b6`: changing or removing later frames preserves earlier packets
+    and citations. Cite individual records and reserve container hashes for
+    audit. `fda16fd`: the eight-day plant missed its three-SE check. Extending
+    to 32 days including those eight yielded 3,553 matches and beat both
+    controls; the noise twin lost. Exploratory only. Require eligible receipt
+    and gap inventory before historical scoring. Defer standalone monthly BLS:
+    35 announcement dates in 2023–25, no receipt-certified pair in this review.
+  - `9fe73bd`: add Bank of Canada FX and Brazilian effective daily Selic
+    under [internal-only terms](../venue/sources.toml). Use poll receipt,
+    not the observation date, for availability. Jan 3–4 2024 endpoint samples
+    decoded and synthetic delayed revisions passed. Verify rolling endpoints,
+    deployment and coverage on released inputs before relying on capture.
+  - `34a7c17`: filtering hits alone left future corpus statistics available
+    to BM25. Build scoped indexes at query time and replay sourced entity
+    updates. Earlier scores and ranks survived a future term flood, rename
+    and restricted metadata. Partition observations by polarity; reject
+    low-quality winners after ranking, also in Lean and OCaml. `7903e88`:
+    keep separate receipts for identical bytes; missing or mistimed
+    attribution fails audit. Rebuild legacy catalogs from eligible inputs.
+  - `fda24d4`: batch the CLI calls, keep per-object sync and verification.
+    One tmpfs trial, 256 distinct 1 KiB objects (eight-digit index padded
+    with `x`), 1.372 s individually versus 0.028 s in groups of 128.
+    This measures neither disk nor DuckDB throughput. Revisit batching
+    or search caching only against representative timings and isolation tests.
+  - `fda16fd`: four forecasts and three settlements matched across runtimes;
+    unsupported canonical inputs still block ledger cutover. `0fbca27`:
+    replace three shell programs after all 74 mutations, manifest parity,
+    dirty revision and child failure checks passed with stubbed deployers.
+    No registry push or live rollout. Revert ports individually on divergence.
