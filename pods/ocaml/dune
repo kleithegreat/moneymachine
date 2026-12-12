@@ -52,6 +52,17 @@
  (action
   (run %{exe:pilot.exe} --test)))
 
+(executable
+ (name shift)
+ (public_name shift)
+ (modules shift)
+ (libraries calibration yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:shift.exe} --test)))
+
 (rule
  (alias runtest)
  (action

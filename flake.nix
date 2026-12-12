@@ -495,6 +495,10 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/pilot";
           };
+          shift = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/shift";
+          };
           book-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/book-probe";
