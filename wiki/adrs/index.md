@@ -9,7 +9,7 @@ ADRs capture architectural choices. For implementation status see the
 | ID | Title | Status | Scope |
 | --- | --- | --- | --- |
 | [0001](0001-unified-data-fabric-pivot.md) | Pivot to Unified Multi-Modal Quantitative Data Fabric | Accepted | Project scope, open hypothesis generation, causal guardrails |
-| [0002](0002-polyglot-language-hierarchy.md) | Polyglot Language Hierarchy: OCaml Default, Lean Critical Proofs, Python ML/Stats | Accepted | `fabric/`, `recorder/`, `wiki/server/`, `pods/`, `flake.nix` |
+| [0002](0002-polyglot-language-hierarchy.md) | Functional defaults: OCaml, Nix, Lean; Python and shell by exception | Revised | Project-wide |
 | [0003](0003-pragmatic-licensing-metadata.md) | Pragmatic `license_class` Metadata Tagging over Runtime Blocks | Accepted | `ingest/terms.py`, `ingest/datalayer.py`, `PodView` |
 | [0004](0004-subproject-confirmation-wall.md) | Confirmation Wall (`kernel2`, `reference`, `kernel-v1`) as Plug-In Subproject | Accepted | `subprojects/confirmation-wall/`, `kernel2_pod.py` |
 

@@ -501,8 +501,9 @@ def test_killed_mirror_cannot_refresh_report_before_final_publication(
                 child.recv()
             return replace(path, destination)
 
-        pytest.MonkeyPatch().setattr(Path, "replace", interrupted)
-        time.time = lambda: now
+        patch = pytest.MonkeyPatch()
+        patch.setattr(Path, "replace", interrupted)
+        patch.setattr(time, "time", lambda: now)
         try:
             site.live.mirror(site.app, site.mirror)
             child.send("finished without interruption")

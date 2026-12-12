@@ -13,7 +13,6 @@
         httpx
         certifi
         pytest
-        mypy
         ruff
         pytest-xdist
         pytest-timeout
@@ -26,7 +25,6 @@
         httpx
         certifi
         pytest
-        mypy
         ruff
         pytest-xdist
         pytest-timeout
@@ -240,6 +238,7 @@
               rsync
               libnotify
               tools.lean
+              tools.ty
               kubectl
               skopeo
               bubblewrap
@@ -249,6 +248,7 @@
         });
 
       packages = forAll (pkgs: let system = pkgs.stdenv.hostPlatform.system; in {
+        ty = pkgs.callPackage ./ops/ty.nix { };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
         manifests = pkgs.runCommand "manifests" { } ''
           mkdir $out
@@ -367,6 +367,12 @@
           ];
           # The tracked tree minus prose and non-Python subtrees so non-Python edits leave Python checks cached.
           srcAll = fs.toSource { root = ./.; fileset = fs.difference ./. (fs.unions prose); };
+          # These modules ship together on the recorder; update at image cutover.
+          frozen = map (p: ./. + "/${p}") (builtins.fromTOML (builtins.readFile ./pyproject.toml)).tool.ty.src.exclude;
+          pythonFiles = fs.toList (fs.difference
+            (fs.fileFilter (file: file.hasExt "py") ./.)
+            (fs.unions (prose ++ frozen)));
+          styleFiles = lib.escapeShellArgs (map (lib.path.removePrefix ./.) pythonFiles);
           pytestCheck =
             { name, paths, src ? srcAll, select ? "not local", env ? { }, py ? python }:
             pkgs.stdenv.mkDerivation ({
@@ -414,14 +420,13 @@
           style = pkgs.stdenv.mkDerivation {
             name = "style";
             src = srcAll;
-            nativeBuildInputs = toolsFor fabricPython;
+            nativeBuildInputs = (toolsFor fabricPython) ++ [ self.packages.${system}.ty ];
             dontConfigure = true;
             buildPhase = ''
               export HOME=$TMPDIR
-              files=$(python ops/style.py)
-              ruff format --check $files
-              ruff check --no-cache $files
-              mypy --cache-dir=$TMPDIR/mypy $files
+              ruff format --check ${styleFiles}
+              ruff check --no-cache ${styleFiles}
+              ty check --python ${fabricPython} ${styleFiles}
             '';
             installPhase = "touch $out";
           };

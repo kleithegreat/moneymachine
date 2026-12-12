@@ -36,4 +36,4 @@ A spec for an independent implementer. The source is `venue/sources.toml` `[hype
 3. A second fetch of the same range makes no GET for a file present on disk.
 4. Parsing a synthetic file gives the right best levels and mid, sorted and deduplicated by time.
 5. A missing key is recorded in `missing.tsv` and the run continues.
-6. The code passes `mypy --strict` and `ruff`.
+6. The code passes `ty check` and `ruff`.

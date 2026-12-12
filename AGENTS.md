@@ -14,5 +14,7 @@ failed machinery, inconclusive evidence and evidence against a hypothesis.
 - Use what was **known at each decision**, including revisions, retractions and
   receipt delays. Keep forecasts separate from observations; preserve raw hashes
   and license tags. Freeze judged claims before exposure to evaluation data.
-- Prefer OCaml for systems, Python for analytics and agent experiments, Lean for
-  critical invariants. Run relevant [checks](wiki/operations.md) via Nix.
+- Use functional languages: OCaml for programs, Nix for builds and configuration,
+  Lean for critical invariants. Use Python or shell scripts only when strictly
+  necessary. Prefer replacing them over extending them; preserve tested behavior.
+  Check remaining Python with Astral `ty`. Run [checks](wiki/operations.md) via Nix.
