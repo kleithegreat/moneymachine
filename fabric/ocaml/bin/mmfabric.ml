@@ -82,6 +82,30 @@ let cas_verify =
          exit 1))
 ;;
 
+let book_coverage =
+  Command.basic
+    ~summary:"inventory one released historical mmrec l2Book stream from stdin"
+    (let%map_open.Command coin = anon ("COIN" %: string)
+     and start_ms = anon ("START_MS" %: int)
+     and stop_ms = anon ("STOP_MS" %: int)
+     and gap_ms = anon ("GAP_MS" %: int) in
+     fun () ->
+       let lines =
+         Stdlib.Seq.of_dispenser (fun () -> In_channel.input_line In_channel.stdin)
+       in
+       try
+         Mmfabric.Coverage.report ~coin ~start_ms ~stop_ms ~gap_ms lines
+         |> Yojson.Safe.pretty_to_string
+         |> print_endline
+       with
+       | Invalid_argument msg ->
+         eprintf "%s\n" msg;
+         exit 2
+       | Yojson.Json_error _ ->
+         eprintf "malformed book JSON\n";
+         exit 2)
+;;
+
 let daily =
   Command.basic
     ~summary:"normalize a daily central bank snapshot from stdin"
@@ -104,6 +128,7 @@ let () =
        [ "cas-put", cas_put
        ; "cas-get", cas_get
        ; "cas-verify", cas_verify
+       ; "book-coverage", book_coverage
        ; "daily", daily
        ])
 ;;

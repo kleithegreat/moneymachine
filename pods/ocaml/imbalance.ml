@@ -46,7 +46,7 @@ let default_config =
 let rules =
   [ "decisions every step_ms >= horizon_ms from day start + warmup while t + horizon <= \
      session end; label windows (t, t+h] never overlap; days are independent books"
-  ; "known = max(event, receipt + lag); missing receipt = never known"
+  ; "known = max(event, receipt) + lag; missing receipt = never known"
   ; "duplicates (same seq): keep the earliest-known copy; differing payloads are counted \
      as conflicts and ignored"
   ; "feature = one snapshot: latest event <= t among quotes known <= t (ties: higher \
@@ -82,7 +82,7 @@ let validate c =
   else Ok ()
 ;;
 
-let known_ms c q = Option.map (fun r -> max q.event_ms (r + c.lag_ms)) q.receipt_ms
+let known_ms c q = Option.map (fun r -> max q.event_ms r + c.lag_ms) q.receipt_ms
 
 type prepared =
   { book : (quote * int) array (** (quote, known_ms), sorted by event, seq *)

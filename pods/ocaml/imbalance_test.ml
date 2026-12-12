@@ -77,6 +77,10 @@ let () =
   check
     "injected lag defers known"
     (seq_of (fc ~cfg:{ c with lag_ms = 1_000 } [ q0; q1; q3 ]) = Some 0);
+  check
+    "negative clock skew cannot consume the added lag"
+    (fc ~cfg:{ c with lag_ms = 1_000 } [ { q3 with receipt_ms = Some (t - 2_000) } ]
+     = Error Missing_feature);
   (* Out of order: q4 arrives last but is older than q3. *)
   let q4 = mk 4 (t - 500) (Some (t - 50)) 100 5. 5. in
   check "latest by event, not latest arrival" (seq_of (fc [ q1; q3; q4 ]) = Some 3);
