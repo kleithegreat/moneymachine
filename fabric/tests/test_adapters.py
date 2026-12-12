@@ -8,6 +8,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -74,6 +75,58 @@ def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> N
         assert cat.audit_invariants(now="2026-05-01T12:05:00Z")["passed"] is True
         with pytest.raises(ValueError, match="No usable polls"):
             ingest_datalayer(live_dir, cas=cas, catalog=cat, prefix="fetch")
+
+
+def test_bank_polls_cross_midnight_and_reach_only_eligible_views(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps = iter(live.ms("2024-05-07T23:59:59Z") + ms for ms in (0, 1100, 1200, 1700, 2000, 2100))
+    monkeypatch.setattr(datalayer, "now_ms", lambda: next(steps))
+    feeds = {f["name"]: f for f in datalayer.feeds()["feeds"]}
+    fx = (
+        b'{"observations":[{"d":"2024-05-01","FXUSDCAD":{"v":"1.1"},"FXEURCAD":{"v":"1.4"}},'
+        b'{"d":"2024-05-02","FXUSDCAD":{"v":"1.2"},"FXEURCAD":{"v":"1.5"}}]}'
+    )
+    rate = b'[{"data":"02/05/2024","valor":"0.04"}]'
+    calls = iter(
+        [
+            ("https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json?recent=5", 200, fx),
+            ("https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados/ultimos/5?formato=json", 200, rate),
+            ("https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json?recent=5", 503, b"unavailable"),
+        ]
+    )
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        url, status, content = next(calls)
+        assert request.method == "GET" and str(request.url) == url
+        return httpx.Response(status, content=content)
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        records = [datalayer.poll(http, feeds[name], tmp_path, keys={}) for name in ("boc-fx", "bcb-selic", "boc-fx")]
+    assert list(live.read(tmp_path, "datalayer")) == records
+    assert datalayer.body(tmp_path, records[2]["sha256"]) == b"unavailable"
+    cas = CASStore(tmp_path / "store")
+    with FabricCatalog() as cat:
+        assert ingest_datalayer(tmp_path, cas=cas, catalog=cat) == {
+            "records": 2,
+            "observations": 7,
+            "documents": 2,
+            "skipped": 1,
+        }
+        assert not cat.pit_latest("2024-05-08T00:00:00Z")
+        assert len(cat.pit_latest("2024-05-08T00:00:00.100Z")) == 5
+        end = "2024-05-08T00:00:02Z"
+        [selic] = cat.pit_latest(end, metric="selic_effective")
+        assert selic["event_time"].day == 2 and cas.get(selic["raw_hash"]) == rate
+        assert {r["event_time"].day for r in cat.pit_latest(end, metric="FXUSDCAD")} == {1, 2}
+        public = CausalFabricService(cat, pod_view=PodView(pod_id="public", allowed_licenses=("PUBLIC_DOMAIN",)))
+        assert not public.resolve_entity("boc-fx", as_of_utc=end)["entities"]
+        assert not public.search_documents("FXUSDCAD", as_of_utc=end)["hits"]
+        internal = CausalFabricService(cat, pod_view=PodView(pod_id="internal"))
+        [hit] = internal.search_documents("FXUSDCAD", as_of_utc=end)["hits"]
+        assert cas.get(hit["raw_hash"]) == fx
+        assert not internal.search_documents("unavailable", as_of_utc=end)["hits"]
+        assert cat.audit_invariants(now=end)["passed"]
 
 
 def test_daily_snapshots_are_receipt_gated_and_revision_safe(tmp_path: Path) -> None:
