@@ -59,23 +59,9 @@
       validateWorkloads = import ./ops/validate-workloads.nix { lib = nixpkgs.lib; };
       apps64 = {
         # The deployer (CLUSTER.md): the caller's kubectl, skopeo and nix; the manifests and the image come from this flake.
-        apply = linux.writeShellApplication {
-          name = "apply";
-          runtimeInputs = [ linux.jq ];
-          text = ''
-            manifests=${self.packages.x86_64-linux.manifests}
-            registry=${workloads.registry}
-          '' + builtins.readFile ./ops/apply.sh;
-        };
-        push = linux.writeShellApplication {
-          name = "push";
-          runtimeInputs = [ linux.jq linux.coreutils ];
-          text = ''
-            rev=${if self ? rev then builtins.substring 0 7 self.rev else ""}
-            imageDrv=${builtins.unsafeDiscardOutputDependency self.packages.x86_64-linux.image.drvPath}
-            registry=${workloads.registry}
-          '' + builtins.readFile ./ops/push.sh;
-        };
+        apply = self.packages.x86_64-linux.mmdeploy // { meta.mainProgram = "apply"; };
+        push = self.packages.x86_64-linux.mmdeploy // { meta.mainProgram = "push"; };
+        workload-tests = self.packages.x86_64-linux.mmops // { meta.mainProgram = "workload-tests"; };
         session = self.packages.x86_64-linux.mmops;
         # Heavy work on this PC (CLAUDE.md): `nix run .#heavy -- 8G pytest ...`.
         heavy = linux.writeShellApplication {
@@ -263,6 +249,18 @@
           buildInputs = with pkgs.ocamlPackages; [ ocaml_sqlite3 digestif yojson ];
           meta.mainProgram = "ledger-fixture";
         };
+        # Keep the revision-dependent deployer out of guard and alarm closures.
+        mmdeploy = researchTool pkgs "mmdeploy" ./ops/deploy {
+          postPatch = ''
+            substituteInPlace apply.ml \
+              --replace-fail '@manifests@' '${self.packages.${system}.manifests}' \
+              --replace-fail '@registry@' '${workloads.registry}'
+            substituteInPlace push.ml \
+              --replace-fail '@rev@' '${if self ? rev then builtins.substring 0 7 self.rev else ""}' \
+              --replace-fail '@imageDrv@' '${builtins.unsafeDiscardOutputDependency self.packages.${system}.image.drvPath}' \
+              --replace-fail '@registry@' '${workloads.registry}'
+          '';
+        };
         mmops = researchTool pkgs "mmops" ./ops/ocaml {
           meta.mainProgram = "session";
           postPatch = ''
@@ -381,6 +379,7 @@
             ./pods/README.md
             ./pods/ocaml
             ./ops/ocaml
+            ./ops/deploy
             ./wiki
             ./flake.nix
             ./flake.lock
@@ -433,6 +432,7 @@
             touch $out
           '';
           workload-boundaries = self.packages.${system}.manifests;
+          deployer = self.packages.${system}.mmdeploy;
           test-session = self.packages.${system}.mmops;
           style = pkgs.stdenv.mkDerivation {
             name = "style";
@@ -510,14 +510,14 @@
           });
           test = app (pkgs.writeShellApplication {
             name = "test";
-            runtimeInputs = [ pkgs.nix pkgs.git pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.bubblewrap ];
+            runtimeInputs = [ pkgs.nix pkgs.git pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.bubblewrap ];
             text = ''
               nix flake check -L "$@"
               nix develop -c pytest -m local
               ops/test-gpt.sh
               ${self.packages.x86_64-linux.mmops}/bin/guard pre-commit
               ${self.packages.x86_64-linux.mmops}/bin/guard-tests
-              ops/test-workloads.sh
+              ${self.packages.x86_64-linux.mmops}/bin/workload-tests
             '';
           });
         };

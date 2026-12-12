@@ -30,6 +30,12 @@
  (libraries unix))
 
 (executable
+ (name workload_test)
+ (public_name workload-tests)
+ (modules workload_test)
+ (libraries unix yojson))
+
+(executable
  (name session)
  (public_name session)
  (modules session)
