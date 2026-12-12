@@ -63,6 +63,19 @@
  (action
   (run %{exe:shift.exe} --test)))
 
+(executables
+ (names weather milestones proposer)
+ (public_names weather milestones proposer)
+ (modules weather milestones proposer))
+
+(rule
+ (alias runtest)
+ (action
+  (progn
+   (run %{exe:weather.exe})
+   (run %{exe:milestones.exe})
+   (run %{exe:proposer.exe} --test))))
+
 (rule
  (alias runtest)
  (action
