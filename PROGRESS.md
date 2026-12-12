@@ -32,9 +32,9 @@ and [research plan](docs/future-work.md) for evidence from earlier waves.
 
 | ID · scope | State | Next action → evidence needed to close |
 |---|---|---|
-| S2 · selector | Astra · design; Neon methods review requested | Freeze the unscreened packet, separate entry from ranking and lock choices before grading. |
-| E3 · Pod E | Opus/Astra · inventory implementation | Reconcile receipt timing, duplicates, clock skew, gaps and exclusions on synthetic fixtures before any historical score. |
-| F3 · daily feeds | Astra · May 1–7 2024 bounded requests returned 200 and decoded 5+5 FX and 4 Selic dates | Verify configured polls through recorder, CAS and PIT on synthetic HTTP responses. Live capture remains unverified. |
+| S2 · selector | Astra · protocol `7fae617`, generator `2e4f2f2` · [locked decisions](audit/context/2026-12-12-selector.md) | Both main vectors agree. Grade after commit; compare entry, ranking and control stability. |
+| E3 · Pod E | Opus/Astra · `c290a9e` · [synthetic inventory](fabric/ocaml/test/coverage_test.ml) | Clock, conflict and gap probes passed. Need eligible receipts before historical replay. |
+| F3 · daily feeds | Astra · `a5be721` · May 1–7 2024 requests decoded 5+5 FX and 4 Selic dates | Synthetic recorder → CAS → PIT passed. Deployed digest maps to `d8bbc35`, before the new feeds; no live bank capture established. |
 
 Wave 4 closed at `88a2122`: [factorial and book controls](docs/future-work.md),
 [644 feeds and receipt attribution](wiki/architecture.md), OCaml deployment
