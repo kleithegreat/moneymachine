@@ -84,8 +84,10 @@ let cas_verify =
 
 let book_coverage =
   Command.basic
-    ~summary:"inventory one released historical mmrec l2Book stream from stdin"
+    ~summary:"inventory one coin in a released historical mmrec l2Book stream from stdin"
     (let%map_open.Command coin = anon ("COIN" %: string)
+     and multiplexed =
+       flag "--multiplexed" no_arg ~doc:"count and skip other coins in this channel"
      and start_ms = anon ("START_MS" %: int)
      and stop_ms = anon ("STOP_MS" %: int)
      and gap_ms = anon ("GAP_MS" %: int) in
@@ -94,7 +96,7 @@ let book_coverage =
          Stdlib.Seq.of_dispenser (fun () -> In_channel.input_line In_channel.stdin)
        in
        try
-         Mmfabric.Coverage.report ~coin ~start_ms ~stop_ms ~gap_ms lines
+         Mmfabric.Coverage.report ~multiplexed ~coin ~start_ms ~stop_ms ~gap_ms lines
          |> Yojson.Safe.pretty_to_string
          |> print_endline
        with

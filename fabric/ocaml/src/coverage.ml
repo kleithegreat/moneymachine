@@ -24,19 +24,22 @@ let field name = function
 
 (* Hash the exchange data without connection or local receipt. No prices,
    outcomes or digests are returned to the caller. *)
-let parse ~coin line =
+let parse ~coin ~multiplexed line =
   let obj = Yojson.Safe.from_string line in
   let msg = field "msg" obj in
   let data = field "data" msg in
-  if field "channel" msg <> `String "l2Book" || field "coin" data <> `String coin
-  then invalid_arg "wrong stream";
+  if field "channel" msg <> `String "l2Book" then invalid_arg "wrong channel";
   let event = timestamp (field "time" data) in
   let recv =
     match field "recv" obj with
     | `Null -> None
     | x -> Some (timestamp x)
   in
-  { event; recv; digest = Cas.sha256_hex (Yojson.Safe.to_string data) }
+  match field "coin" data with
+  | `String symbol when symbol = coin ->
+    Some { event; recv; digest = Cas.sha256_hex (Yojson.Safe.to_string data) }
+  | `String symbol when multiplexed && String.trim symbol <> "" -> None
+  | _ -> invalid_arg "wrong stream"
 ;;
 
 let count p rows = List.fold_left (fun n x -> if p x then n + 1 else n) 0 rows
@@ -62,28 +65,29 @@ let out_of_order received =
   |> snd
 ;;
 
-let report ~coin ~start_ms ~stop_ms ~gap_ms lines : Yojson.Safe.t =
+let report ?(multiplexed = false) ~coin ~start_ms ~stop_ms ~gap_ms lines : Yojson.Safe.t =
   if
-    coin = ""
+    String.trim coin = ""
     || start_ms < 1_000_000_000_000
     || stop_ms > cutoff
     || stop_ms <= start_ms
     || gap_ms <= 0
   then invalid_arg "expected coin, pre-window [start,stop) epoch ms and positive gap";
   let rows = ref 0
+  and other_coins = ref 0
   and missing = ref 0
   and outside = ref 0 in
   let groups = Hashtbl.create 256 in
   Seq.iter
     (fun line ->
        incr rows;
-       let r = parse ~coin line in
-       if r.event < start_ms || r.event >= stop_ms
-       then incr outside
-       else (
+       match parse ~coin ~multiplexed line with
+       | None -> incr other_coins
+       | Some r when r.event < start_ms || r.event >= stop_ms -> incr outside
+       | Some r ->
          if r.recv = None then incr missing;
          let old = Option.value (Hashtbl.find_opt groups r.event) ~default:[] in
-         Hashtbl.replace groups r.event (r :: old)))
+         Hashtbl.replace groups r.event (r :: old))
     lines;
   let events = ref []
   and received = ref []
@@ -128,9 +132,10 @@ let report ~coin ~start_ms ~stop_ms ~gap_ms lines : Yojson.Safe.t =
     ; "stop_ms", `Int stop_ms
     ; "gap_ms", `Int gap_ms
     ; "rows", `Int !rows
+    ; "other_coins", `Int !other_coins
     ; "outside_window", `Int !outside
     ; "missing_receipt_rows", `Int !missing
-    ; "duplicate_excess", `Int (!rows - !outside - Hashtbl.length groups)
+    ; "duplicate_excess", `Int (!rows - !other_coins - !outside - Hashtbl.length groups)
     ; "conflicting_events", `Int !conflicts
     ; "conflicting_rows", `Int !conflict_rows
     ; "events_without_receipt", `Int (List.length !events - List.length !received)

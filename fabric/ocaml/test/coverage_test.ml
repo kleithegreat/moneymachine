@@ -13,8 +13,9 @@ let line ?(version = 1) event recv =
     version
 ;;
 
-let inventory lines =
+let inventory ?(multiplexed = false) lines =
   Mmfabric.Coverage.report
+    ~multiplexed
     ~coin:"TEST"
     ~start_ms:t
     ~stop_ms:(t + 100)
@@ -61,6 +62,19 @@ let%test_unit "receipt order, ambiguous copies, skew and two clocks" =
   assert (value "points" known = 3 && value "max_gap_ms" known = 60)
 ;;
 
+let%test_unit "multiplexed channel: another coin cannot fill a gap or cause a conflict" =
+  let other =
+    {|{"recv":1700000000011,"msg":{"channel":"l2Book","data":{"coin":"OTHER","time":1700000000010}}}|}
+  in
+  let chosen = line 10 (Some 20) in
+  let r = inventory ~multiplexed:true [ chosen; other; line 100 None ] in
+  let open Yojson.Safe.Util in
+  assert (member "other_coins" r = `Int 1);
+  assert (member "outside_window" r = `Int 1);
+  assert (member "duplicate_excess" r = `Int 0);
+  assert (member "known_gaps" r = member "known_gaps" (inventory [ chosen ]))
+;;
+
 let%test_unit "no receipts means the whole window is uncovered" =
   let open Yojson.Safe.Util in
   List.iter
@@ -77,6 +91,10 @@ let%test_unit "reject invalid clocks, malformed input and mixed streams" =
     | _ -> false
     | exception (Invalid_argument _ | Yojson.Json_error _) -> true
   in
+  let future_other =
+    {|{"recv":1793491200000,"msg":{"channel":"l2Book","data":{"coin":"OTHER","time":1700000000000}}}|}
+  in
+  assert (refuses (fun () -> inventory ~multiplexed:true [ future_other ]));
   List.iter
     (fun bad -> assert (refuses (fun () -> inventory [ line 0 None; bad ])))
     [ "{"
