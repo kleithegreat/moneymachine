@@ -55,6 +55,7 @@
           checkPhase = "dune build @fmt @runtest";
         } // extra);
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
+      feedPlan = import ./ops/feed-plan.nix { lib = nixpkgs.lib; };
       manifestJSON = builtins.mapAttrs (_: builtins.toJSON) workloads.manifests;
       validateWorkloads = import ./ops/validate-workloads.nix { lib = nixpkgs.lib; };
       apps64 = {
@@ -279,7 +280,7 @@
             (name: json: "cp ${pkgs.writeText "${name}.json" json} $out/${name}.json\n") manifestJSON)}
         '';
         # The cluster's one image: kept lean via `pythonFor` + `mmrec`.
-        image = let
+        image = assert feedPlan.total > 0; let
           tools = with pkgs; [ (pythonFor pkgs) coreutils util-linux sqlite self.packages.${system}.mmrec cacert ];
         in pkgs.dockerTools.buildLayeredImage {
           name = "moneymachine";
@@ -388,6 +389,8 @@
             ./ops/units.nix
             ./ops/workloads.nix
             ./ops/check-workloads.nix
+            ./ops/feed-plan.nix
+            ./ops/feed-plan-test.nix
             ./ops/validate-workloads.nix
             ./subprojects/confirmation-wall
             ./fabric/lean
@@ -432,6 +435,8 @@
             touch $out
           '';
           workload-boundaries = self.packages.${system}.manifests;
+          feed-plan = assert import ./ops/feed-plan-test.nix { inherit lib; };
+            pkgs.writeText "feed-plan.json" (builtins.toJSON feedPlan);
           deployer = self.packages.${system}.mmdeploy;
           test-session = self.packages.${system}.mmops;
           style = pkgs.stdenv.mkDerivation {

@@ -550,6 +550,8 @@ let fresh () =
            ; "ops/*.nix"
            ; "ops/deploy"
            ; "ops/diskguard.py"
+           ; "venue/sources.toml"
+           ; "venue/sources/datalayer.json"
            ; "recorder"
            ])
       |> List.filter (fun f -> f <> "")
