@@ -57,6 +57,7 @@ def test_pit_latest_vintages_and_non_resurrecting_retraction(tmp_path: Path) -> 
             known_at="2026-03-01T00:00:00Z",
             revision_id=3,
             revision_state="RETRACTED",
+            quality_score=0.0,
             raw_hash=h3,
         )
 
@@ -69,6 +70,8 @@ def test_pit_latest_vintages_and_non_resurrecting_retraction(tmp_path: Path) -> 
 
         # Retraction at March 1 must suppress the key completely rather than resurrect v2/v1.
         assert cat.pit_latest("2026-03-10T00:00:00Z", entity_id=eid) == []
+        strict = PodView(pod_id="strict", min_quality=0.9)
+        assert cat.pit_latest("2026-03-10T00:00:00Z", entity_id=eid, pod_view=strict) == []
 
         diffs = cat.revision_diff_observations(entity_id=eid, metric="payems", as_of="2026-02-10T00:00:00Z")
         assert [d["revision_id"] for d in diffs] == [1, 2]
@@ -108,6 +111,21 @@ def test_obs_vs_fcst_polarity_and_lookahead_guard(tmp_path: Path) -> None:
         assert cat.pit_latest("2026-04-10T00:00:00Z", entity_id=eid) == []
         fcst = cat.pit_latest("2026-04-10T00:00:00Z", entity_id=eid, include_fcst=True)
         assert len(fcst) == 1 and fcst[0]["polarity"] == "FCST"
+        for polarity in ("OBS", "FCST"):
+            cat.add_observation(
+                entity_id=eid,
+                source_id="pm_src",
+                metric="approval_prob",
+                event_time="2026-08-01T00:00:00Z",
+                known_at="2026-08-01T00:00:00Z",
+                polarity=polarity,
+                value_num=1.0 if polarity == "OBS" else 0.8,
+                raw_hash=h,
+            )
+        both = cat.pit_latest("2026-08-02T00:00:00Z", entity_id=eid, include_fcst=True)
+        assert {r["polarity"]: r["value_num"] for r in both} == {"FCST": 0.8, "OBS": 1.0}
+        revisions = cat.revision_diff_observations(entity_id=eid, metric="approval_prob")
+        assert [r["delta_from_prev"] for r in revisions if r["polarity"] == "OBS"] == [None]
 
 
 def test_bitemporal_asof_join_and_edge_validity_windows(tmp_path: Path) -> None:

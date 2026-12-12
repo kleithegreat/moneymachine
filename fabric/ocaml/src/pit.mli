@@ -17,6 +17,7 @@ type obs_key =
   ; source : string
   ; metric : string
   ; event_time : int
+  ; polarity : polarity
   }
 [@@deriving sexp_of, equal, quickcheck]
 
@@ -26,7 +27,6 @@ type obs =
   ; revision_id : int
   ; obs_id : int
   ; state : revision_state
-  ; polarity : polarity
   ; quality : int
   ; license : string
   }

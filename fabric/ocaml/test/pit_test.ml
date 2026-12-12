@@ -23,12 +23,11 @@ let make_obs
       ()
   : Mmfabric.Pit.obs
   =
-  { key = { entity; source; metric; event_time }
+  { key = { entity; source; metric; event_time; polarity }
   ; known_at
   ; revision_id
   ; obs_id
   ; state
-  ; polarity
   ; quality
   ; license
   }
@@ -38,7 +37,12 @@ let%expect_test
     "PIT retractions never resurrect earlier revisions and exclude future rows"
   =
   let key : Mmfabric.Pit.obs_key =
-    { entity = "USA"; source = "fred"; metric = "payems"; event_time = 100 }
+    { entity = "USA"
+    ; source = "fred"
+    ; metric = "payems"
+    ; event_time = 100
+    ; polarity = Obs
+    }
   in
   let v1 = make_obs ~event_time:100 ~known_at:110 ~revision_id:1 ~state:Original () in
   let v2 = make_obs ~event_time:100 ~known_at:150 ~revision_id:2 ~state:Restated () in
@@ -51,6 +55,18 @@ let%expect_test
   in
   printf "t105=%s t120=%s t160=%s t210=%s\n" (at 105) (at 120) (at 160) (at 210);
   [%expect {| t105=none t120=rev=1 t160=rev=2 t210=none |}]
+;;
+
+let%test_unit "no fallback past a low-quality winner or across polarity" =
+  let original = make_obs ~event_time:0 ~known_at:1 ~revision_id:1 () in
+  let forecast = make_obs ~event_time:0 ~known_at:2 ~revision_id:1 ~polarity:Fcst () in
+  let view = { default_view with min_quality = 50 } in
+  let latest rows = Mmfabric.Pit.pit_latest rows view ~as_of:5 original.key in
+  assert (
+    Option.equal Mmfabric.Pit.equal_obs (latest [ original; forecast ]) (Some original));
+  List.iter [ Mmfabric.Pit.Retracted; Restated ] ~f:(fun state ->
+    let later = make_obs ~event_time:0 ~known_at:3 ~revision_id:2 ~quality:0 ~state () in
+    assert (Option.is_none (latest [ original; later; forecast ])))
 ;;
 
 let%expect_test "ASOF join selects latest visible event_time <= left_event_time" =

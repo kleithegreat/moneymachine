@@ -136,17 +136,24 @@ class PitSearchIndex:
             writer.commit()
             self.index.reload()
 
-    def index_from_catalog(self, catalog: FabricCatalog) -> int:
-        """Index all non-retracted documents from `core.fact_documents` into Tantivy."""
+    def index_from_catalog(
+        self, catalog: FabricCatalog, *, as_of: datetime | str | None = None, pod_view: PodView | None = None
+    ) -> int:
+        """Build one corpus. Historical ranking requires a fresh index for the exact cutoff and scope."""
         rows = catalog.conn.execute(
             """
             SELECT doc_id, entity_id, source_id, doc_type, title, body_text, known_at, raw_hash, license_class
-            FROM core.fact_documents
-            WHERE revision_state <> 'RETRACTED'
-            ORDER BY known_at ASC
-            """
+            FROM core.pit_documents(?, ?, ?, ?)
+            ORDER BY known_at, doc_id
+            """,
+            [
+                ensure_utc(as_of) if as_of is not None else None,
+                pod_view.allowed_sources if pod_view else None,
+                pod_view.allowed_licenses if pod_view else None,
+                pod_view.min_quality if pod_view else 0.0,
+            ],
         ).fetchall()
-        writer = self.index.writer()
+        writer = self.index.writer(num_threads=1)
         writer.delete_all_documents()
         for doc_id, entity_id, source_id, doc_type, title, body_text, known_at, raw_hash, license_class in rows:
             self._add_doc_to_writer(
@@ -182,13 +189,22 @@ class PitSearchIndex:
         pod_view: PodView | None = None,
         doc_types: Sequence[str] | None = None,
         entity_ids: Sequence[str] | None = None,
+        catalog: FabricCatalog | None = None,
     ) -> list[SearchHit]:
-        """Run BM25 search restricted to `known_at_us <= as_of` and active `pod_view`."""
+        """Supply the catalog for causal BM25. Standalone indexes only filter hits, not corpus statistics."""
         cleaned = query.strip()
         if not cleaned:
             raise ValueError("search query cannot be empty")
         if top_k <= 0:
             return []
+        if catalog is not None:
+            # BM25 uses corpus-wide frequencies and lengths even for filtered
+            # hits. Never let future or out-of-scope documents set these.
+            snapshot = PitSearchIndex()
+            snapshot.index_from_catalog(catalog, as_of=as_of, pod_view=pod_view)
+            return snapshot.search(
+                query, as_of=as_of, top_k=top_k, pod_view=pod_view, doc_types=doc_types, entity_ids=entity_ids
+            )
 
         as_of_us = datetime_to_us(as_of)
         text_query = self.index.parse_query(cleaned, ["title", "body"])

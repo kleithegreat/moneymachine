@@ -20,6 +20,7 @@ structure ObsKey where
   source : String
   metric : String
   eventTime : Nat
+  polarity : Polarity
   deriving DecidableEq, Repr
 
 /-- Bitemporal observation record. -/
@@ -29,7 +30,6 @@ structure Obs where
   revisionId : Nat
   obsId : Nat
   state : RevisionState
-  polarity : Polarity
   quality : Nat
   license : String
   deriving DecidableEq, Repr
@@ -52,12 +52,14 @@ def polarityMatches (p? : Option Polarity) (p : Polarity) : Bool :=
   | none => true
   | some target => decide (p = target)
 
-/-- Pod view admission predicate over source, license, quality, and polarity. -/
-def admits (view : PodView) (o : Obs) : Bool :=
+/-- Scope revisions before ranking, but apply quality only to the winner. -/
+def inScope (view : PodView) (o : Obs) : Bool :=
   inOptList view.allowedSources o.key.source &&
   inOptList view.allowedLicenses o.license &&
-  decide (view.minQuality ≤ o.quality) &&
-  polarityMatches view.polarityFilter o.polarity
+  polarityMatches view.polarityFilter o.key.polarity
+
+def admits (view : PodView) (o : Obs) : Bool :=
+  inScope view o && decide (view.minQuality ≤ o.quality)
 
 /-- Total preference order `(knownAt, revisionId, obsId)` matching SQL `core.pit_latest`. -/
 def ranksHigher (cand cur : Obs) : Bool :=
@@ -77,7 +79,7 @@ def latestRevision (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey
   | [] => none
   | o :: rest =>
     let tail := latestRevision rest view asOf key
-    if o.key == key && decide (o.knownAt ≤ asOf) && admits view o then
+    if o.key == key && decide (o.knownAt ≤ asOf) && inScope view o then
       pickBetter o tail
     else
       tail
@@ -86,7 +88,7 @@ def latestRevision (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey
 def pitLatest (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey) : Option Obs :=
   match latestRevision rows view asOf key with
   | none => none
-  | some o => if o.state == .retracted then none else some o
+  | some o => if o.state == .retracted then none else if admits view o then some o else none
 
 def asofCandidateValid (allRows : List Obs) (view : PodView) (asOf leftEventTime : Nat) (r : Obs) : Bool :=
   decide (r.key.eventTime ≤ leftEventTime) &&
@@ -124,16 +126,16 @@ private theorem pickBetter_mem_or {cand o : Obs} {tail : Option Obs}
     · simp [hr] at h
       exact Or.inr ⟨cur, rfl, h.symm⟩
 
-/-- Every record returned by `latestRevision` matches `key`, satisfies `knownAt ≤ asOf`, and passes `admits`. -/
+/-- The winner is in scope, even when its quality is too low to return. -/
 theorem latestRevision_spec (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey) {o : Obs}
     (h : latestRevision rows view asOf key = some o) :
-    o.key = key ∧ o.knownAt ≤ asOf ∧ admits view o = true ∧ o ∈ rows := by
+    o.key = key ∧ o.knownAt ≤ asOf ∧ inScope view o = true ∧ o ∈ rows := by
   induction rows with
   | nil =>
     simp [latestRevision] at h
   | cons x rest ih =>
     simp only [latestRevision] at h
-    by_cases hm : (x.key == key && decide (x.knownAt ≤ asOf) && admits view x) = true
+    by_cases hm : (x.key == key && decide (x.knownAt ≤ asOf) && inScope view x) = true
     · simp only [hm, ↓reduceIte] at h
       have h' := hm
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h'
@@ -163,9 +165,13 @@ theorem pitLatest_causal (rows : List Obs) (view : PodView) (asOf : Nat) (key : 
     simp only [hlat] at h
     by_cases hret : (best.state == .retracted) = true
     · simp [hret] at h
-    · simp only [hret, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    · have hadm : admits view best = true := by
+        apply Decidable.byContradiction
+        intro hbad
+        simp [hret, hbad] at h
+      simp only [hret, hadm, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
       subst h
-      rcases latestRevision_spec rows view asOf key hlat with ⟨_, hk, hadm, hmem⟩
+      rcases latestRevision_spec rows view asOf key hlat with ⟨_, hk, _, hmem⟩
       have hne : best.state ≠ .retracted := by
         intro heq
         apply hret
@@ -179,11 +185,17 @@ theorem pitLatest_no_resurrection (rows : List Obs) (view : PodView) (asOf : Nat
     pitLatest rows view asOf key = none := by
   simp [pitLatest, hlat, hret]
 
+theorem pitLatest_low_quality_no_fallback (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey) {o : Obs}
+    (hlat : latestRevision rows view asOf key = some o)
+    (hbad : o.quality < view.minQuality) :
+    pitLatest rows view asOf key = none := by
+  simp [pitLatest, hlat, admits, Nat.not_le_of_gt hbad]
+
 theorem latestRevision_future_invariant (future : Obs) (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey)
     (hfut : asOf < future.knownAt) :
     latestRevision (future :: rows) view asOf key = latestRevision rows view asOf key := by
   have hle : ¬(future.knownAt ≤ asOf) := Nat.not_le_of_gt hfut
-  have hcond : (future.key == key && decide (future.knownAt ≤ asOf) && admits view future) = false := by
+  have hcond : (future.key == key && decide (future.knownAt ≤ asOf) && inScope view future) = false := by
     simp [hle]
   simp [latestRevision, hcond]
 
@@ -195,9 +207,9 @@ theorem pitLatest_future_invariant (future : Obs) (rows : List Obs) (view : PodV
 
 /-- When all `.obs` rows satisfy `eventTime ≤ knownAt`, no `pitLatest` `.obs` row can have `eventTime > asOf`. -/
 theorem pitLatest_obs_event_le_asOf (rows : List Obs) (view : PodView) (asOf : Nat) (key : ObsKey) {o : Obs}
-    (hobs : ∀ r ∈ rows, r.polarity = .obs → r.key.eventTime ≤ r.knownAt)
+    (hobs : ∀ r ∈ rows, r.key.polarity = .obs → r.key.eventTime ≤ r.knownAt)
     (hp : pitLatest rows view asOf key = some o)
-    (hpol : o.polarity = .obs) :
+    (hpol : o.key.polarity = .obs) :
     o.key.eventTime ≤ asOf := by
   rcases pitLatest_causal rows view asOf key hp with ⟨hk, _, _, hmem⟩
   exact Nat.le_trans (hobs o hmem hpol) hk
@@ -257,18 +269,18 @@ theorem podView_admits_monotone (tight loose : PodView) (o : Obs)
     (hsrc : inOptList tight.allowedSources o.key.source = true → inOptList loose.allowedSources o.key.source = true)
     (hlic : inOptList tight.allowedLicenses o.license = true → inOptList loose.allowedLicenses o.license = true)
     (hqual : loose.minQuality ≤ tight.minQuality)
-    (hpol : polarityMatches tight.polarityFilter o.polarity = true → polarityMatches loose.polarityFilter o.polarity = true)
+    (hpol : polarityMatches tight.polarityFilter o.key.polarity = true → polarityMatches loose.polarityFilter o.key.polarity = true)
     (ht : admits tight o = true) :
     admits loose o = true := by
-  simp only [admits, Bool.and_eq_true, decide_eq_true_eq] at ht ⊢
-  rcases ht with ⟨⟨⟨hs, hl⟩, hq⟩, hp⟩
-  exact ⟨⟨⟨hsrc hs, hlic hl⟩, Nat.le_trans hqual hq⟩, hpol hp⟩
+  simp only [admits, inScope, Bool.and_eq_true, decide_eq_true_eq] at ht ⊢
+  rcases ht with ⟨⟨⟨hs, hl⟩, hp⟩, hq⟩
+  exact ⟨⟨⟨hsrc hs, hlic hl⟩, hpol hp⟩, Nat.le_trans hqual hq⟩
 
 theorem podView_reject_preserved (tight loose : PodView) (o : Obs)
     (hsrc : inOptList tight.allowedSources o.key.source = true → inOptList loose.allowedSources o.key.source = true)
     (hlic : inOptList tight.allowedLicenses o.license = true → inOptList loose.allowedLicenses o.license = true)
     (hqual : loose.minQuality ≤ tight.minQuality)
-    (hpol : polarityMatches tight.polarityFilter o.polarity = true → polarityMatches loose.polarityFilter o.polarity = true)
+    (hpol : polarityMatches tight.polarityFilter o.key.polarity = true → polarityMatches loose.polarityFilter o.key.polarity = true)
     (hrej : admits loose o = false) :
     admits tight o = false := by
   cases ht : admits tight o with

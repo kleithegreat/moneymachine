@@ -249,6 +249,9 @@ def _ingest_books(
         file_rec = cas.put(original)
         catalog.record_artifact(file_rec, source_id=source_id, license_class=license_class, ingested_at=latest)
     entity_cache: dict[str, str] = {}
+    earliest: dict[str, datetime] = {}
+    for _, book, _ in sampled:
+        earliest[book.symbol] = min(earliest.get(book.symbol, book.known), book.known)
     obs_count = 0
     for number, book, evidence in sampled:
         rec = cas.put(evidence)
@@ -264,7 +267,9 @@ def _ingest_books(
                 entity_type="CRYPTO_ASSET",
                 canonical_name=symbol,
                 external_ids={"symbol": symbol, "venue": "hyperliquid"},
-                updated_at=book.known,
+                updated_at=earliest[symbol],
+                source_id=source_id,
+                license_class=license_class,
             )
             entity_cache[symbol] = entity_id
 

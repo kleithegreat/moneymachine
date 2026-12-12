@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
@@ -63,11 +63,7 @@ class CausalFabricService:
     ) -> None:
         self.catalog = catalog
         self.pod_view = pod_view or PodView(pod_id="default")
-        if search_index is None:
-            self.search_index = PitSearchIndex()
-            self.search_index.index_from_catalog(catalog)
-        else:
-            self.search_index = search_index
+        self.search_index = search_index or PitSearchIndex()
         self.ledger = ledger
         self.pinned_as_of = ensure_utc(pinned_as_of) if pinned_as_of is not None else None
         self._blinder: EntityBlinder | None = (
@@ -98,11 +94,6 @@ class CausalFabricService:
             return entity_or_alias
         if entity_or_alias in self._entity_alias_to_real:
             return self._entity_alias_to_real[entity_or_alias]
-        for row in self.catalog.conn.execute("SELECT CAST(entity_id AS VARCHAR) FROM core.dim_entity").fetchall():
-            real_id = str(row[0])
-            if self._blinder.entity_alias(real_id) == entity_or_alias:
-                self._entity_alias_to_real[entity_or_alias] = real_id
-                return real_id
         return entity_or_alias
 
     def _mask_doc(self, doc_id: str) -> str:
@@ -117,23 +108,18 @@ class CausalFabricService:
             return doc_or_alias
         if doc_or_alias in self._doc_alias_to_real:
             return self._doc_alias_to_real[doc_or_alias]
-        for row in self.catalog.conn.execute("SELECT CAST(doc_id AS VARCHAR) FROM core.fact_documents").fetchall():
-            real_id = str(row[0])
-            if self._blinder.doc_alias(real_id) == doc_or_alias:
-                self._doc_alias_to_real[doc_or_alias] = real_id
-                return real_id
         return doc_or_alias
 
-    def _blind_term_map(self, entity_ids: Sequence[str] | None = None) -> dict[str, str]:
+    def _blind_term_map(self, as_of: datetime) -> dict[str, str]:
         if self._blinder is None:
             return {}
-        aliases = self.catalog.resolve_entity_aliases(entity_ids)
         term_map: dict[str, str] = {}
-        for real_id, terms in aliases.items():
+        for real_id, info in self.catalog.pit_entities(as_of, self.pod_view).items():
             alias = self._blinder.entity_alias(real_id)
             self._entity_alias_to_real[alias] = real_id
-            for term in terms:
-                term_map[term] = alias
+            for term in [info["canonical_name"], *info["aliases"], *info["external_ids"].values()]:
+                if term:
+                    term_map[term] = alias
         return term_map
 
     def _redact(self, text: str, term_map: Mapping[str, str]) -> str:
@@ -150,19 +136,13 @@ class CausalFabricService:
         unmasked_target = self._unmask_entity(cleaned)
         needle = cleaned.lower()
 
-        rows = self.catalog.conn.execute(
-            """
-            SELECT CAST(entity_id AS VARCHAR), entity_type, canonical_name, aliases_json, external_ids_json
-            FROM core.dim_entity
-            ORDER BY canonical_name ASC
-            """
-        ).fetchall()
+        rows = self.catalog.pit_entities(as_of, self.pod_view)
 
         matched: list[dict[str, Any]] = []
         matched_ids: list[str] = []
-        for eid, etype, cname, aliases_json, ext_json in rows:
-            aliases = list(json.loads(aliases_json))
-            ext_ids = dict(json.loads(ext_json))
+        for eid, info in sorted(rows.items(), key=lambda x: (x[1]["canonical_name"], x[0])):
+            etype, cname = info["entity_type"], info["canonical_name"]
+            aliases, ext_ids = info["aliases"], info["external_ids"]
             haystack = [eid.lower(), cname.lower(), *[str(a).lower() for a in aliases]]
             haystack.extend(str(v).lower() for v in ext_ids.values())
             is_match = (unmasked_target == eid) or any(needle in item for item in haystack)
@@ -238,7 +218,7 @@ class CausalFabricService:
             polarity=None if include_fcst else "OBS",
             include_fcst=include_fcst,
         )
-        term_map = self._blind_term_map() if self._blinder is not None else {}
+        term_map = self._blind_term_map(as_of)
         series: list[dict[str, Any]] = []
         for row in raw_rows:
             if metric_set and row["metric"] not in metric_set:
@@ -287,13 +267,14 @@ class CausalFabricService:
         real_eid = self._unmask_entity(entity_id) if entity_id is not None else None
         hits = self.search_index.search(
             query,
+            catalog=self.catalog,
             as_of=as_of,
             top_k=limit,
             pod_view=self.pod_view,
             doc_types=doc_types,
             entity_ids=[real_eid] if real_eid is not None else None,
         )
-        term_map = self._blind_term_map() if self._blinder is not None else {}
+        term_map = self._blind_term_map(as_of)
         formatted: list[dict[str, Any]] = []
         for hit in hits:
             formatted.append(
@@ -339,7 +320,7 @@ class CausalFabricService:
             as_of=as_of,
             pod_view=self.pod_view,
         )
-        term_map = self._blind_term_map() if self._blinder is not None else {}
+        term_map = self._blind_term_map(as_of)
         sec_diffs = diff["section_diffs"]
         if self._blinder is not None:
             sec_diffs = {
@@ -380,15 +361,7 @@ class CausalFabricService:
             raise ValueError(f"effective end time {t_end.isoformat()} precedes t_start {t_start.isoformat()}")
 
         pit_rows = self.catalog.pit_latest(as_of, pod_view=self.pod_view, metric=variable, polarity="OBS")
-        ext_map_rows = self.catalog.conn.execute(
-            "SELECT CAST(entity_id AS VARCHAR), external_ids_json FROM core.dim_entity"
-        ).fetchall()
-        coords_by_entity: dict[str, tuple[float | None, float | None]] = {}
-        for eid, ext_json in ext_map_rows:
-            ext = json.loads(ext_json)
-            lon = float(ext["lon"]) if "lon" in ext else None
-            lat = float(ext["lat"]) if "lat" in ext else None
-            coords_by_entity[eid] = (lon, lat)
+        entities = self.catalog.pit_entities(as_of, self.pod_view)
 
         points: list[dict[str, Any]] = []
         values: list[float] = []
@@ -397,10 +370,13 @@ class CausalFabricService:
             et = row["event_time"]
             if et < t_start or et > t_end:
                 continue
-            lon, lat = coords_by_entity.get(row["entity_id"], (None, None))
-            if lon is not None and (lon < min_lon or lon > max_lon):
+            ext = entities.get(row["entity_id"], {}).get("external_ids", {})
+            if "lon" not in ext or "lat" not in ext:
                 continue
-            if lat is not None and (lat < min_lat or lat > max_lat):
+            lon, lat = float(ext["lon"]), float(ext["lat"])
+            if not (
+                math.isfinite(lon) and math.isfinite(lat) and min_lon <= lon <= max_lon and min_lat <= lat <= max_lat
+            ):
                 continue
             val = row["value_num"]
             if val is not None:

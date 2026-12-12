@@ -53,6 +53,19 @@ CREATE TABLE IF NOT EXISTS core.dim_entity (
     updated_at TIMESTAMPTZ NOT NULL
 );
 
+-- Input deltas, never merged snapshots: imports can arrive out of order.
+CREATE TABLE IF NOT EXISTS core.entity_updates (
+    update_id UUID PRIMARY KEY,
+    entity_id UUID NOT NULL,
+    known_at TIMESTAMPTZ NOT NULL,
+    source_id VARCHAR,
+    license_class VARCHAR,
+    entity_type VARCHAR NOT NULL,
+    canonical_name VARCHAR NOT NULL,
+    aliases_json JSON NOT NULL,
+    external_ids_json JSON NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS core.rel_entity_edge (
     edge_id UUID PRIMARY KEY,
     src_entity_id UUID NOT NULL,
@@ -151,7 +164,7 @@ CREATE OR REPLACE MACRO core.pit_latest(
             license_class,
             raw_hash,
             row_number() OVER (
-                PARTITION BY entity_id, source_id, metric, event_time
+                PARTITION BY entity_id, source_id, metric, event_time, polarity
                 ORDER BY known_at DESC, revision_id DESC, obs_id DESC
             ) AS rn
         FROM core.fact_observations
@@ -180,6 +193,27 @@ CREATE OR REPLACE MACRO core.pit_latest(
     WHERE rn = 1
       AND revision_state <> 'RETRACTED'
       AND quality_score >= min_quality
+);
+
+-- A withdrawal suppresses earlier versions of the same document event.
+-- Distinct events must have distinct source/entity/type/time/polarity keys.
+CREATE OR REPLACE MACRO core.pit_documents(as_of_ts, allowed_sources, allowed_licenses, min_quality) AS TABLE (
+    WITH eligible AS (
+        SELECT * FROM core.fact_documents
+        WHERE (as_of_ts IS NULL OR known_at <= as_of_ts)
+          AND (allowed_sources IS NULL OR list_contains(allowed_sources, source_id))
+          AND (allowed_licenses IS NULL OR list_contains(allowed_licenses, license_class))
+    )
+    SELECT d.* FROM eligible d
+    WHERE d.revision_state <> 'RETRACTED' AND d.quality_score >= min_quality
+      AND NOT EXISTS (
+        SELECT 1 FROM eligible r
+        WHERE r.revision_state = 'RETRACTED'
+          AND r.entity_id IS NOT DISTINCT FROM d.entity_id
+          AND r.source_id = d.source_id AND r.doc_type = d.doc_type
+          AND r.event_time = d.event_time AND r.polarity = d.polarity
+          AND (r.known_at, r.revision_id) >= (d.known_at, d.revision_id)
+      )
 );
 
 CREATE OR REPLACE MACRO core.pit_edges(
@@ -429,10 +463,20 @@ class FabricCatalog:
         aliases: Sequence[str] = (),
         external_ids: Mapping[str, str] | None = None,
         updated_at: datetime | str | None = None,
+        source_id: str | None = None,
+        license_class: str | None = None,
     ) -> str:
         """Create or update a canonical node in `core.dim_entity`."""
         eid = entity_id or canonical_uuid("entity", entity_type, canonical_name)
         ts = ensure_utc(updated_at) if updated_at is not None else datetime.now(UTC)
+        changes = json.dumps(list(aliases)), json.dumps(dict(external_ids or {}), sort_keys=True)
+        uid = canonical_uuid(
+            "metadata", eid, ts.isoformat(), source_id or "", license_class or "", entity_type, canonical_name, *changes
+        )
+        self.conn.execute(
+            "INSERT OR IGNORE INTO core.entity_updates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [uid, eid, ts, source_id, license_class, entity_type, canonical_name, *changes],
+        )
         existing = self.conn.execute(
             "SELECT aliases_json, external_ids_json, created_at FROM core.dim_entity WHERE entity_id = CAST(? AS UUID)",
             [eid],
@@ -458,6 +502,28 @@ class FabricCatalog:
             [eid, entity_type, canonical_name, json.dumps(merged_aliases), json.dumps(merged_ext), created_at, ts],
         )
         return eid
+
+    def pit_entities(self, as_of: datetime, pod_view: PodView) -> dict[str, dict[str, Any]]:
+        """Replay only metadata visible to this pod. Legacy merged rows cannot certify a vintage."""
+        sources, licenses, _ = _pod_filters(pod_view)
+        rows = self.conn.execute(
+            """
+            SELECT entity_id, entity_type, canonical_name, aliases_json, external_ids_json
+            FROM core.entity_updates
+            WHERE known_at <= ?
+              AND (? IS NULL OR list_contains(CAST(? AS VARCHAR[]), source_id))
+              AND (? IS NULL OR list_contains(CAST(? AS VARCHAR[]), license_class))
+            ORDER BY known_at, update_id
+            """,
+            [as_of, sources, sources, licenses, licenses],
+        ).fetchall()
+        entities: dict[str, dict[str, Any]] = {}
+        for eid, kind, name, aliases, external_ids in rows:
+            info = entities.setdefault(str(eid), {"aliases": [], "external_ids": {}})
+            info.update(entity_type=kind, canonical_name=name)
+            info["aliases"].extend(a for a in json.loads(aliases) if a and a not in info["aliases"])
+            info["external_ids"].update(json.loads(external_ids))
+        return entities
 
     def resolve_entity_aliases(self, entity_ids: Sequence[str] | None = None) -> dict[str, list[str]]:
         """Return all known names, aliases, and external identifiers per canonical entity."""
@@ -574,8 +640,15 @@ class FabricCatalog:
         et = ensure_utc(event_time)
         kt = ensure_utc(known_at)
         _validate_causal_times(et, kt, polarity=polarity, max_known_at=max_known_at)
+        # Preserve existing observation identities while separating concurrent forecasts and schedules.
         oid = obs_id or canonical_uuid(
-            "obs", entity_id, source_id, metric, et.isoformat(), kt.isoformat(), str(revision_id)
+            "obs" if polarity == "OBS" else polarity,
+            entity_id,
+            source_id,
+            metric,
+            et.isoformat(),
+            kt.isoformat(),
+            str(revision_id),
         )
         self.conn.execute(
             """
@@ -779,7 +852,7 @@ class FabricCatalog:
                 CAST(? AS VARCHAR)
             )
             WHERE {" AND ".join(clauses)}
-            ORDER BY entity_id, metric, event_time
+            ORDER BY entity_id, metric, event_time, source_id, polarity
         """
         return _cursor_dicts(self.conn.execute(sql, params))
 
@@ -890,14 +963,14 @@ class FabricCatalog:
                 SELECT *
                 FROM core.fact_observations
                 WHERE {" AND ".join(clauses)}
-                ORDER BY event_time ASC, known_at ASC, revision_id ASC
+                ORDER BY event_time, known_at, revision_id, obs_id
                 """,
                 params,
             )
         )
-        last_num_by_key: dict[tuple[str, str], float] = {}
+        last_num_by_key: dict[tuple[str, str, str], float] = {}
         for row in rows:
-            key = (row["source_id"], row["event_time"].isoformat())
+            key = (row["source_id"], row["event_time"].isoformat(), row["polarity"])
             curr = row["value_num"]
             prev = last_num_by_key.get(key)
             row["delta_from_prev"] = (curr - prev) if (curr is not None and prev is not None) else None
@@ -909,19 +982,11 @@ class FabricCatalog:
 
     def _fetch_document_by_id(self, doc_id: str, as_of: datetime | None, pod_view: PodView | None) -> dict[str, Any]:
         sources, licenses, min_q = _pod_filters(pod_view)
-        clauses = ["doc_id = CAST(? AS UUID)", "quality_score >= ?", "revision_state <> 'RETRACTED'"]
-        params: list[Any] = [doc_id, min_q]
-        if as_of is not None:
-            clauses.append("known_at <= ?")
-            params.append(as_of)
-        if sources is not None:
-            clauses.append("list_contains(CAST(? AS VARCHAR[]), source_id)")
-            params.append(sources)
-        if licenses is not None:
-            clauses.append("list_contains(CAST(? AS VARCHAR[]), license_class)")
-            params.append(licenses)
         rows = _cursor_dicts(
-            self.conn.execute(f"SELECT * FROM core.fact_documents WHERE {' AND '.join(clauses)}", params)
+            self.conn.execute(
+                "SELECT * FROM core.pit_documents(?, ?, ?, ?) WHERE doc_id = CAST(? AS UUID)",
+                [as_of, sources, licenses, min_q, doc_id],
+            )
         )
         if not rows:
             raise KeyError(f"document not visible at requested as_of: {doc_id}")
@@ -937,8 +1002,8 @@ class FabricCatalog:
         pod_view: PodView | None,
     ) -> dict[str, Any]:
         sources, licenses, min_q = _pod_filters(pod_view)
-        clauses = ["known_at <= ?", "quality_score >= ?", "revision_state <> 'RETRACTED'"]
-        params: list[Any] = [as_of, min_q]
+        clauses = ["1 = 1"]
+        params: list[Any] = [as_of, sources, licenses, min_q]
         if source_id is not None:
             clauses.append("source_id = ?")
             params.append(source_id)
@@ -948,19 +1013,13 @@ class FabricCatalog:
         if doc_type is not None:
             clauses.append("doc_type = ?")
             params.append(doc_type)
-        if sources is not None:
-            clauses.append("list_contains(CAST(? AS VARCHAR[]), source_id)")
-            params.append(sources)
-        if licenses is not None:
-            clauses.append("list_contains(CAST(? AS VARCHAR[]), license_class)")
-            params.append(licenses)
         rows = _cursor_dicts(
             self.conn.execute(
                 f"""
                 SELECT *
-                FROM core.fact_documents
+                FROM core.pit_documents(?, ?, ?, ?)
                 WHERE {" AND ".join(clauses)}
-                ORDER BY known_at DESC, event_time DESC, revision_id DESC
+                ORDER BY known_at DESC, event_time DESC, revision_id DESC, doc_id DESC
                 LIMIT 1
                 """,
                 params,
@@ -1150,12 +1209,12 @@ class FabricCatalog:
         resurrected_retractions = self._scalar_count(
             """
             WITH retracted_keys AS (
-                SELECT DISTINCT entity_id, source_id, metric, event_time
+                SELECT DISTINCT entity_id, source_id, metric, event_time, polarity
                 FROM core.fact_observations
                 WHERE revision_state = 'RETRACTED' AND known_at <= ?
             ),
             pit AS (
-                SELECT entity_id, source_id, metric, event_time
+                SELECT entity_id, source_id, metric, event_time, polarity
                 FROM core.pit_latest(?, NULL, NULL, 0.0, NULL)
             )
             SELECT COUNT(*)
@@ -1164,6 +1223,7 @@ class FabricCatalog:
               ON r.entity_id = p.entity_id
              AND r.source_id = p.source_id
              AND r.metric = p.metric
+             AND r.polarity = p.polarity
              AND r.event_time = p.event_time
             """,
             [ref_now, ref_now],

@@ -17,6 +17,7 @@ type obs_key =
   ; source : string
   ; metric : string
   ; event_time : int
+  ; polarity : polarity
   }
 [@@deriving sexp_of, equal, quickcheck]
 
@@ -26,7 +27,6 @@ type obs =
   ; revision_id : int
   ; obs_id : int
   ; state : revision_state
-  ; polarity : polarity
   ; quality : int
   ; license : string
   }
@@ -52,12 +52,13 @@ let polarity_matches filter p =
   | Some target -> equal_polarity p target
 ;;
 
-let admits view o =
+let in_scope view o =
   in_opt_list view.allowed_sources o.key.source
   && in_opt_list view.allowed_licenses o.license
-  && view.min_quality <= o.quality
-  && polarity_matches view.polarity_filter o.polarity
+  && polarity_matches view.polarity_filter o.key.polarity
 ;;
+
+let admits view o = in_scope view o && view.min_quality <= o.quality
 
 let ranks_higher cand cur =
   if cur.known_at < cand.known_at
@@ -81,7 +82,7 @@ let rec latest_revision rows view ~as_of key =
   | [] -> None
   | o :: rest ->
     let tail = latest_revision rest view ~as_of key in
-    if equal_obs_key o.key key && o.known_at <= as_of && admits view o
+    if equal_obs_key o.key key && o.known_at <= as_of && in_scope view o
     then pick_better o tail
     else tail
 ;;
@@ -92,7 +93,7 @@ let pit_latest rows view ~as_of key =
   | Some o ->
     (match o.state with
      | Retracted -> None
-     | Original | Restated -> Some o)
+     | Original | Restated -> Option.some_if (admits view o) o)
 ;;
 
 let asof_candidate_valid all_rows view ~as_of ~left_event_time r =

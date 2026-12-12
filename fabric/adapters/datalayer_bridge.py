@@ -80,7 +80,6 @@ def ingest_datalayer(
     root = Path(live_dir)
     feed_filter = set(feeds) if feeds is not None else None
     stats = {"records": 0, "skipped": 0, "observations": 0, "documents": 0}
-    entity_cache: dict[str, str] = {}
     configured = {f["name"]: f for f in datalayer.feeds()["feeds"]}
 
     for item in live.read(root, prefix):
@@ -156,15 +155,14 @@ def ingest_datalayer(
         cas_rec = cas.put(body_bytes)
         catalog.record_artifact(cas_rec, source_id=source_id, license_class=license_tag, ingested_at=known_ts)
 
-        entity_id = entity_cache.get(feed)
-        if entity_id is None:
-            entity_id = catalog.upsert_entity(
-                entity_type="DATA_FEED",
-                canonical_name=feed,
-                external_ids={"url": url} if url else None,
-                updated_at=known_ts,
-            )
-            entity_cache[feed] = entity_id
+        entity_id = catalog.upsert_entity(
+            entity_type="DATA_FEED",
+            canonical_name=feed,
+            external_ids={"url": url} if url else None,
+            updated_at=known_ts,
+            source_id=source_id,
+            license_class=license_tag,
+        )
 
         points.insert(0, {"metric": "http_status", "value_num": 200.0, "unit": "CODE", "event_time": event_ts})
         for point in points:

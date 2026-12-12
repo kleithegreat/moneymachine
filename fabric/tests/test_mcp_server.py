@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +15,67 @@ from fabric.ledger import ForecastLedger
 from fabric.mcp_server import CausalFabricService, create_mcp_server
 from fabric.search import PitSearchIndex
 from fabric.views import PodView
+
+
+def test_search_ranking_and_aliases_ignore_ineligible_history() -> None:
+    early = "2024-01-01T00:00:00Z"
+    later = "2024-01-02T00:00:00Z"
+    view = PodView(pod_id="scoped", allowed_sources=("news",), allowed_licenses=("PUBLIC_DOMAIN",), min_quality=0.7)
+    with FabricCatalog() as cat:
+        service = CausalFabricService(cat, pod_view=view)
+
+        def name(label: str, when: str, license_class: str | None = "PUBLIC_DOMAIN") -> str:
+            return cat.upsert_entity(
+                entity_type="COMPANY",
+                canonical_name=label,
+                aliases=[f"{label} alias"],
+                updated_at=when,
+                entity_id="aaaaaa00-0000-0000-0000-000000000001",
+                source_id="news" if license_class else None,
+                license_class=license_class,
+            )
+
+        eid = name("Alpha", early)
+
+        def doc(title: str, when: str, quality: float = 1.0, state: str = "ORIGINAL", source: str = "news") -> None:
+            cat.add_document(
+                entity_id=eid,
+                doc_type="release",
+                source_id=source,
+                title=title,
+                body_text=title,
+                known_at=when,
+                event_time=early,
+                license_class="PUBLIC_DOMAIN",
+                quality_score=quality,
+                revision_state=state,
+                raw_hash=hashlib.sha256(title.encode()).hexdigest(),
+            )
+
+        doc("Alpha gamma", early)
+        doc("gamma", early)
+        before = service.search_documents("Alpha gamma", as_of_utc=early)
+        assert [hit["title"] for hit in before["hits"]] == ["Alpha gamma", "gamma"]
+        assert before["hits"][0]["score"] > before["hits"][1]["score"]
+        name("Beta", later)
+        name("Private", early, "RESTRICTED_INTERNAL")
+        name("Unsourced", early, None)
+        doc("gamma " * 50, later)
+        doc("gamma low quality", early, 0.1)
+        doc("gamma other publisher", early, source="other")
+        assert before == service.search_documents("Alpha gamma", as_of_utc=early)
+        for term in ("Beta", "Private", "Unsourced"):
+            assert not service.resolve_entity(term, as_of_utc=early)["entities"]
+        [entity] = service.resolve_entity("Alpha", as_of_utc=early)["entities"]
+        assert entity["aliases"] == ["Alpha alias"]
+        assert service.resolve_entity("Beta", as_of_utc=later)["entities"]
+        doc("withdrawn", later, quality=0.0, state="RETRACTED")
+        assert not service.search_documents("Alpha gamma", as_of_utc=later)["hits"]
+        assert before == service.search_documents("Alpha gamma", as_of_utc=early)
+        ids = [hit["doc_id"] for hit in before["hits"]]
+        assert cat.diff_document_versions(doc_ids=ids, as_of=early, pod_view=view)["from_doc_id"] == ids[0]
+        with pytest.raises(KeyError, match="not visible"):
+            cat.diff_document_versions(doc_ids=ids, as_of=later, pod_view=view)
 
 
 def test_mcp_six_tools_causal_isolation_and_blinding(tmp_path: Path) -> None:
@@ -33,8 +95,11 @@ def test_mcp_six_tools_causal_isolation_and_blinding(tmp_path: Path) -> None:
             canonical_name="NVIDIA",
             aliases=["NVDA"],
             external_ids={"ticker": "NVDA", "lon": "-121.96", "lat": "37.37"},
+            updated_at="2026-01-01T00:00:00Z",
         )
-        tsmc = cat.upsert_entity(entity_type="COMPANY", canonical_name="TSMC", aliases=["TSM"])
+        tsmc = cat.upsert_entity(
+            entity_type="COMPANY", canonical_name="TSMC", aliases=["TSM"], updated_at="2026-01-01T00:00:00Z"
+        )
         cat.add_edge(
             src_entity_id=nvda,
             dst_entity_id=tsmc,
