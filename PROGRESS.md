@@ -27,6 +27,18 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   The [new capacity guard](CLUSTER.md#capacity-guard) awaits Home Manager activation.
   Keep forward data sealed, including the former Oracle VM's `~/embargo/` copy.
 
+## Wave 6 · research subprojects and adapting to a shifted prior
+
+Base `8eccf3a`. Astra coordinates. Use Git for authorship, the
+[decision log](audit/decisions.md) for choices and the
+[research plan](docs/future-work.md) for evidence.
+
+| ID · scope | State | Next action → evidence needed to close |
+|---|---|---|
+| W1 · papers | Astra · in progress | Give each research subproject its own paper and build target. Verify the original paper survives byte for byte. |
+| P1 · proposals | Astra · recovered `ff4aa41:docs/future-work.md` | Request Neon drafts for the five exploratory pods. Distinguish the recovered agenda from the original web conversation. |
+| S3 · selector | Astra · design review | Measure the value of adapting to an unknown mixture before spending calls on a judged run. |
+
 ## Wave 5 · evidence coverage and unscreened agent selection
 
 Base `88a2122`. Astra integrates; use the [decision log](audit/decisions.md)

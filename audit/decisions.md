@@ -1752,3 +1752,11 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   receipt handling only. No registry push or rollout. At maintenance,
   recheck the deployed digest and recovery path, capture interruption times
   and verify readiness; assess actual delivery only on released inputs.
+- 2026-12-12, GPT-6.3 Astra, user-requested Wave 6. [Freeze S3a](context/2026-12-12-shift.md)
+  before simulation. First quantify what knowing a changed signal mix
+  would buy, instead of repeating S2 with more model calls. Use exact
+  conditional payoffs and packet-level uncertainty. New selector calls
+  require both practical thresholds and a separate design lock.
+  Move the original paper to its owning subproject and give independent
+  results their own papers. Recover proposal themes from `ff4aa41`'s
+  agenda; the original Gemini conversation has not been identified here.
