@@ -41,6 +41,17 @@
  (modules factorial)
  (libraries calibration yojson))
 
+(executable
+ (name pilot)
+ (public_name pilot)
+ (modules pilot)
+ (libraries calibration yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:pilot.exe} --test)))
+
 (rule
  (alias runtest)
  (action

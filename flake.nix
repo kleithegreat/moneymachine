@@ -486,6 +486,10 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/factorial";
           };
+          pilot = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/pilot";
+          };
           book-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/book-probe";
