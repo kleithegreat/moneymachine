@@ -12,7 +12,7 @@
 #     `push` carries the flake's own revision (its short form is the first 7 characters of the flake's revision), refuses a tree
 #     with none before running anything, runs `nix build ... --print-out-paths` for the image and takes the image from its
 #     output, then runs `skopeo copy --digestfile <file> ... docker://git.home.lab/admin/moneymachine:<rev>`.
-#   - `ops/check-workloads.sh <dir>`: the boundary check (plan point 3) over a directory of built manifests: exit 0 if every
+#   - `ops/check-workloads.nix`: the boundary check (plan point 3) over a directory of built manifests: exit 0 if every
 #     clause holds, else nonzero with the offending workload's name in its output. The flake checks `workload-boundaries` runs
 #     it over `.#manifests`; the flake check `volume-table` compares the table's mirrored volumes with `diskguard.VOLUMES`
 #     (read from ops/diskguard.py).
@@ -155,10 +155,10 @@ else
   else
     pass "3b. .#manifests holds exactly the six workloads"
     rm -rf "$scratch/base"; cp -r "$built" "$scratch/base"; chmod -R u+w "$scratch/base"
-    if (cd "$repo" && ops/check-workloads.sh "$scratch/base") >"$scratch/o" 2>&1; then base_ok=1; pass "3c. the boundary check passes the built manifests"
+    if (cd "$repo" && nix-instantiate --eval --strict ops/check-workloads.nix --argstr dir "$scratch/base") >"$scratch/o" 2>&1; then base_ok=1; pass "3c. the boundary check passes the built manifests"
     else fail "3c. the boundary check passes the built manifests" "$(tail -3 "$scratch/o")"; fi
     rm -rf "$scratch/empty"; mkdir "$scratch/empty"
-    if (cd "$repo" && ops/check-workloads.sh "$scratch/empty") >/dev/null 2>&1; then fail "3d. the boundary check refuses an empty directory"; else pass "3d. the boundary check refuses an empty directory"; fi
+    if (cd "$repo" && nix-instantiate --eval --strict ops/check-workloads.nix --argstr dir "$scratch/empty") >/dev/null 2>&1; then fail "3d. the boundary check refuses an empty directory"; else pass "3d. the boundary check refuses an empty directory"; fi
   fi
 fi
 
@@ -175,7 +175,7 @@ mutated() {
   rm -rf "$scratch/m"; cp -r "$scratch/base" "$scratch/m"
   jq "$P $filter" "$scratch/base/$workload.json" >"$scratch/m/$workload.json" 2>"$scratch/o" || { fail "3. $name (the mutation filter fails)" "$(cat "$scratch/o")"; return; }
   if cmp -s "$scratch/base/$workload.json" "$scratch/m/$workload.json"; then fail "3. $name (the mutation changed nothing)"; return; fi
-  out=$(cd "$repo" && ops/check-workloads.sh "$scratch/m" 2>&1)
+  out=$(cd "$repo" && nix-instantiate --eval --strict ops/check-workloads.nix --argstr dir "$scratch/m" 2>&1)
   local code=$?
   if [ "$want" = reject ]; then
     if [ $code -ne 0 ] && grep -q -- "$workload" <<<"$out"; then pass "3. rejects: $name"; else fail "3. rejects: $name (exit $code, output must name $workload)" "$(echo "$out" | tail -2)"; fi

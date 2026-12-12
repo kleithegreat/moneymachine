@@ -55,6 +55,8 @@
           checkPhase = "dune build @fmt @runtest";
         } // extra);
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
+      manifestJSON = builtins.mapAttrs (_: builtins.toJSON) workloads.manifests;
+      validateWorkloads = import ./ops/validate-workloads.nix { lib = nixpkgs.lib; };
       apps64 = {
         # The deployer (CLUSTER.md): the caller's kubectl, skopeo and nix; the manifests and the image come from this flake.
         apply = linux.writeShellApplication {
@@ -266,10 +268,11 @@
           '';
         };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
-        manifests = pkgs.runCommand "manifests" { } ''
+        manifests = assert validateWorkloads (builtins.mapAttrs (_: builtins.fromJSON) manifestJSON);
+          pkgs.runCommand "manifests" { } ''
           mkdir $out
           ${pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList
-            (name: m: "cp ${pkgs.writeText "${name}.json" (builtins.toJSON m)} $out/${name}.json\n") workloads.manifests)}
+            (name: json: "cp ${pkgs.writeText "${name}.json" json} $out/${name}.json\n") manifestJSON)}
         '';
         # The cluster's one image: kept lean via `pythonFor` + `mmrec`.
         image = let
@@ -379,6 +382,8 @@
             ./.gitignore
             ./ops/units.nix
             ./ops/workloads.nix
+            ./ops/check-workloads.nix
+            ./ops/validate-workloads.nix
             ./subprojects/confirmation-wall
             ./fabric/lean
             ./fabric/ocaml
@@ -419,10 +424,7 @@
             diff table guard
             touch $out
           '';
-          workload-boundaries = pkgs.runCommand "workload-boundaries" { nativeBuildInputs = [ pkgs.jq ]; } ''
-            bash ${./ops/check-workloads.sh} ${self.packages.${system}.manifests}
-            touch $out
-          '';
+          workload-boundaries = self.packages.${system}.manifests;
           test-session = self.packages.${system}.mmops;
           style = pkgs.stdenv.mkDerivation {
             name = "style";
