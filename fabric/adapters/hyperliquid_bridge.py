@@ -253,8 +253,8 @@ def _ingest_books(
     for _, book, _ in sampled:
         earliest[book.symbol] = min(earliest.get(book.symbol, book.known), book.known)
     obs_count = 0
-    for number, book, evidence in sampled:
-        rec = cas.put(evidence)
+    receipts = cas.put_many(evidence for _, _, evidence in sampled)
+    for (number, book, _), rec in zip(sampled, receipts, strict=True):
         catalog.record_artifact(rec, source_id=source_id, license_class=license_class, ingested_at=book.known)
         catalog.conn.execute(
             "INSERT OR IGNORE INTO core.book_lineage VALUES (?, ?, ?, ?, ?, ?)",

@@ -7,21 +7,51 @@ let root_flag =
     ~doc:"DIR fabric storage root"
 ;;
 
+(* A batch amortizes startup only. Each object goes through the normal
+   verified, durable put. After an error, retry the whole batch. *)
+let put_framed input ~put =
+  let rec loop offset =
+    let remaining = String.length input - offset in
+    if remaining = 0
+    then ()
+    else if remaining < 4
+    then failwith "truncated CAS frame header"
+    else (
+      let len = Stdlib.Int32.to_int (Stdlib.String.get_int32_be input offset) in
+      if len < 0 || len > remaining - 4 then failwith "invalid CAS frame length";
+      let raw = String.sub input ~pos:(offset + 4) ~len in
+      print_endline (Yojson.Safe.to_string (put raw));
+      loop (offset + 4 + len))
+  in
+  loop 0
+;;
+
 let cas_put =
   Command.basic
     ~summary:"write stdin bytes into Zstd content-addressable storage"
     (let%map_open.Command root = root_flag
      and level =
        flag "--level" (optional_with_default 9 int) ~doc:"N zstd compression level"
-     and uri_prefix =
-       flag "--uri-prefix" (optional string) ~doc:"URI optional URI prefix"
+     and uri_prefix = flag "--uri-prefix" (optional string) ~doc:"URI optional URI prefix"
+     and framed =
+       flag
+         "--framed"
+         no_arg
+         ~doc:"read a batch of int32 big-endian length-prefixed objects; emit JSONL"
      in
      fun () ->
-       let raw = In_channel.input_all In_channel.stdin in
-       match Mmfabric.Cas.put ?uri_prefix ~level ~root raw with
-       | Ok rec_ ->
-         print_endline (Yojson.Safe.pretty_to_string (Mmfabric.Cas.to_yojson rec_))
-       | Error msg ->
+       let input = In_channel.input_all In_channel.stdin in
+       let put raw =
+         match Mmfabric.Cas.put ?uri_prefix ~level ~root raw with
+         | Ok record -> Mmfabric.Cas.to_yojson record
+         | Error msg -> failwith msg
+       in
+       try
+         if framed
+         then put_framed input ~put
+         else print_endline (Yojson.Safe.pretty_to_string (put input))
+       with
+       | Failure msg ->
          eprintf "error: %s\n" msg;
          exit 1)
 ;;

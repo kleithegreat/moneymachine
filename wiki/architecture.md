@@ -17,6 +17,37 @@ and [source playbook](../docs/Data%20Fabric%20Source%20Implementation.pdf)
 are proposals. A manifest is not a deployed feed, a theorem about a model
 does not certify an adapter, and a hash does not establish when a fact was known.
 
+## Replaying one decision
+
+- Start with a fresh catalog for each history. Reimport eligible originals
+  for legacy catalogs: a merged alias list or a single attribution per digest
+  cannot reconstruct earlier states. Keep the original catalogs for audit.
+- `core.raw_artifacts` identifies stored bytes. `core.artifact_receipts`
+  records each distinct digest, source, license and ingest time. Audit
+  requires matching attribution by the fact's `known_at`; container lineage
+  is checked for attribution only. The timestamps are adapter inputs, which
+  can be modeled for archives. A passing audit does not certify real receipt.
+- The service replays `core.entity_updates` by availability for resolution,
+  redaction and spatial coordinates. Supply `updated_at` as knowledge time
+  and tag the source and license. Updates add aliases and replace supplied
+  fields; alias revocation is not modeled. Missing coordinates exclude a point.
+- Service search rebuilds a Tantivy corpus for that cutoff and pod so future
+  documents cannot affect scores or snippets. A standalone index with only
+  hit filters is unsuitable for causal ranking. Search and diffs apply
+  withdrawals by source, entity, type, event time and polarity; do not
+  assign unrelated documents the same event key.
+- Observations, forecasts and schedules have independent revision chains.
+  Within scope, rank by receipt, revision and ID, then check withdrawal
+  and quality. An unusable winner leaves a gap. See the [Lean model](../fabric/lean/Fabric/Causal.lean)
+  and [service regressions](../fabric/tests/test_mcp_server.py).
+
+Book imports use `mmfabric cas-put --framed` for batches of up to 128
+objects (8 MiB of payload, otherwise individual puts). Each object has a
+four-byte big-endian length followed by its exact bytes. Match each JSONL
+reply by position, digest and size. Retry the batch on failure: a complete
+prefix can already be stored. Each object retains its own verification,
+sync and citation. Benchmark catalog and filesystem cost before scaling.
+
 ## Daily central-bank snapshots
 
 Two 12-hour [polls](../venue/sources/datalayer.json) use
@@ -54,8 +85,8 @@ owns common Nix wiring and the final switch. Workers can proceed concurrently:
 |---|---|---|
 | Research · `pods/ocaml` | [Factorial and order-book controls](../docs/future-work.md) | Freeze the next comparison before new evidence |
 | Operations · `ops/ocaml` | Retire the old capacity alarm after [activation](../CLUSTER.md#capacity-guard) | Check the installed service and visible alarm; the mirror still imports Python counters |
-| Deployment · `ops/` | Retire shell deployer and test harness; [Nix validation](../ops/validate-workloads.nix) now guards manifest construction | Preserve all 74 mutation cases, stubbed apply/push and refusal on dirty revisions |
-| Data · `fabric/ocaml` | Measure process cost of the [compatibility binding](../fabric/cas.py); `nix develop` supplies `mmfabric` | Check throughput on generated objects before adopting in a hot loop |
+| Deployment · `ops/` | [OCaml deployers](../ops/deploy/) consume [Nix-validated manifests](../ops/validate-workloads.nix) | `nix run .#workload-tests` exercises all 74 mutations, stubbed apply/push and dirty revision refusal |
+| Data · `fabric/ocaml` | [Compatibility binding](../fabric/cas.py) batches per-frame writes; `nix develop` supplies `mmfabric` | Measure end-to-end ingest and per-query index rebuild cost on a representative eligible workload |
 | Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores | Keep Python callers until unsupported float, integer and timestamp forms and caller migration are resolved |
 
 Leave the deployed recorder, CLI and mirror together until a crash-recovery

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from itertools import batched
 from pathlib import Path
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -58,12 +61,29 @@ class CASStore:
     def exists(self, digest: str) -> bool:
         return self.path_for(digest).is_file()
 
-    def put(self, raw: bytes) -> CASRecord:
-        """Persist `raw` once under its SHA-256 digest, verifying any pre-existing object."""
+    def _put_args(self) -> list[str]:
         args = ["cas-put", "--root", str(self.root.absolute()), "--level", str(self.level)]
         if self.uri_prefix is not None:
             args.extend(["--uri-prefix", self.uri_prefix])
-        return CASRecord(**json.loads(_run(args, raw)))
+        return args
+
+    def put(self, raw: bytes) -> CASRecord:
+        """Persist `raw` once under its SHA-256 digest, verifying any pre-existing object."""
+        return CASRecord(**json.loads(_run(self._put_args(), raw)))
+
+    def put_many(self, payloads: Iterable[bytes]) -> Iterator[CASRecord]:
+        """Verify ordered frame identities before exposing a batch to the catalog."""
+        for batch in batched(payloads, 128, strict=False):
+            if sum(map(len, batch)) > 8 * 1024 * 1024:
+                records = [self.put(raw) for raw in batch]
+            else:
+                framed = b"".join(len(raw).to_bytes(4, "big") + raw for raw in batch)
+                lines = _run([*self._put_args(), "--framed"], framed).splitlines()
+                records = [CASRecord(**json.loads(line)) for line in lines]
+            for raw, record in zip(batch, records, strict=True):
+                if record.byte_size != len(raw) or record.sha256 != hashlib.sha256(raw).hexdigest():
+                    raise ValueError("CAS batch returned mismatched evidence")
+            yield from records
 
     def get(self, digest: str) -> bytes:
         """Read and verify the decompressed bytes for `digest`."""
