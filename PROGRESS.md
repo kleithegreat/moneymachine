@@ -1,4 +1,4 @@
-# Current handoff · 2026-12-11
+# Current handoff · 2026-12-12
 
 **Objective:** measure what agents add to discovery, starting with candidate
 selection and a working capture-to-score path. [Plan and priorities](docs/future-work.md).
@@ -25,22 +25,21 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   The [new capacity guard](CLUSTER.md#capacity-guard) awaits Home Manager activation.
   Keep forward data sealed, including the former Oracle VM's `~/embargo/` copy.
 
-## Wave 4 · from synthetic checks to a feasible comparison
+## Wave 5 · evidence coverage and unscreened agent selection
 
-Plan `e00d823`. Astra coordinated and integrated Opus 5.5 high implementations;
-Gemini 4 Neon high reviewed evidence isolation and proposed search controls.
-See the [research decisions](audit/decisions.md).
+Base `88a2122`. Astra integrates; use the [decision log](audit/decisions.md)
+and [research plan](docs/future-work.md) for evidence from earlier waves.
 
 | ID · scope | State | Next action → evidence needed to close |
 |---|---|---|
-| E1 · fabric observations | Astra · `69628b6`, `fda24d4` | [Future mutation/removal](fabric/tests/test_adapters.py) preserves full packets. Batched CAS passed retry checks. Rebuild legacy catalogs and isolate histories. |
-| E2 · Pod E | Opus/Astra · `fda16fd` · [3,553 matched](docs/future-work.md#pod-e-replay-blocker) on 32 synthetic days | Plant beats both controls; noise loses. Verify eligible history and receipt times before any historical score. |
-| S1 · selector | `a641060` · 6,000 fresh markets | [Factorial](docs/future-work.md): abstention saves costs on noise; ranking effect flips by plant. Keep both decisions separate. |
-| D1 · Pod D | Astra · [35 calendar dates](docs/future-work.md#pod-d-feasibility), two delays, one cancellation | Prior archive pair found; direct BLS 403, zero certified receipts. Defer judged study pending prospective capture. |
-| F1 · feed expansion | Astra · `9fe73bd` · [644 feeds configured](wiki/architecture.md#daily-central-bank-snapshots), up from 642 | Historical parser checks passed for three series, fixtures verify delayed revisions and exclusions. Pending deployment and capture verification. |
-| F2 · evidence isolation | Astra · `34a7c17`, `7903e88` · [PIT search, metadata and polarity](wiki/architecture.md#replaying-one-decision) | Scope and ranking controls passed. Audit rejects mismatched and late-only attribution. Reimport eligible originals; old merged records cannot recover provenance. |
-| L1 · `fabric/transition` | Opus/Astra · `fda16fd` · [4 submissions, 3 settlements](fabric/tests/test_views_and_ledger.py) matched | Keep Python callers until unsupported inputs and cutover are resolved. |
-| O1 · `ops/` | Opus/Astra · `0fbca27` · OCaml deployers and [workload tests](ops/ocaml/workload_test.ml) | 74 mutations, manifest parity, failure propagation and dirty refusal passed against stubs. No live rollout. |
+| S2 · selector | Astra · design; Neon methods review requested | Freeze the unscreened packet, separate entry from ranking and lock choices before grading. |
+| E3 · Pod E | Opus/Astra · inventory implementation | Reconcile receipt timing, duplicates, clock skew, gaps and exclusions on synthetic fixtures before any historical score. |
+| F3 · daily feeds | Astra · May 1–7 2024 bounded requests returned 200 and decoded 5+5 FX and 4 Selic dates | Verify configured polls through recorder, CAS and PIT on synthetic HTTP responses. Live capture remains unverified. |
+
+Wave 4 closed at `88a2122`: [factorial and book controls](docs/future-work.md),
+[644 feeds and receipt attribution](wiki/architecture.md), OCaml deployment
+and ledger parity. Preserve the Python ledger until unsupported canonical
+inputs and migration are resolved. BLS comparison awaits prospective receipts.
 
 Update each row at start, material result or blocker, and close. Include the
 owner once assigned, revision, check or evidence link, and next decision.

@@ -1721,3 +1721,10 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
     replace three shell programs after all 74 mutations, manifest parity,
     dirty revision and child failure checks passed with stubbed deployers.
     No registry push or live rollout. Revert ports individually on divergence.
+- 2026-12-12, GPT-6.3 Astra, user-requested Wave 5. Freeze the [S2 pilot](context/2026-12-12-selector.md)
+  before exposure. Use new unscreened markets instead of the disagreement
+  screen; distinguish abstention, ranking and presentation sensitivity.
+  Reopen broader evaluation only after checking access, stability and power.
+  Require a receipt inventory before historical book scores. Public dated
+  schema probes and mock polls cannot verify rolling capture; keep the
+  protected period sealed.
