@@ -276,7 +276,7 @@ For each returned survey, pair the report with its [brief or current
 paper](papers.md). Verify the central claims against the
 original sources before sending a scoped manuscript packet to Claude
 Opus 5.5 high via a one-off Claude Code invocation. Record
-verification gaps, versions and source locations in the project README.
+verification gaps, versions and source locations on the project's wiki page.
 Use the survey to locate evidence; cite original sources. Omit unsupported
 numbers and novelty claims. Preserve disagreements and any consequential
 omissions. Keep the raw chat outside Git.

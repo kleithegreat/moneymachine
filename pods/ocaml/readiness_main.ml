@@ -7,6 +7,7 @@ let () =
     Array.iteri
       (fun i _ -> assert (Slots.index (Blind.name i) = Some i))
       Readiness.grammar
+  | [| _; "--diversity" |] -> Readiness.diversity ()
   | [| _ |] -> Readiness.run ()
-  | _ -> failwith "usage: readiness [--test]"
+  | _ -> failwith "usage: readiness [--test|--diversity]"
 ;;

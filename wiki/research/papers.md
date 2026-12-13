@@ -5,7 +5,7 @@
 | Question | Project | Paper | Source |
 |---|---|---|---|
 | How much evidence does it take to confirm an edge after a search? | [Confirmation Wall](confirmation-wall/index.md) | [52 pages](../../subprojects/confirmation-wall/whitepaper.pdf) | [TeX](../../subprojects/confirmation-wall/whitepaper.tex) |
-| Does an agent choose better than a rule given the same information? | [Agent Selection](agent-selection/index.md) | [6 pages](../../subprojects/agent-selection/whitepaper.pdf) | [TeX](../../subprojects/agent-selection/whitepaper.tex) |
+| Does an agent choose better than a rule given the same information? | [Agent Selection](agent-selection/index.md) | [7 pages](../../subprojects/agent-selection/whitepaper.pdf) | [TeX](../../subprojects/agent-selection/whitepaper.tex) |
 
 ## Literature reviews and proposed studies
 

@@ -18,3 +18,5 @@ These are historical designs. Verify exposure and feasibility before use.
 including [data sources](library/2026-11-11-argon-free-data-sources-audit.md),
 [multi-agent research](library/2026-11-13-argon-multiagent-strategy-research.md)
 and [harness effects](library/2026-11-18-gemini-harness-vs-model.md).
+The archived survey exports retain their original `start_span` and
+`end_span` citation markers. These are export artifacts, not sources.

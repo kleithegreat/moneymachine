@@ -91,8 +91,23 @@ let sums rng driver n =
   scores
 ;;
 
-let screen discovery =
-  List.stable_sort (fun i j -> compare discovery.(j) discovery.(i)) expansion |> take4
+let ranked discovery =
+  List.stable_sort (fun i j -> compare discovery.(j) discovery.(i)) expansion
+;;
+
+let screen discovery = take4 (ranked discovery)
+
+(* Compare only to other additions. Comparing to Base would ban every majority. *)
+let diverse discovery =
+  let rec pick chosen = function
+    | _ when List.length chosen = 4 -> List.rev chosen
+    | [] -> failwith "not enough independent additions"
+    | i :: rest ->
+      if List.for_all (fun j -> abs (corr i j) < 128) chosen
+      then pick (i :: chosen) rest
+      else pick chosen rest
+  in
+  pick [] (ranked discovery)
 ;;
 
 let random_four rng =
@@ -130,7 +145,7 @@ let grade driver pick =
   | Some e, Some d -> (0.30 *. float (corr d e) /. 256.) -. 0.01
 ;;
 
-let packet stratum index =
+let development stratum index =
   let rng phase = Random.State.make [| 80401; stratum; index; phase |] in
   let pool = pools.(stratum) in
   let driver =
@@ -138,16 +153,47 @@ let packet stratum index =
   in
   let discovery = sums (rng 1) driver 64 in
   let selection = sums (rng 2) driver 96 in
+  driver, discovery, selection, rng 3
+;;
+
+let packet stratum index =
+  let driver, discovery, selection, random = development stratum index in
   Array.map
     (fun additions ->
        let pick = select selection additions in
        pick <> None, grade driver pick)
-    [| []; fixed; random_four (rng 3); screen discovery; expansion; oracle driver |]
+    [| []; fixed; random_four random; screen discovery; expansion; oracle driver |]
 ;;
 
 let names = [| "base"; "fixed"; "random"; "screen"; "full"; "oracle" |]
 let contrasts = [ 3, 0; 3, 1; 3, 2; 4, 3; 5, 3 ]
 let n = 1000
+
+(* Post-calibration diagnostic, outside the frozen six-arm report. *)
+let diversity () =
+  Array.iteri
+    (fun stratum name ->
+       let changed = ref 0 in
+       let deltas =
+         Array.init n (fun index ->
+           let driver, discovery, selection, _ = development stratum index in
+           let a = screen discovery
+           and b = diverse discovery in
+           if a <> b then incr changed;
+           let net additions = grade driver (select selection additions) in
+           net b -. net a)
+       in
+       let mean = Array.fold_left ( +. ) 0. deltas /. float n in
+       let ss = Array.fold_left (fun s d -> s +. ((d -. mean) ** 2.)) 0. deltas in
+       Printf.printf
+         "%s diverse-screen changed=%d/%d delta=%.8f se=%.8f\n"
+         name
+         !changed
+         n
+         mean
+         (sqrt (ss /. float (n * (n - 1)))))
+    strata
+;;
 
 let summarize stratum name =
   let rows = Array.init n (packet stratum) in
@@ -258,6 +304,12 @@ let test () =
   d.(20) <- 9;
   d.(9) <- 4;
   assert (screen d = [ 20; 50; 9; 8 ]);
+  let overlap = Array.make size 0 in
+  (* M(ABC), M(ABD) and ABC: shared signs and a negative correlation
+     both hit the boundary. -M(ABC) is the exact opposite. *)
+  List.iteri (fun k i -> overlap.(i) <- 12 - (2 * k)) [ 92; 93; 36; 240; 8 ];
+  assert (screen overlap = [ 92; 93; 36; 240 ]);
+  assert (diverse overlap = [ 92; 8; 9; 10 ]);
   assert (oracle None = [] && oracle (Some 3) = [] && oracle (Some 92) = [ 92 ]);
   for k = 0 to 99 do
     let r = random_four (Random.State.make [| k |]) in

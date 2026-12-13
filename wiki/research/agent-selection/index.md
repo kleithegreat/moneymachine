@@ -41,3 +41,20 @@ commitment, matched baselines, budget, power and stop rules. Keep selection
 inaccessible until every proposal locks. The agy JSON probe returned token
 usage but did not attest the served model or cost. Resolve accounting and
 identity before spending.
+
+### Development control: avoid redundant additions
+
+Exploratory, after observing the calibration. Sort eligible additions
+by discovery score as in Screen. Take the first four whose absolute
+pairwise correlation with earlier **additions** is below ½ over the
+256 sign states. This avoids a formula and its negative or two highly
+overlapping majorities. Do not compare to Base here: doing so would
+exclude every majority. Use only the same discovery sums and public
+grammar. Report changes to the four-slot set and paired net versus
+Screen by stratum on the original development packets. No new gate.
+
+`nix run .#readiness -- --diversity` changed 365/1,000 negative-pair
+sets and gained .00724 ± .00156 per fresh round, but changed 720/1,000
+majority sets and lost .02245 ± .00255. On the three missing families
+equally weighted it lost .00489. Overlap can provide useful substitutes.
+Keep both comparators. [All strata and replay hash](../../../audit/context/2026-12-12-wave8-results.md#exploratory-diversity-control).

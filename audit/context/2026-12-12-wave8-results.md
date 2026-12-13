@@ -46,3 +46,21 @@ NCEI do not establish usable discussion versions or daily resolution.
 Rights, observation-day correspondence and actual receipt remain open.
 Stop before expanding the sample. No target values, forecasts or scores;
 the 90/100 and 20/25 requirements cannot be evaluated.
+
+## Exploratory diversity control
+
+Suggested by a Gemini critique (Neon high requested, backend unverified).
+After calibration, reused the development draws with no new spending
+decision. Greedily skip additions with absolute correlation ≥ .5 with
+any prior addition, computed over all 256 sign states. Use Screen's
+ordering and four slots. `nix run .#readiness -- --diversity` stdout
+SHA-256 `63098279bb4a26567b54b35ba7cdc549613a6ce56a0ab0dc07567966fff60107`.
+The original six-arm output remained byte-identical.
+
+| Stratum | Changed sets / 1,000 | Diverse − Screen | Paired SE |
+|---|---:|---:|---:|
+| Negative pair | 365 | .00724000 | .00155531 |
+| Signed triple | 432 | .00054000 | .00170041 |
+| Signed majority | 720 | −.02245000 | .00255347 |
+| Positive single | 669 | −.00068000 | .00094701 |
+| Noise | 374 | −.00006000 | .00004470 |

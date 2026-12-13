@@ -42,7 +42,7 @@
 \maketitle
 
 \begin{abstract}
-Two language models chose the same strategy and entry decision as a Bayesian rule in all 24 markets of a blinded pilot. They outscored a rule that simply took the training leader. Giving a cheap baseline the same information as the models accounted for the entire observed advantage. This is a result about choosing from a short list when the mechanism is known. It leaves open who could have proposed the right candidates.
+Two language models chose the same strategy and entry decision as a Bayesian rule in all 24 synthetic markets of a blinded pilot. They outscored a rule that simply took the training leader. Giving a cheap baseline the same information as the models accounted for the entire observed advantage. We then held selection fixed and varied how four candidates were proposed. In simulations, screening beat a fixed list when the driver was missing. Avoiding overlap helped on pair products but hurt on majorities. Whether a model can improve on screening remains open.
 \end{abstract}
 
 \section{Introduction}\label{sec:intro}
@@ -208,13 +208,69 @@ None & $-.00183$ & $-.00268$ & $-.00256$ & $-.00625$ & $-.00074\pm.00006$\\
 
 On pairs, Full beat Base by $.21776\pm.00287$ and Screen beat Fixed by $.18056\pm.00328$, above the respective .05 and .02 gates. Screen lost less than .005 against Base in each remaining family. Full entered 1,250 noise markets against Screen's 512 and Base's 365. Adding candidates creates both opportunities and false entries. The gates justify designing a new comparison, not attributing value to a model. No agent proposed candidates here.
 
+\section{When candidates overlap (S4b development)}\label{sec:s4b}
+
+Does the proposal problem survive a cheap search over a larger library?
+We kept the two samples, entry threshold and cost from S4a. The library
+now contains the eight signs, all pair and triple products, and all
+three-sign majorities, in both orientations: 296 candidates. The eight
+positive signs remain in Base. Fixed takes the first four additions;
+Screen takes the best four of the other 288 on discovery rounds. An
+oracle adds only the driver if missing. All use the same selector.
+
+We drew 1,000 markets per row of Table~\ref{tab:s4b}. The first three
+families have drivers outside Base. A majority and a constituent sign
+agree three times in four, so even an incorrect pick can earn money.
+For an entered expression $f$ with driver $d$, we computed expected net
+exactly over the 256 equally likely sign vectors:
+\[
+  \frac{.30}{256}\sum_{x\in\{-1,1\}^{8}} f(x)d(x)-.01.
+\]
+Without a driver, entry loses the cost. Abstention earns zero.
+
+\begin{table}[ht]
+\centering\small
+\caption{S4b development. Paired differences in expected net per fresh
+round, with one standard error. The last two columns are exploratory.
+Changed counts markets in which the four additions differ.}
+\label{tab:s4b}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Driver & Screen minus Base & Changed & Diverse minus Screen\\
+\midrule
+Negative pair & $+.13442\pm.00461$ & 365 & $+.00724\pm.00156$\\
+Signed triple & $+.14267\pm.00460$ & 432 & $+.00054\pm.00170$\\
+Signed majority & $+.09472\pm.00376$ & 720 & $-.02245\pm.00255$\\
+Positive single & $-.00268\pm.00119$ & 669 & $-.00068\pm.00095$\\
+None & $-.00083\pm.00009$ & 374 & $-.00006\pm.00004$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With equal weight on the three missing families, Screen beat Fixed by
+$.12513\pm.00251$ and trailed the oracle by $.09900\pm.00243$. Both
+gaps exceeded the prespecified minima of .05 and .03. Screen's losses
+against Base were below the respective .01 and .005 limits on singles
+and noise. These gates justify building a pilot. An oracle's advantage
+is not an estimate of what an agent can recover.
+
+After seeing these results, we tried a mechanical diversity rule on the
+same packets. In discovery rank order, skip any addition with absolute
+correlation at least one half with an earlier addition, stopping at four.
+This helped on negative pairs but hurt more on majorities. Overlap can
+give the selector a useful substitute when it misses the driver. A blind
+comparison should include both rules and give each proposer the same
+discovery scores. No model proposed candidates in this exercise.
+
+\clearpage
 \section{Decision and limits}\label{sec:limits}
 
 Before S3a we required both a gain of .005 per market-round from knowing the mix and one actionable change per packet. The reference changed 2.715 decisions per packet but gained only .00472. The estimate is close enough to .005 that sampling uncertainty matters. The rule was a spending decision based on the point estimate, not a statistical test of whether the true gain is below .005. We stopped that design without agent calls.
 
 The fitted rule came within $.00063\pm.00010$ of the reference. A more informative next question is whether an agent can propose a missing predictor, holding the selector fixed. That requires new evidence and a budget for unsuccessful proposals.
 
-Reproduction commands, the locked pilot decision vectors, revision identifiers, protocols and qualifications are documented in the companion README.
+The project page at \texttt{wiki/research/agent-selection/index.md} links
+the reproduction commands, locked decisions, protocols and qualifications.
 
 \begin{thebibliography}{4}
 
