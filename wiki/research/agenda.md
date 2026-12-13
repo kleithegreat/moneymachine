@@ -12,8 +12,9 @@ give each pod a specific target. For the first data check, prioritize
 It tests whether reading adds to a numerical forecast without buying or
 handling exchange quotes. The [one-station synthetic check](weather-markets/index.md)
 passed receipt, correction and late-response cases. The historical metadata
-probe stopped at incompatible guidance. Next check [source feasibility](sources.md)
-for milestone disclosures before collecting any outcomes.
+probe stopped at incompatible guidance. The [milestone source check](milestone-delays/index.md)
+found no way to certify historical receipt from the public interfaces alone.
+Seek dated version archives before collecting outcomes.
 Historical replay cannot establish a live market advantage.
 
 This is distinct from the earlier monthly BLS feasibility check below.

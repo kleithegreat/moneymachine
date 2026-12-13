@@ -14,6 +14,10 @@ ineligible histories. It tests report timing through grace and withdrawals
 through day 90. It does not implement the paper's later ascertainment,
 establish achievement dates or infer noncompletion from silence.
 
-Next check lead times and false alarms in a historically reconstructed
-risk set with documented receipt, sponsor links and coverage.
+**[Source check](../../../audit/context/2026-12-13-milestone-sources.md):**
+the documented registry API serves the latest record, and EDGAR acceptance
+can precede dissemination. Neither establishes receipt by the Monday cutoff.
+Before measuring lead times or false alarms, obtain timestamped version
+histories, corrections and dated sponsor links. AACT coverage remains unknown.
+
 Build with `nix build .#whitepaper-milestone-delays` from the root.

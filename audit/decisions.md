@@ -1858,3 +1858,9 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   papers and one-off model invocations. Retire review and worker launchers
   rather than translating them. Preserve historical evidence at its original
   revisions and keep current navigation in [the wiki](../wiki/index.md).
+- 2026-12-13, GPT-6.3 Astra, under the user's independent-source mandate.
+  [B's interface check](context/2026-12-13-milestone-sources.md) found
+  the current study API and EDGAR indexes insufficient to certify receipt
+  before Monday 10:00. Defer cohort selection rather than infer availability
+  from dates. Reopen with receipt-bearing version histories or a prospective
+  design. Snapshot access and actual coverage are unmeasured.
