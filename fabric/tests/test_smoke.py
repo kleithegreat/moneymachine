@@ -1,12 +1,12 @@
-"""A synthetic Pod E plumbing check, not a trading result."""
+"""Compare the native pipeline with the retained Python adapter, catalog and ledger."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
 
 from fabric import CASStore, CausalFabricService, FabricCatalog, ForecastLedger, PodView
 from fabric.adapters import ingest_ws_jsonl
@@ -22,7 +22,7 @@ def _frame(event: datetime, mid: int, bid_size: int, ask_size: int) -> bytes:
     return json.dumps({"recv": ts + 100, "conn": 0, "msg": {"channel": "l2Book", "data": data}}).encode() + b"\n"
 
 
-def run() -> dict[str, Any]:
+def test_synthetic_capture_to_settlement() -> None:
     with TemporaryDirectory() as directory, FabricCatalog() as cat:
         root = Path(directory)
         cas = CASStore(root)
@@ -55,14 +55,14 @@ def run() -> dict[str, Any]:
         ledger.resolve_forecast(forecast["forecast_id"], outcome, settlement["raw_hash"])
         if not ledger.verify_chain() or not cat.audit_invariants(now=now)["passed"]:
             raise ValueError("ledger or catalog failed integrity checks")
-        return {
+        report = {
             "fixture": "synthetic",
             "p_up": forecast["prob_estimate"],
             "outcome": outcome,
             "constant_half_brier": (0.5 - outcome) ** 2,
             **ledger.score_summary(view.pod_id),
         }
-
-
-if __name__ == "__main__":
-    print(json.dumps(run(), indent=2))
+        assert report["simulation"] and report["resolved_count"] == 1 and report["excluded_count"] == 0
+        assert report["mean_brier"] == 0.0625
+        assert report["constant_half_brier"] == 0.25
+        assert json.loads(subprocess.check_output(["fabric-smoke"])) == report

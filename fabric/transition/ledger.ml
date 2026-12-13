@@ -14,7 +14,7 @@
    Explicit constraints (rejected with [Unsupported], never approximated)
    - Canonical hash JSON matches Python json.dumps(sort_keys=True,
      separators=(",", ":"), ensure_ascii=True) only for: valid UTF-8 strings,
-     ints, bools, null and finite floats other than -0.0.
+     ints, bools, null and finite floats (-0.0 prints "-0.0", as repr does).
      Ints: OCaml-range ints print as Python does. Out-of-range literals (Yojson
      `Intlit) are emitted verbatim only if already in Python int-repr spelling,
      no leading zero or "-0", and at most 4300 digits (Python's default
@@ -31,6 +31,12 @@
      the gap above; elsewhere it is provably no closer than d0 and also fails.
      Fixed notation for decimal exponents in [-4, 15], otherwise d[.ddd]e+XX /
      e-XX. If nothing round-trips by 17 digits the float is rejected.
+   - Signed zero. Rationale JSON is a TEXT column: Python json.loads/json.dumps and
+     Yojson/this encoder both keep "-0.0" verbatim, so -0.0 citations are accepted.
+     prob_estimate and crowd_baseline are SQLite REAL columns. REAL affinity stores
+     integral values as integers, so -0.0 reads back as +0.0. Both writers
+     reject such probability inputs. A legacy Python row hashed over "-0.0"
+     fails verify_chain here too, because reading it back yields "0.0".
    - Stored rationale JSON containing lone surrogates (Python can write them) is
      rejected when re-read, so verify_chain returns an error rather than a verdict.
    - forecast_id, pod_id, entity_id and target_event must not contain NUL.
@@ -365,7 +371,7 @@ end = struct
       if not (Float.is_finite f)
       then unsupported "non-finite float"
       else if f = 0.0
-      then if Float.sign_bit f then unsupported "negative zero" else "0.0"
+      then if Float.sign_bit f then "-0.0" else "0.0"
       else (
         let a = Float.abs f in
         (* (digits, exp): value = 0.d1d2..dp * 10^(exp+1), exactly p digits. *)
@@ -814,7 +820,12 @@ end = struct
   ;;
 
   let check_prob name p =
-    if not (p >= 0.0 && p <= 1.0) then fail (Bad_probability (name, p))
+    if not (p >= 0.0 && p <= 1.0) then fail (Bad_probability (name, p));
+    (* See the signed-zero constraint in the header: REAL storage drops the sign. *)
+    if Float.sign_bit p
+    then
+      fail
+        (Unsupported (name ^ " is negative zero; SQLite REAL storage would not re-hash it"))
   ;;
 
   let payload_string

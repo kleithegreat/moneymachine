@@ -3,7 +3,7 @@
 From the repository root, no keys or recordings required:
 
 ```sh
-nix develop -c python -m pods.smoke
+nix run .#fabric-smoke
 nix run .#selection
 nix run .#probe -- packet 1
 nix run .#probe -- grade B A B
@@ -13,6 +13,7 @@ nix run .#pilot -- packet main
 nix run .#pilot -- grade AADAcAaCcBBBDACADCCDDACB CDBAADBABDBACCCdDbBdBABB
 nix run .#shift
 nix run .#proposer
+nix run .#readiness
 nix run .#weather
 nix run .#milestones
 nix run .#fabric-bench
@@ -31,15 +32,40 @@ The [weather](../subprojects/weather-markets/README.md) and
 invented clocks and outcomes. The [fabric benchmark](../wiki/operations.md#synthetic-retrieval)
 measures checked operations on temporary objects.
 
+**[Milestone label clock](ocaml/milestones.ml).** A record is visible on day k
+when both posting and receipt precede 10:00; withdrawals use the same rule.
+The origin o is the first Monday in [0, 364] whose latest live timetable has
+deadline d with 30 ≤ d − o ≤ 45 (inclusive), with no live change, delivery,
+exit or earlier deadline; it is then locked. Grace ends at d + 45 and the
+endpoint is o + 90, so grace ≤ endpoint (asserted). The earliest event visible
+in (o, grace] decides: change (a Change record, a later deadline or withdrawal
+of the origin timetable) > exit > delivery on same-day ties. Same-deadline
+restatements are ignored. Records withdrawn by the endpoint are void; later
+withdrawals are ignored; records in (grace, endpoint] cannot alter the label.
+A silent miss needs no event and coverage of every day in [o, grace];
+otherwise, or if an event follows a gap, or a withdrawal predates its posting,
+the label is unknown. Out of scope: entity linking and filters, DST,
+interval-censored times, measured coverage, text extraction, forecasting and
+timely achievement.
+
+**[Weather lock](ocaml/weather.ml)** assumptions, unverified against real
+feeds: revisions are ordered by issuer sequence within station and target
+(real archives may need issue time and correction tags); retracting a
+correction re-exposes the highest live earlier version; a late superseded
+revision is logged as stale and never locks. Bins, the 1e-3 floor and the 0.3
+mechanical shift are fixed. No market quote is scored.
+
 **[Pod D registration](../fabric/transition/registration.ml)** submits a
 baseline and a deterministic document rule to a disposable OCaml ledger.
 A late-only packet must abstain. The constructed outcome tests settlement
 and evidence retrieval, not reading skill.
 
-**[Pod E smoke](smoke.py)** writes two synthetic recorder frames in a temporary
+**[Pod E smoke](../fabric/transition/smoke.ml)** writes four synthetic recorder frames in a temporary
 directory. An as-of view supplies bid/ask sizes for a probability of a higher
 mid in one minute. Only after submission does the settlement frame arrive.
-The run checks the raw bytes, catalog and simulation ledger. Its one outcome
+Late and out-of-view frames test the cutoff. The run checks raw bytes,
+revisions and the simulation ledger. A [differential test](../fabric/tests/test_smoke.py)
+checks the same report through the Python catalog and service. The outcome
 is constructed; the scores test plumbing.
 
 **[Book probe](ocaml/imbalance.ml)** compares 60-second imbalance, constant

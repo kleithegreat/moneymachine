@@ -1,0 +1,10 @@
+(executable
+ (name feed_health)
+ (public_name feed-health)
+ (package mmfabric)
+ (libraries yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:feed_health.exe} --test)))

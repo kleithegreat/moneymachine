@@ -18,7 +18,9 @@
               of count_forecasts_by_pod, score_summary()
    Then compare the SQLite rows. Expected stored values: clock_utc (= submitted_at
    or resolved_at), horizon_end, rationale_json, prev_hash, entry_hash,
-   evidence_hash. The *_repr fields are Python repr() of the float fields. *)
+   evidence_hash. The *_repr fields are Python repr() of the float fields.
+   Citations include -0.0 (TEXT keeps "-0.0"); prob_estimate and crowd_baseline
+   never do, since SQLite REAL storage drops the sign (see ledger.ml). *)
 
 open Ledger
 
@@ -131,6 +133,8 @@ let steps =
                     ; `Float 9.5367431640625e-07
                     ; `Float (-1.0)
                     ; `Float 0.0
+                    ; `Float (-0.0)
+                    ; `Float (-5e-324)
                     ; `Int 0
                     ; `Int (-42)
                     ; `Int max_int

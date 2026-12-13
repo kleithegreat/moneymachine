@@ -26,6 +26,17 @@
   (run %{exe:registration.exe})))
 
 (executable
+ (name smoke)
+ (public_name fabric-smoke)
+ (modules smoke)
+ (libraries ledger mmfabric unix sqlite3 yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:smoke.exe})))
+
+(executable
  (name parity)
  (public_name ledger-parity)
  (modules parity)

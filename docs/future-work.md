@@ -148,7 +148,7 @@ it does not replay orders. Defer execution work until a result needs it.
 ### Pod E replay blocker
 
 **E1, reproduced at `5ab8a9b` on synthetic bytes.** In two fresh catalogs,
-use [`pods.smoke._frame`](../pods/smoke.py) to write a single JSONL file per
+use [the adapter fixture](../fabric/tests/test_smoke.py) to write a single JSONL file per
 run. At decision `t = 2020-01-01T12:00:00Z` use the same first frame
 `(t−1s, 100, 3, 1)` and change only the second frame `(t+60s, 102, 1, 3)`
 to `(t+60s, 98, 1, 3)`. Ingest each file in full, then query `SYN` at `t`

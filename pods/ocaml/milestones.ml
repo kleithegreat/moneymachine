@@ -1,50 +1,7 @@
-(* milestones.ml - Wave 7 B: public disclosure label-clock feasibility probe.
-   OCaml 5.4.1, Stdlib only, pure functions; main runs synthetic assertions.
-   All timetable metadata below is invented. Labels describe PUBLIC DISCLOSURE
-   timing only. They are not medical or completion outcomes.
-
-   CONVENTIONS
-   - Time is integer minutes since a synthetic epoch, already expressed as
-     America/New_York wall time. Day 0 is a Monday.
-   - Snapshot rule: day k's snapshot is at 10:00 NY. A record is visible at
-     day k iff both posting and receipt precede 10:00 on day k.
-     Withdrawal clocks also denote the later of publication and receipt.
-   - Live at k: visible at k and not withdrawn as of k (same 10:00 rule).
-   - Single origin o: the first Monday in [0,364] that meets all of these.
-     (a) The latest live timetable has deadline d with 30 <= d-o <= 45,
-         both bounds inclusive.
-     (b) No live Change, Delivery or Exit exists.
-     (c) No live timetable has an earlier deadline. That would be a known
-         deferral.
-     The origin is then locked. Later Mondays never re-enter.
-   - Grace end gr = d+45 (snapshot day). Endpoint e = o+90. Because
-     d-o <= 45, gr <= e always holds, and this is asserted.
-   - Events visible in (o, gr] decide the label. These are an explicit change
-     (a Change record, a timetable revision with a deadline later than d, or
-     withdrawal of the origin timetable), an exit (acquisition or
-     bankruptcy), or a delivery. The earliest event wins. On a same-day tie,
-     priority is Change > Exit > Delivery.
-   - A record withdrawn by e is void. A withdrawal after e is ignored. A
-     record visible in (gr, e] cannot alter the label. A record after e is
-     invisible.
-   - Silent public miss requires no event AND monitoring coverage of every
-     day in [o, gr]. Otherwise the label is unknown. An event preceded by a
-     coverage gap is also unknown, because the gap could hide an earlier
-     change. A silent miss means no public report. It is never proof of
-     noncompletion.
-   - A withdrawal timestamp earlier than its posting timestamp makes the
-     label unknown (time-travel record).
-   - A same-deadline restatement counts as formatting-only and is ignored.
-
-   LIMITS
-   - Records are assumed pre-linked to one milestone. Sponsor/alias linking,
-     SIC, phase, market-cap and imprecise-guidance filters are out of scope.
-   - There is no DST or timezone conversion and no interval-censored posting
-     times (one timestamp per record).
-   - Coverage is asserted input, not measured.
-   - There is no text extraction and no forecasting. Only the label and the
-     risk set are built.
-   - Delivery in grace does not establish timely achievement. *)
+(* Synthetic public-disclosure label clock. Times are minutes in New York wall
+   time; day 0 is a Monday and day k's snapshot is 10:00. Labels describe
+   disclosure timing only; a silent miss never proves noncompletion. Rules and
+   limits: wiki/research/experiments.md. *)
 
 let day_min = 1440
 let at d h m = (d * day_min) + (h * 60) + m

@@ -151,6 +151,17 @@ def test_submission_and_settlement_boundaries(tmp_path: Path) -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     ledger = ForecastLedger(tmp_path / "sim.sqlite", clock=lambda: now)
     tick = timedelta(microseconds=1)
+    for estimate, crowd in ((-0.0, None), (0.5, -0.0)):
+        with pytest.raises(ValueError, match="negative zero"):
+            ledger.submit_forecast(
+                pod_id="pod",
+                entity_id="e",
+                target_event="event",
+                horizon_end=now + tick,
+                prob_estimate=estimate,
+                crowd_baseline=crowd,
+                rationale_citations=[],
+            )
     for horizon in (now - tick, now):
         with pytest.raises(ValueError, match="strictly after"):
             _submit(ledger, horizon)

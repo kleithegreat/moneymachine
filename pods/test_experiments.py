@@ -3,14 +3,6 @@ import hashlib
 import pytest
 
 from pods.selector_trial import grade, packet
-from pods.smoke import run
-
-
-def test_synthetic_capture_to_settlement() -> None:
-    report = run()
-    assert report["simulation"] and report["resolved_count"] == 1 and report["excluded_count"] == 0
-    assert report["mean_brier"] == 0.0625
-    assert report["constant_half_brier"] == 0.25
 
 
 def test_replay_locked_selector_packet() -> None:

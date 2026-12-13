@@ -141,7 +141,7 @@
             version = "0";
             inherit src;
             duneVersion = "3";
-            buildInputs = libs ++ [ pkgs.zstd.dev pkgs.zstd ];
+            propagatedBuildInputs = libs ++ [ pkgs.zstd.dev pkgs.zstd ];
             doCheck = false;
             meta.mainProgram = "mmfabric";
           };
@@ -273,7 +273,9 @@
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml { meta.mainProgram = "selection"; };
         mmledger = researchTool pkgs "mmledger" ./fabric/transition {
-          buildInputs = with pkgs.ocamlPackages; [ ocaml_sqlite3 digestif yojson ];
+          buildInputs = with pkgs.ocamlPackages; [
+            ocaml_sqlite3 digestif yojson self.packages.${system}.mmfabric
+          ];
           meta.mainProgram = "ledger-fixture";
         };
         # Keep the revision-dependent deployer out of guard and alarm closures.
@@ -509,6 +511,10 @@
         builtins.mapAttrs (_: app) apps64
         // {
           mmfabric = app (mmfabricFor pkgs).package;
+          feed-health = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmfabric}/bin/feed-health";
+          };
           fabric-bench = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmfabric}/bin/fabric-bench";
@@ -517,6 +523,10 @@
           registration = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmledger}/bin/registration";
+          };
+          fabric-smoke = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmledger}/bin/fabric-smoke";
           };
           calibrate = {
             type = "app";
@@ -545,6 +555,10 @@
           proposer = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/proposer";
+          };
+          readiness = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/readiness";
           };
           book-probe = {
             type = "app";

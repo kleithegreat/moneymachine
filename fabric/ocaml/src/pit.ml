@@ -4,7 +4,7 @@ type polarity =
   | Obs
   | Fcst
   | Sched
-[@@deriving sexp_of, equal, quickcheck]
+[@@deriving sexp_of, equal, compare, quickcheck]
 
 type revision_state =
   | Original
@@ -19,7 +19,7 @@ type obs_key =
   ; event_time : int
   ; polarity : polarity
   }
-[@@deriving sexp_of, equal, quickcheck]
+[@@deriving sexp_of, equal, compare, quickcheck]
 
 type obs =
   { key : obs_key
@@ -119,3 +119,62 @@ let asof_match right_rows view ~as_of ~left_event_time =
       | _ -> Some row))
   |> Option.map ~f:fst
 ;;
+
+module Key = struct
+  module T = struct
+    type t = obs_key [@@deriving compare, sexp_of]
+  end
+
+  include T
+  include Comparator.Make (T)
+end
+
+module Index = struct
+  type t =
+    { view : pod_view
+    ; as_of : int
+    ; winners : obs Map.M(Key).t
+    ; (* Usable winners in ascending (event_time, input position) order. *)
+      usable_by_time : obs array
+    }
+
+  let build rows view ~as_of =
+    (* Same per-key winner as the scans: a later row replaces the current
+       winner unless the current one ranks strictly higher. *)
+    let winners =
+      List.foldi
+        rows
+        ~init:(Map.empty (module Key))
+        ~f:(fun i acc r ->
+          if r.known_at <= as_of && in_scope view r
+          then
+            Map.update acc r.key ~f:(function
+              | Some ((prev, _) as old) when ranks_higher prev r -> old
+              | _ -> r, i)
+          else acc)
+    in
+    let usable_by_time =
+      Map.data winners
+      |> List.filter ~f:(fun (r, _) -> usable view r)
+      |> List.sort ~compare:(fun (a, i) (b, j) ->
+        [%compare: int * int] (a.key.event_time, i) (b.key.event_time, j))
+      |> List.map ~f:fst
+      |> Array.of_list
+    in
+    { view; as_of; winners = Map.map winners ~f:fst; usable_by_time }
+  ;;
+
+  let view t = t.view
+  let as_of t = t.as_of
+  let latest_revision t key = Map.find t.winners key
+  let pit_latest t key = Option.filter (latest_revision t key) ~f:(usable t.view)
+
+  let asof_match t ~left_event_time =
+    Array.binary_search
+      t.usable_by_time
+      ~compare:(fun r left -> Int.compare r.key.event_time left)
+      `Last_less_than_or_equal_to
+      left_event_time
+    |> Option.map ~f:(Array.get t.usable_by_time)
+  ;;
+end

@@ -25,8 +25,8 @@ from fabric.adapters import (
 from fabric.cas import CASStore
 from fabric.catalog import FabricCatalog
 from fabric.manifest import load_all_manifests
+from fabric.tests.test_smoke import _frame
 from ingest import datalayer, live, terms
-from pods.smoke import _frame
 
 
 def test_datalayer_bridge_ingests_raw_gzip_and_tags_license(tmp_path: Path) -> None:

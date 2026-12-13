@@ -281,6 +281,17 @@ let fixture_test path =
     "negative zero unsupported"
     is_unsupported
     (submit_forecast ledger (simple ~prob:(-0.0) later));
+  expect
+    "negative zero crowd_baseline unsupported (REAL drops the sign)"
+    is_unsupported
+    (submit_forecast ledger (simple ~crowd_baseline:(-0.0) later));
+  List.iter
+    (fun (name, f) -> expect name is_bad_prob (submit_forecast ledger f))
+    [ "prob -5e-324 rejected", simple ~prob:(-5e-324) later
+    ; "prob 1 + 1 ulp rejected", simple ~prob:(Float.succ 1.0) later
+    ; "crowd_baseline -5e-324 rejected", simple ~crowd_baseline:(-5e-324) later
+    ; "crowd_baseline 1 + 1 ulp rejected", simple ~crowd_baseline:(Float.succ 1.0) later
+    ];
   List.iter
     (fun (name, f) -> expect name is_unsupported (submit_forecast ledger f))
     [ "invalid UTF-8 text unsupported", simple ~pod_id:"p\xe9" later
@@ -613,7 +624,18 @@ let canonical_test () =
          digits where a nearest-only search would print 17 (...8015e-14). *)
     ; Float.ldexp 1.0 (-44), "5.684341886080802e-14"
     ; -.Float.ldexp 1.0 (-44), "-5.684341886080802e-14"
+      (* Signed zero and near-zero / near-one (repr(-0.0) == "-0.0"). *)
+    ; -0.0, "-0.0"
+    ; 0.0, "0.0"
+    ; -5e-324, "-5e-324"
+    ; -.Float.ldexp 1.0 (-1022), "-2.2250738585072014e-308"
+    ; Float.pred 1.0, "0.9999999999999999"
+    ; Float.succ 1.0, "1.0000000000000002"
     ];
+  check
+    "-0.0 keeps its sign through the repr string"
+    (Float.sign_bit (float_of_string "-0.0")
+     && not (Float.sign_bit (float_of_string "0.0")));
   check
     "2^-44 nearest 16-digit decimal does not round-trip (probe is live)"
     (float_of_string "5.684341886080801e-14" <> Float.ldexp 1.0 (-44));
@@ -631,7 +653,11 @@ let canonical_test () =
        check
          (Printf.sprintf "float %h rejected" f)
          (is_unsupported_result (canonical_json (`Float f))))
-    [ -0.0; Float.nan; Float.infinity; Float.neg_infinity ];
+    [ Float.nan; Float.infinity; Float.neg_infinity ];
+  encodes
+    "nested signed zeros keep their signs"
+    (`List [ `Assoc [ "k", `List [ `Float (-0.0); `Float 0.0; `Int 0 ] ] ])
+    {|[{"k":[-0.0,0.0,0]}]|};
   (* Code-point order, not UTF-16 order: U+FFFF sorts before U+1F600. *)
   encodes
     "nested objects sort keys by code point"
@@ -648,7 +674,6 @@ let canonical_test () =
        check (name ^ " rejected") (is_unsupported_result (canonical_json j)))
     [ ( "nested invalid UTF-8"
       , `List [ `Assoc [ "k", `List [ `String "ok"; `String "\xe9" ] ] ] )
-    ; "nested negative zero", `List [ `Assoc [ "k", `List [ `Float (-0.0) ] ] ]
     ; "nested infinity", `Assoc [ "k", `Assoc [ "x", `Float Float.infinity ] ]
     ; "nested duplicate key", `Assoc [ "o", `Assoc [ "k", `Int 1; "k", `Int 2 ] ]
     ; "nested 4301-digit int", `Assoc [ "o", `List [ `Intlit (String.make 4301 '7') ] ]
@@ -732,6 +757,18 @@ let canonical_test () =
     (match reencode stored_num with
      | Ok p -> contains p ({|"rationale_citations":|} ^ stored_num ^ ",")
      | Error _ -> false);
+  (* Python json.dumps(json.loads(raw), ...) for each raw stored text. *)
+  List.iter
+    (fun (raw, expected) ->
+       check
+         ("stored signed zero " ^ raw ^ " re-encodes as " ^ expected)
+         (match reencode raw with
+          | Ok p -> contains p ({|"rationale_citations":|} ^ expected ^ ",")
+          | Error _ -> false))
+    [ {|[{"k":-0.0,"n":[0.0,-5e-324,5e-324]}]|}, {|[{"k":-0.0,"n":[0.0,-5e-324,5e-324]}]|}
+    ; {|[{"k":-0}]|}, {|[{"k":0}]|}
+    ; {|[{"k":-0e0}]|}, {|[{"k":-0.0}]|}
+    ];
   List.iter
     (fun raw ->
        check
@@ -739,7 +776,6 @@ let canonical_test () =
          (is_unsupported_result (reencode raw)))
     [ {|[{"k":"\ud800"}]|}
     ; {|[{"k":"\udc00"}]|}
-    ; {|[{"k":-0.0}]|}
     ; {|[{"k":NaN}]|}
     ; {|[{"k":1e400}]|}
     ; {|[{"k":|} ^ String.make 4301 '9' ^ "}]"
@@ -975,6 +1011,162 @@ let numeric_test path =
   check "numeric count unchanged by rejection" (count_forecasts ledger = Ok 1)
 ;;
 
+let raw_insert_forecast path params =
+  with_raw path (fun db ->
+    let stmt =
+      Sqlite3.prepare
+        db
+        "INSERT INTO forecasts (forecast_id, pod_id, submitted_at, entity_id, \
+         target_event, horizon_end, prob_estimate, crowd_baseline, rationale_citations, \
+         prev_hash, entry_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.finalize stmt))
+      (fun () ->
+         List.for_all
+           Fun.id
+           (List.mapi (fun i d -> Sqlite3.bind stmt (i + 1) d = Sqlite3.Rc.OK) params)
+         && Sqlite3.step stmt = Sqlite3.Rc.DONE))
+;;
+
+let raw_scalar path sql =
+  with_raw path (fun db ->
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.finalize stmt))
+      (fun () ->
+         match Sqlite3.step stmt with
+         | Sqlite3.Rc.ROW -> Some (Sqlite3.column stmt 0)
+         | _ -> None))
+;;
+
+(* Signed zero across the two storage paths. Payloads are hand-written Python
+   json.dumps(sort_keys=True, separators=(",", ":")). *)
+let signed_zero_test path =
+  let now = ref (time "2025-01-01T00:00:00Z") in
+  let ledger = get "open signed zero" (open_ledger (sim now) path) in
+  let rationale =
+    {|[{"neg":[-0.0,-5e-324,-2.2250738585072014e-308],"pos":[0.0,5e-324],"z":0}]|}
+  in
+  let payload =
+    {|{"crowd_baseline":0.9999999999999999,"entity_id":"e","forecast_id":"nz-0001","horizon_end":"2025-01-02T00:00:00+00:00","pod_id":"pod","prev_hash":"|}
+    ^ genesis_hash
+    ^ {|","prob_estimate":5e-324,"rationale_citations":|}
+    ^ rationale
+    ^ {|,"submitted_at":"2025-01-01T00:00:00+00:00","target_event":"event"}|}
+  in
+  let e =
+    get
+      "submit signed zero"
+      (submit_forecast
+         ledger
+         (simple
+            ~forecast_id:"nz-0001"
+            ~prob:5e-324
+            ~crowd_baseline:(Float.pred 1.0)
+            ~citations:
+              [ `Assoc
+                  [ "z", `Int 0
+                  ; "pos", `List [ `Float 0.0; `Float 5e-324 ]
+                  ; ( "neg"
+                    , `List
+                        [ `Float (-0.0)
+                        ; `Float (-5e-324)
+                        ; `Float (-.Float.ldexp 1.0 (-1022))
+                        ] )
+                  ]
+              ]
+            (time "2025-01-02T00:00:00Z")))
+  in
+  check
+    "signed-zero entry_hash = sha256(Python payload)"
+    (e.entry_hash = sha256_hex payload);
+  check
+    "rationale TEXT stores -0.0 spelled out"
+    (List.nth (List.hd (dump path "forecasts")) 9 = Some rationale);
+  check
+    "stored -0.0 rationale re-hashes to the same payload"
+    (hash_payload
+       ~forecast_id:e.forecast_id
+       ~pod_id:e.pod_id
+       ~submitted_at:e.submitted_at
+       ~entity_id:e.entity_id
+       ~target_event:e.target_event
+       ~horizon_end:e.horizon_end
+       ~prob_estimate:e.prob_estimate
+       ~crowd_baseline:e.crowd_baseline
+       ~rationale_json:rationale
+       ~prev_hash:e.prev_hash
+     = Ok payload);
+  check
+    "subnormal prob and 1-ulp-below-one crowd survive REAL storage (chain verifies)"
+    (verify_chain ledger = Ok true);
+  let later = time "2025-01-03T00:00:00Z" in
+  expect
+    "REAL -0.0 prob still rejected after JSON support"
+    (function
+      | Unsupported _ -> true
+      | _ -> false)
+    (submit_forecast ledger (simple ~prob:(-0.0) later));
+  expect
+    "REAL -0.0 crowd_baseline still rejected after JSON support"
+    (function
+      | Unsupported _ -> true
+      | _ -> false)
+    (submit_forecast ledger (simple ~prob:0.5 ~crowd_baseline:(-0.0) later));
+  check "rejections left one forecast" (count_forecasts ledger = Ok 1);
+  (* Migration edge: a row as the legacy Python writer stored it for prob_estimate=-0.0.
+     Python hashes "-0.0", SQLite stores the REAL as integer 0, and Python's own
+     verify_chain then re-hashes "0.0" and returns False. *)
+  let py_payload =
+    {|{"crowd_baseline":null,"entity_id":"e","forecast_id":"nz-py","horizon_end":"2025-01-03T00:00:00+00:00","pod_id":"pod","prev_hash":"|}
+    ^ e.entry_hash
+    ^ {|","prob_estimate":-0.0,"rationale_citations":[],"submitted_at":"2025-01-01T00:00:01+00:00","target_event":"event"}|}
+  in
+  check
+    "hash_payload spells a -0.0 probability as Python's _compute_entry_hash"
+    (hash_payload
+       ~forecast_id:"nz-py"
+       ~pod_id:"pod"
+       ~submitted_at:"2025-01-01T00:00:01+00:00"
+       ~entity_id:"e"
+       ~target_event:"event"
+       ~horizon_end:"2025-01-03T00:00:00+00:00"
+       ~prob_estimate:(-0.0)
+       ~crowd_baseline:None
+       ~rationale_json:"[]"
+       ~prev_hash:e.entry_hash
+     = Ok py_payload);
+  let text s = Sqlite3.Data.TEXT s in
+  check
+    "Python-style -0.0 row setup"
+    (raw_insert_forecast
+       path
+       [ text "nz-py"
+       ; text "pod"
+       ; text "2025-01-01T00:00:01+00:00"
+       ; text "e"
+       ; text "event"
+       ; text "2025-01-03T00:00:00+00:00"
+       ; Sqlite3.Data.FLOAT (-0.0)
+       ; Sqlite3.Data.NULL
+       ; text "[]"
+       ; text e.entry_hash
+       ; text (sha256_hex py_payload)
+       ]);
+  check
+    "SQLite REAL drops the sign of -0.0 (cutover blocker is live)"
+    (match
+       raw_scalar path "SELECT prob_estimate FROM forecasts WHERE forecast_id = 'nz-py'"
+     with
+     | Some (Sqlite3.Data.FLOAT f) -> f = 0.0 && not (Float.sign_bit f)
+     | Some (Sqlite3.Data.INT 0L) -> true
+     | _ -> false);
+  check
+    "Python-written -0.0 row fails verify_chain, matching Python's verdict"
+    (verify_chain ledger = Ok false)
+;;
+
 let guard name f =
   try f () with
   | e -> check (name ^ " raised " ^ Printexc.to_string e) false
@@ -1002,7 +1194,8 @@ let () =
        guard "canonical" canonical_test;
        guard "timestamps" time_test;
        guard "unicode" (fun () -> unicode_test (in_dir "unicode.sqlite"));
-       guard "numeric" (fun () -> numeric_test (in_dir "numeric.sqlite")));
+       guard "numeric" (fun () -> numeric_test (in_dir "numeric.sqlite"));
+       guard "signed zero" (fun () -> signed_zero_test (in_dir "signed_zero.sqlite")));
   if !failures > 0
   then (
     Printf.printf "%d check(s) failed\n" !failures;

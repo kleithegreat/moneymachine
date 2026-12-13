@@ -108,7 +108,68 @@ let run root =
     phase (Printf.sprintf "pit-get/%d" n) 1024 (query false);
     phase (Printf.sprintf "asof-get/%d" n) 1024 (query true)
   in
-  List.iter queries [ 64; 256; 512 ]
+  List.iter queries [ 64; 256; 512 ];
+  (* One fixed cutoff in mid-timeline, so later receipts must stay hidden, and
+     varying left event times. Scan and index run the same checked workload
+     with the same warm CAS reads; index construction is timed separately. *)
+  let fixed_cutoff n =
+    let rows = List.init n row in
+    let as_of = (5 * n / 2) + 3 in
+    let keys = n / 2 in
+    (* Key k has event time 10k, an original at 10k+1 and a second revision at
+       10k+5 that is retracted when k mod 5 = 4. *)
+    let pit_expected k =
+      if (10 * k) + 5 <= as_of
+      then if k mod 5 = 4 then None else Some ((2 * k) + 1)
+      else if (10 * k) + 1 <= as_of
+      then Some (2 * k)
+      else None
+    in
+    (* A hidden or retracted key falls back to the preceding key. The start is
+       clamped to the last received key, so this takes at most a few steps. *)
+    let rec asof_expected k =
+      if k < 0
+      then None
+      else (
+        match pit_expected k with
+        | None -> asof_expected (k - 1)
+        | found -> found)
+    in
+    let left_of i = (i * 7919 mod ((5 * n) + 20)) - 5 in
+    let checked got expected =
+      if Option.map (fun r -> r.Pit.obs_id) got <> expected
+      then failwith "fixed-cutoff mismatch";
+      Option.fold ~none:0 ~some:(fun id -> read (id mod 512)) expected
+    in
+    let pit lookup i =
+      let k = i * 137 mod keys in
+      checked (lookup (row (2 * k)).key) (pit_expected k)
+    in
+    let asof lookup i =
+      let left = left_of i in
+      let start =
+        if left < 0 then -1 else min (left / 10) (min (keys - 1) (as_of / 10))
+      in
+      checked (lookup left) (asof_expected start)
+    in
+    let build () = Pit.Index.build rows view ~as_of in
+    phase (Printf.sprintf "index-build/%d" n) 16 (fun _ ->
+      ignore (build () : Pit.Index.t);
+      0);
+    let index = build () in
+    let name kind = Printf.sprintf "%s/%d@%d" kind n as_of in
+    phase (name "pit-scan") 1024 (pit (Pit.pit_latest rows view ~as_of));
+    phase (name "pit-index") 1024 (pit (Pit.Index.pit_latest index));
+    phase
+      (name "asof-scan")
+      1024
+      (asof (fun left_event_time -> Pit.asof_match rows view ~as_of ~left_event_time));
+    phase
+      (name "asof-index")
+      1024
+      (asof (fun left_event_time -> Pit.Index.asof_match index ~left_event_time))
+  in
+  List.iter fixed_cutoff [ 64; 512; 4096 ]
 ;;
 
 let () =

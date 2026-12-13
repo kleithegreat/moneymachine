@@ -1,17 +1,6 @@
-(* pods/ocaml/weather.ml - Wave 7 D: weather-only feasibility apparatus (synthetic).
-   One synthetic station (KSYN), one observation day (D0), one horizon (next
-   day, window 17:00-23:00 LST on D-1). Times are integer seconds after
-   local-standard noon of D-1. No I/O except stdout.
-   Assumptions and uncertainty, not verified against real feeds:
-   - Revision order uses issuer sequence numbers within one station and target.
-     Real AFD/NBM archives may need issue time plus correction tags instead.
-   - Retracting a correction re-exposes the highest live earlier version. This is
-     a policy choice.
-   - A superseded revision that arrives late is logged as stale and never triggers
-     a lock.
-   - Bins, the 1e-3 floor, the 0.3 mechanical shift and the reader output are
-     fixed synthetic constants. All gains below are constructed, not skill.
-   - No market quote exists here. A deadline quote would be scored separately. *)
+(* Synthetic weather lock: station KSYN, day D0, window 17:00-23:00 LST on D-1.
+   Times are seconds after local-standard noon of D-1. Gains are constructed,
+   not skill. Assumptions: wiki/research/experiments.md. *)
 
 let deadline = 60
 let floor_p = 1e-3

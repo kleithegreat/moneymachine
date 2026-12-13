@@ -192,6 +192,10 @@ class ForecastLedger:
             raise ValueError(f"prob_estimate must lie in [0, 1], got {prob_estimate!r}")
         if crowd_baseline is not None and (not (0.0 <= crowd_baseline <= 1.0) or math.isnan(crowd_baseline)):
             raise ValueError(f"crowd_baseline must lie in [0, 1], got {crowd_baseline!r}")
+        # SQLite REAL drops the sign, so a hash over -0.0 would never verify.
+        for value in (prob_estimate, crowd_baseline):
+            if value is not None and value == 0.0 and math.copysign(1.0, value) < 0:
+                raise ValueError("negative zero cannot round-trip in a probability column")
 
         fid = forecast_id or str(uuid.uuid4())
         hor_iso = _to_utc_iso(horizon_end)
