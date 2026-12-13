@@ -8,6 +8,11 @@ quarter-hour relative returns? This proposal requires three venues,
 continuous warm-up and a roster fixed before observing returns. The
 earlier single-venue book probe cannot establish coverage.
 
+[Documentation check](../../../audit/context/2026-12-13-funding-fields.md):
+OKX marks `nextFundingRate` unsupported. A Bybit delta can update the
+ticker without refreshing funding. The Binance documentation request
+returned an empty body. Cross-venue equivalence remains open.
+
 Verify field meaning, interval changes and the age of the original funding
 message before fitting models. Delaying the whole feed by two seconds
 under a strict two-second quote cap would erase the sample. Stress funding

@@ -1,14 +1,16 @@
 # E · Feasibility: Cross-Venue Predicted Funding Dispersion
 
-## 1. Field Equivalence & Qualification Matrix (Unverified)
+## 1. Field equivalence and qualification
 
-All venue and Tardis mappings below include untrusted secondary leads and require verification against official exchange docs, Tardis schemas, and raw/CSV sample fixtures.
+The [official documentation check](../../../audit/context/2026-12-13-funding-fields.md)
+verified some current message definitions. Binance returned no document.
+Historical equivalence and Tardis mappings remain unverified.
 
 | Dimension | Binance USDS-M | OKX Perp Swap | Bybit Linear Perp | Tardis Raw / `derivative_ticker` | Fields to Verify |
 |---|---|---|---|---|---|
-| **Predicted funding** | Lead: `r` (`@markPrice@1s`); REST `lastFundingRate` may be live | Lead: `fundingRate`; `nextFundingRate` may be null post-2024 | Lead: `fundingRate` (v5 `tickers`, snapshot+delta) | Lead: `funding_rate` mapped; `predicted_funding_rate` may be blank | Confirm upcoming vs next-cycle meaning; keep missing as missing; never substitute settled funding. |
-| **Interval `N` & scaling** | Lead: interval rules, possible `8/N` scaling | Lead: `method` (`current_period`/`next_period`), possible `8/N` | Lead: may omit `8/N` divisor on shorter `N` | May omit live `N`, caps, rule messages | Verify point-in-time `N`, caps, and whether `rate/N` equates 15m sensitivity across venues. |
-| **Clocks & cadence** | Lead: 1s mark/funding updates | Lead: 30–90s funding cadence | Lead: 60s funding cadence | Emits on any merged-channel change; may forward-fill funding | Separate exchange, vendor-capture, and lab-receipt clocks; never treat settlement time as publication time. |
+| **Predicted funding** | Lead: `r` (`@markPrice@1s`); REST `lastFundingRate` may be live | `fundingRate` current; `nextFundingRate` unsupported; exclude `settFundingRate` | `fundingRate` in V5 ticker, cycle meaning unresolved | Lead: `funding_rate` mapped; `predicted_funding_rate` may be blank | Confirm upcoming vs next-cycle meaning; keep missing as missing; never substitute settled funding. |
+| **Interval `N` & scaling** | Lead: interval rules, possible `8/N` scaling | `current_period`; difference of `nextFundingTime` and `fundingTime`; track `formulaType` | `fundingIntervalHour`, `fundingCap`, `nextFundingTime` | May omit live `N`, caps, rule messages | Verify point-in-time `N`, caps, and whether `rate/N` equates 15m sensitivity across venues. |
+| **Clocks & cadence** | Lead: 1s mark/funding updates | Funding channel 30–90s; `ts` data return time | Futures ticker 100ms; `ts` generation time. Missing delta fields unchanged. Funding cadence unknown. | May forward-fill funding on unrelated changes | Separate exchange, vendor-capture, and lab-receipt clocks; never treat settlement time as publication time. |
 | **Book, volume, status** | Top-5 book, 30d volume, status | Top-5 book, crosswalk, status | Top-5 book, crosswalk, status | Verify sizes, disconnects, outage flags in purchased format | Verify 3-venue crosswalk and whether raw feeds are required over normalized CSV. |
 
 **Key uncertainties:** (1) Whether `rate/N` normalizes 15m sensitivity if venue interval-scaling rules differ; (2) whether CSV forward-filling hides true funding age; (3) scattered first-of-month samples cannot supply 30d selection volume, continuous 24h volatility, recovery history, or a past-only whole-week placebo (48h breaks weekday), limiting any initial check without separate warm-up history to schema, clocks, and common coverage.

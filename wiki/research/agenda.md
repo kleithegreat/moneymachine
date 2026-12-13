@@ -20,7 +20,9 @@ Historical replay cannot establish a live market advantage.
 This is distinct from the earlier monthly BLS feasibility check below.
 The new [funding proposal](funding-dispersion/proposal.md)
 also needs a different universe and clocks from the single-venue book
-probe. First verify comparable predicted-rate fields, not trading results.
+probe. [Current field definitions](funding-dispersion/feasibility.md) rule
+out using OKX `nextFundingRate` or treating Bybit's ticker cadence as the
+funding clock. Comparable rates across all three venues remain unverified.
 
 **1. Separate proposing from choosing.** [Study 1](findings.md) gave the
 agent a guide illustrating the shape of the plant. The [follow-up](../../pods/ocaml/selection.ml)

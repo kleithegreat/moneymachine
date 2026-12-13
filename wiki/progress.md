@@ -19,8 +19,8 @@ selection and a working capture-to-score path. [Plan and priorities](research/ag
   Seven step 5 cases still await steps 6/7; step 2 test 5 passed protected
   admission but skipped shared attempt/result rows pending step 9 SQLite.
 - **Next:** [Milestone disclosures](research/milestone-delays/index.md)
-  need receipt-bearing archives or prospective capture; check funding
-  message fields and clocks before scoring.
+  need receipt-bearing archives or prospective capture. For [funding](research/funding-dispersion/index.md),
+  resolve the Binance mapping and check raw field age and interval changes.
   [Weather](research/weather-markets/index.md) stopped at incompatible
   guidance. [S4b](research/agent-selection/index.md) needs verifiable
   model identity, costs and sealed proposals before judged calls.
@@ -46,7 +46,7 @@ changes separately.
 
 | Scope | Owner / state | Deliverable and gate |
 |---|---|---|
-| Independent sources | Opus + Neon · Astra | [Five project gaps](research/sources.md). OECD lists future editions. [B's public interfaces](../audit/context/2026-12-13-milestone-sources.md) cannot establish Monday receipt. Still 644 configured, 642 deployed. |
+| Independent sources | Opus + Neon · Astra | [Five project gaps](research/sources.md). OECD lists future editions. [B](../audit/context/2026-12-13-milestone-sources.md) cannot establish Monday receipt. [E](../audit/context/2026-12-13-funding-fields.md) has partial OKX/Bybit field definitions; Binance docs returned no body. Still 644 configured, 642 deployed. |
 | Weather | Opus + Neon · Astra | [D0](../audit/context/2026-12-12-wave8-results.md#d0): four KORD inventory probes; 12-hour maximum, no full-day quantiles. Stop before scoring. |
 | S4b | Astra + Opus + Neon | [Development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. [Three-host replay](operations.md#desktop-and-homelab-measurements) identical at `8731208`. [Dummy lock](research/agent-selection/index.md#offline-proposal-lock) covers 80 attempts. No judged seed or proposals. |
 | Fabric | Opus · Astra · `4e65d16` | [Index benchmark](operations.md#synthetic-retrieval), [poll coverage](operations.md#poll-coverage), [ledger parity](systems/ledger.md), native capture-to-score smoke passed. Production coverage unknown. |
