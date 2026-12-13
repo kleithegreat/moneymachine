@@ -1,4 +1,4 @@
-"""The one command-line entry point: `python -m cli <command> [args]`; `python -m cli -h` lists the commands.
+"""The ingestion command-line entry point: `python -m ingest <command> [args]`; `python -m ingest -h` lists the commands.
 
 Each command calls one function of a concept module. A returned value prints as JSON; files named
 in the arguments are written by the function.
@@ -32,7 +32,7 @@ TYPES = {"int": int, "float": float, "str": str}
 
 
 def main(argv: Sequence[str]) -> None:
-    parser = argparse.ArgumentParser(prog="python -m cli")
+    parser = argparse.ArgumentParser(prog="python -m ingest")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, (_, _, args, help_) in COMMANDS.items():
         p = sub.add_parser(name, help=help_)

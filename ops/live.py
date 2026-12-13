@@ -43,7 +43,7 @@ Workload = tuple[str, list[str], dict[str, bool], Size, int, Json]
 WORKLOADS: dict[str, Workload] = {
     "sources": (
         "StatefulSet",
-        ["python", "-m", "cli", "sources-record", "data/sources_live"],
+        ["python", "-m", "ingest", "sources-record", "data/sources_live"],
         {"sources": False},
         ("100m", "256Mi", "512Mi"),
         300,
@@ -51,7 +51,7 @@ WORKLOADS: dict[str, Workload] = {
     ),
     "datalayer": (
         "StatefulSet",
-        ["python", "-m", "cli", "datalayer-record", "data/datalayer"],
+        ["python", "-m", "ingest", "datalayer-record", "data/datalayer"],
         {"datalayer": False},
         ("100m", "256Mi", "512Mi"),
         300,

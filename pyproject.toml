@@ -18,5 +18,5 @@ ignore = ["B905", "E501", "E731", "E741", "SIM115"]
 python-version = "3.13"
 
 [tool.ty.src]
-include = ["cli.py", "conftest.py", "fabric", "ingest", "ops", "pods"]
+include = ["conftest.py", "fabric", "ingest", "ops", "pods"]
 exclude = ["ingest/__init__.py", "ingest/datalayer.py", "ingest/live.py", "ingest/sources_record.py"]

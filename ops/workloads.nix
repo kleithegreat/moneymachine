@@ -23,7 +23,7 @@ let
   allMirrored = readOnly: map (v: mount v.name (readOnly v.name)) mirrored;
 
   small = { cpu = "100m"; request = "256Mi"; limit = "512Mi"; };
-  python = script: [ "python" "-m" "cli" script ];
+  python = script: [ "python" "-m" "ingest" script ];
 
   workloads = {
     sources = {

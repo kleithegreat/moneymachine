@@ -25,7 +25,7 @@ A spec for an independent implementer. The source is `venue/sources.toml` `[hype
 
 ## Interface
 
-- **`python -m cli archive-fetch <start YYYY-MM-DD> <end YYYY-MM-DD, exclusive> <COIN>... [--hours 0-23] [--max-dollars X]`:** fetch, then parse.
+- **`python -m ingest archive-fetch <start YYYY-MM-DD> <end YYYY-MM-DD, exclusive> <COIN>... [--hours 0-23] [--max-dollars X]`:** fetch, then parse.
 - **Where it runs:** `boto3` and `lz4` join the dev shell in `flake.nix`.
 - **Tests run offline:** they inject a fake S3 client and synthetic `.lz4` files.
 
