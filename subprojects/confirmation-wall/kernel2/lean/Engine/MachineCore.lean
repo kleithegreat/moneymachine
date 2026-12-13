@@ -672,6 +672,12 @@ def viewMarkAt (cfg : Config) (time : Int) (coins : List CoinState) (c : Nat) : 
   | some m => m.2.2.2
   | none => false
 
+theorem viewMarkArr_eq (cfg : Config) (time : Int) (coins : List CoinState) (c : Nat) :
+    ((coins.map (tickCoin cfg time)).toArray[c]?.map (·.2.2.2)).getD false = viewMarkAt cfg time coins c := by
+  unfold viewMarkAt
+  rw [List.getElem?_toArray]
+  cases (coins.map (tickCoin cfg time))[c]? <;> rfl
+
 def clearInterval (v : ViewCoin) : ViewCoin :=
   { v with hi := none, lo := none, traded := 0, srcs := v.srcs.map fun c => { c with queue := [] } }
 
@@ -838,8 +844,9 @@ def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α
   let N : Engine.Lang.NumOps α := Engine.Lang.Numbers.ops
   let coinIdx := List.range s.coins.length
   let marks := s.coins.map (tickCoin s.cfg time)
+  let marksArr := marks.toArray
   let inView (c : Nat) : Bool := match s.view[c]? with | some v => !v.ended | none => false
-  let viewMark (c : Nat) : Bool := viewMarkAt s.cfg time s.coins c
+  let viewMark (c : Nat) : Bool := (marksArr[c]?.map (·.2.2.2)).getD false
   let tick : Engine.Lang.Tick α :=
     { inView := inView, input := sourceValue s, time := time,
       exactInput := fun c name slot => exactIn s time c (viewMark c) name slot }
@@ -863,7 +870,7 @@ def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α
        | some p => probes.map (probeText p mach c)
        | none => [])
   let rows := coinIdx.filter inView |>.map fun c =>
-    match marks[c]? with
+    match marksArr[c]? with
     | some m =>
       "tick\t" ++ toString time ++ "\t" ++ coinName s c ++ "\t" ++ m.2.1 ++ "\t" ++ fmtBool m.2.2.1 ++ "\t" ++
         "\t".intercalate ((fields c).drop 2)  ++ "\n"

@@ -52,6 +52,15 @@
  (lint
   (pps ppx_js_style)))
 
+(test
+ (name identifier_test)
+ (modules identifier_test)
+ (libraries events_support yojson unix)
+ (action
+  (run %{test} %{exe:../bin/mm2.exe}))
+ (lint
+  (pps ppx_js_style)))
+
 (library
  (name events_support)
  (modules events_support)

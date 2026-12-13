@@ -13,6 +13,10 @@ partial. Study 2 has no reported result.
   `Ledger.step` and `Ledger.replay` now check fill and funding times against
   the compiled half-open windows before invoking the ledger. The shared
   attempt/result row half of step 2 test 5 still awaits step 9 persistence.
+  Step 5a items 4, 5, and `tickBody` marks reuse (item 2) are integrated with
+  `Engine/Laws.lean` unchanged (`identifier_test` passing across all 5 sections;
+  local streaming `mm2 finish` measured 40.86 MiB / 40.82 MiB peak RSS on
+  244.83 MiB / 257.08 MiB state files in 24.15 s / 25.46 s).
 - [`reference/`](../../../subprojects/confirmation-wall/reference/): Stage 6 Lean 4 reference kernel (`refmm` executable & `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`.
 - [`kernel-v1/`](../../../subprojects/confirmation-wall/kernel-v1/): Archived pilot fixtures. [DSL](../../systems/DSL.md) · [Canonical semantics](../../systems/CANONICAL.md) · [Invariants](../../systems/INVARIANTS.md).
 

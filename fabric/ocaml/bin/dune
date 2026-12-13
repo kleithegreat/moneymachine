@@ -8,3 +8,14 @@
   (pps ppx_jane))
  (lint
   (pps ppx_js_style)))
+
+(executable
+ (name capture_b_cli)
+ (public_name capture-b)
+ (package mmfabric)
+ (modules capture_b_cli)
+ (libraries mmfabric core core_unix core_unix.command_unix yojson)
+ (preprocess
+  (pps ppx_jane))
+ (lint
+  (pps ppx_js_style)))

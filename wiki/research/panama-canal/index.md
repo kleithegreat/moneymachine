@@ -9,7 +9,8 @@ unknown cargo weights and ownership changes can reverse classifications.
 
 Before inspecting equity returns, test historical linkage for 60 importers
 and audit a blinded subset against independent routes. The worked example
-is synthetic. No manifests have been adjudicated. Count independent shock
+is synthetic (`nix run .#panama-probe -- --test` and `nix run .#panama-probe`,
+[`panama_probe.ml`](../../../pods/ocaml/panama_probe.ml)). No manifests have been adjudicated. Count independent shock
 episodes rather than treating firms hit by the same event as independent.
 
 Build from the root: `nix build .#whitepaper-panama-canal`.

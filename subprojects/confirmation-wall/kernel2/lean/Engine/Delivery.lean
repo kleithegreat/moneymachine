@@ -371,9 +371,9 @@ theorem tickBody_inputs (τ time : Int) {s u : State} (h : Agree τ s u) (ht : t
       | (exfalso; simp at hq; done)
       | (simp at hq; exact tickCoin_view s.cfg time (τ - s.cfg.delta) hm _ _ hq)
   constructor
-  · simp only [tickBody, withLog]
+  · simp only [tickBody, withLog, viewMarkArr_eq]
     simp only [hsv, hex, hmark, ← h.cfg, ← h.prog, ← h.view, ← h.mach]
-  · simp only [tickBody]
+  · simp only [tickBody, viewMarkArr_eq]
     simp only [hsv, hex, hcn, hmark, ← h.cfg, ← h.prog, ← h.view, ← h.mach, ← h.vacct, hlen]
 
 theorem mem_insertWish (w : Wish) : ∀ (l : List Wish) (x : Wish), x ∈ insertWish w l ↔ x = w ∨ x ∈ l := by

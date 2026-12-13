@@ -1,3 +1,8 @@
+(foreign_library
+ (archive_name statvfs)
+ (language c)
+ (names statvfs_stubs))
+
 (library
  (name capacity)
  (modules capacity)
@@ -8,14 +13,25 @@
  (public_name diskguard)
  (modules diskguard)
  (libraries capacity unix)
- (foreign_stubs
-  (language c)
-  (names statvfs_stubs)))
+ (foreign_archives statvfs))
 
 (test
  (name capacity_test)
  (modules capacity_test)
  (libraries capacity yojson))
+
+(executable
+ (name mirror)
+ (public_name mirror)
+ (modules mirror)
+ (libraries capacity unix yojson sqlite3 digestif.c)
+ (foreign_archives statvfs))
+
+(test
+ (name mirror_test)
+ (modules mirror_test)
+ (deps mirror.exe)
+ (libraries capacity unix yojson sqlite3 digestif.c))
 
 (executable
  (name guard)

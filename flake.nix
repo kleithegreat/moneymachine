@@ -290,6 +290,7 @@
           '';
         };
         mmops = researchTool pkgs "mmops" ./ops/ocaml {
+          buildInputs = with pkgs.ocamlPackages; [ yojson ocaml_sqlite3 digestif ];
           meta.mainProgram = "guard";
           postPatch = ''
             substituteInPlace diskguard.ml \
@@ -510,6 +511,10 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmfabric}/bin/feed-health";
           };
+          capture-b = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmfabric}/bin/capture-b";
+          };
           fabric-bench = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmfabric}/bin/fabric-bench";
@@ -566,6 +571,18 @@
           discovery-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/discovery-probe";
+          };
+          exact-subset = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset";
+          };
+          payroll-probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/payroll-probe";
+          };
+          panama-probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/panama-probe";
           };
           book-probe = {
             type = "app";

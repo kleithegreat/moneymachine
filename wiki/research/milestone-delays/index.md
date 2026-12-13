@@ -19,7 +19,11 @@ the documented registry API serves the latest record, and EDGAR acceptance
 can precede dissemination (post-17:30 ET filings wait until 06:00 ET next
 business day, and nightly `master.idx` lacks intraday clocks). Neither
 establishes receipt by the Monday cutoff, and AACT sits behind auth as a
-daily batch ETL. See the [Wave 9 prospective capture plan](../../../audit/context/2026-12-13-wave9-sources.md)
+daily batch ETL. See the [Wave 9 prospective capture plan](../../../audit/context/2026-12-13-wave9-sources.md),
+[Wave 10 schema probe](../../../audit/context/2026-12-13-wave10-probes.md#3-study-b--clinicaltrialsgov-v2--sec-edgar-atom-wire-schema-probe)
+(CT.gov `dataTimestamp` is timezone-naive and lags >2 days; EDGAR `getcurrent`
+Atom carries `-05:00` `<updated>` clocks), and offline OCaml capture core
+`nix run .#capture-b` ([`capture_b.ml`](../../../fabric/ocaml/src/capture_b.ml))
 before collecting a cohort.
 
 Build with `nix build .#whitepaper-milestone-delays` from the root.

@@ -24,7 +24,11 @@ quantiles. [Wave 9 source checks](../../../audit/context/2026-12-13-wave9-source
 confirmed NWSI 10-1004 (`CLI`) and NCEI LCD both use fixed CST (`06Z–06Z`)
 year-round, NBM/MOS `TMAX` covers daytime `12Z–00Z` only, and HRRR is
 deterministic; only raw uncalibrated 31-member GEFS (`12Z` `f024–f042`)
-spans `06Z–06Z` before `17:00` CST. Keep NBM-based D0 stopped. Modelled
-latency cannot certify receipt. No market data or outcomes used.
+spans `06Z–06Z` before `17:00` CST. [Wave 10 `.idx` probes](../../../audit/context/2026-12-13-wave10-probes.md#1-study-d--aws-noaa-gefs-pds-idx--license-probe-pre-2026-11-01-dates)
+confirmed HTTP 200 on `148/148` pre-2026-11-01 `.idx`/`.grb2` checks (`gec00`+`gep01..30`
+on `20261015`, plus sample `20260715`/`20260115`), `TMAX` 6h records at ~`09:54–10:09 CST`
+S3 `Last-Modified`, and open NOAA NODD reuse. Keep NBM-based D0 stopped; GEFS
+is uncalibrated NWP and S3 `Last-Modified` does not replace client receipt logging.
+No market data or outcomes used.
 
 Build from the root: `nix build .#whitepaper-weather-markets`.

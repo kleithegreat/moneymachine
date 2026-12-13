@@ -125,3 +125,26 @@
  (public_name book-probe)
  (modules book_probe)
  (libraries imbalance yojson))
+
+(executable
+ (name exact_subset)
+ (public_name exact-subset)
+ (modules exact_subset))
+
+(executable
+ (name payroll_probe)
+ (public_name payroll-probe)
+ (modules payroll_probe))
+
+(executable
+ (name panama_probe)
+ (public_name panama-probe)
+ (modules panama_probe))
+
+(rule
+ (alias runtest)
+ (action
+  (progn
+   (run %{exe:exact_subset.exe} --test)
+   (run %{exe:payroll_probe.exe} --test)
+   (run %{exe:panama_probe.exe} --test))))

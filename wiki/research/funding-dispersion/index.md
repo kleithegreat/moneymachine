@@ -11,7 +11,11 @@ earlier single-venue book probe cannot establish coverage.
 [Documentation check](../../../audit/context/2026-12-13-funding-fields.md):
 OKX marks `nextFundingRate` unsupported. A Bybit delta can update the
 ticker without refreshing funding. The Binance documentation request
-returned an empty body. Cross-venue equivalence remains open.
+returned an empty body. Cross-venue equivalence remains open. [Wave 10 REST probes](../../../audit/context/2026-12-13-wave10-probes.md#2-study-e--binance--okx--bybit-public-rest-metadataschema-probe)
+confirmed OKX HTTP 200 across `549` live linear USDT SWAPs (`nextFundingRate=""`,
+`ts` ~63–64s behind `Date`), while Binance (`451`) and Bybit (`403`) blocked
+direct US-host REST access under the no-VPN/no-proxy rule, leaving 3-venue
+symbol overlap and Tardis mappings unresolved before any Tardis spend.
 
 Verify field meaning, interval changes and the age of the original funding
 message before fitting models. Delaying the whole feed by two seconds

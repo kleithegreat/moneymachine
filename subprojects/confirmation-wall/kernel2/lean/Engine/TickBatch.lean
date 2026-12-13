@@ -99,7 +99,7 @@ theorem tickBody_batch (u : State) (time : Int) :
         else []
       | none => []) := by
     unfold tickBody decidesAt
-    cases u.prog <;> rfl
+    cases u.prog <;> simp only [viewMarkArr_eq] <;> rfl
   rw [hrec]
   cases hp : u.prog with
   | none =>

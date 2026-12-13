@@ -43,9 +43,11 @@ give SE 0.01254 and MDE 0.03513. Do not interpret a small gap as equivalence.
 
 The libraries are not a trial runner. Before calls freeze a new seed
 commitment, matched baselines, budget, power and stop rules. Keep selection
-inaccessible until every proposal locks. The agy JSON probe returned token
-usage but did not attest the served model or cost. Resolve accounting and
-identity before spending.
+inaccessible until every proposal locks. The earlier `agy` JSON probe returned
+token usage without attesting served model or cost; `agy 1.5.21 --help` exposes
+`--output-format json` and `--json-schema` (no `--no-session-persistence`),
+leaving JSON attestation fields unverified until a budgeted dry run. Resolve
+accounting and identity before spending.
 
 ### Offline proposal lock
 

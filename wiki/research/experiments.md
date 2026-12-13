@@ -15,8 +15,11 @@ nix run .#shift
 nix run .#proposer
 nix run .#readiness
 nix run .#discovery-probe
+nix run .#exact-subset
 nix run .#weather
 nix run .#milestones
+nix run .#payroll-probe
+nix run .#panama-probe
 nix run .#funding-probe
 nix run .#fabric-bench
 nix run .#book-probe
@@ -35,6 +38,12 @@ markets with fixed selection. `proposer --test` runs hand controls only.
 **[F0 discovery probe](learned-discovery/index.md)** replays those 5,000
 development tasks comparing score screening, driver-support filtering, and
 known-prior weighting (`discovery-probe --test` verifies the majority identity).
+**[F0 exact-subset solver](learned-discovery/index.md)** enumerates all `65,536`
+selection draws across 29 subsets on a 3-sign grammar and compares Greedy,
+Greedy+1-swap, Posterior Top-2, and Screen Top-2 (`exact-subset --test`).
+**[A payroll probe](payroll-revisions/index.md)** and **[C panama probe](panama-canal/index.md)**
+exercise synthetic PIT lookahead negative controls and the *Synthetic Importer X*
+four-mechanism audit + 60-importer Go/Defer gates offline (`--test`).
 **[E funding probe](funding-dispersion/index.md)** exercises 23 gate checks
 and synthetic §3 counterexamples, decoupled delays, and zero-lookahead causal outages.
 The [weather](weather-markets/index.md) and

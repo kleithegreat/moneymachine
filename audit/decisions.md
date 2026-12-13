@@ -1907,3 +1907,37 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   No trained model, model calls, or spending; `readiness` and `--diversity` stdout
   hashes remain unchanged. Next gate: solve the tiny exact-subset problem before
   using any search heuristic as a training target.
+- 2026-12-13 (`21:09 UTC`, `16:09 EST`), Gemini 4 Neon (High): **Root Python cleanup
+  & Wave 10 concurrent integration** (bases `44911ec`, `57827f0`; Claude Opus and
+  Astra usage-limited, so all Wave 10 workers ran on Gemini 4 Neon High).
+  - **Root cleanup (`57827f0`):** Relocated `cli.py` to `ingest/__main__.py`
+    (`python -m ingest`); kept `conftest.py` and `pyproject.toml` at repo root
+    for shared `pytest`/`ruff`/`ty`/`flake.nix` configuration across the four
+    top-level Python directories.
+  - **Empirical probes ([Wave 10 probes](context/2026-12-13-wave10-probes.md)):**
+    Read-only public metadata checks passed `guard times` with zero forward-window
+    outcomes read. Study D `noaa-gefs-pds` returned `148/148` HTTP 200 across
+    pre-`2026-11-01` `.idx`/`.grb2` targets (`TMAX` 6h intervals, S3 `Last-Modified`
+    ~`10:00 CST`, open NODD reuse; still needs client receipt logging and
+    calibration before reopening). Study E OKX returned HTTP 200 on `549` live
+    linear USDT SWAPs (`nextFundingRate=""`, `ts` ~`63–64s` behind `Date`),
+    while Binance (`451`) and Bybit (`403`) geo-blocked direct US-host REST
+    calls under the no-VPN/no-proxy policy, leaving 3-venue overlap and Tardis
+    mappings unresolved before spend. Study B CT.gov v2 (`2.0.5`, naive
+    `dataTimestamp` >2d lag) and SEC EDGAR `getcurrent` Atom (`-05:00` `<updated>`)
+    plus Study A `bls.gov` (`news.release/empsit.htm`, archive, v2 API HTTP 200
+    with descriptive `User-Agent`) passed; `agy 1.5.21` `--help` exposes
+    `--output-format json` without `--no-session-persistence` (JSON attestation
+    keys unverified without a budgeted dry run).
+  - **OCaml & Kernel2 tools:** Integrated `exact-subset` (F0 29-subset,
+    65,536-draw reference showing `Greedy + 1-swap` is not globally exact: `2`
+    exhaustive `m=1..5` and `4/220,000` `m=16` counterexamples, max regret
+    `0.00010245`), `capture-b` (Study B offline CAS + JSONL ledger + Reg S-T
+    Rule 13 checks), `payroll-probe` and `panama-probe` (Study A/C offline
+    controls), `ops/ocaml/mirror.ml` (`mirror`/`verify` parity, 63/63 checks;
+    `ops/live.py` and `ops/workloads.nix` stay untouched until cutover), and
+    Kernel2 Step 5a items 4, 5, and `tickBody` `marksArr` reuse (`identifier_test.ml`,
+    `40.86`/`40.82 MiB` streaming `mm2 finish` RSS on `245`/`257 MiB` state,
+    `Engine/Laws.lean` unchanged). Unsharded `b4-local` on `/mnt/shared` continues
+    in background (past `N1/gen-69` with zero mismatches/decoder errors); originals
+    under `data/stage6/c64-reference*` remain untouched.
