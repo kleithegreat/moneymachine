@@ -6,16 +6,13 @@ can trade it. A simulation with a planted answer tests the apparatus.
 
 ## Next experiments, in order
 
-**Wave 8.** The [five papers and feasibility reviews](papers.md)
-give each pod a specific target. For the first data check, prioritize
-[D's weather-only screen](weather-markets/proposal.md).
-It tests whether reading adds to a numerical forecast without buying or
-handling exchange quotes. The [one-station synthetic check](weather-markets/index.md)
-passed receipt, correction and late-response cases. The historical metadata
-probe stopped at incompatible guidance. The [milestone source check](milestone-delays/index.md)
-found no way to certify historical receipt from the public interfaces alone.
-Seek dated version archives before collecting outcomes.
-Historical replay cannot establish a live market advantage.
+**After Wave 8.** Use the [source checks for all five proposals](sources.md)
+before collecting outcomes. First establish whether a [milestone archive](milestone-delays/index.md)
+can prove which versions and withdrawals arrived before the Monday cutoff.
+Public posting dates alone cannot. If necessary, design prospective capture.
+The [weather-only screen](weather-markets/index.md) passed synthetic receipt,
+correction and late-response cases, but sampled historical guidance covers
+only part of the target day. Reopen with a compatible source.
 
 This is distinct from the earlier monthly BLS feasibility check below.
 The new [funding proposal](funding-dispersion/proposal.md)
@@ -128,8 +125,9 @@ base. All four design gates passed. No agent proposed candidates.
 
 **S4b · [development gate](agent-selection/index.md).** A cheap screen beat
 four fixed additions by .12513 per synthetic round and still trailed an
-oracle by .09900. This warrants building a blind pilot. Match discovery
-scores and proposal slots; freeze before exposing any judged packet.
+oracle by .09900. The [offline lock](agent-selection/index.md#offline-proposal-lock)
+passed on 80 mock attempts. Match discovery scores and proposal slots;
+resolve model identity, accounting and independent custody before judged calls.
 
 Before a judged run, freeze market families, nulls, seeds or commitments,
 costs, budgets, failure treatment, minimum effect, power and stopping rule.
