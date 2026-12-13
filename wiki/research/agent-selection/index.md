@@ -42,6 +42,30 @@ inaccessible until every proposal locks. The agy JSON probe returned token
 usage but did not attest the served model or cost. Resolve accounting and
 identity before spending.
 
+### Offline proposal lock
+
+`nix run .#readiness -- --test` runs the
+[handoff](../../../pods/ocaml/proposal_lock.ml) with an all-zero dummy seed,
+two mock models and no network access. The first digest binds the protocol
+identifier, ordered model names, seed commitment and 40 prompt hashes.
+The registrar takes no seed. It requires one attempt per model and packet,
+unique request IDs, matching prompt hashes, nonnegative token counts and
+costs, and zero external evaluator calls. It locks all 320 slots in packet
+and model order, including timeouts, errors, duplicates and invalid replies.
+The second digest includes the reply hashes and accounting fields.
+
+The evaluator checks both digests and regenerates the prompts before
+drawing selection rows. It replays Base, Fixed, Random, Screen and Diverse
+on the same packets. Mock replies reproducing Fixed must earn exactly its
+net; failed packets get Base. Reordered receipts replay identically.
+Missing, retried, altered or misattributed attempts fail the controls.
+
+This tests consistency only. A judged run needs independent custody of
+the seed and timestamped digests, provider evidence for the served model
+and charges, and a frozen protocol covering code, spending and stopping.
+The library cannot attest its inputs or prevent someone with the seed
+from drawing selection early.
+
 ### Development control: avoid redundant additions
 
 Exploratory, after observing the calibration. Sort eligible additions

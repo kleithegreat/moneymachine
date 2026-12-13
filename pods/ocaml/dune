@@ -71,7 +71,7 @@
 (executable
  (name readiness_main)
  (public_name readiness)
- (modules readiness_main readiness blind slots)
+ (modules readiness_main readiness blind slots proposal_lock)
  (libraries yojson digestif))
 
 (rule

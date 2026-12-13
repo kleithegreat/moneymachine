@@ -1,4 +1,4 @@
-# Current handoff · 2026-12-12
+# Current handoff · 2026-12-13
 
 **Objective:** measure what agents add to discovery, starting with candidate
 selection and a working capture-to-score path. [Plan and priorities](research/agenda.md).
@@ -14,9 +14,13 @@ selection and a working capture-to-score path. [Plan and priorities](research/ag
   partial. No executable replay or Study 2 result.
 - **Verification:** Wave 8 root Nix checks passed on x86_64-linux, including
   Lean, OCaml, ty, Python, archive recovery and seven PDF comparisons.
-  Kernel2's last full pass was Wave 7. Step 2 test 5 passed protected-date admission and explicitly
-  skipped shared attempt/result rows pending step 9 SQLite support.
-- **Next:** [Source feasibility](research/sources.md) for milestone disclosures.
+  Kernel2's independent checks passed Dec 13, including all 16 required
+  law names, five proof fixtures, policy mutations and synthetic recovery.
+  Seven step 5 cases still await steps 6/7; step 2 test 5 passed protected
+  admission but skipped shared attempt/result rows pending step 9 SQLite.
+- **Next:** [Milestone disclosures](research/milestone-delays/index.md)
+  need receipt-bearing archives or prospective capture; check funding
+  message fields and clocks before scoring.
   [Weather](research/weather-markets/index.md) stopped at incompatible
   guidance. [S4b](research/agent-selection/index.md) needs verifiable
   model identity, costs and sealed proposals before judged calls.
@@ -42,11 +46,11 @@ changes separately.
 
 | Scope | Owner / state | Deliverable and gate |
 |---|---|---|
-| Independent sources | Opus + Neon · Astra | [Five project gaps](research/sources.md). OECD lists future editions; reject as a release detector. Still 644 configured, 642 deployed. |
+| Independent sources | Opus + Neon · Astra | [Five project gaps](research/sources.md). OECD lists future editions. [B's public interfaces](../audit/context/2026-12-13-milestone-sources.md) cannot establish Monday receipt. Still 644 configured, 642 deployed. |
 | Weather | Opus + Neon · Astra | [D0](../audit/context/2026-12-12-wave8-results.md#d0): four KORD inventory probes; 12-hour maximum, no full-day quantiles. Stop before scoring. |
-| S4b | Astra + Opus + Neon | [All development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. [Three-host replay](operations.md#desktop-and-homelab-measurements) identical at `8731208`. Dummy-key generator and four-slot parser tested. No judged seed or proposals. |
+| S4b | Astra + Opus + Neon | [Development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. [Three-host replay](operations.md#desktop-and-homelab-measurements) identical at `8731208`. [Dummy lock](research/agent-selection/index.md#offline-proposal-lock) covers 80 attempts. No judged seed or proposals. |
 | Fabric | Opus · Astra · `4e65d16` | [Index benchmark](operations.md#synthetic-retrieval), [poll coverage](operations.md#poll-coverage), [ledger parity](systems/ledger.md), native capture-to-score smoke passed. Production coverage unknown. |
-| Tooling | Opus · Astra | Docs moved to [wiki](index.md); papers in subprojects. Removed launchers. New Kernel2 fixture driver and [proof reuse](operations.md#compute-placement) under verification. |
+| Tooling | Opus · Astra · `b2ba1c4` | Docs in [wiki](index.md), papers in subprojects. Removed launchers and all 12 Kernel2 shell scripts. [Proof reuse](operations.md#compute-placement) and [native drivers](research/confirmation-wall/index.md#local-checks) checked. Full two-host X4 and archived-day gates not run. |
 | Storage | Astra + Neon review | [Full restore](operations.md#reference-restore) on `/mnt/shared`. Both checksum lists and all-file comparisons passed. Metadata matches after sidecar replay. Keep originals pending independent backup and application replay. |
 
 ## Wave 7 · literature, matched comparisons and storage

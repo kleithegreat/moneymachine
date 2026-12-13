@@ -28,7 +28,8 @@ nix develop -c pytest -n 2 -q fabric/tests pods
 **[S4a](../../audit/context/2026-12-12-proposer.md)** replays 6,000 synthetic
 markets with fixed selection. `proposer --test` runs hand controls only.
 **[S4b](agent-selection/index.md)** runs a public 5,000-packet calibration;
-`readiness --test` checks dummy-key packets and reply handling offline.
+`readiness --test` checks dummy-key packets, reply handling and the
+[proposal lock](agent-selection/index.md#offline-proposal-lock) offline.
 The [weather](weather-markets/index.md) and
 [milestone](milestone-delays/index.md) programs exercise
 invented clocks and outcomes. The [fabric benchmark](../operations.md#synthetic-retrieval)

@@ -6,7 +6,8 @@ let () =
     Slots.test ();
     Array.iteri
       (fun i _ -> assert (Slots.index (Blind.name i) = Some i))
-      Readiness.grammar
+      Readiness.grammar;
+    Proposal_lock.test ()
   | [| _; "--diversity" |] -> Readiness.diversity ()
   | [| _ |] -> Readiness.run ()
   | _ -> failwith "usage: readiness [--test|--diversity]"
