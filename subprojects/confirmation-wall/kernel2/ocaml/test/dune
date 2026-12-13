@@ -89,6 +89,15 @@
  (lint
   (pps ppx_js_style)))
 
+(test
+ (name finish_stream_test)
+ (modules finish_stream_test)
+ (libraries events_support mm2_lean yojson unix)
+ (action
+  (run %{test} %{exe:../bin/mm2.exe}))
+ (lint
+  (pps ppx_js_style)))
+
 (executable
  (name archive_local)
  (modules archive_local)

@@ -72,10 +72,21 @@ let feed state_path chunk_path =
     0
 ;;
 
+let hex_digits =
+  let table = Array.make 256 (-1) in
+  String.iteri (fun i c -> table.(Char.code c) <- i) "0123456789abcdef";
+  String.iteri (fun i c -> table.(Char.code c) <- i) "0123456789ABCDEF";
+  table
+;;
+
 let unhex text =
-  Bytes.init
-    (String.length text / 2)
-    (fun i -> Char.chr (int_of_string ("0x" ^ String.sub text (2 * i) 2)))
+  let length = String.length text in
+  if length land 1 = 1 then failwith "mm2: odd-length records hex";
+  Bytes.init (length / 2) (fun i ->
+    let high = hex_digits.(Char.code text.[2 * i])
+    and low = hex_digits.(Char.code text.[(2 * i) + 1]) in
+    if high < 0 || low < 0 then failwith "mm2: invalid records hex";
+    Char.chr ((high lsl 4) lor low))
 ;;
 
 let chunk_of_json text : M.chunk =
@@ -97,52 +108,141 @@ let chunk_of_json text : M.chunk =
   }
 ;;
 
-let load state_path =
-  let text = read_file state_path in
-  let pos = ref 0 in
-  let section () =
-    let eol = String.index_from text !pos '\n' in
-    let len = int_of_string (String.sub text !pos (eol - !pos)) in
-    let body = String.sub text (eol + 1) len in
-    pos := eol + 1 + len + 1;
-    body
+(* The state file is the sections "%d\n%s\n" written by [start] (program, header)
+   and appended by [feed] (one per chunk). [finish] reads them one at a time:
+   the length line is bounded to 18 digits and every body must be complete and
+   newline-terminated, so a truncated or corrupt state is an error, never a
+   silently shorter run. *)
+let section_length input =
+  let rec digits value count =
+    match In_channel.input_char input with
+    | None when count = 0 -> None
+    | Some '\n' when count > 0 -> Some value
+    | Some ('0' .. '9' as c) when count < 18 ->
+      digits ((value * 10) + Char.code c - Char.code '0') (count + 1)
+    | None | Some _ -> failwith "mm2: corrupt state section length"
   in
-  let program = section () in
-  let header = section () in
-  let chunks = ref [] in
-  while !pos < String.length text do
-    chunks := section () :: !chunks
-  done;
-  program, header, List.rev !chunks
+  digits 0 0
+;;
+
+let next_section input =
+  Option.map
+    (fun length ->
+       let remaining = Int64.sub (In_channel.length input) (In_channel.pos input) in
+       if Int64.of_int length > remaining then failwith "mm2: truncated state section";
+       match In_channel.really_input_string input length with
+       | None -> failwith "mm2: truncated state section"
+       | Some body ->
+         if In_channel.input_char input <> Some '\n'
+         then failwith "mm2: unterminated state section";
+         body)
+    (section_length input)
+;;
+
+let required_section input name =
+  match next_section input with
+  | Some body -> body
+  | None -> failwith ("mm2: state has no " ^ name)
+;;
+
+exception Interrupted of int
+
+(* Rows stream into private spools beside the targets (created O_EXCL, 0600, so
+   a spool this run did not create is never written, renamed or removed). Only
+   [publish], called once M.finish's summary says ok, renames them over
+   report.tsv and trace.tsv; any other exit from [body] (rejection, exception,
+   SIGINT/SIGTERM/SIGHUP) closes and unlinks both spools first (C2, W1). *)
+let with_spools out_dir body =
+  let interrupts = [ Sys.sigint; Sys.sigterm; Sys.sighup ] in
+  let ignore_interrupts () =
+    List.iter (fun s -> Sys.set_signal s Sys.Signal_ignore) interrupts
+  in
+  let previous =
+    List.map
+      (fun s ->
+         ( s
+         , Sys.signal
+             s
+             (Sys.Signal_handle
+                (fun n ->
+                  ignore_interrupts ();
+                  raise (Interrupted n))) ))
+      interrupts
+  in
+  let owned = ref [] in
+  let discard () =
+    ignore_interrupts ();
+    List.iter
+      (fun (path, channel) ->
+         close_out_noerr channel;
+         try Sys.remove path with
+         | Sys_error _ -> ())
+      !owned;
+    owned := [];
+    List.iter (fun (s, behavior) -> Sys.set_signal s behavior) previous
+  in
+  let create name =
+    let path = Filename.concat out_dir ("." ^ name ^ ".spool") in
+    let channel =
+      open_out_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o600 path
+    in
+    owned := (path, channel) :: !owned;
+    path, channel
+  in
+  Fun.protect ~finally:discard (fun () ->
+    let report_spool, report = create "report.tsv" in
+    let trace_spool, trace = create "trace.tsv" in
+    let publish () =
+      ignore_interrupts ();
+      close_out report;
+      close_out trace;
+      let report_target = Filename.concat out_dir "report.tsv" in
+      Sys.rename report_spool report_target;
+      (try Sys.rename trace_spool (Filename.concat out_dir "trace.tsv") with
+       | error ->
+         (try Sys.remove report_target with
+          | Sys_error _ -> ());
+         raise error);
+      owned := []
+    in
+    body ~report ~trace ~publish)
 ;;
 
 let finish state_path out_dir =
-  let program, header, chunks = load state_path in
-  match M.start program header with
-  | Error code -> error_line code "start"
-  | Ok state ->
-    let report = Buffer.create 4096
-    and trace = Buffer.create 4096 in
-    let state =
-      List.fold_left
-        (fun state text ->
-           let next, rows = M.feed state (chunk_of_json text) in
-           Buffer.add_string report rows.report;
-           Buffer.add_string trace rows.trace;
-           next)
-        state
-        chunks
-    in
-    let last, summary = M.finish state in
-    Buffer.add_string report last.report;
-    Buffer.add_string trace last.trace;
-    print_endline summary;
-    if Yojson.Basic.Util.member "ok" (Yojson.Basic.from_string summary) = `Bool true
-    then (
-      write_file (Filename.concat out_dir "report.tsv") (Buffer.contents report);
-      write_file (Filename.concat out_dir "trace.tsv") (Buffer.contents trace);
-      0)
-    else 1
+  In_channel.with_open_bin state_path (fun input ->
+    let program = required_section input "program" in
+    let header = required_section input "header" in
+    match M.start program header with
+    | Error code -> error_line code "start"
+    | Ok state ->
+      (match
+         with_spools out_dir (fun ~report ~trace ~publish ->
+           let emit (rows : M.rows) =
+             output_string report rows.report;
+             output_string trace rows.trace
+           in
+           let rec stream state =
+             match next_section input with
+             | None -> state
+             | Some text ->
+               let next, rows = M.feed state (chunk_of_json text) in
+               emit rows;
+               stream next
+           in
+           let last, summary = M.finish (stream state) in
+           emit last;
+           print_endline summary;
+           if
+             Yojson.Basic.Util.member "ok" (Yojson.Basic.from_string summary) = `Bool true
+           then (
+             publish ();
+             0)
+           else 1)
+       with
+       | code -> code
+       | exception Interrupted signal ->
+         Printf.eprintf "mm2: finish interrupted by signal %d\n%!" signal;
+         1))
 ;;
 
 let inspect header_path chunk_path =
