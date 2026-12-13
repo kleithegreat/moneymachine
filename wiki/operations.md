@@ -55,7 +55,9 @@ original `source-stat.tsv` and their `SHA256SUMS`. [Restore evidence](../audit/c
 Compared with about 47.16 GiB of original files, the image is 25.52 GiB.
 The two extractions are test copies on that same disk. Keep both originals
 until an independent backup and the application readers are verified.
-No local space reclaimed.
+No local space reclaimed. The [application-reader probe](../audit/context/2026-12-13-c64-reader.md)
+replays one item per market after verifying both manifests. That probe
+does not substitute for a full replay or an independent backup.
 
 1. Check both digests. Extract `c64-reference` and `c64-reference-mpfr`
    separately under `restore-a` and `restore-b`. Run

@@ -31,6 +31,14 @@ let expect_error exe args message =
 let () =
   if Sys.getenv_opt "NIX_BUILD_TOP" <> Some (Sys.getcwd ())
   then failwith "run via the mm2-local-tools sandbox";
+  write "valid" ("123456789" ^ String.make 500000 'x');
+  let frame = capture "zstd" [ "-q"; "-c"; "--check"; "valid" ] in
+  write "verdict.zst" frame;
+  if zstd_prefix "verdict.zst" 9 <> "123456789" then failwith "incorrect verdict prefix";
+  write "truncated.zst" (String.sub frame 0 (String.length frame - 1));
+  (match zstd_prefix "truncated.zst" 9 with
+   | exception Failure _ -> ()
+   | _ -> failwith "accepted truncated reference");
   let test name = path (kernel ()) ("ocaml/_build/default/test/" ^ name ^ ".exe") in
   let reference = test "x4_reference_local" in
   let source = "mock source"

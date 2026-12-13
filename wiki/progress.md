@@ -48,10 +48,10 @@ changes separately.
 |---|---|---|
 | Independent sources | Opus + Neon · Astra | [Five project gaps](research/sources.md). OECD lists future editions. [B](../audit/context/2026-12-13-milestone-sources.md) cannot establish Monday receipt. [E](../audit/context/2026-12-13-funding-fields.md) has partial OKX/Bybit field definitions; Binance docs returned no body. Still 644 configured, 642 deployed. |
 | Weather | Opus + Neon · Astra | [D0](../audit/context/2026-12-12-wave8-results.md#d0): four KORD inventory probes; 12-hour maximum, no full-day quantiles. Stop before scoring. |
-| S4b | Astra + Opus + Neon | [Development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. [Three-host replay](operations.md#desktop-and-homelab-measurements) identical at `8731208`. [Dummy lock](research/agent-selection/index.md#offline-proposal-lock) covers 80 attempts. No judged seed or proposals. |
+| S4b | Astra + Opus + Neon | [Development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. [Three-host replay](operations.md#desktop-and-homelab-measurements) identical at `8731208`. [Dummy lock](research/agent-selection/index.md#offline-proposal-lock) `e832c03` covers 80 attempts. No judged seed or proposals. |
 | Fabric | Opus · Astra · `4e65d16` | [Index benchmark](operations.md#synthetic-retrieval), [poll coverage](operations.md#poll-coverage), [ledger parity](systems/ledger.md), native capture-to-score smoke passed. Production coverage unknown. |
 | Tooling | Opus · Astra · `b2ba1c4` | Docs in [wiki](index.md), papers in subprojects. Removed launchers and all 12 Kernel2 shell scripts. [Proof reuse](operations.md#compute-placement) and [native drivers](research/confirmation-wall/index.md#local-checks) checked. Full two-host X4 and archived-day gates not run. |
-| Storage | Astra + Neon review | [Full restore](operations.md#reference-restore) on `/mnt/shared`. Both checksum lists and all-file comparisons passed. Metadata matches after sidecar replay. Keep originals pending independent backup and application replay. |
+| Storage | Astra + Neon review | [Full restore](operations.md#reference-restore) on `/mnt/shared`. Checksums and metadata match after sidecar replay. [Reader sample](../audit/context/2026-12-13-c64-reader.md): 3 streams, 39,591 ticks. Keep originals pending independent backup and full application replay. |
 
 ## Wave 7 · literature, matched comparisons and storage
 

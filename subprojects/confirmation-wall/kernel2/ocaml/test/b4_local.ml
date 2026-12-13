@@ -422,20 +422,7 @@ let load_market path =
   { coins; ticks; header; chunks = List.map chunk (cut [] [] 0 events) }, present
 ;;
 
-let read_head path wanted =
-  let ic = Unix.open_process_args_in "zstd" [| "zstd"; "-dc"; path |] in
-  let buffer = Bytes.create wanted in
-  let rec fill got =
-    if got = wanted
-    then got
-    else (
-      let n = input ic buffer got (wanted - got) in
-      if n = 0 then got else fill (got + n))
-  in
-  let got = fill 0 in
-  ignore (Unix.close_process_in ic : Unix.process_status);
-  Bytes.sub_string buffer 0 got
-;;
+let read_head = Local_support.zstd_prefix
 
 let read_entry ic =
   match input_char ic with
@@ -531,7 +518,7 @@ let compare_item ~market ~name ~nodes ~stream state =
   (match input_char ic with
    | exception End_of_file -> ()
    | _ -> fail "%s: the reference's stream is longer than version 2's" name);
-  ignore (Unix.close_process_in ic : Unix.process_status)
+  check "reference decompression succeeds" (Unix.close_process_in ic = Unix.WEXITED 0)
 ;;
 
 let reference_difference ~market ~name ~compiled ~old_stream ~new_stream =

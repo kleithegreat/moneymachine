@@ -26,12 +26,19 @@ let run ?(stdout = Unix.stdout) ?(stderr = Unix.stderr) exe args =
   check_status exe (snd (Unix.waitpid [] pid))
 ;;
 
-let capture exe args =
+let with_input exe args read =
   let ic = Unix.open_process_args_in exe (Array.of_list (exe :: args)) in
-  Fun.protect
-    ~finally:(fun () -> check_status exe (Unix.close_process_in ic))
-    (fun () -> In_channel.input_all ic)
+  match read ic with
+  | value ->
+    check_status exe (Unix.close_process_in ic);
+    value
+  | exception exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    ignore (Unix.close_process_in ic : Unix.process_status);
+    Printexc.raise_with_backtrace exn bt
 ;;
+
+let capture exe args = with_input exe args In_channel.input_all
 
 let output file f =
   let fd =
@@ -51,6 +58,22 @@ let rec mkdir_p dir =
 
 let verify dir manifest =
   in_dir dir (fun () -> run "sha256sum" [ "--check"; "--strict"; "--quiet"; manifest ])
+;;
+
+(* Drain to EOF even for a short prefix: a valid first block can precede
+   a corrupt tail, and an early close sends the decoder a broken pipe. *)
+let zstd_prefix file wanted =
+  let prefix = Buffer.create wanted
+  and block = Bytes.create 65536 in
+  let rec drain ic =
+    let n = input ic block 0 (Bytes.length block) in
+    if n > 0
+    then (
+      Buffer.add_subbytes prefix block 0 (min n (wanted - Buffer.length prefix));
+      drain ic)
+  in
+  with_input "zstd" [ "-dc"; "--"; file ] drain;
+  Buffer.contents prefix
 ;;
 
 let rec files dir =

@@ -56,7 +56,10 @@ nix run --builders '' ./subprojects/confirmation-wall/kernel2#b4-local -- MPFR_D
 ```
 
 The last argument limits replay **per market**. Both checksum lists
-are still verified in full. Omit the limit for the full corpus.
+are still verified in full. Omit the limit for the full corpus. The
+synthetic test deliberately truncates one frame: a `truncated.zst`
+diagnostic in the Nix fixture is expected. A decompressor error on
+an actual reference fails the run.
 
 For development, from the repository root:
 
