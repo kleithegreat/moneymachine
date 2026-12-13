@@ -1,8 +1,8 @@
 (* feed-health: offline poll-quality report over datalayer poll logs. ingest/datalayer.py appends
    {"feed","url","sent","recv","status","sha256","bytes"} per GET, with status null on a transport
    failure (timeouts included) and "<feed>/index" rows for feeds that declare discover. Only feed,
-   sent, recv and status are read from each stdin row: never url, sha256, bodies, stored files or
-   .keys.env. Only feed names from the expected configuration are printed.
+   sent, recv, status and bytes are read from each stdin row: never url, sha256, bodies, stored
+   files or .keys.env. Only feed names from the expected configuration are printed.
      feed-health --config venue/sources/datalayer.json --from MS --to MS < polls.jsonl
      feed-health --test *)
 
@@ -96,11 +96,13 @@ type stats =
   ; mutable bad_clock : int
   ; mutable dups : int
   ; mutable index_rows : int
+  ; mutable empty_200 : int
   ; mutable sched :
       int list (* sent of schedule rows: index rows for discover feeds, as last_polls *)
-  ; mutable received : int list (* non-index 200s, not proof of schema validity *)
+  ; mutable received :
+      int list (* non-index non-empty 200s, not proof of schema validity *)
   ; mutable lat : int list
-  ; seen : (bool * int * int * int option, unit) Hashtbl.t
+  ; seen : (bool * int * int * int option * int option, unit) Hashtbl.t
   }
 
 type totals =
@@ -112,7 +114,7 @@ type totals =
   ; mutable unknown : int
   }
 
-let add_row tbl from to_ t f code sent recv =
+let add_row tbl from to_ t f code bytes sent recv =
   let base, index =
     if String.ends_with ~suffix:"/index" f
     then String.sub f 0 (String.length f - 6), true
@@ -131,7 +133,7 @@ let add_row tbl from to_ t f code sent recv =
       match known with
       | None -> t.unknown <- t.unknown + 1
       | Some (fd, st) ->
-        let key = index, s, r, code in
+        let key = index, s, r, code, bytes in
         if Hashtbl.mem st.seen key
         then st.dups <- st.dups + 1
         else (
@@ -139,7 +141,11 @@ let add_row tbl from to_ t f code sent recv =
           st.rows <- st.rows + 1;
           if index then st.index_rows <- st.index_rows + 1;
           if index = fd.discover then st.sched <- s :: st.sched;
-          if (not index) && code = Some 200 then st.received <- r :: st.received;
+          if (not index) && code = Some 200
+          then
+            if bytes = Some 0
+            then st.empty_200 <- st.empty_200 + 1
+            else st.received <- r :: st.received;
           st.lat <- (r - s) :: st.lat;
           match code with
           | None -> st.transport <- st.transport + 1
@@ -165,9 +171,15 @@ let ingest tbl from to_ t line =
          | Some (`Int c) -> Some (Some c)
          | _ -> None
        in
-       (match get "feed", code with
-        | Some (`String f), Some code ->
-          add_row tbl from to_ t f code (get "sent") (get "recv")
+       let bytes =
+         match get "bytes" with
+         | None -> Some None
+         | Some (`Int b) when b >= 0 -> Some (Some b)
+         | _ -> None
+       in
+       (match get "feed", code, bytes with
+        | Some (`String f), Some code, Some bytes ->
+          add_row tbl from to_ t f code bytes (get "sent") (get "recv")
         | _ -> t.malformed <- t.malformed + 1)
      | _ -> t.malformed <- t.malformed + 1
      | exception _ -> t.malformed <- t.malformed + 1)
@@ -206,6 +218,7 @@ let feed_json from to_ fd st =
       ; "missing", `Bool (st.rows = 0)
       ; "rows", int st.rows
       ; "index_rows", int st.index_rows
+      ; "empty_200_rows", int st.empty_200
       ; "http_errors", int st.http_errors
       ; "transport_failures", int st.transport
       ; "malformed_clock", int st.bad_clock
@@ -242,6 +255,7 @@ let report feeds from to_ next =
     ; bad_clock = 0
     ; dups = 0
     ; index_rows = 0
+    ; empty_200 = 0
     ; sched = []
     ; received = []
     ; lat = []

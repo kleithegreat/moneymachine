@@ -523,6 +523,10 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmledger}/bin/fabric-smoke";
           };
+          ledger-audit = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmledger}/bin/ledger-audit";
+          };
           calibrate = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/calibrate";
@@ -546,6 +550,10 @@
           milestones = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/milestones";
+          };
+          funding-probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/funding-probe";
           };
           proposer = {
             type = "app";

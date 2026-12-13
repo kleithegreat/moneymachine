@@ -41,3 +41,9 @@
  (public_name ledger-parity)
  (modules parity)
  (libraries ledger unix yojson))
+
+(executable
+ (name ledger_audit)
+ (public_name ledger-audit)
+ (modules ledger_audit)
+ (libraries ledger yojson))

@@ -1167,6 +1167,451 @@ let signed_zero_test path =
     (verify_chain ledger = Ok false)
 ;;
 
+let read_bytes path = In_channel.with_open_bin path In_channel.input_all
+
+let raw_insert_resolution path params =
+  with_raw path (fun db ->
+    let stmt =
+      Sqlite3.prepare
+        db
+        "INSERT INTO resolutions (forecast_id, resolved_at, outcome, evidence_hash) \
+         VALUES (?, ?, ?, ?)"
+    in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.finalize stmt))
+      (fun () ->
+         List.for_all
+           Fun.id
+           (List.mapi (fun i d -> Sqlite3.bind stmt (i + 1) d = Sqlite3.Rc.OK) params)
+         && Sqlite3.step stmt = Sqlite3.Rc.DONE))
+;;
+
+let audit_test in_dir =
+  let text s = Sqlite3.Data.TEXT s in
+  (* 1. Clean valid chain + strict read-only non-mutation check. *)
+  let clean_dir = in_dir "audit_ro_dir" in
+  Unix.mkdir clean_dir 0o755;
+  let clean_path = Filename.concat clean_dir "clean.sqlite" in
+  Fun.protect
+    ~finally:(fun () ->
+      (try Unix.chmod clean_dir 0o755 with
+       | _ -> ());
+      (try Unix.chmod clean_path 0o644 with
+       | _ -> ());
+      (try Sys.remove clean_path with
+       | _ -> ());
+      try Unix.rmdir clean_dir with
+      | _ -> ())
+    (fun () ->
+       let now = ref (time "2025-02-01T00:00:00Z") in
+       let ledger = get "open clean audit" (open_ledger (sim now) clean_path) in
+       let f1 =
+         get
+           "clean submit 1"
+           (submit_forecast
+              ledger
+              (simple
+                 ~forecast_id:"clean-1"
+                 ~prob:0.7
+                 ~crowd_baseline:0.5
+                 ~citations:[ `Assoc [ "doc", `String "caf\u{e9}" ] ]
+                 (time "2025-03-01T00:00:00Z")))
+       in
+       now := shift !now day_us;
+       let f2 =
+         get
+           "clean submit 2"
+           (submit_forecast
+              ledger
+              (simple ~forecast_id:"clean-2" ~prob:0.25 (time "2025-04-01T00:00:00Z")))
+       in
+       now := time "2025-03-01T00:00:00Z";
+       get
+         "clean resolve 1"
+         (resolve_forecast
+            ledger
+            ~forecast_id:f1.forecast_id
+            ~outcome:1
+            ~evidence_hash:(sha256_hex "e1"));
+       now := time "2025-04-01T00:00:00Z";
+       get
+         "clean resolve 2"
+         (resolve_forecast
+            ledger
+            ~forecast_id:f2.forecast_id
+            ~outcome:0
+            ~evidence_hash:(sha256_hex "e2"));
+       let bytes_before = read_bytes clean_path in
+       let mtime_before = (Unix.stat clean_path).st_mtime in
+       Unix.chmod clean_path 0o444;
+       Unix.chmod clean_dir 0o555;
+       let a = get "audit clean" (audit_db clean_path) in
+       let bytes_after = read_bytes clean_path in
+       let mtime_after = (Unix.stat clean_path).st_mtime in
+       let entries = Array.to_list (Sys.readdir clean_dir) in
+       check
+         "audit clean chain is cutover_safe"
+         (a.schema_valid
+          && a.schema_errors = []
+          && a.simulation_origin = Some true
+          && a.legacy_cutoff = 0
+          && (not a.legacy_cutoff_implied)
+          && a.total_rows = 2
+          && a.legacy_rows = 0
+          && a.chained_rows = 2
+          && a.resolution_rows = 2
+          && a.unsupported_timestamps.count = 0
+          && a.negative_zero_probs.count = 0
+          && a.lone_surrogates.count = 0
+          && a.ordering_violations.count = 0
+          && a.hash_mismatches.count = 0
+          && a.unsupported_payloads.count = 0
+          && a.chain_verdict = Some true
+          && a.cutover_safe);
+       check
+         "audit read-only leaves bytes, mtime and directory intact"
+         (bytes_before = bytes_after
+          && mtime_before = mtime_after
+          && entries = [ "clean.sqlite" ]);
+       let j = audit_to_json a in
+       check
+         "audit_to_json schema and flags"
+         (Yojson.Safe.Util.member "schema" j = `String "ledger-audit/1"
+          && Yojson.Safe.Util.member "cutover_safe" j = `Bool true
+          && Yojson.Safe.Util.member "verify_chain" j = `Bool true));
+  (* 2. Preserved legacy rows up to legacy_seq + valid chained rows after. *)
+  let leg_path = in_dir "audit_legacy.sqlite" in
+  let live = get "open live audit" (open_ledger Live leg_path) in
+  let leg_fid =
+    (get "live legacy row" (submit_forecast live (simple (live_in_days 1)))).forecast_id
+  in
+  check
+    "legacy audit setup"
+    (raw_exec leg_path "DROP TABLE ledger_origin" = Ok ()
+     && raw_insert_resolution
+          leg_path
+          [ text leg_fid; text "2000-01-01T00:00:00Z"; Sqlite3.Data.INT 1L; text "bogus" ]
+    );
+  let leg_bytes_before = read_bytes leg_path in
+  let a_implied = get "audit pre-upgrade legacy" (audit_db leg_path) in
+  check
+    "audit pre-upgrade implies legacy_seq without mutating DB"
+    (a_implied.schema_valid
+     && a_implied.simulation_origin = None
+     && a_implied.legacy_cutoff = 1
+     && a_implied.legacy_cutoff_implied
+     && a_implied.legacy_rows = 1
+     && a_implied.chained_rows = 0
+     && a_implied.legacy_ordering_anomalies.count = 1
+     && a_implied.ordering_violations.count = 0
+     && a_implied.cutover_safe
+     && read_bytes leg_path = leg_bytes_before);
+  let upgraded = get "upgrade live audit" (open_ledger Live leg_path) in
+  ignore (get "post-legacy submit" (submit_forecast upgraded (simple (live_in_days 2))));
+  let a_upgraded = get "audit upgraded legacy" (audit_db leg_path) in
+  check
+    "audit legacy + valid chained rows is cutover_safe"
+    (a_upgraded.schema_valid
+     && a_upgraded.simulation_origin = Some false
+     && a_upgraded.legacy_cutoff = 1
+     && (not a_upgraded.legacy_cutoff_implied)
+     && a_upgraded.total_rows = 2
+     && a_upgraded.legacy_rows = 1
+     && a_upgraded.chained_rows = 1
+     && a_upgraded.resolution_rows = 1
+     && a_upgraded.legacy_ordering_anomalies.count = 1
+     && a_upgraded.ordering_violations.count = 0
+     && a_upgraded.hash_mismatches.count = 0
+     && a_upgraded.chain_verdict = Some true
+     && a_upgraded.cutover_safe);
+  (* 3. Unsupported timestamps: year 0000, 7 fractional digits, space separator. *)
+  let ts_path = in_dir "audit_ts.sqlite" in
+  let now_ts = ref (time "2025-01-01T00:00:00Z") in
+  let _ = get "open ts audit" (open_ledger (sim now_ts) ts_path) in
+  let mk_row fid sub hor prev =
+    let payload =
+      get
+        ("ts payload " ^ fid)
+        (hash_payload
+           ~forecast_id:fid
+           ~pod_id:"pod"
+           ~submitted_at:sub
+           ~entity_id:"e"
+           ~target_event:"ev"
+           ~horizon_end:hor
+           ~prob_estimate:0.5
+           ~crowd_baseline:None
+           ~rationale_json:"[]"
+           ~prev_hash:prev)
+    in
+    let h = sha256_hex payload in
+    check
+      ("insert " ^ fid)
+      (raw_insert_forecast
+         ts_path
+         [ text fid
+         ; text "pod"
+         ; text sub
+         ; text "e"
+         ; text "ev"
+         ; text hor
+         ; Sqlite3.Data.FLOAT 0.5
+         ; Sqlite3.Data.NULL
+         ; text "[]"
+         ; text prev
+         ; text h
+         ]);
+    h
+  in
+  let h1 =
+    mk_row "ts-y0" "0000-12-31T00:00:00Z" "2025-01-02T00:00:00+00:00" genesis_hash
+  in
+  let h2 =
+    mk_row "ts-frac7" "2025-01-01T00:00:00+00:00" "2025-01-02T00:00:00.1234567Z" h1
+  in
+  ignore
+    (mk_row "ts-res-space" "2025-01-01T00:00:00+00:00" "2025-01-02T00:00:00+00:00" h2);
+  check
+    "insert space-separated resolution"
+    (raw_insert_resolution
+       ts_path
+       [ text "ts-res-space"
+       ; text "2025-01-02 00:00:00+00:00"
+       ; Sqlite3.Data.INT 1L
+       ; text (sha256_hex "ev")
+       ]);
+  let a_ts = get "audit bad timestamps" (audit_db ts_path) in
+  check
+    "audit flags year 0000, 7-digit fraction, and space separator"
+    ((not a_ts.cutover_safe)
+     && a_ts.unsupported_timestamps.count = 3
+     && a_ts.unsupported_timestamps.sample_ids = [ "ts-y0"; "ts-frac7"; "ts-res-space" ]);
+  (* 4. -0.0 probability in legacy and chained hashed entries. *)
+  let nz_path = in_dir "audit_negzero.sqlite" in
+  let _ = get "open nz audit" (open_ledger Live nz_path) in
+  let nz_legacy_payload =
+    get
+      "nz legacy payload"
+      (hash_payload
+         ~forecast_id:"nz-leg"
+         ~pod_id:"pod"
+         ~submitted_at:"2025-01-01T00:00:00+00:00"
+         ~entity_id:"e"
+         ~target_event:"ev"
+         ~horizon_end:"2025-01-02T00:00:00+00:00"
+         ~prob_estimate:0.5
+         ~crowd_baseline:(Some (-0.0))
+         ~rationale_json:"[]"
+         ~prev_hash:genesis_hash)
+  in
+  let nz_h1 = sha256_hex nz_legacy_payload in
+  check
+    "insert legacy -0.0 crowd_baseline"
+    (raw_insert_forecast
+       nz_path
+       [ text "nz-leg"
+       ; text "pod"
+       ; text "2025-01-01T00:00:00+00:00"
+       ; text "e"
+       ; text "ev"
+       ; text "2025-01-02T00:00:00+00:00"
+       ; Sqlite3.Data.FLOAT 0.5
+       ; Sqlite3.Data.FLOAT (-0.0)
+       ; text "[]"
+       ; text genesis_hash
+       ; text nz_h1
+       ]
+     && raw_exec nz_path "UPDATE ledger_origin SET legacy_seq = 1" = Ok ());
+  let a_nz_leg = get "audit legacy -0.0" (audit_db nz_path) in
+  check
+    "audit flags -0.0 in legacy entry as cutover_safe=false"
+    ((not a_nz_leg.cutover_safe)
+     && a_nz_leg.negative_zero_probs.count = 1
+     && a_nz_leg.negative_zero_probs.sample_ids = [ "nz-leg" ]
+     && a_nz_leg.legacy_hash_mismatches.count = 1
+     && a_nz_leg.chain_verdict = Some false);
+  let nz_chained_payload =
+    get
+      "nz chained payload"
+      (hash_payload
+         ~forecast_id:"nz-chain"
+         ~pod_id:"pod"
+         ~submitted_at:"2025-01-01T00:00:01+00:00"
+         ~entity_id:"e"
+         ~target_event:"ev"
+         ~horizon_end:"2025-01-02T00:00:00+00:00"
+         ~prob_estimate:(-0.0)
+         ~crowd_baseline:None
+         ~rationale_json:"[]"
+         ~prev_hash:nz_h1)
+  in
+  check
+    "insert chained -0.0 prob_estimate"
+    (raw_insert_forecast
+       nz_path
+       [ text "nz-chain"
+       ; text "pod"
+       ; text "2025-01-01T00:00:01+00:00"
+       ; text "e"
+       ; text "ev"
+       ; text "2025-01-02T00:00:00+00:00"
+       ; Sqlite3.Data.FLOAT (-0.0)
+       ; Sqlite3.Data.NULL
+       ; text "[]"
+       ; text nz_h1
+       ; text (sha256_hex nz_chained_payload)
+       ]);
+  let a_nz_both = get "audit both -0.0" (audit_db nz_path) in
+  check
+    "audit flags both legacy and chained -0.0 entries"
+    ((not a_nz_both.cutover_safe)
+     && a_nz_both.negative_zero_probs.count = 2
+     && a_nz_both.negative_zero_probs.sample_ids = [ "nz-leg"; "nz-chain" ]
+     && a_nz_both.hash_mismatches.count = 1);
+  (* 5. Lone surrogate in legacy rationale + CESU-8 surrogate in text column. *)
+  let sur_path = in_dir "audit_surrogate.sqlite" in
+  let _ = get "open surrogate audit" (open_ledger Live sur_path) in
+  check
+    "insert legacy lone surrogate rows"
+    (raw_insert_forecast
+       sur_path
+       [ text "sur-json"
+       ; text "pod"
+       ; text "2025-01-01T00:00:00+00:00"
+       ; text "e"
+       ; text "ev"
+       ; text "2025-01-02T00:00:00+00:00"
+       ; Sqlite3.Data.FLOAT 0.5
+       ; Sqlite3.Data.NULL
+       ; text {|[{"k":"\ud800"}]|}
+       ; text genesis_hash
+       ; text (sha256_hex "py-surrogate-1")
+       ]
+     && raw_insert_forecast
+          sur_path
+          [ text "sur-utf8"
+          ; text "pod_\xed\xa0\x80"
+          ; text "2025-01-01T00:00:01+00:00"
+          ; text "e"
+          ; text "ev"
+          ; text "2025-01-02T00:00:00+00:00"
+          ; Sqlite3.Data.FLOAT 0.5
+          ; Sqlite3.Data.NULL
+          ; text "[]"
+          ; text (sha256_hex "py-surrogate-1")
+          ; text (sha256_hex "py-surrogate-2")
+          ]
+     && raw_exec sur_path "UPDATE ledger_origin SET legacy_seq = 2" = Ok ());
+  let a_sur = get "audit lone surrogate" (audit_db sur_path) in
+  check
+    "audit flags lone surrogate in legacy rationale and text"
+    ((not a_sur.cutover_safe)
+     && a_sur.lone_surrogates.count = 2
+     && a_sur.lone_surrogates.sample_ids = [ "sur-json"; "sur-utf8" ]
+     && a_sur.unsupported_payloads.count = 2
+     && a_sur.chain_verdict = None);
+  (* 6. Ordering / horizon violation and tampered hash on chained rows. *)
+  let ord_path = in_dir "audit_ordering.sqlite" in
+  let now_ord = ref (time "2025-01-10T00:00:00Z") in
+  let ord_ledger = get "open ordering audit" (open_ledger (sim now_ord) ord_path) in
+  let of1 =
+    get
+      "ord submit 1"
+      (submit_forecast
+         ord_ledger
+         (simple ~forecast_id:"ord-1" ~prob:0.6 (time "2025-02-01T00:00:00Z")))
+  in
+  let bad_h_payload =
+    get
+      "bad horizon payload"
+      (hash_payload
+         ~forecast_id:"ord-bad-horizon"
+         ~pod_id:"pod"
+         ~submitted_at:"2025-01-11T00:00:00+00:00"
+         ~entity_id:"e"
+         ~target_event:"ev"
+         ~horizon_end:"2025-01-11T00:00:00+00:00"
+         ~prob_estimate:0.5
+         ~crowd_baseline:None
+         ~rationale_json:"[]"
+         ~prev_hash:of1.entry_hash)
+  in
+  let bad_h_hash = sha256_hex bad_h_payload in
+  check
+    "insert ordering violation rows"
+    (raw_insert_forecast
+       ord_path
+       [ text "ord-bad-horizon"
+       ; text "pod"
+       ; text "2025-01-11T00:00:00+00:00"
+       ; text "e"
+       ; text "ev"
+       ; text "2025-01-11T00:00:00+00:00"
+       ; Sqlite3.Data.FLOAT 0.5
+       ; Sqlite3.Data.NULL
+       ; text "[]"
+       ; text of1.entry_hash
+       ; text bad_h_hash
+       ]
+     && raw_insert_resolution
+          ord_path
+          [ text "ord-1"
+          ; text "2025-01-15T00:00:00+00:00"
+          ; Sqlite3.Data.INT 1L
+          ; text (sha256_hex "early")
+          ]);
+  let a_ord = get "audit ordering" (audit_db ord_path) in
+  check
+    "audit flags horizon and early resolution violations"
+    ((not a_ord.cutover_safe)
+     && a_ord.schema_valid
+     && a_ord.ordering_violations.count = 2
+     && a_ord.ordering_violations.sample_ids = [ "ord-bad-horizon"; "ord-1" ]
+     && a_ord.hash_mismatches.count = 0
+     && a_ord.chain_verdict = Some true);
+  (* Tamper prob_estimate and restore trigger to isolate hash_mismatches. *)
+  check
+    "tamper with trigger restored"
+    (raw_exec ord_path "DROP TRIGGER forecasts_no_update" = Ok ()
+     && raw_exec ord_path "UPDATE forecasts SET prob_estimate = 0.99 WHERE seq = 1"
+        = Ok ()
+     && raw_exec
+          ord_path
+          "CREATE TRIGGER forecasts_no_update BEFORE UPDATE ON forecasts BEGIN SELECT \
+           RAISE(ABORT, 'append-only ledger: UPDATE on forecasts forbidden'); END;"
+        = Ok ());
+  let a_tamper = get "audit tampered hash" (audit_db ord_path) in
+  check
+    "audit flags tampered hash with intact schema"
+    ((not a_tamper.cutover_safe)
+     && a_tamper.schema_valid
+     && a_tamper.hash_mismatches.count = 1
+     && a_tamper.hash_mismatches.sample_ids = [ "ord-1" ]
+     && a_tamper.chain_verdict = Some false);
+  (* 7. Missing file, directory, and missing trigger. *)
+  expect
+    "audit nonexistent file returns Io"
+    (function
+      | Io _ -> true
+      | _ -> false)
+    (audit_db (in_dir "does_not_exist.sqlite"));
+  expect
+    "audit directory returns Io"
+    (function
+      | Io _ -> true
+      | _ -> false)
+    (audit_db (Filename.dirname ord_path));
+  check
+    "drop trigger for schema check"
+    (raw_exec ord_path "DROP TRIGGER forecasts_no_delete" = Ok ());
+  let a_schema = get "audit missing trigger" (audit_db ord_path) in
+  check
+    "audit flags missing trigger as schema_valid=false"
+    ((not a_schema.schema_valid)
+     && (not a_schema.cutover_safe)
+     && List.exists (fun s -> contains s "forecasts_no_delete") a_schema.schema_errors)
+;;
+
 let guard name f =
   try f () with
   | e -> check (name ^ " raised " ^ Printexc.to_string e) false
@@ -1195,7 +1640,8 @@ let () =
        guard "timestamps" time_test;
        guard "unicode" (fun () -> unicode_test (in_dir "unicode.sqlite"));
        guard "numeric" (fun () -> numeric_test (in_dir "numeric.sqlite"));
-       guard "signed zero" (fun () -> signed_zero_test (in_dir "signed_zero.sqlite")));
+       guard "signed zero" (fun () -> signed_zero_test (in_dir "signed_zero.sqlite"));
+       guard "audit" (fun () -> audit_test in_dir));
   if !failures > 0
   then (
     Printf.printf "%d check(s) failed\n" !failures;

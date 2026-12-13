@@ -243,6 +243,35 @@ type summary =
   ; brier_skill_vs_crowd : float option
   }
 
+(* Read-only migration audit (wiki/systems/ledger.md). A finding counts rows; one row
+   may appear under several findings. *)
+type finding =
+  { count : int
+  ; sample_ids : string list (* first ten in table order; "seq:N" if not UTF-8 text *)
+  }
+
+type audit =
+  { schema_valid : bool
+  ; schema_errors : string list
+  ; simulation_origin : bool option (* None without a ledger_origin row *)
+  ; legacy_cutoff : int
+  ; legacy_cutoff_implied : bool (* no origin row: the next open marks every row legacy *)
+  ; total_rows : int
+  ; legacy_rows : int
+  ; chained_rows : int
+  ; resolution_rows : int
+  ; unsupported_timestamps : finding
+  ; negative_zero_probs : finding
+  ; lone_surrogates : finding
+  ; ordering_violations : finding (* chained rows and their resolutions *)
+  ; hash_mismatches : finding (* chained rows: link or content *)
+  ; unsupported_payloads : finding (* text or JSON the native encoder rejects *)
+  ; legacy_hash_mismatches : finding (* informational: legacy rows are untrusted *)
+  ; legacy_ordering_anomalies : finding (* informational *)
+  ; chain_verdict : bool option (* verify_chain from genesis; None = Unsupported *)
+  ; cutover_safe : bool
+  }
+
 module Impl : sig
   type t
 
@@ -276,6 +305,10 @@ module Impl : sig
   val verify_chain : t -> (bool, error) result
   val count_forecasts : ?pod_id:string -> t -> (int, error) result
   val score_summary : ?pod_id:string -> t -> (summary, error) result
+
+  (** Opens [path] read-only and never writes to it. *)
+  val audit_db : string -> (audit, error) result
+
   val canonical_json : Yojson.Safe.t -> (string, error) result
 
   val hash_payload
@@ -558,7 +591,7 @@ end = struct
     | rc -> sql_fail db rc
   ;;
 
-  let query db sql params =
+  let iter_rows db sql params f =
     let stmt = Sqlite3.prepare db sql in
     Fun.protect
       ~finally:(fun () -> ignore (Sqlite3.finalize stmt))
@@ -569,14 +602,21 @@ end = struct
               | Sqlite3.Rc.OK -> ()
               | rc -> sql_fail db rc)
            params;
-         let rec loop acc =
+         let rec loop () =
            match Sqlite3.step stmt with
            | Sqlite3.Rc.ROW ->
-             loop (Array.init (Sqlite3.data_count stmt) (Sqlite3.column stmt) :: acc)
-           | Sqlite3.Rc.DONE -> List.rev acc
+             f (Array.init (Sqlite3.data_count stmt) (Sqlite3.column stmt));
+             loop ()
+           | Sqlite3.Rc.DONE -> ()
            | rc -> sql_fail db rc
          in
-         loop [])
+         loop ())
+  ;;
+
+  let query db sql params =
+    let acc = ref [] in
+    iter_rows db sql params (fun row -> acc := row :: !acc);
+    List.rev !acc
   ;;
 
   let with_db path f =
@@ -1127,6 +1167,465 @@ end = struct
             crowd_mean
       })
   ;;
+
+  (* Migration audit. Every check reads the stored values exactly as either writer
+     would; nothing is normalized, repaired or written back. *)
+
+  let audit_sample_limit = 10
+
+  type tally =
+    { mutable n : int
+    ; mutable samples : string list
+    ; mutable last : string (* key of the last counted row: one count per row *)
+    }
+
+  let tally () = { n = 0; samples = []; last = "" }
+
+  let note tl ~key ~id =
+    if tl.last <> key
+    then (
+      tl.last <- key;
+      tl.n <- tl.n + 1;
+      if tl.n <= audit_sample_limit then tl.samples <- id :: tl.samples)
+  ;;
+
+  let finding tl = { count = tl.n; sample_ids = List.rev tl.samples }
+
+  let sample_id ~fallback = function
+    | Sqlite3.Data.TEXT s when String.is_valid_utf_8 s && String.length s <= 256 -> s
+    | _ -> fallback
+  ;;
+
+  (* UTF-8 encoding of U+D800..U+DFFF (CESU-8 style), which no valid UTF-8 contains. *)
+  let has_encoded_surrogate s =
+    let n = String.length s in
+    let rec go i =
+      i + 2 < n
+      && ((s.[i] = '\xed'
+           && Char.code s.[i + 1] >= 0xa0
+           && Char.code s.[i + 1] <= 0xbf
+           && Char.code s.[i + 2] >= 0x80
+           && Char.code s.[i + 2] <= 0xbf)
+          || go (i + 1))
+    in
+    go 0
+  ;;
+
+  (* A \uXXXX escape in stored JSON that is not half of a UTF-16 pair. Python's
+     json.loads accepts it and re-hashes it; the native encoder cannot. *)
+  let has_lone_surrogate_escape s =
+    let n = String.length s in
+    let hex c =
+      match c with
+      | '0' .. '9' -> Some (Char.code c - 48)
+      | 'a' .. 'f' -> Some (Char.code c - 87)
+      | 'A' .. 'F' -> Some (Char.code c - 55)
+      | _ -> None
+    in
+    let escape i =
+      if i + 6 > n || s.[i] <> '\\' || s.[i + 1] <> 'u'
+      then None
+      else (
+        let rec go k acc =
+          if k = i + 6
+          then Some acc
+          else (
+            match hex s.[k] with
+            | Some d -> go (k + 1) ((acc * 16) + d)
+            | None -> None)
+        in
+        go (i + 2) 0)
+    in
+    let rec scan i =
+      if i >= n
+      then false
+      else if s.[i] <> '\\'
+      then scan (i + 1)
+      else (
+        match escape i with
+        | Some u when u >= 0xd800 && u <= 0xdbff ->
+          (match escape (i + 6) with
+           | Some l when l >= 0xdc00 && l <= 0xdfff -> scan (i + 12)
+           | _ -> true)
+        | Some u when u >= 0xdc00 && u <= 0xdfff -> true
+        | Some _ -> scan (i + 6)
+        | None -> scan (i + 2) (* any other escape, including an escaped backslash *))
+    in
+    scan 0
+  ;;
+
+  let audit_time = function
+    | Sqlite3.Data.TEXT s -> Result.to_option (Time.of_iso s)
+    | _ -> None
+  ;;
+
+  (* Python float() and the native float_of accept INTEGER and REAL storage. *)
+  let audit_float = function
+    | Sqlite3.Data.FLOAT f -> Some f
+    | Sqlite3.Data.INT i -> Some (Int64.to_float i)
+    | _ -> None
+  ;;
+
+  let forecast_columns =
+    [ "seq"
+    ; "forecast_id"
+    ; "pod_id"
+    ; "submitted_at"
+    ; "entity_id"
+    ; "target_event"
+    ; "horizon_end"
+    ; "prob_estimate"
+    ; "crowd_baseline"
+    ; "rationale_citations"
+    ; "prev_hash"
+    ; "entry_hash"
+    ]
+  ;;
+
+  let resolution_columns =
+    [ "seq"; "forecast_id"; "resolved_at"; "outcome"; "evidence_hash" ]
+  ;;
+
+  let required_triggers =
+    [ "forecasts_no_update"
+    ; "forecasts_no_delete"
+    ; "resolutions_no_update"
+    ; "resolutions_no_delete"
+    ]
+  ;;
+
+  let audit_snapshot db =
+    let errors = ref [] in
+    let schema_error fmt = Printf.ksprintf (fun m -> errors := m :: !errors) fmt in
+    let columns table =
+      List.map
+        (fun r -> text_of r.(0))
+        (query db "SELECT name FROM pragma_table_info(?)" [ Sqlite3.Data.TEXT table ])
+    in
+    let complete table required =
+      match columns table with
+      | [] ->
+        schema_error "%s: table missing" table;
+        false
+      | cols ->
+        let missing = List.filter (fun c -> not (List.mem c cols)) required in
+        List.iter (fun c -> schema_error "%s: column %s missing" table c) missing;
+        missing = []
+    in
+    let forecasts_ok = complete "forecasts" forecast_columns in
+    let resolutions_ok = complete "resolutions" resolution_columns in
+    let triggers =
+      List.map
+        (fun r -> text_of r.(0))
+        (query db "SELECT name FROM sqlite_master WHERE type = 'trigger'" [])
+    in
+    List.iter
+      (fun t -> if not (List.mem t triggers) then schema_error "trigger %s missing" t)
+      required_triggers;
+    let max_seq =
+      if not forecasts_ok
+      then 0
+      else (
+        match query db "SELECT COALESCE(MAX(seq), 0) FROM forecasts" [] with
+        | [ [| n |] ] -> int_of n
+        | _ -> fail (Sqlite "unexpected MAX(seq) shape"))
+    in
+    (* Mirrors open_ledger: an absent or empty origin is filled with MAX(seq). *)
+    let simulation_origin, legacy_cutoff, legacy_cutoff_implied =
+      match columns "ledger_origin" with
+      | [] -> None, max_seq, true
+      | cols when not (List.mem "simulation" cols && List.mem "legacy_seq" cols) ->
+        schema_error "ledger_origin: columns simulation, legacy_seq required";
+        None, max_seq, true
+      | _ ->
+        (match query db "SELECT simulation, legacy_seq FROM ledger_origin" [] with
+         | [] -> None, max_seq, true
+         | [ [| Sqlite3.Data.INT s; Sqlite3.Data.INT l |] ] ->
+           let s = Int64.to_int s
+           and l = Int64.to_int l in
+           if s <> 0 && s <> 1 then schema_error "ledger_origin: simulation is %d" s;
+           if l < 0 || l > max_seq
+           then schema_error "ledger_origin: legacy_seq %d outside [0, %d]" l max_seq;
+           if s = 1 && l <> 0
+           then schema_error "ledger_origin: simulation with legacy rows";
+           Some (s = 1), l, false
+         | _ ->
+           schema_error "ledger_origin: expected one integer row";
+           None, max_seq, true)
+    in
+    let unsupported_timestamps = tally ()
+    and negative_zero_probs = tally ()
+    and lone_surrogates = tally ()
+    and ordering_violations = tally ()
+    and hash_mismatches = tally ()
+    and unsupported_payloads = tally ()
+    and legacy_hash_mismatches = tally ()
+    and legacy_ordering_anomalies = tally () in
+    let total = ref 0
+    and legacy_n = ref 0
+    and resolutions = ref 0
+    and verdict = ref `Pending in
+    let check_text flag = function
+      | Sqlite3.Data.TEXT s ->
+        if has_encoded_surrogate s
+        then flag lone_surrogates
+        else if not (String.is_valid_utf_8 s)
+        then flag unsupported_payloads
+      | _ -> flag unsupported_payloads
+    in
+    let later_than last t =
+      match !last with
+      | Some l when Time.compare t l < 0 -> false
+      | _ ->
+        last := Some t;
+        true
+    in
+    if forecasts_ok
+    then (
+      let prev_seq = ref 0
+      and prev_entry = ref (Some genesis_hash)
+      and last_sub = ref None in
+      iter_rows
+        db
+        "SELECT seq, forecast_id, pod_id, submitted_at, entity_id, target_event, \
+         horizon_end, prob_estimate, crowd_baseline, rationale_citations, prev_hash, \
+         entry_hash FROM forecasts ORDER BY seq ASC"
+        []
+        (function
+        | [| seq; fid; pod; sub; ent; tgt; hor; p; cb; rat; prev; entry |] ->
+          let seq = int_of seq in
+          let legacy = seq <= legacy_cutoff in
+          incr total;
+          if legacy then incr legacy_n;
+          let key = "f" ^ string_of_int seq
+          and id = sample_id ~fallback:(Printf.sprintf "seq:%d" seq) fid in
+          let flag tl = note tl ~key ~id in
+          let sub_t = audit_time sub
+          and hor_t = audit_time hor in
+          if Option.is_none sub_t || Option.is_none hor_t then flag unsupported_timestamps;
+          List.iter (check_text flag) [ fid; pod; sub; ent; tgt; hor; rat; prev; entry ];
+          (match rat with
+           | Sqlite3.Data.TEXT s when has_lone_surrogate_escape s -> flag lone_surrogates
+           | _ -> ());
+          let p_v = audit_float p in
+          let cb_v =
+            match cb with
+            | Sqlite3.Data.NULL | Sqlite3.Data.NONE -> Some None
+            | d -> Option.map Option.some (audit_float d)
+          in
+          let neg_zero f = f = 0.0 && Float.sign_bit f in
+          if
+            Option.fold ~none:false ~some:neg_zero p_v
+            || Option.fold ~none:false ~some:(Option.fold ~none:false ~some:neg_zero) cb_v
+          then flag negative_zero_probs;
+          let link_ok =
+            match !prev_entry, prev with
+            | Some expected, Sqlite3.Data.TEXT s -> s = expected
+            | _ -> false
+          in
+          let content =
+            match fid, pod, sub, ent, tgt, hor, p_v, cb_v, rat, prev, entry with
+            | ( Sqlite3.Data.TEXT forecast_id
+              , Sqlite3.Data.TEXT pod_id
+              , Sqlite3.Data.TEXT submitted_at
+              , Sqlite3.Data.TEXT entity_id
+              , Sqlite3.Data.TEXT target_event
+              , Sqlite3.Data.TEXT horizon_end
+              , Some p
+              , Some cb
+              , Sqlite3.Data.TEXT rationale
+              , Sqlite3.Data.TEXT prev_hash
+              , Sqlite3.Data.TEXT stored ) ->
+              let hash p cb =
+                match
+                  payload_string
+                    ~forecast_id
+                    ~pod_id
+                    ~submitted_at
+                    ~entity_id
+                    ~target_event
+                    ~horizon_end
+                    ~prob_estimate:p
+                    ~crowd_baseline:cb
+                    ~rationale:(parse_rationale rationale)
+                    ~prev_hash
+                with
+                | payload -> Some (sha256_hex payload)
+                | exception Fail (Unsupported _) -> None
+              in
+              (match hash p cb with
+               | None -> `Unsupported
+               | Some h when h = stored -> `Match
+               | Some _ ->
+                 (* REAL storage turned a hashed -0.0 into 0: try the signed spellings. *)
+                 let signs x = if x = 0.0 then [ 0.0; -0.0 ] else [ x ] in
+                 let cbs =
+                   match cb with
+                   | None -> [ None ]
+                   | Some c -> List.map Option.some (signs c)
+                 in
+                 if
+                   List.exists
+                     (fun p' -> List.exists (fun cb' -> hash p' cb' = Some stored) cbs)
+                     (signs p)
+                 then flag negative_zero_probs;
+                 `Mismatch)
+            | _ -> `Unsupported
+          in
+          if content = `Unsupported then flag unsupported_payloads;
+          (* verify_chain checks the link before encoding and stops at the first failure. *)
+          if !verdict = `Pending
+          then
+            if not link_ok
+            then verdict := `False
+            else if content = `Mismatch
+            then verdict := `False
+            else if content = `Unsupported
+            then verdict := `Unsupported;
+          let hash_bad = (not link_ok) || content = `Mismatch in
+          let window_bad =
+            match sub_t, hor_t with
+            | Some s, Some h -> Time.compare s h >= 0
+            | _ -> false
+          in
+          if legacy
+          then (
+            if hash_bad then flag legacy_hash_mismatches;
+            if window_bad || seq <> !prev_seq + 1 then flag legacy_ordering_anomalies)
+          else (
+            if hash_bad then flag hash_mismatches;
+            if window_bad || seq <> !prev_seq + 1 then flag ordering_violations;
+            Option.iter
+              (fun s -> if not (later_than last_sub s) then flag ordering_violations)
+              sub_t);
+          prev_seq := seq;
+          prev_entry
+          := (match entry with
+               | Sqlite3.Data.TEXT s -> Some s
+               | _ -> None)
+        | _ -> fail (Sqlite "unexpected forecasts row shape")));
+    if forecasts_ok && resolutions_ok
+    then (
+      let last_res = ref None in
+      iter_rows
+        db
+        "SELECT r.seq, r.forecast_id, r.resolved_at, f.seq, f.submitted_at, \
+         f.horizon_end FROM resolutions r LEFT JOIN forecasts f ON f.forecast_id = \
+         r.forecast_id ORDER BY r.seq ASC"
+        []
+        (function
+        | [| rseq; fid; res; fseq; sub; hor |] ->
+          incr resolutions;
+          let rseq = int_of rseq in
+          let key = "r" ^ string_of_int rseq
+          and id = sample_id ~fallback:(Printf.sprintf "resolution:%d" rseq) fid in
+          let flag tl = note tl ~key ~id in
+          let res_t = audit_time res in
+          if Option.is_none res_t then flag unsupported_timestamps;
+          List.iter (check_text flag) [ fid; res ];
+          let window_bad =
+            match audit_time sub, audit_time hor, res_t with
+            | Some s, Some h, Some r -> not (Time.compare s h < 0 && Time.compare h r <= 0)
+            | _ -> false
+          in
+          (match fseq with
+           | Sqlite3.Data.INT fs when Int64.to_int fs > legacy_cutoff ->
+             if window_bad then flag ordering_violations;
+             Option.iter
+               (fun r -> if not (later_than last_res r) then flag ordering_violations)
+               res_t
+           | Sqlite3.Data.INT _ -> if window_bad then flag legacy_ordering_anomalies
+           | _ -> flag ordering_violations (* settles no stored forecast *))
+        | _ -> fail (Sqlite "unexpected resolutions row shape")));
+    let schema_valid = !errors = [] in
+    { schema_valid
+    ; schema_errors = List.rev !errors
+    ; simulation_origin
+    ; legacy_cutoff
+    ; legacy_cutoff_implied
+    ; total_rows = !total
+    ; legacy_rows = !legacy_n
+    ; chained_rows = !total - !legacy_n
+    ; resolution_rows = !resolutions
+    ; unsupported_timestamps = finding unsupported_timestamps
+    ; negative_zero_probs = finding negative_zero_probs
+    ; lone_surrogates = finding lone_surrogates
+    ; ordering_violations = finding ordering_violations
+    ; hash_mismatches = finding hash_mismatches
+    ; unsupported_payloads = finding unsupported_payloads
+    ; legacy_hash_mismatches = finding legacy_hash_mismatches
+    ; legacy_ordering_anomalies = finding legacy_ordering_anomalies
+    ; chain_verdict =
+        (if not forecasts_ok
+         then None
+         else (
+           match !verdict with
+           | `Pending -> Some true
+           | `False -> Some false
+           | `Unsupported -> None))
+    ; cutover_safe =
+        schema_valid
+        && List.for_all
+             (fun tl -> tl.n = 0)
+             [ unsupported_timestamps
+             ; negative_zero_probs
+             ; lone_surrogates
+             ; ordering_violations
+             ; hash_mismatches
+             ; unsupported_payloads
+             ]
+    }
+  ;;
+
+  (* READONLY plus query_only: neither the file nor a journal is ever written. *)
+  let audit_db path =
+    run (fun () ->
+      if not (Sys.file_exists path) then fail (Io (path ^ ": no such file"));
+      if Sys.is_directory path then fail (Io (path ^ ": is a directory"));
+      let db = Sqlite3.db_open ~mode:`READONLY path in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close db))
+        (fun () ->
+           Sqlite3.busy_timeout db 5000;
+           exec db "PRAGMA query_only = ON";
+           transaction db "BEGIN" (fun () -> audit_snapshot db)))
+  ;;
 end
 
 include Impl
+
+let audit_to_json (a : audit) : Yojson.Safe.t =
+  let finding (f : finding) =
+    `Assoc
+      [ "count", `Int f.count
+      ; "sample_ids", `List (List.map (fun s -> `String s) f.sample_ids)
+      ]
+  in
+  let opt_bool = function
+    | None -> `Null
+    | Some b -> `Bool b
+  in
+  `Assoc
+    [ "schema", `String "ledger-audit/1"
+    ; "schema_valid", `Bool a.schema_valid
+    ; "schema_errors", `List (List.map (fun s -> `String s) a.schema_errors)
+    ; "simulation", opt_bool a.simulation_origin
+    ; "legacy_seq", `Int a.legacy_cutoff
+    ; ( "legacy_seq_source"
+      , `String (if a.legacy_cutoff_implied then "implied" else "ledger_origin") )
+    ; "total_rows", `Int a.total_rows
+    ; "legacy_rows", `Int a.legacy_rows
+    ; "chained_rows", `Int a.chained_rows
+    ; "resolution_rows", `Int a.resolution_rows
+    ; "unsupported_timestamps", finding a.unsupported_timestamps
+    ; "negative_zero_probs", finding a.negative_zero_probs
+    ; "lone_surrogates", finding a.lone_surrogates
+    ; "ordering_violations", finding a.ordering_violations
+    ; "hash_mismatches", finding a.hash_mismatches
+    ; "unsupported_payloads", finding a.unsupported_payloads
+    ; "legacy_hash_mismatches", finding a.legacy_hash_mismatches
+    ; "legacy_ordering_anomalies", finding a.legacy_ordering_anomalies
+    ; "verify_chain", opt_bool a.chain_verdict
+    ; "cutover_safe", `Bool a.cutover_safe
+    ]
+;;
