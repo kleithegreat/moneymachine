@@ -1,4 +1,4 @@
-(** zstd streams through one C stub file (RECORDER.md, Implementation: "zstd"). *)
+(** zstd streams through one C stub file (wiki/systems/recorder.md, Implementation: "zstd"). *)
 
 (** Raised on libzstd compression or decompression failure. *)
 exception Error of string

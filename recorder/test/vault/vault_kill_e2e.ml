@@ -1,7 +1,7 @@
-(* VAULT.md test 6: idempotence, and SIGKILL at random moments. Interface assumed: see vault_harness.ml.
+(* wiki/systems/vault.md test 6: idempotence, and SIGKILL at random moments. Interface assumed: see vault_harness.ml.
 
    "Two runs at one now add nothing but events" is judged by identity: a page of duplicates is still stored and
-   fees and orders are stored at every run (VAULT.md), so what must not change is the set of stored fill and
+   fees and orders are stored at every run (wiki/systems/vault.md), so what must not change is the set of stored fill and
    funding identities, the watermark, and what each pull counts as new. *)
 
 open Core

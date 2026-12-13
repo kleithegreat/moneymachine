@@ -1,4 +1,4 @@
-(** Comparing two hourly listings (RECORDER.md, Behaviour: "Listings change"). *)
+(** Comparing two hourly listings (wiki/systems/recorder.md, Behaviour: "Listings change"). *)
 
 type action =
   | Subscribe of
@@ -16,7 +16,7 @@ val dex_of : string -> string
 
 (** [first_read planner coins] is the read after a start: every coin is added to the planner ([Subscribe] for each of its
     subscriptions (two, or three on the main dex), or a [refused] event with a [coin] field if refused) and ONE [listing] event records each
-    dex's count of perps (RECORDER.md, Storage: "Events"). The dex of a coin is the part of its name before [:],
+    dex's count of perps (wiki/systems/recorder.md, Storage: "Events"). The dex of a coin is the part of its name before [:],
     [""] for the main dex. *)
 val first_read : Planner.t -> string list -> action list
 

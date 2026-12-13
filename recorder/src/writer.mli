@@ -1,4 +1,4 @@
-(** The recording writer (RECORDER.md, Storage: "Compression" and "Files are append-only"). Synchronous; time comes
+(** The recording writer (wiki/systems/recorder.md, Storage: "Compression" and "Files are append-only"). Synchronous; time comes
     from the injected clock. A route and hour is one file, one zstd stream, written by this run only. *)
 
 type t
@@ -21,5 +21,5 @@ val add : t -> Route.t -> recv_ms:int -> string -> unit
 (** Flushes every buffer whose oldest line is at least 1000 ms old by the clock. *)
 val tick : t -> unit
 
-(** Flushes every buffer, ends every stream and closes every file (RECORDER.md, Behaviour: "Stopping"). *)
+(** Flushes every buffer, ends every stream and closes every file (wiki/systems/recorder.md, Behaviour: "Stopping"). *)
 val close : t -> unit

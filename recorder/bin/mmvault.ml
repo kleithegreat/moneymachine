@@ -3,7 +3,7 @@ open Async
 
 let run =
   Command.async
-    ~summary:"one pass of the vault collector (recorder/VAULT.md)"
+    ~summary:"one pass of the vault collector (wiki/systems/vault.md)"
     (let%map_open.Command root = anon ("ROOT" %: string)
      and user = flag "--user" (required string) ~doc:"ADDRESS the account"
      and rest_url =

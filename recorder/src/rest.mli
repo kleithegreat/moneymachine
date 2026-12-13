@@ -1,4 +1,4 @@
-(** One REST call whose response is whole, or has failed (RECORDER.md, What it records, item 1; VAULT.md, Limits). *)
+(** One REST call whose response is whole, or has failed (wiki/systems/recorder.md, What it records, item 1; wiki/systems/vault.md, Limits). *)
 
 type response =
   { body : string (** one strict JSON value, exactly as received *)

@@ -1,4 +1,4 @@
-# The live workloads' manifests (CLUSTER.md) as data, a pure function of this file: each is the bare manifest with a placeholder
+# The live workloads' manifests (wiki/cluster.md) as data, a pure function of this file: each is the bare manifest with a placeholder
 # digest, which `apply` replaces. `mirrored` is the volume table the Python mirror copies, in the order of diskguard.VOLUMES; the
 # flake check `volume-table` holds the two equal until the mirror leaves Python.
 { lib }:

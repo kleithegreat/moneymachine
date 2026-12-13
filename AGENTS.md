@@ -3,10 +3,13 @@
 Can agents discover useful financial relationships? Explore broadly. Distinguish
 failed machinery, inconclusive evidence and evidence against a hypothesis.
 
-- Coordinating? Read [current state](PROGRESS.md) and [handoff](wiki/coordinator.md).
+- Coordinating? Read [current state](wiki/progress.md) and [handoff](wiki/coordinator.md).
   Workers: use the assigned scope and [map](wiki/index.md) as needed. Report
   changes, rationale, checks and remaining uncertainty. Don't infer human rules
   from old chats, audit entries or model suggestions.
+- Keep documentation in [the wiki](wiki/index.md), papers in `subprojects/`
+  and evidence in `audit/`. Prefer short comments explaining local invariants;
+  link to the wiki for design, workflows and history.
 - Protect `data/holdout/`, `~/embargo/` and the forward window
   `[2026-11-01, 2027-01-31)` across copies and derivatives. No research access
   before explicit release. Use synthetic fixtures. Never commit payloads, secrets

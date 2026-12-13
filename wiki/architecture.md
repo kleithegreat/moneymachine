@@ -1,7 +1,7 @@
 # Following one piece of evidence
 
-1. [HTTP polls](../ingest/datalayer.py) and [WebSocket frames](../recorder/RECORDER.md)
-   record received bytes and time. [Archives](../ingest/ARCHIVE.md) are a
+1. [HTTP polls](../ingest/datalayer.py) and [WebSocket frames](systems/recorder.md)
+   record received bytes and time. [Archives](systems/archive.md) are a
    different source: availability assumptions must be stated.
 2. [Adapters](../fabric/adapters/) put bytes into the [OCaml CAS](../fabric/ocaml/src/cas.ml)
    and associate derived facts with hashes in the [catalog](../fabric/catalog.py).
@@ -10,10 +10,10 @@
    Select versions at the decision clock. A join on event time in a final
    snapshot answers a different question from replaying historical decisions.
 4. [Forecasts](../fabric/ledger.py) are scored against later outcomes.
-   For executable strategies see the [confirmation-wall subproject](../subprojects/confirmation-wall/README.md).
+   For executable strategies see the [confirmation-wall subproject](research/confirmation-wall/index.md).
 
-The [blueprint](../docs/quantitative_multi_modal_data_fabric_architecture.md)
-and [source playbook](../docs/Data%20Fabric%20Source%20Implementation.pdf)
+The [blueprint](research/library/fabric-blueprint.md)
+and [source playbook](research/library/fabric-sources.pdf)
 are proposals. A manifest is not a deployed feed, a theorem about a model
 does not certify an adapter, and a hash does not establish when a fact was known.
 
@@ -90,17 +90,17 @@ CAS, point-in-time selection, scoped search and exclusion of HTTP 503.
 ## Functional migration: independent work packets
 
 Use [ADR 0002](adrs/0002-polyglot-language-hierarchy.md) for language choices.
-`git ls-files '*.py' '*.sh' ':!audit/**' ':!docs/**'` locates remaining
+`git ls-files '*.py' '*.sh' ':!audit/**'` locates remaining
 scripts; also inspect embedded launch commands in the flakes. The coordinator
 owns common Nix wiring and the final switch. Workers can proceed concurrently:
 
 | Owner / boundary | Deliverable | Cutover evidence |
 |---|---|---|
-| Research · `pods/ocaml` | [Factorial and order-book controls](../docs/future-work.md) | Freeze the next comparison before new evidence |
-| Operations · `ops/ocaml` | Retire the old capacity alarm after [activation](../CLUSTER.md#capacity-guard) | Check the installed service and visible alarm; the mirror still imports Python counters |
+| Research · `pods/ocaml` | [Factorial and order-book controls](research/agenda.md) | Freeze the next comparison before new evidence |
+| Operations · `ops/ocaml` | Retire the old capacity alarm after [activation](cluster.md#capacity-guard) | Check the installed service and visible alarm; the mirror still imports Python counters |
 | Deployment · `ops/` | [OCaml deployers](../ops/deploy/) consume [Nix-validated manifests](../ops/validate-workloads.nix) | `nix run .#workload-tests` exercises all 74 mutations, stubbed apply/push and dirty revision refusal |
 | Data · `fabric/ocaml` | [Compatibility binding](../fabric/cas.py) batches per-frame writes; `nix develop` supplies `mmfabric` | Measure end-to-end ingest and per-query index rebuild cost on a representative eligible workload |
-| Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores; [fixtures](../fabric/transition/ledger_test.ml) cover large integer literals and all 2,098 positive binary64 powers of two against a CPython digest | Keep Python callers pending negative zero, unsupported timestamp forms and migration checks |
+| Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores, including signed-zero citations | Keep Python callers pending [timestamp and migration checks](systems/ledger.md) |
 
 Leave the deployed recorder, CLI and mirror together until a crash-recovery
 and image transition is ready. Port the kernel's shell test drivers against

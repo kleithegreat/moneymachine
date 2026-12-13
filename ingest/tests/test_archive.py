@@ -1,4 +1,4 @@
-"""The Hyperliquid book archive reader (ingest/ARCHIVE.md), tested offline.
+"""The Hyperliquid book archive reader (wiki/systems/archive.md), tested offline.
 
 Conventions the implementation must follow, where the spec leaves a choice:
 

@@ -1,4 +1,4 @@
-(** Reading a recording file as a stream, in memory independent of its size (RECORDER.md, Storage: "Compression";
+(** Reading a recording file as a stream, in memory independent of its size (wiki/systems/recorder.md, Storage: "Compression";
     Interface: "Both read as a stream"). *)
 
 type state =

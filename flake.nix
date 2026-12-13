@@ -63,11 +63,10 @@
       manifestJSON = builtins.mapAttrs (_: builtins.toJSON) workloads.manifests;
       validateWorkloads = import ./ops/validate-workloads.nix { lib = nixpkgs.lib; };
       apps64 = {
-        # The deployer (CLUSTER.md): the caller's kubectl, skopeo and nix; the manifests and the image come from this flake.
+        # Deployment: wiki/cluster.md.
         apply = self.packages.x86_64-linux.mmdeploy // { meta.mainProgram = "apply"; };
         push = self.packages.x86_64-linux.mmdeploy // { meta.mainProgram = "push"; };
         workload-tests = self.packages.x86_64-linux.mmops // { meta.mainProgram = "workload-tests"; };
-        session = self.packages.x86_64-linux.mmops;
         # Heavy work on this PC (CLAUDE.md): `nix run .#heavy -- 8G pytest ...`.
         heavy = linux.writeShellApplication {
           name = "heavy";
@@ -81,7 +80,7 @@
           meta.mainProgram = "diskguard";
         };
       };
-      # The websocket recorder (recorder/RECORDER.md): OCaml 5 with Jane Street's stack.
+      # Websocket recorder: wiki/systems/recorder.md.
       mmrecFor = pkgs:
         let
           o = pkgs.ocamlPackages;
@@ -89,9 +88,7 @@
           testLibs = libs ++ [ o.ppx_expect o.base_quickcheck ];
           src = pkgs.lib.fileset.toSource {
             root = ./recorder;
-            fileset = pkgs.lib.fileset.difference ./recorder (
-              pkgs.lib.fileset.unions [ ./recorder/RECORDER.md ./recorder/VAULT.md ]
-            );
+            fileset = ./recorder;
           };
         in {
           package = o.buildDunePackage {
@@ -241,7 +238,6 @@
               tools.mmledger
               kubectl
               skopeo
-              bubblewrap
             ];
             shellHook = "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks";
           };
@@ -271,7 +267,10 @@
         targets = pkgs.lib.mapAttrs' (k: v: pkgs.lib.nameValuePair "whitepaper-${k}" v) papers;
       in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
-        mmpods = researchTool pkgs "mmpods" ./pods/ocaml { meta.mainProgram = "selection"; };
+        mmpods = researchTool pkgs "mmpods" ./pods/ocaml {
+          buildInputs = with pkgs.ocamlPackages; [ yojson digestif ];
+          meta.mainProgram = "selection";
+        };
         mmledger = researchTool pkgs "mmledger" ./fabric/transition {
           buildInputs = with pkgs.ocamlPackages; [
             ocaml_sqlite3 digestif yojson self.packages.${system}.mmfabric
@@ -291,9 +290,8 @@
           '';
         };
         mmops = researchTool pkgs "mmops" ./ops/ocaml {
-          meta.mainProgram = "session";
+          meta.mainProgram = "guard";
           postPatch = ''
-            substituteInPlace session.ml --replace-fail '@timeout@' '${pkgs.coreutils}/bin/timeout'
             substituteInPlace diskguard.ml \
               --replace-fail '@timeout@' '${pkgs.coreutils}/bin/timeout' \
               --replace-fail '@notify@' '${pkgs.libnotify}/bin/notify-send' \
@@ -392,17 +390,14 @@
           fabricPython = fabricPythonFor pkgs;
           toolsFor = py: [ py pkgs.git pkgs.sqlite pkgs.jq pkgs.openssh pkgs.rsync pkgs.procps pkgs.util-linux ];
           prose = [
-            ./docs
             ./audit
             ./CLAUDE.md
-            ./PROGRESS.md
             ./AGENTS.md
-            ./pods/README.md
             ./pods/ocaml
             ./ops/ocaml
             ./ops/archive_fixture.ml
             ./ops/deploy
-            ./wiki
+            (fs.difference ./wiki ./wiki/cluster.md)
             ./flake.nix
             ./flake.lock
             ./.githooks
@@ -445,7 +440,7 @@
         in
         {
           progress-cap = pkgs.runCommand "progress-cap" { } ''
-            test "$(stat -c %s ${./PROGRESS.md})" -le 12288 || { echo "PROGRESS.md is over 12 KiB"; exit 1; }
+            test "$(stat -c %s ${./wiki/progress.md})" -le 12288 || { echo "wiki/progress.md is over 12 KiB"; exit 1; }
             touch $out
           '';
           # The mirror copies diskguard.VOLUMES, and the workloads' table must say the same until the mirror leaves Python.
@@ -471,7 +466,7 @@
           feed-plan = assert import ./ops/feed-plan-test.nix { inherit lib; };
             pkgs.writeText "feed-plan.json" (builtins.toJSON feedPlan);
           deployer = self.packages.${system}.mmdeploy;
-          test-session = self.packages.${system}.mmops;
+          operations = self.packages.${system}.mmops;
           style = pkgs.stdenv.mkDerivation {
             name = "style";
             src = srcAll;
@@ -584,11 +579,10 @@
           });
           test = app (pkgs.writeShellApplication {
             name = "test";
-            runtimeInputs = [ pkgs.nix pkgs.git pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.bubblewrap ];
+            runtimeInputs = [ pkgs.nix pkgs.git pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gnugrep ];
             text = ''
               nix flake check -L "$@"
               nix develop -c pytest -m local
-              ops/test-gpt.sh
               ${self.packages.x86_64-linux.mmops}/bin/guard pre-commit
               ${self.packages.x86_64-linux.mmops}/bin/guard-tests
               ${self.packages.x86_64-linux.mmops}/bin/workload-tests

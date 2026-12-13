@@ -1,4 +1,4 @@
-(** The recorder's own facts, recorded in the [events] channel (RECORDER.md, Storage: "Events"). *)
+(** The recorder's own facts, recorded in the [events] channel (wiki/systems/recorder.md, Storage: "Events"). *)
 
 type t
 

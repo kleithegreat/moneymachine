@@ -66,6 +66,13 @@ let sanitize_rel_path raw =
 let is_viewable_ext path =
   let lower = String.lowercase path in
   List.exists viewable_exts ~f:(fun ext -> String.is_suffix lower ~suffix:ext)
+  || String.equal path "flake.nix"
+  || (String.is_prefix path ~prefix:"ops/" && String.is_suffix path ~suffix:".nix")
+  || (String.is_prefix path ~prefix:"audit/control-1/"
+      && String.is_suffix path ~suffix:".jsonl")
+  || (String.is_prefix path ~prefix:"wiki/research/library/"
+      && String.is_substring path ~substring:"/media/"
+      && String.is_suffix path ~suffix:".png")
 ;;
 
 let category_of_path rel =
@@ -74,27 +81,20 @@ let category_of_path rel =
   else if
     String.equal rel "wiki/quirks.md"
     || String.equal rel "wiki/operations.md"
-    || String.equal rel "CLUSTER.md"
+    || String.equal rel "wiki/cluster.md"
   then "Quirks & Ops"
-  else if
-    String.is_prefix rel ~prefix:"wiki/research/"
-    || String.is_prefix rel ~prefix:"docs/"
-    || String.is_prefix rel ~prefix:"pods/"
+  else if String.is_prefix rel ~prefix:"wiki/research/library/"
+  then "Research Library"
+  else if String.is_prefix rel ~prefix:"wiki/research/"
   then "Research"
+  else if String.is_prefix rel ~prefix:"wiki/systems/"
+  then "Systems"
   else if String.is_prefix rel ~prefix:"wiki/"
   then "Wiki"
-  else if
-    String.equal rel "AGENTS.md"
-    || String.equal rel "CLAUDE.md"
-    || String.equal rel "PROGRESS.md"
+  else if String.equal rel "AGENTS.md" || String.equal rel "CLAUDE.md"
   then "Governance"
   else if String.is_prefix rel ~prefix:"subprojects/"
   then "Subprojects"
-  else if
-    String.is_prefix rel ~prefix:"recorder/"
-    || String.is_prefix rel ~prefix:"ingest/"
-    || String.is_prefix rel ~prefix:"fabric/"
-  then "Systems & Fabric"
   else if String.is_prefix rel ~prefix:"audit/"
   then "Audit"
   else "Repo"
@@ -103,13 +103,14 @@ let category_of_path rel =
 let category_rank = function
   | "Wiki" -> 0
   | "Quirks & Ops" -> 1
-  | "ADRs" -> 2
-  | "Governance" -> 3
-  | "Research" -> 4
-  | "Systems & Fabric" -> 5
-  | "Subprojects" -> 6
-  | "Audit" -> 7
-  | _ -> 8
+  | "Research" -> 2
+  | "Systems" -> 3
+  | "ADRs" -> 4
+  | "Governance" -> 5
+  | "Research Library" -> 6
+  | "Subprojects" -> 7
+  | "Audit" -> 8
+  | _ -> 9
 ;;
 
 let extract_title path lines =
@@ -170,9 +171,15 @@ let discover_docs ~root =
         | `Unknown -> ()))
   in
   walk "" ~depth:0;
+  (* Each directory's index.md sorts before its siblings and subdirectories. *)
+  let sort_key path =
+    match String.chop_suffix path ~suffix:"/index.md" with
+    | Some dir -> dir ^ "/"
+    | None -> path
+  in
   List.sort !acc ~compare:(fun a b ->
     match Int.compare (category_rank a.category) (category_rank b.category) with
-    | 0 -> String.compare a.path b.path
+    | 0 -> String.compare (sort_key a.path) (sort_key b.path)
     | c -> c)
 ;;
 

@@ -1,4 +1,4 @@
-(** One connection's liveness (RECORDER.md, Behaviour: "Heartbeat" and "Reconnecting"). Times are in ms. *)
+(** One connection's liveness (wiki/systems/recorder.md, Behaviour: "Heartbeat" and "Reconnecting"). Times are in ms. *)
 
 type t
 

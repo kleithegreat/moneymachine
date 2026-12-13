@@ -1,4 +1,4 @@
-(* VAULT.md test 10: a stored fills file with a corrupt frame or unparseable line before its end gives exactly one
+(* wiki/systems/vault.md test 10: a stored fills file with a corrupt frame or unparseable line before its end gives exactly one
    [error] event naming the file, preserves prior identities, and the run still pulls and stores; a kill's
    truncated last line spanning >1 zstd block (>128 KiB) gives no event. Interface assumed: see vault_harness.ml. *)
 

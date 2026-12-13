@@ -1,5 +1,5 @@
-"""The live workloads on the homelab cluster (CLUSTER.md): their manifests, applied with the `deployer` account, and
-the mirror steps that run in pods.
+"""The live workloads (wiki/cluster.md): their manifests, applied with the `deployer` account, and the mirror steps
+that run in pods.
 
     python ops/live.py push                          build and push the image; prints its digest
     python ops/live.py apply <digest> <name>...      apply workloads (WORKLOADS' names)
@@ -30,7 +30,7 @@ NAMESPACE, CONFIG, NODE, APP = "moneymachine-live", "moneymachine-live.yaml", "p
 MIRROR = Path("/srv/moneymachine/mirror")
 MIRROR_VERIFY_WAIT = 2 * 10 * 60  # next ten-minute run plus ten minutes to finish copying
 LEDGERS = ("thesis", "agent")
-CLAIMS = {**VOLUMES, "ws": "data/ws"}  # ws is not mirrored: one copy, the human's choice of 2026-11-14
+CLAIMS = {**VOLUMES, "ws": "data/ws"}  # ws is mounted but never mirrored
 
 
 Json = dict[str, Any]
@@ -236,7 +236,7 @@ def apply(digest: str, *names: str) -> None:
 
 
 def mirror_kind(rel: str | Path) -> str:
-    """Writer contract for a volume-relative path; the pilot's sandbox (`archive/pilot`) bound each session's `work/` as /work."""
+    """Writer contract for a volume-relative path; anything under a `work/` workspace is plain."""
     rel = Path(rel)
     if "work" in rel.parts[:-1]:
         return "plain"
@@ -256,15 +256,7 @@ def mirror_source[T](source: Path, kind: str, read: Callable[..., T], *args: Any
 
 
 def mirror(app: str | Path = APP, out: str | Path = "/mirror") -> None:
-    """Each volume into /mirror/<volume>, the live data's only copy, every step checked; any failure stops the run:
-    - outside sandbox workspaces (`work/`), day files (*.jsonl) only grow: shrinkage, rewrites or disappearance are
-      refused;
-    - day-file sizes are captured before listing bodies; only those prefixes are copied;
-    - every copy's bytes are compared with the source's over the same length;
-    - SQLite ledgers outside workspaces are integrity-checked snapshots; their disappearance is refused;
-    - other files, including workspace notes of any suffix, are copied whole when their size or mtime changes;
-      source disappearance at any read omits them. Writers' transient `*.tmp`, locks and SQLite sidecars are excluded.
-    MANIFEST.json (size, mtime and sha256 of each file, the source filesystem's available capacity) is written last."""
+    """Each volume into /mirror/<volume>, MANIFEST.json last; any failed check stops the run (wiki/cluster.md §5)."""
     for vol, path in VOLUMES.items():
         src, dst = Path(app) / path, Path(out) / vol
         old = json.loads((dst / "MANIFEST.json").read_text())["files"] if (dst / "MANIFEST.json").exists() else {}

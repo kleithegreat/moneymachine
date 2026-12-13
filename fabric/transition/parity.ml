@@ -1,26 +1,4 @@
-(* Deterministic cross-runtime parity fixture for fabric/transition/ledger.ml.
-
-   Usage: parity.exe NEW_DB_PATH
-
-   Writes a simulation ledger to NEW_DB_PATH, which must not exist yet. Prints one
-   JSON object per line on stdout for each successful transition, in order. Exits
-   non-zero on any failure; a partial database may then remain. Synthetic data only.
-
-   Replay into fabric/ledger.py on a fresh path:
-     open     ForecastLedger(path, clock=lambda: current)  (simulation)
-     submit   current = datetime.fromisoformat(clock)
-              submit_forecast(forecast_id, pod_id, entity_id, target_event,
-                horizon_end=horizon_end_input, prob_estimate, crowd_baseline,
-                rationale_citations)
-     resolve  current = datetime.fromisoformat(clock)
-              resolve_forecast(forecast_id, outcome, evidence_hash_input)
-     summary  verify_chain(), count_forecasts(), count_forecasts(pod) for each key
-              of count_forecasts_by_pod, score_summary()
-   Then compare the SQLite rows. Expected stored values: clock_utc (= submitted_at
-   or resolved_at), horizon_end, rationale_json, prev_hash, entry_hash,
-   evidence_hash. The *_repr fields are Python repr() of the float fields.
-   Citations include -0.0 (TEXT keeps "-0.0"); prob_estimate and crowd_baseline
-   never do, since SQLite REAL storage drops the sign (see ledger.ml). *)
+(* Synthetic replay against the Python writer: wiki/systems/ledger.md. *)
 
 open Ledger
 

@@ -1,9 +1,7 @@
-# The live workloads' boundaries (CLUSTER.md), closed-world, in pure Nix: a port of ops/check-workloads.sh. Takes an attrset of
-# parsed manifests keyed by workload name (one per `<name>.json`) and returns true only if exactly the six workloads are present
-# and each equals its allowed form; otherwise throws, one line per violation, each prefixed with the offending workload's name.
-# A field is fixed (the manifest, less its free fields, equals the form below) or free (type checked: image digest, command,
-# resources, workingDir, schedule, successfulJobsHistoryLimit, the grace period, volumes and mounts), and a mount is judged by the
-# claim its volume resolves to, never by a name. The form and the claims table are the plan's, not read from ops/workloads.nix.
+# The live workloads' boundaries (wiki/cluster.md), closed-world. Takes parsed manifests keyed by workload name; returns true
+# only if exactly the six are present and each, less its type-checked free fields, equals its form; otherwise throws one
+# "<name>: <violation>" line each. Mounts are judged by the claim their volume resolves to, never by name. The form and claims
+# table are independent of ops/workloads.nix by design.
 { lib }:
 manifests:
 let

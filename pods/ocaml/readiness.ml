@@ -265,10 +265,3 @@ let test () =
   done;
   print_endline "readiness tests ok"
 ;;
-
-let () =
-  match Sys.argv with
-  | [| _; "--test" |] -> test ()
-  | [| _ |] -> run ()
-  | _ -> failwith "usage: readiness [--test]"
-;;

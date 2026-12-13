@@ -5,7 +5,7 @@ Quick-reference guide for building, testing, ingesting data, running the Wiki, a
 ## Local space review
 
 December 12, 2026, after Docker cleanup: 105,989,840,896 bytes available
-out of 491,109,457,920 on the shared ext4 filesystem. The [20% reserve](../CLUSTER.md#capacity-guard)
+out of 491,109,457,920 on the shared ext4 filesystem. The [20% reserve](cluster.md#capacity-guard)
 leaves **7.23 GiB** of working room. The hourly alarm previously failed to
 deliver via `notify-send`; verify a visible alert before a large job.
 
@@ -26,12 +26,7 @@ length gives this estimate, before filesystem rounding and index costs:
 
 These are already Zstandard streams. Avoid in-place hard links: the
 trees have different write permissions and a write could alter both.
-Test an immutable deduplicating archive on synthetic duplicate and
-near-duplicate fixtures. Stage the full archive **on another volume**,
-keeping both path maps, modes, manifests, logs and checksums. Restore
-both trees independently, verify the original lists plus unlisted files,
-and test the readers and backup before considering any local replacement.
-The table measures potential savings; no files were removed.
+The [full restore trial](#reference-restore) uses a separate device.
 
 Wave 7: `nix build --no-link --print-out-paths .#checks.x86_64-linux.archive-fixture`
 returns a log. The [OCaml fixture](../ops/archive_fixture.ml) compares two
@@ -39,9 +34,8 @@ SquashFS images built with data compression off. Duplicate elimination
 reduced 1,052,672 to 790,528 bytes, exactly one 256 KiB duplicate. Different
 modes, near-duplicates and manifests survived separate extractions. Changing
 one restored copy left the other intact. This verifies a method on invented
-bytes only. The local `.#diskguard -- --test-alarm` failed with D-Bus
-`ServiceUnknown` for `org.freedesktop.Notifications`; verify desktop delivery
-before bulk work. A successful non-alarm service run does not exercise delivery.
+bytes only. A later `.#diskguard -- --test-alarm` reached the desktop
+notification service; human visibility still needs confirmation.
 
 **Secondary candidate: derived book tables.** Metadata for 3,379
 pre-November 2026 Parquet snapshots accounts for 14.35 GiB allocated.
@@ -52,6 +46,17 @@ rejects absent tables when raw hours exist. Keep these in place until an
 offline rebuild from eligible inputs preserves hours, values and any
 referenced artifact hashes. Preserve original recordings. Local build
 caches in the checked source directories were under 3 MiB.
+
+### Reference restore
+
+Wave 8: `/mnt/shared/moneymachine-c64-wave8` on `/dev/sda3` holds the
+27,398,238,208-byte `c64.sqfs` (18,778 files, 7,192 duplicates), the
+original `source-stat.tsv` and their `SHA256SUMS`. Restore `c64-reference`
+and `c64-reference-mpfr` separately under `restore-a` and `restore-b`.
+SquashFS truncates modification times to whole seconds. Retain the TSV
+for fractional times. Check modes explicitly: unprivileged extraction
+can remove group-write bits. Keep both originals pending recovery and
+independent backup. No local space reclaimed.
 
 ## Synthetic retrieval
 
@@ -74,7 +79,35 @@ warm payload fetch, 1,024 queries per size:
 Warm reads alone also varied (12,505 vs 21,043/s); the timing ratios
 are indicative, not controlled speedup estimates. After the change new
 and repeated puts measured 10,789 and 9,678/s. No cold storage, indexing
-across queries, text search or production traffic was measured.
+across queries, text search or production traffic was measured in Wave 7.
+
+Wave 8 (`4e65d16`): reusing an immutable index **at one cutoff** changed
+4,096-row ASOF from 1,963 to 8,798/s and PIT from 10,051 to 34,556/s
+(1,024 warm queries each, parity checked). Building 16 indexes took
+16.6 ms total. Rebuild on a different cutoff or input snapshot; the
+indexed numbers exclude construction. The [native smoke](research/experiments.md)
+gave Brier .0625 versus .25 on one constructed case, a wiring check only.
+
+## Compute placement
+
+For small edits run `nix build --builders '' --no-link .#checks.x86_64-linux.pod-experiments`
+or the affected check. For a broad cold build, let Nix distribute independent
+derivations. The [builder limits](cluster.md#6-tests-no-live-workloads)
+apply per host. Remote cache misses and closure transfer can outweigh a
+short compile. Keep proof work local when remote caches are cold.
+
+Kernel2's `Engine.Laws` alone took 1,054 seconds in one clean desktop
+build. Lean elaboration and kernel reduction use CPU and RAM. Extra Nix
+workers cannot share one Lake job. The [subflake](../subprojects/confirmation-wall/kernel2/flake.nix)
+keys proofs on Lean sources and protected policy. Separate fixtures and
+native builds take writable copies of a successful clean build's Lake
+output. Use the pinned dev shell and incremental Lake for proof editing;
+run the independent flake check for acceptance.
+
+The desktop RTX 3080 (10 GiB) is a candidate for batched embeddings,
+reranking and dense numerical sweeps. Benchmark against CPU on synthetic
+inputs including transfer time, peak VRAM and output agreement before
+adding a GPU dependency. Keep exact scoring, hashes and clocks on CPU.
 
 ## 1. Development Environment & Full Verification
 
@@ -84,7 +117,7 @@ nix develop
 
 # Root sandbox checks, then the offline experiments
 nix flake check --builders '' --cores 3 --max-jobs 2
-python -m pods.smoke
+nix run .#fabric-smoke
 nix run .#selection
 
 # Type-check retained Python with the pinned ty 1.0 and run Ruff
@@ -106,7 +139,7 @@ See [pitfalls](quirks.md) for new files and local-only builds.
 
 ```bash
 # Serve offline HTML + JSON Wiki on localhost:8080
-nix run .#wiki -- --root . --addr 127.0.0.1 --port 8080
+nix run .#wiki
 
 # CLI JSON queries for agents
 nix run .#mmwiki -- index --root .
@@ -150,6 +183,15 @@ nix run .#mmfabric -- cas-verify --root data/fabric <sha256>
 nix run .#mmfabric -- cas-get --root data/fabric <sha256>
 ```
 
+### Poll coverage
+
+`nix run .#feed-health -- --config venue/sources/datalayer.json --from 1700000000000 --to 1700086400000 < /dev/null`
+reports all 644 configured feeds missing. Substitute synthetic or released
+poll JSONL to measure attempts, HTTP 200 coverage, latency, duplicates,
+transport failures and gaps. The half-open interval is in milliseconds.
+An index request does not establish payload receipt; a 200 does not
+establish a usable observation. No live coverage has been inferred.
+
 The [feed plan](../ops/feed-plan.nix) runs when evaluating the image.
 It checks unique names and literal endpoints, positive polling periods,
 HTTPS, credential destinations and the GDELT discovery rule. A registry
@@ -173,7 +215,7 @@ inventory must never be used to filter historical decisions.
 
 ## 4. Live Homelab Cluster (`moneymachine-live`)
 
-Full Kubernetes & mirror runbook lives in [`../CLUSTER.md`](../CLUSTER.md):
+Full Kubernetes & mirror runbook: [cluster](cluster.md).
 
 ```bash
 KUBECONFIG=~/.kube/moneymachine-live.yaml kubectl -n moneymachine-live get pods,jobs,cronjobs

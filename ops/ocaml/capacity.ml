@@ -1,4 +1,4 @@
-(* Recording capacity alarm policy; deployment and limitations: CLUSTER.md §5.
+(* Recording capacity alarm policy; deployment and limitations: wiki/cluster.md §5.
    Pure: measurement, manifest reading and notification are injected. *)
 
 let ( let* ) = Result.bind

@@ -1,4 +1,4 @@
-(* VAULT.md test 7: errors, and Limits: a run stops at its first failed pull, sending no request after it, and a pull
+(* wiki/systems/vault.md test 7: errors, and Limits: a run stops at its first failed pull, sending no request after it, and a pull
    completed before it keeps what it did. Interface assumed: see vault_harness.ml. A retry's wait (backoff, up to 5
    retries) is the collector's own; these runs may take minutes. *)
 

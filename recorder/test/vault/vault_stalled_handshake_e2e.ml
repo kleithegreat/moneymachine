@@ -1,4 +1,4 @@
-(* VAULT.md test 11: stalled handshake. A request whose server accepts the connection and never completes the
+(* wiki/systems/vault.md test 11: stalled handshake. A request whose server accepts the connection and never completes the
    TLS handshake gives one [error] event with [timeout] within 35 s, and the run exits 1 with watermark
    unmoved. A control run over HTTPS with the trusted certificate succeeds. *)
 

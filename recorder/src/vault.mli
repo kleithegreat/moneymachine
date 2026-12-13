@@ -1,4 +1,4 @@
-(** The vault collector (VAULT.md): one pass over one account's REST data, appended under
+(** The vault collector (wiki/systems/vault.md): one pass over one account's REST data, appended under
     [<root>/vault/<user>/]. It reads only identity fields and [time] of items and never prints. *)
 
 type config =

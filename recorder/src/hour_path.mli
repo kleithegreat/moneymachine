@@ -1,4 +1,4 @@
-(** Where a recording lives (RECORDER.md, Storage). *)
+(** Where a recording lives (wiki/systems/recorder.md, Storage). *)
 
 (** [<root>/<channel>/<YYYYMMDD>/<HH>.<run>.jsonl.zst], the date and hour being those of [recv_ms] in UTC and [run]
     the run's monotonic start id. *)

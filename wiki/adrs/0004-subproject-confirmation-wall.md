@@ -8,8 +8,8 @@
 
 ## Decision
 
-1. Move `kernel2/`, `reference/`, and `kernel/` (preserving git history) into `subprojects/confirmation-wall/{kernel2,reference,kernel-v1}` with a dedicated [`README.md`](../../subprojects/confirmation-wall/README.md).
-2. Update `flake.nix` (`refmm`), `docs/findings.md`, `CLAUDE.md`, and `PROGRESS.md` paths while leaving `subprojects/confirmation-wall/kernel2/` as an independent Nix sub-flake (`nix flake check -L ./subprojects/confirmation-wall/kernel2`) and preserving `docs/whitepaper.{tex,pdf}` and `audit/` intact.
+1. Move `kernel2/`, `reference/`, and `kernel/` into `subprojects/confirmation-wall/{kernel2,reference,kernel-v1}`. See the [project page](../research/confirmation-wall/index.md).
+2. Keep Kernel2 as an independent Nix sub-flake (`nix flake check -L ./subprojects/confirmation-wall/kernel2`). The paper now lives only in the subproject, with [findings](../research/findings.md) in the wiki.
 3. Connect the subproject to the main data layer via [`fabric/adapters/kernel2_pod.py`](../../fabric/adapters/kernel2_pod.py) (`export_kernel2_bar_market`).
 
 ## Consequences

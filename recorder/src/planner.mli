@@ -1,4 +1,4 @@
-(** Spreading subscriptions over connections (RECORDER.md, Behaviour: "Planning"; Limits it keeps). *)
+(** Spreading subscriptions over connections (wiki/systems/recorder.md, Behaviour: "Planning"; Limits it keeps). *)
 
 type t
 

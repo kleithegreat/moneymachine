@@ -1,4 +1,4 @@
-(** A sliding-window limit on events (RECORDER.md, Limits it keeps), over an injected clock. *)
+(** A sliding-window limit on events (wiki/systems/recorder.md, Limits it keeps), over an injected clock. *)
 
 type t
 

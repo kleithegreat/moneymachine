@@ -1,4 +1,4 @@
-(* VAULT.md test 12: stray entries. A subdirectory and a file not named [*.jsonl.zst] under a stored day
+(* wiki/systems/vault.md test 12: stray entries. A subdirectory and a file not named [*.jsonl.zst] under a stored day
    change nothing: the run succeeds and its events are identical to a run without them. *)
 
 open Core

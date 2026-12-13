@@ -1,4 +1,4 @@
-(* VAULT.md tests 1 to 5 and 8: paging, overlap, late fills, a stuck page, funding, the alarm. Interface assumed:
+(* wiki/systems/vault.md tests 1 to 5 and 8: paging, overlap, late fills, a stuck page, funding, the alarm. Interface assumed:
    see vault_harness.ml (the executable [mmvault run ROOT --user ADDRESS --rest-url URL --now-ms MS], the fake's
    API, state.json's ["watermark_ms"], the events' fields).
 

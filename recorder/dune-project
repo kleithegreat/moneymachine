@@ -2,7 +2,7 @@
 
 (package
  (name mmrec)
- (synopsis "Hyperliquid websocket recorder (recorder/RECORDER.md)")
+ (synopsis "Hyperliquid websocket recorder (wiki/systems/recorder.md)")
  (depends
   (ocaml
    (>= 5.4.1))

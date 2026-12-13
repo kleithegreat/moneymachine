@@ -1,4 +1,4 @@
-(** WebSocket client transport with TLS verification and RFC 6455 handshake validation (RECORDER.md). *)
+(** WebSocket client transport with TLS verification and RFC 6455 handshake validation (wiki/systems/recorder.md). *)
 
 open Async
 

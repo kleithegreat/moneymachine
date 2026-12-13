@@ -1,4 +1,4 @@
-(** Reconnect backoff (RECORDER.md, Behaviour: "Reconnecting"). Times are in seconds. *)
+(** Reconnect backoff (wiki/systems/recorder.md, Behaviour: "Reconnecting"). Times are in seconds. *)
 
 type t
 

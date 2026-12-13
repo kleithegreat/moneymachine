@@ -1,4 +1,4 @@
-(* VAULT.md test 9: nothing printed. The fake serves items whose price, size, fee and rate are distinctive
+(* wiki/systems/vault.md test 9: nothing printed. The fake serves items whose price, size, fee and rate are distinctive
    sentinels (vault_harness.ml). They must appear in the stored response lines (the control: they were served and
    kept) and nowhere else: not in an event, not in state.json, not in the collector's output. This test itself
    prints no item value: its failure messages name only the place. Interface assumed: see vault_harness.ml. *)

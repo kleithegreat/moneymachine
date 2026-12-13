@@ -1,4 +1,4 @@
-(* VAULT.md test 7, "Framing", and Limits, "A response is whole, or the request failed": the run's first fills page
+(* wiki/systems/vault.md test 7, "Framing", and Limits, "A response is whole, or the request failed": the run's first fills page
    is valid JSON, framed or delivered as each fixture says. A fixture that fails fails the run with an [error] naming
    the fills request and quoting no byte of the page, the watermark unmoved and nothing stored under [fills]. A
    fixture that is whole completes the pull. Interface assumed: see vault_harness.ml. *)

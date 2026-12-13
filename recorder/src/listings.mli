@@ -1,4 +1,4 @@
-(** Reading the hourly REST listings (RECORDER.md, What it records, item 1). *)
+(** Reading the hourly REST listings (wiki/systems/recorder.md, What it records, item 1). *)
 
 type perp =
   { coin : string
@@ -29,5 +29,5 @@ val active : perp list -> string list
 
 (** [held ~before perps] is the coins held after a whole read of [perps] (all dexes) when [before] were held: [before]
     but for the coins the read flags delisted, then the read's coins that are listed and not held. A coin the read
-    omits stays held: only the flag delists (RECORDER.md, What it records, item 1). *)
+    omits stays held: only the flag delists (wiki/systems/recorder.md, What it records, item 1). *)
 val held : before:string list -> perp list -> string list

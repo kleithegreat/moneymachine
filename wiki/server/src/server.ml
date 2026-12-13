@@ -31,6 +31,8 @@ let raw_content_type rel =
   then "text/markdown; charset=utf-8"
   else if String.is_suffix low ~suffix:".pdf"
   then "application/pdf"
+  else if String.is_suffix low ~suffix:".png"
+  then "image/png"
   else if String.is_suffix low ~suffix:".json"
   then "application/json; charset=utf-8"
   else "text/plain; charset=utf-8"
@@ -168,18 +170,22 @@ let serve_view ~root parts =
                      ~docs
                      ~code:403
                      ~message:"file extension not viewable")
-              else if String.is_suffix (String.lowercase rel) ~suffix:".pdf"
+              else if
+                List.mem
+                  [ "application/pdf"; "image/png" ]
+                  (raw_content_type rel)
+                  ~equal:String.equal
               then (
                 match read_file_safe abs with
                 | Error msg ->
                   html_resp
                     ~code:500
                     (Render.render_error_page ~docs ~code:500 ~message:msg)
-                | Ok pdf_bytes ->
+                | Ok bytes ->
                   Tiny_httpd.Response.make_raw
-                    ~headers:[ "content-type", "application/pdf" ]
+                    ~headers:[ "content-type", raw_content_type rel ]
                     ~code:200
-                    pdf_bytes)
+                    bytes)
               else (
                 match read_file_safe abs with
                 | Error msg ->

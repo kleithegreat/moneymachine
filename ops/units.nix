@@ -1,6 +1,4 @@
-# The user timers that guard the recordings, as a home-manager module (CLAUDE.md, Running things; CLUSTER.md §5). The
-# dotfiles import it as `homeManagerModules.default` of this flake. Update the
-# pinned flake and reactivate Home Manager to switch the compiled guard.
+# Home Manager module for the recording guard timers (wiki/cluster.md §5).
 { diskguard }:
 { config, lib, ... }:
 let

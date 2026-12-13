@@ -1,4 +1,4 @@
-(** The integrity tool behind [mmrec check] (RECORDER.md, The forward window and Interface). It reads sizes,
+(** The integrity tool behind [mmrec check] (wiki/systems/recorder.md, The forward window and Interface). It reads sizes,
     counts, the recorder's own [recv] and [conn], and the [channel] and [event] fields, and nothing else of any
     frame. Memory does not grow with a file's size. *)
 

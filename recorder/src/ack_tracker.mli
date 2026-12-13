@@ -1,4 +1,4 @@
-(** Subscriptions awaiting acknowledgement (RECORDER.md, Behaviour: "Subscribing"). Times are in ms. *)
+(** Subscriptions awaiting acknowledgement (wiki/systems/recorder.md, Behaviour: "Subscribing"). Times are in ms. *)
 
 type t
 

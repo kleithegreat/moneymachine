@@ -1,4 +1,4 @@
-"""The live workloads' manifests keep CLUSTER.md's boundaries: only live volumes, the datalayer keys only in its
+"""The live workloads' manifests keep wiki/cluster.md's boundaries: only live volumes, the datalayer keys only in its
 recorder, restricted pods with read-only roots."""
 
 import gzip
@@ -371,7 +371,8 @@ def test_mirror_still_refuses_lost_published_bytes(
 
 
 def test_mirror_documentation_states_snapshot_order_and_missing_manifest_refusal() -> None:
-    section = (Path(__file__).resolve().parents[1] / "CLUSTER.md").read_text().split("## 5.")[1].split("## 6.")[0]
+    runbook = Path(__file__).resolve().parents[1] / "wiki" / "cluster.md"
+    section = runbook.read_text().split("## 5.")[1].split("## 6.")[0]
     assert "day-file sizes before listing" in section
     assert "copies only those prefixes" in section
     assert "refuses a missing manifest" in section

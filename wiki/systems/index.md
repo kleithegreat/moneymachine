@@ -1,0 +1,14 @@
+# System contracts
+
+Follow a fact from [capture to decision](../architecture.md).
+
+| Component | Specification |
+|---|---|
+| Live data | [WebSocket recorder](recorder.md) · [Vault](vault.md) · [Polls and coverage](../operations.md#poll-coverage) |
+| Historical data | [Book archive](archive.md) · [Derived events](derived.md) |
+| Forecasts | [Ledger, clocks and cross-runtime hashes](ledger.md) |
+| Confirmation Wall v1 | [DSL](DSL.md) · [Canonical form](CANONICAL.md) · [Invariants](INVARIANTS.md) |
+| Reference and v2 | [Reference semantics](SEMANTICS.md) · [Kernel2 contract](KERNEL.md) · [Implementation status](../research/confirmation-wall/index.md) |
+
+Old source comments refer to specifications by filename. Use the revision
+cited by a study when checking a historical claim.

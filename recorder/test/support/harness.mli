@@ -1,7 +1,7 @@
 (** Helpers for the end-to-end tests: temporary roots, running and killing the built [mmrec], reading recordings.
 
     ASSUMPTION (a question for the spec): [mmrec run] accepts the test flags [--ws-url URL], [--rest-url URL] and
-    [--listings-interval-s N] (defaults: Hyperliquid's own endpoints and 3600). RECORDER.md's Interface lists
+    [--listings-interval-s N] (defaults: Hyperliquid's own endpoints and 3600). wiki/systems/recorder.md's Interface lists
     none of them. *)
 
 open Async

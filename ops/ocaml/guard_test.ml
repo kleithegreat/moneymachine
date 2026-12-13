@@ -233,8 +233,8 @@ let line = bare ^ "\n"
 let () =
   case "2b. a clean tree is accepted" [] [ pc, Accept; ck, Accept; tm, Accept ];
   case
-    "2c. a staged PROGRESS.md over 12,288 bytes is refused"
-    [ Append ("PROGRESS.md", String.make 13000 'x' ^ "\n"); add "PROGRESS.md" ]
+    "2c. a staged wiki/progress.md over 12,288 bytes is refused"
+    [ Append ("wiki/progress.md", String.make 13000 'x' ^ "\n"); add "wiki/progress.md" ]
     [ pc, Refuse ];
   case
     "2d. a staged unpaired line of audit/decisions.md is refused"

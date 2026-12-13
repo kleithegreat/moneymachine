@@ -64,9 +64,15 @@
   (run %{exe:shift.exe} --test)))
 
 (executables
- (names weather milestones proposer readiness)
- (public_names weather milestones proposer readiness)
- (modules weather milestones proposer readiness))
+ (names weather milestones proposer)
+ (public_names weather milestones proposer)
+ (modules weather milestones proposer))
+
+(executable
+ (name readiness_main)
+ (public_name readiness)
+ (modules readiness_main readiness blind slots)
+ (libraries yojson digestif))
 
 (rule
  (alias runtest)
@@ -74,7 +80,7 @@
   (progn
    (run %{exe:weather.exe})
    (run %{exe:milestones.exe})
-   (run %{exe:readiness.exe} --test)
+   (run %{exe:readiness_main.exe} --test)
    (run %{exe:proposer.exe} --test))))
 
 (rule

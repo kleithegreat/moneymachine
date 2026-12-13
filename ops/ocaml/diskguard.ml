@@ -1,4 +1,4 @@
-(* Recording capacity alarm; policy, limitations and deployment: CLUSTER.md §5. *)
+(* Recording capacity alarm; policy, limitations and deployment: wiki/cluster.md §5. *)
 
 (* bytes available, bytes total, inodes available, inodes total; raises Sys_error. *)
 external statvfs : string -> int64 * int64 * int64 * int64 = "mm_statvfs"

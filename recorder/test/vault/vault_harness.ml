@@ -1,4 +1,4 @@
-(* Shared support for the vault collector's end-to-end tests (recorder/VAULT.md, Tests).
+(* Shared support for the vault collector's end-to-end tests (wiki/systems/vault.md, Tests).
 
    INTERFACE ASSUMED OF THE BUILDER:
    - the executable [recorder/bin/mmvault.exe], run as
@@ -12,7 +12,7 @@
    - a response line holds the response as ["msg"]; its path sorts in time order, as the recorder's do (the run
      in [<HH>.<run>.jsonl.zst] being the run's real start in ms);
    - a run's events are those from the last [start] event on;
-   - "stores nothing new" is judged by item identity (a page of duplicates is still stored, VAULT.md), and a fills
+   - "stores nothing new" is judged by item identity (a page of duplicates is still stored, wiki/systems/vault.md), and a fills
      pull's [new] counts the identities it added. *)
 
 open Core

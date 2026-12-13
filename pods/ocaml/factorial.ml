@@ -176,7 +176,7 @@ let report () : Yojson.Safe.t =
   `Assoc [ "design", design; "families", `List (List.init (Array.length C.families) fam) ]
 ;;
 
-(* Published old calibration (docs/future-work.md), by family index: paired
+(* Published old calibration (wiki/research/agenda.md), by family index: paired
    mean, paired SD, one abstained, different active picks. *)
 let published =
   [| -0.05733, 0.07990, 65, 656; 0.00465, 0.01198, 962, 61; -0.00010, 0.04893, 43, 93 |]

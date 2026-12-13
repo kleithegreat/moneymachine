@@ -1,4 +1,4 @@
-(** A subscription (RECORDER.md, What it records). *)
+(** A subscription (wiki/systems/recorder.md, What it records). *)
 
 type t =
   | All_dexs_asset_ctxs

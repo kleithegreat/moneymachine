@@ -1,4 +1,4 @@
-"""Hyperliquid's requester-pays book archive: raw files and snapshots (ingest/ARCHIVE.md)."""
+"""Hyperliquid's requester-pays book archive: raw files and snapshots (wiki/systems/archive.md)."""
 
 import datetime as dt
 import json

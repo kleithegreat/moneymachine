@@ -24,8 +24,8 @@ let category path =
   let under = List.exists (starts path) in
   let is = List.mem path in
   if
-    under [ "audit/"; "docs/research/"; "docs/whitepaper." ]
-    || path = "docs/findings.md"
+    under [ "audit/"; "docs/research/"; "wiki/research/library/" ]
+    || is [ "docs/findings.md"; "wiki/research/findings.md" ]
     || (starts path "subprojects/"
         && List.exists (ends path) [ "/whitepaper.tex"; "/whitepaper.pdf" ])
   then "evidence"
@@ -34,18 +34,17 @@ let category path =
     || ends path "/SKILL.md"
     || under [ ".cursor"; ".claude/"; ".agents/"; ".github/instructions/" ]
   then "instructions"
-  else if is [ "PROGRESS.md"; "wiki/coordinator.md" ]
+  else if is [ "PROGRESS.md"; "wiki/progress.md"; "wiki/coordinator.md" ]
   then "handoff"
   else if
-    starts path "wiki/"
-    || path = "pods/README.md"
-    || (starts path "subprojects/" && ends path "/README.md")
-  then "reference"
-  else if
     starts path "docs/"
-    || (starts path "subprojects/"
+    || (under [ "subprojects/"; "wiki/research/" ]
         && List.exists (ends path) [ "/proposal.md"; "/feasibility.md" ])
   then "proposal"
+  else if starts path "wiki/systems/"
+  then "contract"
+  else if starts path "wiki/" || ends path "/README.md"
+  then "reference"
   else "contract"
 ;;
 
@@ -141,7 +140,8 @@ let times () =
   Sys.chdir (String.trim (git [ "rev-parse"; "--show-toplevel" ]));
   let paths = [ "audit"; ":!audit/reviews" ] in
   let diff =
-    git ([ "diff"; "--no-color"; "--no-ext-diff"; since; "--"; "PROGRESS.md" ] @ paths)
+    git
+      ([ "diff"; "--no-color"; "--no-ext-diff"; since; "--"; "wiki/progress.md" ] @ paths)
   in
   String.split_on_char '\n' diff
   |> List.iter (fun line ->
@@ -163,8 +163,8 @@ let () =
   | [ _; "pre-commit" ] ->
     let tree = staged () in
     check tree "HEAD";
-    if String.length (blob tree "PROGRESS.md") > 12288
-    then fail "PROGRESS.md is over 12 KiB";
+    if String.length (blob tree "wiki/progress.md") > 12288
+    then fail "wiki/progress.md is over 12 KiB";
     times ()
   | _ ->
     fail

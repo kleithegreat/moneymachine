@@ -1847,3 +1847,14 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   mounted at `/mnt/shared`. Removed the interrupted image and redundant
   relative-name metadata list from the new private staging directory.
   Restarted from original synthetic references, retaining full-path metadata.
+- 2026-12-12, GPT-6.3 Astra, Wave 8 under the user's research authorization.
+  [Applied the two frozen gates](context/2026-12-12-wave8-results.md).
+  S4b passed for pilot development only. No calls until blind locks, model
+  identity and accounting are verified. Stop D0 at the incompatible guidance
+  interval rather than substitute a different target. Separately, the OECD
+  edition codelist includes future dates, so omit the proposed daily poll;
+  revisit with a release-bearing endpoint. See [source gaps](../wiki/research/sources.md).
+- 2026-12-12, GPT-6.3 Astra. The user chose a single wiki, project-owned
+  papers and one-off model invocations. Retire review and worker launchers
+  rather than translating them. Preserve historical evidence at its original
+  revisions and keep current navigation in [the wiki](../wiki/index.md).

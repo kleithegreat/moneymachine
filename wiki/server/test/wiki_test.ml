@@ -127,3 +127,63 @@ let%expect_test "discover_docs, search, and server dispatch endpoints" =
     codes=(302,200,200,200,403,403) has_heading=true search_count=1
     |}]
 ;;
+
+let%expect_test "wiki layout categories, directory index redirects, and file classes" =
+  with_temp_repo (fun root ->
+    let write rel data =
+      let abs = Filename.concat root rel in
+      Core_unix.mkdir_p (Filename.dirname abs);
+      Out_channel.write_all abs ~data
+    in
+    List.iter
+      ~f:(fun (rel, data) -> write rel data)
+      [ "AGENTS.md", "# Agents\n"
+      ; "wiki/progress.md", "# Progress\n"
+      ; "wiki/cluster.md", "# Cluster\n"
+      ; "wiki/research/index.md", "# Research\n"
+      ; "wiki/research/agent-selection/index.md", "# Agent Selection\n"
+      ; "wiki/research/library/old.md", "# Old\n"
+      ; "wiki/research/library/old/media/image1.png", "png"
+      ; "wiki/other.png", "not a library asset"
+      ; "wiki/systems/recorders.md", "# Recorders\n"
+      ; "subprojects/agent-selection/whitepaper.pdf", "%PDF-1.4\n"
+      ];
+    List.iter (Mmwiki.Catalog.discover_docs ~root) ~f:(fun d ->
+      printf "%s: %s\n" d.category d.path);
+    let get parts =
+      Mmwiki.Server.dispatch ~root ~meth:`GET ~path_components:parts ~query:[]
+    in
+    List.iter
+      [ [ "view"; "wiki"; "research"; "" ]
+      ; [ "view"; "wiki"; "research"; "agent-selection" ]
+      ; [ "view"; "subprojects"; "agent-selection"; "whitepaper.pdf" ]
+      ; [ "view"; "wiki"; "research"; "library"; "old"; "media"; "image1.png" ]
+      ; [ "raw"; "wiki"; "research"; "library"; "old"; "media"; "image1.png" ]
+      ; [ "view"; "wiki"; "other.png" ]
+      ]
+      ~f:(fun parts ->
+        let r = get parts in
+        printf
+          "%s => %d %s\n"
+          (String.concat ~sep:"/" parts)
+          r.code
+          (Option.value (Tiny_httpd.Headers.get "location" r.headers) ~default:"-")));
+  [%expect
+    {|
+    Wiki: wiki/index.md
+    Wiki: wiki/progress.md
+    Quirks & Ops: wiki/cluster.md
+    Research: wiki/research/index.md
+    Research: wiki/research/agent-selection/index.md
+    Systems: wiki/systems/recorders.md
+    ADRs: wiki/adrs/0001-pivot.md
+    Governance: AGENTS.md
+    Research Library: wiki/research/library/old.md
+    view/wiki/research/ => 302 /view/wiki/research/index.md
+    view/wiki/research/agent-selection => 302 /view/wiki/research/agent-selection/index.md
+    view/subprojects/agent-selection/whitepaper.pdf => 200 -
+    view/wiki/research/library/old/media/image1.png => 200 -
+    raw/wiki/research/library/old/media/image1.png => 200 -
+    view/wiki/other.png => 403 -
+    |}]
+;;
