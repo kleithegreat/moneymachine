@@ -16,8 +16,10 @@ establish achievement dates or infer noncompletion from silence.
 
 **[Source check](../../../audit/context/2026-12-13-milestone-sources.md):**
 the documented registry API serves the latest record, and EDGAR acceptance
-can precede dissemination. Neither establishes receipt by the Monday cutoff.
-Before measuring lead times or false alarms, obtain timestamped version
-histories, corrections and dated sponsor links. AACT coverage remains unknown.
+can precede dissemination (post-17:30 ET filings wait until 06:00 ET next
+business day, and nightly `master.idx` lacks intraday clocks). Neither
+establishes receipt by the Monday cutoff, and AACT sits behind auth as a
+daily batch ETL. See the [Wave 9 prospective capture plan](../../../audit/context/2026-12-13-wave9-sources.md)
+before collecting a cohort.
 
 Build with `nix build .#whitepaper-milestone-delays` from the root.

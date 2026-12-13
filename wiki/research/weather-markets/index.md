@@ -20,9 +20,11 @@ requires the first current LOT discussion in [17:00, 23:00) fixed CST,
 a prior discussion and observation, compatible guidance and a separately
 verifiable midnight-to-midnight high. In all [four probes](../../../audit/context/2026-12-12-wave8-results.md#d0)
 the sampled NBM maximum covered only 06:00–18:00 and lacked daily
-quantiles. This is a product mismatch, not evidence about reader skill
-or the other 96 days. Reopen only with documented compatible guidance,
-revision coverage, rights and a timing convention. Modelled latency
-cannot certify receipt. No market data or outcomes used.
+quantiles. [Wave 9 source checks](../../../audit/context/2026-12-13-wave9-sources.md)
+confirmed NWSI 10-1004 (`CLI`) and NCEI LCD both use fixed CST (`06Z–06Z`)
+year-round, NBM/MOS `TMAX` covers daytime `12Z–00Z` only, and HRRR is
+deterministic; only raw uncalibrated 31-member GEFS (`12Z` `f024–f042`)
+spans `06Z–06Z` before `17:00` CST. Keep NBM-based D0 stopped. Modelled
+latency cannot certify receipt. No market data or outcomes used.
 
 Build from the root: `nix build .#whitepaper-weather-markets`.

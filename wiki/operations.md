@@ -57,7 +57,10 @@ The two extractions are test copies on that same disk. Keep both originals
 until an independent backup and the application readers are verified.
 No local space reclaimed. The [application-reader probe](../audit/context/2026-12-13-c64-reader.md)
 replays one item per market after verifying both manifests. That probe
-does not substitute for a full replay or an independent backup.
+does not substitute for a full replay or an independent backup (a full
+read-only `b4-local` replay on `/mnt/shared` ran past `N1/gen-173` with zero
+mismatches or decoder errors during Wave 9 and remains to be completed before
+any archive cutover).
 
 1. Check both digests. Extract `c64-reference` and `c64-reference-mpfr`
    separately under `restore-a` and `restore-b`. Run
@@ -197,7 +200,7 @@ See [pitfalls](quirks.md) for new files and local-only builds.
 ## 2. Offline Wiki & Docs Server (`mmwiki`)
 
 ```bash
-# Serve offline HTML + JSON Wiki on localhost:8080
+# Serve offline HTML + JSON Wiki on localhost:8080 (offline MathML + scrollable tables)
 nix run .#wiki
 
 # CLI JSON queries for agents
@@ -246,7 +249,8 @@ nix run .#mmfabric -- cas-get --root data/fabric <sha256>
 
 `nix run .#feed-health -- --config venue/sources/datalayer.json --from 1700000000000 --to 1700086400000 < /dev/null`
 reports all 644 configured feeds missing. Substitute synthetic or released
-poll JSONL to measure attempts, HTTP 200 coverage, latency, duplicates,
+poll JSONL to measure attempts, HTTP 200 coverage, empty-200 vs payload coverage
+(`empty_200_rows` / `payload_200_coverage`), latency, duplicates,
 transport failures and gaps. The half-open interval is in milliseconds.
 An index request does not establish payload receipt; a 200 does not
 establish a usable observation. No live coverage has been inferred.

@@ -3,8 +3,8 @@
 ## 1. Field equivalence and qualification
 
 The [official documentation check](../../../audit/context/2026-12-13-funding-fields.md)
-verified some current message definitions. Binance returned no document.
-Historical equivalence and Tardis mappings remain unverified.
+verified some current message definitions. Direct `developers.binance.com` fetches remain blocked (HTTP 202 / 0 bytes); [Wave 9 indexed-doc findings](../../../audit/context/2026-12-13-wave9-sources.md) distinguish predicted (`@markPrice@1s` `r`, `premiumIndex.lastFundingRate`) from settled (`fundingRate`, `data.binance.vision`) rates, while `/fapi/v1/fundingInfo` omits default 8h symbols, lacks effective-date history, and has no WebSocket stream.
+Historical equivalence and Tardis mappings remain unverified. `nix run .#funding-probe` (`pods/ocaml/funding.ml`) exercises the §3 counterexamples, decoupled stress gates, and zero-lookahead causal outages on synthetic feeds.
 
 | Dimension | Binance USDS-M | OKX Perp Swap | Bybit Linear Perp | Tardis Raw / `derivative_ticker` | Fields to Verify |
 |---|---|---|---|---|---|

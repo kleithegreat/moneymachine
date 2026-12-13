@@ -1864,3 +1864,33 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   before Monday 10:00. Defer cohort selection rather than infer availability
   from dates. Reopen with receipt-bearing version histories or a prospective
   design. Snapshot access and actual coverage are unmeasured.
+
+- 2026-12-13, Gemini 4 Neon (High) coordinating Wave 9 (base `06de3d3`),
+  with Gemini 4 Neon (High) via `agy` (empirical sources, wiki MathML/tables,
+  `ledger-audit` / `feed_health` completion) and Claude Opus 5.5 (High) via
+  `claude -p` / `agy` (`funding-probe`, `s4b_cli`, Kernel2 streaming `mm2 finish`,
+  initial `ledger.ml` audit).
+  - **Empirical sources ([Wave 9 review](context/2026-12-13-wave9-sources.md)):**
+    Reject FRED/ALFRED API for Study A (`realtime_start` is date-only and
+    collapses `08:30` releases with post-`08:45` errata; FRED Terms of Use
+    explicitly forbid AI/ML/LLM development and wholesale caching); require
+    direct public-domain `bls.gov` prospective capture plus pre-purchase CME
+    `ZT` and pre-`08:30` consensus coverage samples. Keep Study D NBM-based D0
+    stopped (NWSI 10-1004 `CLI` and NCEI LCD use fixed CST `06Z–06Z`
+    year-round, while NBM/MOS `TMAX` covers daytime `12Z–00Z` only; raw
+    uncalibrated 31-member GEFS `12Z` `f024–f042` aligns on `06Z–06Z` and
+    would require a separate `.idx` probe and study reopen). Keep Study B
+    historical reconstruction stopped and specify a prospective CT.gov v2 +
+    EDGAR capture pipeline (~150–450 MB/month compressed). Keep Study E
+    unscored (`developers.binance.com` still HTTP 202 / 0 bytes; `/fapi/v1/fundingInfo`
+    omits default 8h symbols, lacks effective-date history, and has no WS
+    stream; `data.binance.vision` stores settled rates only).
+  - **Tooling & storage:** Integrated `nix run .#funding-probe` (77 checks),
+    custody-separated S4b `--prepare`/`--lock`/`--grade`/`--power` CLI and
+    Claude JSON attestation probe (`readiness` and `--diversity` stdout hashes
+    unchanged), read-only SQLite `nix run .#ledger-audit` plus `feed_health`
+    empty-200 payload checks, Kernel2 Step 5a item 4 streaming `mm2 finish`
+    (Lean `engine-proofs` cached and untouched), and offline MathML + `.table-wrap`
+    rendering in `mmwiki`. Keep `data/stage6/c64-reference*` originals intact;
+    full `b4-local` replay on `/mnt/shared` ran in background past `N1/gen-173`
+    with zero mismatches or decoder errors so far.

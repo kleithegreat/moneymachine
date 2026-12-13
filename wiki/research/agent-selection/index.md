@@ -27,14 +27,19 @@ selection fixed and match search effort in the next, separately frozen test.
 ## S4b · proposed feasibility pilot
 
 `nix run .#readiness` repeats the 5,000-packet development run.
-`nix run .#readiness -- --test` checks the [packet generator](../../../pods/ocaml/blind.ml)
-and [reply parser](../../../pods/ocaml/slots.ml) with public dummy keys.
+`nix run .#readiness -- --test` checks the [packet generator](../../../pods/ocaml/blind.ml),
+[reply parser](../../../pods/ocaml/slots.ml) and custody-separated CLI
+([`s4b_cli.ml`](../../../pods/ocaml/s4b_cli.ml)) with public dummy keys.
+Use `--prepare`, `--lock`, `--grade` and `--power` for separate seed custody,
+optional `attestation` binding and balanced-stratum MDE sizing (`N=40..200`;
+[Wave 9 power & Claude JSON attestation probe](../../../audit/context/2026-12-13-wave9-sources.md)).
 Proposed: 40 common packets per model, eight per stratum. Show all 296
 discovery sums, allow four slots and zero extra evaluator calls. Compare
 with screening, including a deterministic diversity rule to distinguish
 overlap avoidance from structural inference. Failed and duplicate slots
-count. With only 24 missing-driver packets a paired SD of .15 would mean
-an SE near .031. Do not interpret a small gap as equivalence.
+count. With only 24 missing-driver packets a paired SD of 0.13736 (`screen-fixed`)
+gives SE 0.02804 and 80% MDE 0.07855; 120 missing-driver (200 total) packets
+give SE 0.01254 and MDE 0.03513. Do not interpret a small gap as equivalence.
 
 The libraries are not a trial runner. Before calls freeze a new seed
 commitment, matched baselines, budget, power and stop rules. Keep selection

@@ -30,4 +30,9 @@ legacy rationale yields an unsupported input rather than a chain verdict.
 
 The native timestamp subset is `YYYY-MM-DDTHH:MM:SS`, optional one to six
 fractional digits and optional `Z` or `±HH:MM`, years 0001–9999. Missing
-offset means UTC. Verify unsupported inputs and migration before cutover.
+offset means UTC. Verify unsupported inputs and migration before cutover
+using the read-only verifier (`nix run .#ledger-audit -- [--allow-unsafe] DB_PATH`),
+which opens the database with `READONLY` + `PRAGMA query_only = ON`, checks
+unsupported timestamps, `-0.0` probabilities, lone UTF-16 surrogates,
+ordering invariants and hash chains, and exits `0` iff `cutover_safe` is true
+(`2` when blockers exist, `1` on IO/usage error).
