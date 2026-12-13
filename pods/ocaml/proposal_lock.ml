@@ -16,12 +16,26 @@ type attempt =
   ; cost_micros : int
   ; evaluator_calls : int
   ; outcome : outcome
+  ; attestation : string option
   }
 
 let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let digest fields = hash (Yojson.Safe.to_string (`List fields))
 let require label ok = if not ok then invalid_arg ("proposal lock: " ^ label)
+let seed_commitment seed = hash ("s4b/seed/1\000" ^ seed)
 
+let slot_json = function
+  | Slots.Add i -> `Int i
+  | Base -> `String "base"
+  | Duplicate -> `String "duplicate"
+  | Invalid -> `String "invalid"
+  | Pass -> `String "pass"
+  | Timeout -> `String "timeout"
+  | Failure -> `String "failure"
+;;
+
+(* A provider attestation, when present, is bound by its hash. Without one the
+   fingerprint is exactly the original attempt/1 digest. *)
 let receipt attempt =
   let kind, bytes, slots =
     match attempt.outcome with
@@ -29,32 +43,27 @@ let receipt attempt =
     | Timeout -> "timeout", "", List.init 4 (fun _ -> Slots.Timeout)
     | Failed -> "failed", "", List.init 4 (fun _ -> Slots.Failure)
   in
-  let slot = function
-    | Slots.Add i -> `Int i
-    | Base -> `String "base"
-    | Duplicate -> `String "duplicate"
-    | Invalid -> `String "invalid"
-    | Pass -> `String "pass"
-    | Timeout -> `String "timeout"
-    | Failure -> `String "failure"
+  let fields =
+    [ `String "s4b/attempt/1"
+    ; `Int attempt.packet
+    ; `String attempt.prompt_hash
+    ; `String attempt.served
+    ; `String attempt.request_id
+    ; `Int attempt.input_tokens
+    ; `Int attempt.output_tokens
+    ; `Int attempt.cost_micros
+    ; `Int attempt.evaluator_calls
+    ; `String kind
+    ; `String bytes
+    ; `List (List.map slot_json slots)
+    ]
   in
-  let fingerprint =
-    digest
-      [ `String "s4b/attempt/1"
-      ; `Int attempt.packet
-      ; `String attempt.prompt_hash
-      ; `String attempt.served
-      ; `String attempt.request_id
-      ; `Int attempt.input_tokens
-      ; `Int attempt.output_tokens
-      ; `Int attempt.cost_micros
-      ; `Int attempt.evaluator_calls
-      ; `String kind
-      ; `String bytes
-      ; `List (List.map slot slots)
-      ]
+  let attestation =
+    match attempt.attestation with
+    | None -> []
+    | Some a -> [ `String "attestation"; `String (hash a) ]
   in
-  fingerprint, slots
+  digest (fields @ attestation), slots
 ;;
 
 type plan =
@@ -78,7 +87,7 @@ let prepare ~protocol ~models ~seed =
   in
   ( { protocol
     ; models
-    ; seed_commitment = hash ("s4b/seed/1\000" ^ seed)
+    ; seed_commitment = seed_commitment seed
     ; prompts = List.map hash prompts
     }
   , prompts )
@@ -114,6 +123,9 @@ let freeze ~expected_plan plan attempts =
           && a.output_tokens >= 0
           && a.cost_micros >= 0
           && a.evaluator_calls = 0);
+       require
+         "empty attestation"
+         (Option.fold ~none:true ~some:(fun s -> String.trim s <> "") a.attestation);
        require "reused request" (not (Hashtbl.mem ids a.request_id));
        Hashtbl.add ids a.request_id ();
        let key = a.served, a.packet in
@@ -134,30 +146,54 @@ let freeze ~expected_plan plan attempts =
   , List.map (List.map snd) ordered )
 ;;
 
-let evaluate ~expected_plan ~expected_lock ~seed plan attempts =
+let controls = [ "base"; "fixed"; "random"; "screen"; "diverse"; "oracle" ]
+
+(* Per packet: nets of the controls and of the plan models, both in order *)
+type graded =
+  { stratum : Blind.stratum
+  ; nets : float list
+  ; replies : float list
+  ; slots : Slots.slot list list
+  }
+
+(* Both digests and the seed commitment are checked before any selection row
+   is drawn. *)
+let grade_packets ~expected_plan ~expected_lock ~seed plan attempts =
   let actual, packets = freeze ~expected_plan plan attempts in
   require "proposals changed" (actual = expected_lock);
+  require "seed commitment" (seed_commitment seed = plan.seed_commitment);
   let replay, _ = prepare ~protocol:plan.protocol ~models:plan.models ~seed in
   require "seed or prompts changed" (commitment replay = expected_plan);
   let roster = Blind.roster ~seed in
   List.mapi
-    (fun i replies ->
+    (fun i slots ->
        let stratum = roster.(i) in
        let discovery = Blind.discovery ~seed i stratum in
-       let controls =
+       let scores = Blind.selection ~seed i stratum
+       and driver = Blind.driver ~seed i stratum in
+       let grade additions = Readiness.grade driver (Readiness.select scores additions) in
+       let arms =
          [ []
          ; Readiness.fixed
          ; Blind.random ~seed i
          ; Readiness.screen discovery
          ; Readiness.diverse discovery
+         ; Readiness.oracle driver
          ]
        in
-       let scores = Blind.selection ~seed i stratum
-       and driver = Blind.driver ~seed i stratum in
-       let grade additions = Readiness.grade driver (Readiness.select scores additions) in
-       ( List.map grade controls
-       , List.map (fun slots -> grade (Slots.additions slots)) replies ))
+       { stratum
+       ; nets = List.map grade arms
+       ; replies = List.map (fun s -> grade (Slots.additions s)) slots
+       ; slots
+       })
     packets
+;;
+
+(* The original five controls without Oracle *)
+let evaluate ~expected_plan ~expected_lock ~seed plan attempts =
+  List.map
+    (fun g -> List.filteri (fun i _ -> i < 5) g.nets, g.replies)
+    (grade_packets ~expected_plan ~expected_lock ~seed plan attempts)
 ;;
 
 let test () =
@@ -186,6 +222,7 @@ let test () =
               ; cost_micros = 5
               ; evaluator_calls = 0
               ; outcome
+              ; attestation = None
               })
            prompts)
       plan.models
@@ -224,6 +261,7 @@ let test () =
     ; { a with request_id = (List.hd rest).request_id }
     ; { a with evaluator_calls = 1 }
     ; { a with cost_micros = -1 }
+    ; { a with attestation = Some " " }
     ];
   reject (fun () -> grade (String.make 64 'f') plan attempts);
   List.iter
@@ -231,6 +269,17 @@ let test () =
     [ { a with outcome = Failed }
     ; { a with cost_micros = 6 }
     ; { a with output_tokens = 8 }
+    ; { a with attestation = Some "provider receipt" }
     ];
+  let attested, _ =
+    freeze ~expected_plan plan ({ a with attestation = Some "provider receipt" } :: rest)
+  in
+  assert (attested <> expected_lock);
+  List.iter
+    (fun g ->
+       match g.stratum, g.nets with
+       | (Blind.Single | Noise), base :: rest -> assert (List.nth rest 4 = base)
+       | _ -> ())
+    (grade_packets ~expected_plan ~expected_lock ~seed plan attempts);
   Printf.printf "dummy lock: 40 packets, 80 attempts, 320 slots; %s\n" expected_lock
 ;;

@@ -68,10 +68,20 @@
  (public_names weather milestones proposer)
  (modules weather milestones proposer))
 
+(library
+ (name funding)
+ (modules funding))
+
+(executable
+ (name funding_test)
+ (public_name funding-probe)
+ (modules funding_test)
+ (libraries funding))
+
 (executable
  (name readiness_main)
  (public_name readiness)
- (modules readiness_main readiness blind slots proposal_lock)
+ (modules readiness_main readiness blind slots proposal_lock s4b_cli)
  (libraries yojson digestif))
 
 (rule
@@ -80,6 +90,7 @@
   (progn
    (run %{exe:weather.exe})
    (run %{exe:milestones.exe})
+   (run %{exe:funding_test.exe})
    (run %{exe:readiness_main.exe} --test)
    (run %{exe:proposer.exe} --test))))
 
