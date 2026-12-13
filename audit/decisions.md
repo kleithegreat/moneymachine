@@ -1834,3 +1834,16 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
   restored two independent trees. Keep both full references intact until
   off-volume recovery is verified and a visible alarm works; the synthetic
   alarm returned D-Bus ServiceUnknown. No change to live recorders.
+- 2026-12-12, GPT-6.3 Astra, Wave 8 at the user's request, base `7bd0a05`.
+  Launch independent-source work alongside weather coverage, S4b design,
+  fabric, OCaml migration and storage. Claude Code Opus 5.5 high in eight
+  isolated trees plus an Opus design review; Gemini 4 Neon high requested
+  for four independent reviews. Desktop service now accepted a synthetic
+  alert (human visibility not attested). Use the separately mounted
+  `/mnt/shared` for packing and verification only, with 263 GiB available;
+  no bulk writes to the primary volume or changes to frozen originals.
+- 2026-12-12, GPT-6.3 Astra. Paused and terminated the first pack on
+  the user's request to confirm the disk. User then approved `/dev/sda3`
+  mounted at `/mnt/shared`. Removed the interrupted image and redundant
+  relative-name metadata list from the new private staging directory.
+  Restarted from original synthetic references, retaining full-path metadata.

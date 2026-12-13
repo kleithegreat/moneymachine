@@ -34,6 +34,22 @@ selection and a working capture-to-score path. [Plan and priorities](docs/future
   reproduced a missing desktop notification service. Verify visible delivery
   and remeasure free space and peak needs before bulk work.
 
+## Wave 8 · independent sources, research readiness and functional tooling
+
+Base `7bd0a05`. Astra integrates. Opus means Claude Code Opus 5.5 high;
+Neon means Gemini 4 Neon high requested via agy. Separate worktrees and
+tool-free review packets. Scope is offline and historical; plan production
+changes separately.
+
+| Scope | Owner / state | Deliverable and gate |
+|---|---|---|
+| Independent sources | Opus + Neon · started | Diversify beyond the 607 rates/DDP feeds. Confirm provider, terms, historical schema and clock before deployment; track gaps by study. |
+| Weather | Opus + Neon · started | Freeze KORD archive coverage question before checking metadata. Test no lookahead and distinguish simulated availability from actual receipt. |
+| S4b | Astra + Opus and Neon design reviews · started | New tasks, matched evaluation budget, blind locks, power and stop rules. Verify the apparatus before considering agent calls. |
+| Fabric | Opus · started | Reusable cutoff index vs reference, synthetic feed health including missing feeds, signed-zero ledger compatibility. |
+| OCaml migration | Opus · started | Native capture-to-score smoke, replace review and Kernel2 shell drivers, keep original boundary tests. |
+| Storage | Astra + Neon review · started | Stage a read-only deduplicated C6.4 image on separate ext4 storage. Verify both restores, unlisted files, modes and checksums before any change to originals. |
+
 ## Wave 7 · literature, matched comparisons and storage
 
 Launch `96d4081`. Astra integrated all 14 worker returns. Five new
