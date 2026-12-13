@@ -44,10 +44,10 @@ changes separately.
 |---|---|---|
 | Independent sources | Opus + Neon · Astra | [Five project gaps](research/sources.md). OECD lists future editions; reject as a release detector. Still 644 configured, 642 deployed. |
 | Weather | Opus + Neon · Astra | [D0](../audit/context/2026-12-12-wave8-results.md#d0): four KORD inventory probes; 12-hour maximum, no full-day quantiles. Stop before scoring. |
-| S4b | Astra + Opus + Neon | [All development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. Dummy-key generator and strict four-slot parser tested. No judged seed or proposals. |
+| S4b | Astra + Opus + Neon | [All development gates passed](../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83`. [Three-host replay](operations.md#desktop-and-homelab-measurements) identical at `8731208`. Dummy-key generator and four-slot parser tested. No judged seed or proposals. |
 | Fabric | Opus · Astra · `4e65d16` | [Index benchmark](operations.md#synthetic-retrieval), [poll coverage](operations.md#poll-coverage), [ledger parity](systems/ledger.md), native capture-to-score smoke passed. Production coverage unknown. |
 | Tooling | Opus · Astra | Docs moved to [wiki](index.md); papers in subprojects. Removed launchers. New Kernel2 fixture driver and [proof reuse](operations.md#compute-placement) under verification. |
-| Storage | Astra + Neon review | [Full pack and two extractions](operations.md#reference-restore) on `/mnt/shared`. Check permissions, precision and independent recovery. Keep originals. |
+| Storage | Astra + Neon review | [Full restore](operations.md#reference-restore) on `/mnt/shared`. Both checksum lists and all-file comparisons passed. Metadata matches after sidecar replay. Keep originals pending independent backup and application replay. |
 
 ## Wave 7 · literature, matched comparisons and storage
 

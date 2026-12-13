@@ -51,12 +51,26 @@ caches in the checked source directories were under 3 MiB.
 
 Wave 8: `/mnt/shared/moneymachine-c64-wave8` on `/dev/sda3` holds the
 27,398,238,208-byte `c64.sqfs` (18,778 files, 7,192 duplicates), the
-original `source-stat.tsv` and their `SHA256SUMS`. Restore `c64-reference`
-and `c64-reference-mpfr` separately under `restore-a` and `restore-b`.
-SquashFS truncates modification times to whole seconds. Retain the TSV
-for fractional times. Check modes explicitly: unprivileged extraction
-can remove group-write bits. Keep both originals pending recovery and
-independent backup. No local space reclaimed.
+original `source-stat.tsv` and their `SHA256SUMS`. [Restore evidence](../audit/context/2026-12-12-c64-restore.md).
+Compared with about 47.16 GiB of original files, the image is 25.52 GiB.
+The two extractions are test copies on that same disk. Keep both originals
+until an independent backup and the application readers are verified.
+No local space reclaimed.
+
+1. Check both digests. Extract `c64-reference` and `c64-reference-mpfr`
+   separately under `restore-a` and `restore-b`. Run
+   `sha256sum --quiet --check --strict SHA256SUMS` in each tree.
+2. Compare the complete path sets against the TSV. Columns are path,
+   type, octal mode, numeric owner:group, fractional Unix mtime and size.
+   Strip `data/stage6/` and resolve only beneath the corresponding restore
+   root. Verify type, ownership, file size and whole seconds before repair.
+3. Replay the saved modes and exact decimal mtimes on the copies only.
+   The trial used OCaml `Unix.chmod` and GNU `touch -cmh --date=@SECONDS`
+   without rounding through a float. SquashFS stores whole seconds and
+   unprivileged extraction stripped group write on 6,260 files.
+4. Recompare metadata for every entry. With the originals available,
+   `rsync -anric --modify-window=-1 --delete SOURCE/ RESTORE/` should
+   print nothing. Keep `-n` (dry run). This includes unlisted logs.
 
 ## Synthetic retrieval
 
@@ -96,13 +110,51 @@ derivations. The [builder limits](cluster.md#6-tests-no-live-workloads)
 apply per host. Remote cache misses and closure transfer can outweigh a
 short compile. Keep proof work local when remote caches are cold.
 
-Kernel2's `Engine.Laws` alone took 1,054 seconds in one clean desktop
-build. Lean elaboration and kernel reduction use CPU and RAM. Extra Nix
+Kernel2's `Engine.Laws` took 1,054 seconds when competing with an
+independent cold fixture build and 209 seconds in the new shared proof
+build. The first whole check took 48 min 16 s and failed formatting.
+After the formatting fix and proof reuse, a full check took 20 min 15 s
+and passed. Cache state and load differed; this is not a controlled speedup.
+Lean elaboration and kernel reduction use CPU and RAM. Extra Nix
 workers cannot share one Lake job. The [subflake](../subprojects/confirmation-wall/kernel2/flake.nix)
 keys proofs on Lean sources and protected policy. Separate fixtures and
 native builds take writable copies of a successful clean build's Lake
-output. Use the pinned dev shell and incremental Lake for proof editing;
+output (81 MiB). Changing OCaml no longer invalidates that proof result.
+Use the pinned dev shell and incremental Lake for proof editing;
 run the independent flake check for acceptance.
+
+### Desktop and homelab measurements
+
+Single low-priority `readiness` run per machine, identical signed Nix
+output at `8731208`, excluding SSH and distribution. All three stdout
+hashes matched the [frozen development replay](../audit/context/2026-12-12-wave8-results.md#s4b).
+
+| Machine | CPU | Cores / threads | Elapsed |
+|---|---|---:|---:|
+| Desktop | i5-11400 | 6 / 12 | 0.89 s |
+| gmktec | Ryzen 5 3500U | 4 / 8 | 1.53 s |
+| prodesk5 | i5-8500T | 6 / 6 | 1.68 s |
+
+This measures one serial OCaml experiment, not Lean or saturated throughput.
+Prefer the desktop for a short critical path. For long independent runs
+copy the signed executable closure once, then distribute fixed packet
+ranges or independent experiments. `mmpods` needed a 55.8 MiB closure;
+both nodes already had its runtime. Neither had the 3 GiB Lean install
+in the store at inspection. Reserve prodesk7 for recording.
+
+To repeat on a configured non-recorder node, get `OUT` with
+`nix build --builders '' --no-link --print-out-paths .#mmpods`. Replace
+`HOST` with its SSH address and `OUT` with that exact store path:
+
+```sh
+nix copy --to 'ssh-ng://kevin@HOST?remote-program=/nix/var/nix/profiles/default/bin/nix-daemon' OUT
+ssh kevin@HOST /usr/bin/time nice -n 15 OUT/bin/readiness | sha256sum
+```
+
+This copies a signed runtime, not a checkout or data directory. Compare
+stdout hashes, including the local result, before combining calculations.
+
+### GPU workloads
 
 The desktop RTX 3080 (10 GiB) is a candidate for batched embeddings,
 reranking and dense numerical sweeps. Benchmark against CPU on synthetic
