@@ -1,14 +1,5 @@
-(* Assumed interface: Engine.Machine/Mm2_lean.Machine start/feed/finish and
-   A18 arrays/A19 rows as events_support.ml; mm2 start PROGRAM HEADER STATE,
-   feed STATE CHUNK_JSON, finish STATE OUTDIR, inspect HEADER CHUNK_JSON.
-   inspect's only keys are size,sha256,records,stale; it never prints values.
-    Reader is mm2_archive.Reader (double-preserving archive reader);
-    protected-windows.json is compiled strict data at
-   kernel2/protected-windows.json: [{start:integer-ms,end:integer-ms,released:bool}].
-   Mm2_identity build/identity/embedded_* and compile_windows are specified in
-   events_support.ml. Test 2 checks the actual CLI and compiled policy, not an
-   injected policy; the companion script also checks real isolated builds.
-   Synthetic protected-date fixtures are NOT protected recordings. *)
+(* A13: exercise the compiled policy on synthetic inputs only. All build
+   mutations run in a private source copy. See wiki/systems/KERNEL.md. *)
 
 open Events_support
 module I = Mm2_identity
@@ -19,11 +10,15 @@ let refused_start market =
   | Ok _ -> failwith "protected horizon admitted"
 ;;
 
-let check_source_manifest sources =
+let source_root () =
   let suffix = "/kernel2/lean/.lake/build/lib/libengine_Engine.a" in
   let library = Sys.getenv "MM2_ENGINE_LIB" in
   check "real engine library path" (String.ends_with ~suffix library);
-  let root = String.sub library 0 (String.length library - String.length suffix) in
+  String.sub library 0 (String.length library - String.length suffix)
+;;
+
+let check_source_manifest sources =
+  let root = source_root () in
   let rec walk relative =
     let path = Filename.concat root relative in
     if Sys.is_directory path
@@ -215,7 +210,115 @@ let captured executable arguments =
       status, read stdout_path, read stderr_path))
 ;;
 
-let cli executable build_script =
+let rec copy_sources src dst =
+  match (Unix.lstat src).st_kind with
+  | Unix.S_REG -> write dst (read src)
+  | Unix.S_DIR ->
+    Unix.mkdir dst 0o700;
+    Array.iter
+      (fun name ->
+         if name <> "_build" && name <> ".lake" && name <> ".git"
+         then copy_sources (Filename.concat src name) (Filename.concat dst name))
+      (Sys.readdir src)
+  | _ -> failwith ("unexpected source type: " ^ src)
+;;
+
+let build_mutations original path =
+  let root = source_root () in
+  let copy = Unix.realpath (path ".") ^ "/kernel2" in
+  let at = Filename.concat copy in
+  Unix.mkdir copy 0o700;
+  List.iter
+    (fun p -> copy_sources (Filename.concat root ("kernel2/" ^ p)) (at p))
+    [ "lean"; "ocaml"; "protected-windows.json"; "flake.lock" ];
+  let run dir exe args =
+    let cwd = Sys.getcwd () in
+    Fun.protect
+      ~finally:(fun () -> Unix.chdir cwd)
+      (fun () ->
+         Unix.chdir (at dir);
+         captured exe args)
+  in
+  let require (status, out, err) =
+    check (out ^ err) (status = Unix.WEXITED 0);
+    out
+  in
+  let lake () = run "lean" "lake" [ "build"; "Engine:static" ] in
+  let build () =
+    ignore (require (lake ()) : string);
+    let lib = "MM2_ENGINE_LIB=" ^ at "lean/.lake/build/lib/libengine_Engine.a" in
+    ignore
+      (require (run "ocaml" "env" [ lib; "dune"; "build"; "--root"; "."; "bin/mm2.exe" ])
+       : string)
+  in
+  let verdict label header =
+    captured
+      (at "ocaml/_build/default/bin/mm2.exe")
+      [ "start"; path "program"; path header; path label ]
+    |> require
+    |> json
+  in
+  let hash = text_field "build" original in
+  let same label =
+    let v = verdict label "header" in
+    check (label ^ ": build changed") (text_field "build" v = hash);
+    text_field "identity" v
+  in
+  let identity = text_field "identity" original in
+  check "build digest length" (String.length hash = 64);
+  build ();
+  check "clean copy identity" (same "copied" = identity);
+  let policy = at "protected-windows.json" in
+  let saved = read policy in
+  let release row =
+    let fields = Yojson.Basic.Util.to_assoc row in
+    `Assoc
+      (List.map
+         (function
+           | "released", _ -> "released", `Bool true
+           | x -> x)
+         fields)
+  in
+  write
+    policy
+    (Yojson.Basic.to_string
+       (`List (List.map release (Yojson.Basic.Util.to_list (json saved)))));
+  build ();
+  check "release identity" (same "released" <> identity);
+  check
+    "synthetic release"
+    (field "ok" (verdict "released-start" "protected-header") = `Bool true);
+  write policy saved;
+  let newline file = write (at file) (read (at file) ^ "\n") in
+  newline "flake.lock";
+  build ();
+  check "policy restored after lock whitespace" (same "lock" = identity);
+  newline "ocaml/src/decimal.ml";
+  build ();
+  check
+    "source byte changes build"
+    (text_field "build" (verdict "source" "header") <> hash);
+  List.iter
+    (fun invalid ->
+       write policy invalid;
+       let status, out, err = lake () in
+       let policy_error =
+         String.split_on_char '\n' (out ^ err)
+         |> List.exists (String.starts_with ~prefix:"error: Engine/Policy.lean:")
+       in
+       check
+         ("expected policy error: " ^ invalid ^ "\n" ^ out ^ err)
+         (status = Unix.WEXITED 1 && policy_error))
+    [ "import Anything"
+    ; "null"
+    ; {|[{"start":0,"end":1,"released":false,"code":"anything"}]|}
+    ; {|[{"start":0,"end":1}]|}
+    ; {|[{"start":"0","end":1,"released":false}]|}
+    ; {|[{"start":0,"end":1,"released":false,"released":true}]|}
+    ]
+;;
+
+let cli executable =
   with_directory (fun dir ->
     let path name = Filename.concat dir name in
     write (path "program") program;
@@ -227,6 +330,7 @@ let cli executable build_script =
     check
       "CLI start succeeds on safe horizon"
       (status = Unix.WEXITED 0 && field "ok" (json text) = `Bool true);
+    let original = json text in
     let _, feed_status = command executable [ "feed"; path "state"; path "chunk" ] in
     let status_fields =
       match json feed_status with
@@ -318,22 +422,12 @@ let cli executable build_script =
       ; "finish", [ path "state"; dir ]
       ; "inspect", [ path "protected-header"; path "protected-chunk" ]
       ];
-    let status, output =
-      command
-        "sh"
-        [ build_script
-        ; executable
-        ; path "program"
-        ; path "header"
-        ; path "protected-header"
-        ]
-    in
-    check ("build mutation tests: " ^ output) (status = Unix.WEXITED 0))
+    build_mutations original path)
 ;;
 
 let () =
-  check "usage: protected_test MM2 BUILD_SCRIPT" (Array.length Sys.argv = 3);
+  check "usage: protected_test MM2" (Array.length Sys.argv = 2);
   policy_and_identity ();
-  cli Sys.argv.(1) Sys.argv.(2);
+  cli Sys.argv.(1);
   print_endline "step3 protected: test 2 passed"
 ;;

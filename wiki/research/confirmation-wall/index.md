@@ -8,13 +8,89 @@ partial. Study 2 has no reported result.
 
 - [`kernel2/`](../../../subprojects/confirmation-wall/kernel2/): Independent Nix sub-flake (`kernel2/flake.nix`) implementing A18 Bar Market verification in Lean 4.34.0 + OCaml 5.4.1 with pinned MPFR transcendental arithmetic (`exp`/`log`). Run its checks via:
   ```bash
-  nix flake check -L ./subprojects/confirmation-wall/kernel2
+  nix flake check --builders '' --cores 2 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
   ```
   `Ledger.step` and `Ledger.replay` now check fill and funding times against
   the compiled half-open windows before invoking the ledger. The shared
   attempt/result row half of step 2 test 5 still awaits step 9 persistence.
 - [`reference/`](../../../subprojects/confirmation-wall/reference/): Stage 6 Lean 4 reference kernel (`refmm` executable & `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`.
 - [`kernel-v1/`](../../../subprojects/confirmation-wall/kernel-v1/): Archived pilot fixtures. [DSL](../../systems/DSL.md) · [Canonical semantics](../../systems/CANONICAL.md) · [Invariants](../../systems/INVARIANTS.md).
+
+## Working on Kernel2
+
+From the repository root, choose the shortest check that exercises the
+change. See [compute measurements](../../operations.md#compute-placement).
+
+```sh
+nix build --builders '' --no-link ./subprojects/confirmation-wall/kernel2#mm2
+nix build --builders '' --no-link ./subprojects/confirmation-wall/kernel2#checks.x86_64-linux.mm2-style
+nix build --builders '' --no-link --print-out-paths ./subprojects/confirmation-wall/kernel2#checks.x86_64-linux.engine-proofs
+```
+
+The proof result includes `proofs.txt` with Lake timings and theorem
+dependencies. `engine-proofs-fixtures` checks the required law names,
+accepts a clean theorem and verifies the specific rejection reason for
+each invalid fixture. Native builds use the same checked Lake artifacts.
+An OCaml edit leaves those proofs cached; a Lean or window-policy change
+invalidates them. The lock digest is checked by Nix.
+
+`mm2-tests` also builds an isolated copy with synthetic policy changes.
+It checks the compiled decision, not just the JSON parser. A release
+must change identity without changing the build digest. Restoring the
+policy and adding whitespace to the lock must recover both; changing
+source bytes must change the build. Invalid policies must fail in
+`Engine/Policy.lean`. Only this derivation shares a temporary Lake cache
+between those rebuilds. Keep the full flake check for acceptance.
+
+### Local checks
+
+`mm2-local-tools` compiles the desktop drivers, checks MPFR linkage and
+runs a tiny synthetic reference through the real copy, build, compression
+and checksum path. It rejects a bad source pin, reuse of the output
+directory and duplicate host names. It uses no market archive or SSH.
+For a read-only [reference recovery check](../../operations.md#reference-restore)
+from the repository root, with `sha256sum` and `zstd` on `PATH`:
+
+```sh
+nix run --builders '' ./subprojects/confirmation-wall/kernel2#b4-local -- MPFR_DIR OLD_DIR audit/stage6 1
+```
+
+The last argument limits replay **per market**. Both checksum lists
+are still verified in full. Omit the limit for the full corpus.
+
+For development, from the repository root:
+
+```sh
+nix develop --builders '' ./subprojects/confirmation-wall/kernel2
+K=subprojects/confirmation-wall/kernel2
+proof-check "$K/lean"
+(cd "$K/lean" && lake build Engine:static)
+dune build --root "$K/ocaml" bin/mm2.exe test/{lean_fixture,local_gate,x4_local,x4_reference_local}.exe
+T="$K/ocaml/_build/default/test"
+"$T/x4_local.exe" --check-linkage
+"$T/x4_local.exe" --check-recipe
+```
+
+- `"$T/local_gate.exe" speed` runs the two single-core desktop limits.
+  `readings . ARCHIVE NEW_OUTPUT MPFR_DIR OLD_DIR` adds the full suite,
+  archive/day, B4 and law checks. It needs eligible pre-window inputs
+  and the root Python ingestion environment for the independent parser.
+  Only a completed run writes `passed`.
+- `"$T/x4_reference_local.exe" FROZEN_SOURCE SOURCE_HASH OLD_DIR NEW_DIR`
+  expects an externally certified `SOURCE_SHA256SUMS` and its pinned
+  digest. Only listed files are copied. The private build wraps `exp`
+  and `log` and uses Nix's `cc` for Lake to link the pinned MPFR/GMP
+  against a compatible libc. Frozen Lean files are rechecked after linking.
+- `"$T/x4_local.exe" --hosts HOST1 HOST2 ABS_INPUT_DIR INPUTS_SHA256 OUT`
+  requires two distinct x86-64 hosts, the first with FMA, and identical
+  absolute paths for the executable, engine archive and pinned inputs.
+  Use a fresh output directory. The driver checks the historical recipe
+  at `3d7992e1b1b379458c43a301317b70cf865dc3cc` (must be available in
+  local Git; retained here as `refs/moneymachine/x4-recipe`), not today's
+  arithmetic file. A new clone may lack this object; the check fails
+  closed in that case. It requires the glibc probe
+  to change under `-FMA` while all three engine transcripts match.
+  [Frozen input contract](../../../audit/program/briefs/3-kernel-v2.md).
 
 ## Plugging Into the Data Fabric
 

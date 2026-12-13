@@ -103,8 +103,8 @@ owns common Nix wiring and the final switch. Workers can proceed concurrently:
 | Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores, including signed-zero citations | Keep Python callers pending [timestamp and migration checks](systems/ledger.md) |
 
 Leave the deployed recorder, CLI and mirror together until a crash-recovery
-and image transition is ready. Port the kernel's shell test drivers against
-the independent subflake, preserving frozen fixtures. Keep Python at real
+and image transition is ready. [Kernel2's drivers](research/confirmation-wall/index.md#local-checks)
+now use OCaml, Lean and the independent Nix subflake. Keep Python at real
 boundaries while needed: the v1 RNG replay, Python library adapters and tests
 exercising those interfaces. Delete obsolete helpers rather than translating
 them line for line. Git needs a bootstrap before Nix can read the staged tree.

@@ -2,7 +2,7 @@
 
 (package
  (name mm2)
- (synopsis "Kernel version 2 (kernel2/KERNEL.md)")
+ (synopsis "Kernel version 2 (wiki/systems/KERNEL.md)")
  (depends
   (ocaml
    (>= 5.4.1))))

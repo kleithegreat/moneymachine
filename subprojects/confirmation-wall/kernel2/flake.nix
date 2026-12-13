@@ -18,22 +18,17 @@
           };
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./lean ./ocaml ./tests ./protected-windows.json ./flake.lock ];
+            fileset = pkgs.lib.fileset.unions [ ./lean ./ocaml ./protected-windows.json ./flake.lock ];
           };
           unpackPhase = ''
             mkdir -p kernel2
             cp -r "$src"/. kernel2/
             chmod -R u+w kernel2
           '';
-          engineStatic = pkgs.stdenv.mkDerivation {
-            pname = "mm2-engine-static";
+          leanBuild = {
             version = "0";
             src = leanSrc;
-            unpackPhase = ''
-              mkdir -p kernel2
-              cp -r "$src"/. kernel2/
-              chmod -R u+w kernel2
-            '';
+            inherit unpackPhase;
             nativeBuildInputs = [ lean pkgs.autoPatchelfHook ];
             buildInputs = [
               pkgs.stdenv.cc.cc.lib
@@ -44,16 +39,71 @@
               pkgs.mpfr
             ];
             dontConfigure = true;
+          };
+          proofCheck = pkgs.runCommandCC "proof-check" { nativeBuildInputs = [ o.ocaml ]; } ''
+            cp ${./tests/proof_check.ml} proof_check.ml
+            mkdir -p $out/bin
+            ocamlopt -I +unix -I +str unix.cmxa str.cmxa proof_check.ml -o $out/bin/proof-check
+          '';
+          # Only this clean check supplies reusable Lake outputs. No worktree cache.
+          proofs = pkgs.stdenv.mkDerivation (leanBuild // {
+            pname = "engine-proofs";
+            outputs = [ "out" "cache" ];
+            dontFixup = true;
             buildPhase = ''
               export HOME=$TMPDIR
+              ${proofCheck}/bin/proof-check kernel2/lean > proofs.txt || {
+                cat proofs.txt
+                exit 1
+              }
+            '';
+            installPhase = ''
+              install -D proofs.txt $out/proofs.txt
+              cp -r kernel2/lean/.lake/build "$cache"
+            '';
+          });
+          reuseProofs = ''
+            export HOME=$TMPDIR DUNE_CACHE=disabled
+            mkdir -p kernel2/lean/.lake
+            cp -r ${proofs.cache} kernel2/lean/.lake/build
+            chmod -R u+w kernel2/lean/.lake
+          '';
+          fixture = name: expected: pkgs.stdenv.mkDerivation (leanBuild // {
+            pname = "engine-fixture-${name}";
+            buildPhase = reuseProofs + ''
+              cd kernel2/lean
+              cp test-fixtures/${name}.lean Engine/Fixture.lean
+              sed -i '1i import Engine.Fixture' Engine.lean
+              status=0
+              ${proofCheck}/bin/proof-check . > result 2>&1 || status=$?
+              if ! test "$status" ${if name == "Clean" then "-eq" else "-ne"} 0 ||
+                 ! grep -F '${expected}' result; then
+                tail -50 result
+                exit 1
+              fi
+            '';
+            installPhase = "touch $out";
+          });
+          fixtures = pkgs.lib.mapAttrsToList fixture {
+            Clean = "Fixture.clean:";
+            Sorry = "declaration uses";
+            Axiom = "FAIL: forbidden escape hatch";
+            NativeDecide = "FAIL: Fixture.viaNative rests on an axiom";
+            BadImplementedBy = "FAIL: forbidden escape hatch";
+          };
+          engineStatic = pkgs.stdenv.mkDerivation (leanBuild // {
+            pname = "mm2-engine-static";
+            buildPhase = reuseProofs + ''
               (cd kernel2/lean && lake build Engine:static)
             '';
             installPhase = ''
               install -D kernel2/lean/.lake/build/lib/libengine_Engine.a $out/lib/libengine_Engine.a
             '';
-          };
-          build = ''
-            export HOME=$TMPDIR DUNE_CACHE=disabled
+          });
+          build = reuseProofs + ''
+            # The policy test rebuilds a clean copy, changes policy, then restores
+            # it. Share only content-addressed artifacts inside this sandbox.
+            export LAKE_CACHE_DIR="$TMPDIR/lake-cache" LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=true
             (cd kernel2/lean && lake build Engine:static)
             export MM2_ENGINE_LIB=$PWD/kernel2/lean/.lake/build/lib/libengine_Engine.a
           '';
@@ -88,13 +138,29 @@
             buildPhase = buildFromStatic + "(cd kernel2/ocaml && dune build --root . bin/mm2.exe)";
             installPhase = "install -D kernel2/ocaml/_build/default/bin/mm2.exe $out/bin/mm2";
           });
-          tests = pkgs.stdenv.mkDerivation (common // {
-            pname = "mm2-tests";
-            buildPhase = build + ''
-              (cd kernel2/ocaml && dune build --root . @runtest)
-              sh kernel2/tests/flake-lock.sh
+          tests =
+            assert pkgs.lib.assertMsg
+              (builtins.hashFile "sha256" ./flake.lock == "415c302c51d5ef65241ba0c845256bceca418b90da4df45cc0d71e4eb139153b")
+              "kernel2/flake.lock differs from the pinned lock";
+            pkgs.stdenv.mkDerivation (common // {
+              pname = "mm2-tests";
+              buildPhase = build + ''
+                (cd kernel2/ocaml && dune build --root . @runtest)
+              '';
+              installPhase = "touch $out";
+            });
+          localTools = pkgs.stdenv.mkDerivation (common // {
+            pname = "mm2-local-tools";
+            meta.mainProgram = "b4-local";
+            nativeBuildInputs = common.nativeBuildInputs ++ [ pkgs.pkg-config pkgs.zstd ];
+            buildPhase = buildFromStatic + ''
+              dune build --root kernel2/ocaml bin/mm2.exe test/{local_gate,local_tools_test,x4_reference_local,x4_local,lean_fixture,b4_local,archive_local,scale_local,scale_test,strings_scale_test}.exe
+              kernel2/ocaml/_build/default/test/x4_local.exe --check-linkage
+              kernel2/ocaml/_build/default/test/local_tools_test.exe
             '';
-            installPhase = "touch $out";
+            installPhase = ''
+              install -D kernel2/ocaml/_build/default/test/b4_local.exe $out/bin/b4-local
+            '';
           });
           style = pkgs.stdenv.mkDerivation (common // {
             pname = "mm2-style";
@@ -105,28 +171,15 @@
             '';
             installPhase = "touch $out";
           });
-          proofs = pkgs.stdenv.mkDerivation {
-            pname = "engine-proofs";
-            version = "0";
-            inherit src unpackPhase;
-            nativeBuildInputs = [ lean pkgs.autoPatchelfHook ];
-            buildInputs = [
-              pkgs.stdenv.cc.cc.lib
-              pkgs.zlib
-              pkgs.gmp.dev
-              pkgs.gmp
-              pkgs.mpfr.dev
-              pkgs.mpfr
-            ];
-            dontConfigure = true;
-            buildPhase = "export HOME=$TMPDIR; sh kernel2/lean/check-proofs.sh $PWD/kernel2/lean | tee proofs.txt";
-            installPhase = "install -D proofs.txt $out/proofs.txt";
-          };
-          proofsFixtures = pkgs.stdenv.mkDerivation (common // {
-            pname = "engine-proofs-fixtures";
-            buildPhase = "export HOME=$TMPDIR; sh kernel2/tests/engine-proofs.sh";
-            installPhase = "touch $out";
-          });
+          inherit proofs proofCheck;
+          proofsFixtures = pkgs.runCommand "engine-proofs-fixtures" {
+            inherit fixtures;
+          } ''
+            for law in X2 C1 C2 X3_readBits X3_onGrid L2_checker L2_units L3_rewrite L5_binding N1_renaming L1a X1 R1 S1 X4 X5; do
+              grep -F "Engine.Laws.$law:" ${proofs}/proofs.txt
+            done
+            touch $out
+          '';
         };
     in
     {
@@ -138,6 +191,7 @@
           default = pkgs.mkShell {
             packages = with pkgs; [
               tools.lean
+              tools.proof-check
               ocamlPackages.ocaml
               ocamlPackages.dune_3
               ocamlPackages.findlib
@@ -159,7 +213,9 @@
             ];
             shellHook = ''
               k2_dir=$(pwd)
-              if [ ! -d "$k2_dir/lean" ] && [ -d "$k2_dir/kernel2/lean" ]; then
+              if [ -d "$k2_dir/subprojects/confirmation-wall/kernel2/lean" ]; then
+                k2_dir="$k2_dir/subprojects/confirmation-wall/kernel2"
+              elif [ ! -d "$k2_dir/lean" ] && [ -d "$k2_dir/kernel2/lean" ]; then
                 k2_dir="$k2_dir/kernel2"
               fi
               export MM2_ENGINE_LIB="$k2_dir/lean/.lake/build/lib/libengine_Engine.a"
@@ -182,6 +238,8 @@
           autoPatchelfIgnoreMissingDeps = true;
         };
         mm2 = (mm2For pkgs).package;
+        b4-local = (mm2For pkgs).localTools;
+        proof-check = (mm2For pkgs).proofCheck;
       });
 
       checks.x86_64-linux =
@@ -193,6 +251,7 @@
           engine-proofs = mm2.proofs;
           engine-proofs-fixtures = mm2.proofsFixtures;
           mm2-tests = mm2.tests;
+          mm2-local-tools = self.packages.x86_64-linux.b4-local;
           mm2-style = mm2.style;
         };
 

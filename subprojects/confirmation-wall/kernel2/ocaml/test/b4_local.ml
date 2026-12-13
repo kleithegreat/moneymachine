@@ -7,7 +7,7 @@
    SHA256SUMS, raw-sha256.json, manifest.json); OLD_DIR is stage 6's stored glibc reference, never rerun.
    manifest.json must say numeric_policy="mpfr-binary64", reference_source_sha256
    (the frozen source tree), and oracle_stub_sha256 (test 12's actual C stub).
-   The advisor builds/stores the new streams under a hash with scripts/x4-reference.sh;
+   The advisor builds/stores the new streams under a hash with x4_reference_local;
    the manifest's old_reference_sha256 pins OLD_DIR/SHA256SUMS, so old evidence cannot move.
    AUDIT_DIR holds c64-corpus.jsonl and c64-manifest.json (default
    audit/stage6). LIMIT bounds the items taken from each market before sharding (default all). Exit 0 and one summary line when every
@@ -47,7 +47,6 @@ module J = Yojson.Safe
 
 let hour = 3_600_000L
 let fail fmt = Printf.ksprintf failwith fmt
-let shell_quote path = Filename.quote path
 
 let sha256_of path =
   let status, out = command "sha256sum" [ path ] in
@@ -608,16 +607,7 @@ let () =
        if not (Sys.file_exists (Filename.concat dir file))
        then fail "%s is missing: the reference's run is not finished" file)
     [ "SHA256SUMS"; "manifest.json"; "raw-sha256.json" ];
-  let status =
-    Sys.command
-      (Printf.sprintf "cd %s && sha256sum -c --quiet SHA256SUMS" (shell_quote dir))
-  in
-  if status <> 0 then fail "SHA256SUMS does not hold over %s" dir;
-  let status =
-    Sys.command
-      (Printf.sprintf "cd %s && sha256sum -c --quiet SHA256SUMS" (shell_quote old_dir))
-  in
-  check "stored stage-6 reference hashes" (status = 0);
+  List.iter (fun root -> Local_support.verify root "SHA256SUMS") [ dir; old_dir ];
   let provenance = J.from_file (Filename.concat dir "manifest.json") in
   check
     "B4 requires the MPFR reference, not the old glibc streams"
@@ -631,7 +621,8 @@ let () =
   check
     "test-12 stub is the reference oracle"
     (J.Util.to_string (member "oracle_stub_sha256" provenance)
-     = sha256_of "kernel2/ocaml/test/x4_mpfr_stubs.c");
+     = sha256_of (Filename.concat (Local_support.kernel ()) "ocaml/test/x4_mpfr_stubs.c")
+    );
   check
     "stage-6 evidence is pinned"
     (J.Util.to_string (member "old_reference_sha256" provenance)

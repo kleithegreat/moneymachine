@@ -117,9 +117,14 @@ After the formatting fix and proof reuse, a full check took 20 min 15 s
 and passed. Cache state and load differed; this is not a controlled speedup.
 Lean elaboration and kernel reduction use CPU and RAM. Extra Nix
 workers cannot share one Lake job. The [subflake](../subprojects/confirmation-wall/kernel2/flake.nix)
-keys proofs on Lean sources and protected policy. Separate fixtures and
+keys proofs on Lean sources, the proof scanner and protected policy.
+The post-migration clean build measured 218 s for `Engine.Laws`. Separate fixtures and
 native builds take writable copies of a successful clean build's Lake
 output (81 MiB). Changing OCaml no longer invalidates that proof result.
+On December 13 the verification run with proofs cached and a fresh
+`mm2-tests` took 5 min 26 s (`--cores 2 --max-jobs 2`, desktop).
+The native test log built `Engine:shared` but did not rebuild `Engine.Laws`
+in its initial Lake build. The isolated policy rebuild remains necessary.
 Use the pinned dev shell and incremental Lake for proof editing;
 run the independent flake check for acceptance.
 
@@ -176,7 +181,7 @@ nix run .#selection
 nix build --no-link .#checks.x86_64-linux.style
 
 # Verify moved confirmation-wall Kernel v2 sub-flake
-nix flake check -L ./subprojects/confirmation-wall/kernel2
+nix flake check --builders '' --cores 2 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
 ```
 
 `nix run .#test` also runs machine-local tests, some requiring real data.

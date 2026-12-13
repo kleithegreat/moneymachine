@@ -47,7 +47,7 @@
    Missing/unpinned hashes, invalid formats, degenerate draws, or missing
    mis-roundings FAIL, never skip.
 
-   OUTPUT is the complete ordered result transcript, used by tests/x4-hosts.sh
+   OUTPUT is the complete ordered result transcript, used by --hosts
    for two actual hosts and the -FMA launch.
    No order/value-order test, precision ladder, or lower-bound fallback remains. *)
 
@@ -186,10 +186,7 @@ let verify_checksums dir inputs_sha =
   check
     "SHA256SUMS must cover all and only the 7 input files without duplicates"
     (List.sort String.compare entries = required);
-  let status =
-    Sys.command ("cd " ^ Filename.quote dir ^ " && sha256sum -c --quiet SHA256SUMS")
-  in
-  check "test-12 input hashes" (status = 0)
+  Local_support.verify dir "SHA256SUMS"
 ;;
 
 let read_bits path =
@@ -507,8 +504,8 @@ let is_forbidden_engine_symbol sym =
   contains_ci base "mm2_test_mpfr"
   || contains_ci base "crlibm"
   || contains_ci base "core_math"
-  || base = "cr_exp"
-  || base = "cr_log"
+  || String.starts_with ~prefix:"cr_exp" base
+  || String.starts_with ~prefix:"cr_log" base
   || List.mem
        base
        [ "exp"
@@ -545,11 +542,13 @@ let is_forbidden_mm2_symbol sym =
   contains_ci s "mm2_test_mpfr"
   || contains_ci s "crlibm"
   || contains_ci s "core_math"
+  || contains_ci s " cr_exp"
+  || contains_ci s " cr_log"
   || contains_ci s "lean_float_exp"
   || contains_ci s "lean_float_log"
 ;;
 
-let check_nm_undefined_engine path =
+let check_object path =
   let status, out = command "nm" [ "-u"; path ] in
   check ("nm -u failed on engine object " ^ path) (status = Unix.WEXITED 0);
   List.iter
@@ -561,6 +560,11 @@ let check_nm_undefined_engine path =
          if is_forbidden_engine_symbol sym
          then failwith ("forbidden symbol reference in engine object " ^ path ^ ": " ^ sym)))
     (String.split_on_char '\n' out);
+  out
+;;
+
+let check_nm_undefined_engine path =
+  let out = check_object path in
   check
     ("engine archive must reference mpfr_exp and mpfr_log: " ^ path)
     (contains_ci out "mpfr_exp" && contains_ci out "mpfr_log");
@@ -610,7 +614,7 @@ let check_mm2_binary path =
     (String.split_on_char '\n' combined)
 ;;
 
-let check_linkage_hygiene () =
+let check_linkage_hygiene ?(strict = false) () =
   let exe = self_executable () in
   let exe_dir = Filename.dirname exe in
   let engine_lib =
@@ -640,14 +644,31 @@ let check_linkage_hygiene () =
           if Sys.file_exists rel then Some (Unix.realpath rel) else None
         | None -> None)
   in
-  let require_hygiene = Sys.getenv_opt "MM2_REQUIRE_HYGIENE" = Some "1" in
+  let mm2_bin =
+    match mm2_bin with
+    | None when strict ->
+      String.split_on_char ':' (Sys.getenv "PATH")
+      |> List.map (fun dir -> Filename.concat dir "mm2")
+      |> List.find_opt Sys.file_exists
+    | other -> other
+  in
+  let require_hygiene = strict || Sys.getenv_opt "MM2_REQUIRE_HYGIENE" = Some "1" in
   (match engine_lib with
    | Some lib -> check_nm_undefined_engine lib
    | None ->
      if require_hygiene
      then failwith "MM2_ENGINE_LIB required for linkage/symbol hygiene check");
   match mm2_bin with
-  | Some bin -> check_mm2_binary bin
+  | Some bin ->
+    check_mm2_binary bin;
+    if strict
+    then
+      X4_hosts.check_build
+        ~exe
+        ~bin
+        ~lib:(Sys.getenv "MM2_ENGINE_LIB")
+        ~contains:contains_ci
+        ~check_object:(fun file -> ignore (check_object file : string))
   | None ->
     if require_hygiene
     then failwith "production mm2 binary required for linkage/symbol hygiene check"
@@ -739,14 +760,36 @@ let run_glibc_path_check tunable op draws_path listed_path =
 
 let () =
   match Array.to_list Sys.argv with
+  | [ _; "--check-recipe" ] -> X4_hosts.check_recipe pinned_recipe_sha256
+  | [ _; "--check-linkage" ] -> check_linkage_hygiene ~strict:true ()
+  | [ _; "--hosts"; first; second; dir; pin; out ] ->
+    check "distinct hosts required" (first <> second);
+    verify_checksums dir pin;
+    check_linkage_hygiene ~strict:true ();
+    X4_hosts.run
+      ~exe:(self_executable ())
+      ~lib:(Sys.getenv "MM2_ENGINE_LIB")
+      ~sha:sha256_of
+      ~recipe:pinned_recipe_sha256
+      ~first
+      ~second
+      ~dir
+      ~pin
+      ~out
   | [ _; "--check-glibc-path"; op_s; draws_path; listed_path ] ->
     let op = int_of_string op_s in
     check "op must be 0 or 1" (op = 0 || op = 1);
     check_glibc_path_mode op draws_path listed_path
   | _ ->
-    let dir, inputs_sha, output =
+    let dir, inputs_sha, open_result =
       match Array.to_list Sys.argv with
-      | [ _; dir; inputs_sha; output ] -> dir, inputs_sha, output
+      | [ _; "--stream"; dir; pin ] ->
+        (* Reserve SSH stdout exclusively for the transcript, including during
+           subprocess checks. Keep ordinary diagnostics on stderr. *)
+        let fd = Unix.dup ~cloexec:true Unix.stdout in
+        Unix.dup2 Unix.stderr Unix.stdout;
+        dir, pin, fun () -> Unix.out_channel_of_descr fd
+      | [ _; dir; inputs_sha; output ] -> dir, inputs_sha, fun () -> open_out_bin output
       | _ -> failwith "usage: x4_local.exe INPUT_DIR INPUTS_SHA256 OUTPUT"
     in
     verify_checksums dir inputs_sha;
@@ -1005,7 +1048,7 @@ let () =
       @ boundaries
       @ specials
     in
-    let channel = open_out_bin output in
+    let channel = open_result () in
     Fun.protect
       ~finally:(fun () -> close_out channel)
       (fun () -> batches channel arguments);

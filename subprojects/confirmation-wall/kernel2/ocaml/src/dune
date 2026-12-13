@@ -1,5 +1,6 @@
 (library
  (name mm2_lean)
+ (modules :standard \ link_flags)
  (libraries yojson)
  (foreign_stubs
   (language c)
@@ -12,22 +13,16 @@
  (lint
   (pps ppx_js_style)))
 
-(rule
- (targets c-flags.sexp)
- (deps
-  link-flags.sh
-  (env_var MM2_ENGINE_LIB))
- (action
-  (with-stdout-to
-   c-flags.sexp
-   (run sh link-flags.sh cflags))))
+(executable
+ (name link_flags)
+ (modules link_flags)
+ (libraries unix)
+ (lint
+  (pps ppx_js_style)))
 
 (rule
- (targets libs.sexp)
+ (targets c-flags.sexp libs.sexp)
  (deps
-  link-flags.sh
   (env_var MM2_ENGINE_LIB))
  (action
-  (with-stdout-to
-   libs.sexp
-   (run sh link-flags.sh libs))))
+  (run %{exe:link_flags.exe})))

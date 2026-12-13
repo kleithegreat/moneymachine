@@ -32,7 +32,7 @@
    return as canonical decimal strings; put_placed errors are E_DECIMAL.
    Decimal.place places signed digits, removes fractional trailing zeros, and
    receives no scale. The independent oracle below never calls that reader.
-   The existing kernel2/tests/flake-lock.sh remains the lock-identity test.
+   The mm2-tests derivation checks lock identity.
 
    The tests must show (brief 3, step 1, verbatim):
    1. `10 × 0.9775` is `9.775` and rounds to itself as a buy on a grid of 0.001; `10 × 1.0056` to `10.056` as a sell; `1.93` coins are 193 lots and `0.29` are 29.

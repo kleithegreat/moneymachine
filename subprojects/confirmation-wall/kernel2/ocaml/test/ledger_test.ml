@@ -46,7 +46,7 @@
    4. Layer 1: see layer1.ml, a local executable, deliberately NOT @runtest;
       venue_test.ml runs the made-up whole-number arithmetic cases in @runtest.
    5. The replay is admitted like a run: a fill dated in an unreleased protected window rejects it, and its result is written through the same two ledger rows (from step 9; until then the test is marked as waiting on it).
-   The existing kernel2/tests/flake-lock.sh checks the unchanged flake.lock.
+   The mm2-tests derivation checks lock identity.
 *)
 
 module L = Mm2_lean.Ledger

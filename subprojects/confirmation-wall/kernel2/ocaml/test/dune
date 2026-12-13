@@ -41,14 +41,16 @@
  (lint
   (pps ppx_js_style)))
 
-(rule
- (alias runtest)
+(test
+ (name check_test)
+ (modules check_test)
+ (libraries events_support yojson unix)
  (deps
-  %{exe:../bin/mm2.exe}
-  check.sh
   (glob_files fixtures/*.prog))
  (action
-  (run sh check.sh %{exe:../bin/mm2.exe} fixtures)))
+  (run %{test} %{exe:../bin/mm2.exe}))
+ (lint
+  (pps ppx_js_style)))
 
 (library
  (name events_support)
@@ -82,9 +84,8 @@
  (name protected_test)
  (modules protected_test)
  (libraries events_support mm2_identity)
- (deps scripts/protected-build.sh)
  (action
-  (run %{test} %{exe:../bin/mm2.exe} scripts/protected-build.sh))
+  (run %{test} %{exe:../bin/mm2.exe}))
  (lint
   (pps ppx_js_style)))
 
@@ -120,10 +121,24 @@
  (lint
   (pps ppx_js_style)))
 
+(library
+ (name local_support)
+ (modules local_support)
+ (libraries unix)
+ (lint
+  (pps ppx_js_style)))
+
+(executable
+ (name local_gate)
+ (modules local_gate)
+ (libraries local_support unix)
+ (lint
+  (pps ppx_js_style)))
+
 (executable
  (name b4_local)
  (modules b4_local)
- (libraries events_support mm2_lean x4_test_oracle yojson unix)
+ (libraries events_support local_support mm2_lean x4_test_oracle yojson unix)
  (lint
   (pps ppx_js_style)))
 
@@ -148,20 +163,25 @@
  (lint
   (pps ppx_js_style)))
 
+; Lean fixtures against the Lake build MM2_ENGINE_LIB selects (lean_fixture.ml).
+
+(executable
+ (name lean_fixture)
+ (modules lean_fixture)
+ (libraries unix)
+ (lint
+  (pps ppx_js_style)))
+
 (rule
  (alias runtest)
- (deps
-  scripts/grid-at.sh
-  fixtures/grid-at.lean
-  %{env:MM2_ENGINE_LIB=missing-engine-archive})
+ (deps fixtures/grid-at.lean %{env:MM2_ENGINE_LIB=missing-engine-archive})
  (action
-  (run sh scripts/grid-at.sh fixtures/grid-at.lean)))
+  (run %{exe:lean_fixture.exe} exact fixtures/grid-at.lean)))
 
 ; Step 3 test 7: the original step-1, step-3 and step-4 sandbox tests run
 ; unedited against the same engine, alongside the new reading regressions.
-; tests/fast-readings.sh adds archive_local, the whole B4 corpus and the wall-clock
-; speed tests (tests/speed-local.sh: their limits hold on this desktop only) locally;
-; tests/engine-proofs.sh holds the X3/X2/C1/C2 axiom listing.
+; local_gate adds archive_local, the whole B4 corpus and desktop speed tests.
+; The engine-proofs-fixtures flake check verifies the law listing.
 
 (alias
  (name step3-fast-readings)
@@ -171,16 +191,15 @@
 (rule
  (alias runtest)
  (deps
-  scripts/orders-crossings.sh
   fixtures/orders-crossings.lean
   fixtures/orders.lean
   fixtures/x4-specials.lean
   %{env:MM2_ENGINE_LIB=missing-engine-archive})
  (action
   (progn
-   (run sh scripts/orders-crossings.sh fixtures/orders-crossings.lean)
-   (run sh scripts/orders-crossings.sh fixtures/orders.lean)
-   (run sh scripts/orders-crossings.sh fixtures/x4-specials.lean))))
+   (run %{exe:lean_fixture.exe} shared fixtures/orders-crossings.lean)
+   (run %{exe:lean_fixture.exe} shared fixtures/orders.lean)
+   (run %{exe:lean_fixture.exe} shared fixtures/x4-specials.lean))))
 
 (alias
  (name step5-orders)
@@ -202,14 +221,28 @@
 
 (executable
  (name x4_local)
- (modules x4_local)
- (libraries events_support mm2_lean x4_test_oracle unix yojson)
+ (modules x4_local x4_hosts)
+ (libraries
+  events_support
+  local_support
+  mm2_lean
+  x4_test_oracle
+  unix
+  yojson
+  digestif)
  (lint
   (pps ppx_js_style)))
 
 (executable
  (name x4_reference_local)
  (modules x4_reference_local)
- (libraries events_support unix yojson)
+ (libraries events_support local_support unix yojson)
+ (lint
+  (pps ppx_js_style)))
+
+(executable
+ (name local_tools_test)
+ (modules local_tools_test)
+ (libraries local_support unix)
  (lint
   (pps ppx_js_style)))
