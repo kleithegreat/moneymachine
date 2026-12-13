@@ -209,12 +209,54 @@ let serve_view ~root parts =
                       (Render.render_text_page ~docs ~rel_path:rel ~content)))))
 ;;
 
+(* Lists one directory level of the catalog so large archives such as audit/
+   are navigated by hierarchy instead of being listed in the sidebar. *)
+let serve_browse ~root ~month parts =
+  let docs = Catalog.discover_docs ~root in
+  match decode_components parts with
+  | Error msg ->
+    html_resp ~code:400 (Render.render_error_page ~docs ~code:400 ~message:msg)
+  | Ok decoded ->
+    let joined =
+      List.filter decoded ~f:(fun s -> not (String.is_empty s)) |> String.concat ~sep:"/"
+    in
+    let checked =
+      if String.is_empty joined then Ok "" else Catalog.sanitize_rel_path joined
+    in
+    (match checked with
+     | Error msg ->
+       html_resp ~code:403 (Render.render_error_page ~docs ~code:403 ~message:msg)
+     | Ok dir ->
+       if (not (String.is_empty dir)) && (Nav.listing ~docs ~dir).doc_count = 0
+       then
+         html_resp
+           ~code:404
+           (Render.render_error_page
+              ~docs
+              ~code:404
+              ~message:("no documents under " ^ dir))
+       else html_resp ~code:200 (Render.render_browse_page ~docs ~dir ~month))
+;;
+
+(* Redirect the repository's instructions alias without serving symlinks. *)
+let instructions_alias root =
+  try
+    String.equal (Core_unix.readlink (Filename.concat root "CLAUDE.md")) "AGENTS.md"
+  with
+  | Core_unix.Unix_error _ -> false
+;;
+
 let dispatch ~root ~meth ~path_components ~query =
   let resp =
     match meth with
     | `GET | `HEAD ->
-      let q_param =
-        List.Assoc.find query "q" ~equal:String.equal |> Option.value ~default:""
+      let param name =
+        List.Assoc.find query name ~equal:String.equal |> Option.value ~default:""
+      in
+      let q_param = param "q" in
+      let within = String.strip (param "in") ~drop:(Char.equal '/') in
+      let month =
+        Option.some_if (not (String.is_empty (param "month"))) (param "month")
       in
       (match path_components with
        | [] -> redirect_resp "/view/wiki/index.md"
@@ -227,11 +269,18 @@ let dispatch ~root ~meth ~path_components ~query =
          json_resp (Catalog.index_to_yojson (Catalog.discover_docs ~root))
        | [ "api"; "search" ] ->
          json_resp
-           (Catalog.search_to_yojson ~query:q_param (Catalog.search ~root ~query:q_param))
+           (Catalog.search_to_yojson
+              ~query:q_param
+              (Catalog.search_in ~root ~within ~query:q_param))
        | [ "search" ] ->
          let docs = Catalog.discover_docs ~root in
-         let hits = Catalog.search ~root ~query:q_param in
-         html_resp ~code:200 (Render.render_search_page ~docs ~query:q_param ~hits)
+         let hits = Catalog.search_in ~root ~within ~query:q_param in
+         html_resp
+           ~code:200
+           (Render.render_search_page ~docs ~query:q_param ~within ~hits)
+       | "browse" :: rest -> serve_browse ~root ~month rest
+       | [ (("raw" | "view") as route); "CLAUDE.md" ] when instructions_alias root ->
+         redirect_resp ("/" ^ route ^ "/AGENTS.md")
        | "raw" :: rest -> serve_raw ~root rest
        | "view" :: rest -> serve_view ~root rest
        | _ ->

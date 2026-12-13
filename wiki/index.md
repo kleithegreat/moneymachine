@@ -12,5 +12,6 @@ Start with [current progress](progress.md) or the [research plan](research/agend
 | How do I run it? | [Experiments](research/experiments.md) · [Commands](operations.md) · [Known pitfalls](quirks.md) · [Cluster](cluster.md) |
 
 From the repository root, run `nix run .#wiki` and open
-[localhost:8080](http://127.0.0.1:8080/). Search from a shell:
-`nix run .#mmwiki -- search --root . "funding"`.
+[localhost:8080](http://127.0.0.1:8080/). Choose **All documents** to browse
+by folder or **Audit archive** to search the evidence. Search from a shell:
+`nix run .#mmwiki -- search --root . "funding"` (add `--in audit` to narrow it).

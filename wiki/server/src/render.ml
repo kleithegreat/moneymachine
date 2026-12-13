@@ -42,6 +42,12 @@ let render_markdown_html md =
   Cmarkit_html.of_doc ~safe:true doc
 ;;
 
+let view_href path = "/view/" ^ url_encode_path path
+
+let browse_href dir =
+  if String.is_empty dir then "/browse" else "/browse/" ^ url_encode_path dir
+;;
+
 let css =
   {|
 :root { color-scheme: light dark; --bg: #fdfdfd; --fg: #181a1f; --muted: #5f6672; --panel: #f4f5f7; --border: #dde1e7; --accent: #0969da; --code-bg: #f1f3f5; }
@@ -50,19 +56,45 @@ let css =
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; }
+.skip-link { position: absolute; left: -999px; top: 0.5rem; z-index: 10; padding: 0.35rem 0.7rem; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px; }
+.skip-link:focus { left: 0.5rem; }
 .layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 100vh; }
-aside { background: var(--panel); border-right: 1px solid var(--border); padding: 1rem; overflow-y: auto; max-height: 100vh; position: sticky; top: 0; }
-aside h1 { font-size: 1rem; margin: 0 0 0.75rem 0; }
-aside form { display: flex; gap: 0.35rem; margin-bottom: 1rem; }
-aside input[type="search"] { flex: 1; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font-size: 0.85rem; }
-aside button { padding: 0.35rem 0.6rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); cursor: pointer; font-size: 0.85rem; }
-aside h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 1rem 0 0.35rem 0; }
+aside { background: var(--panel); border-right: 1px solid var(--border); padding: 1rem 0.85rem 1.5rem; overflow-y: auto; max-height: 100vh; position: sticky; top: 0; }
+aside .brand { font-size: 1rem; font-weight: 700; margin: 0 0 0.75rem 0.35rem; }
+aside .brand a { color: inherit; text-decoration: none; }
+form.search { display: flex; gap: 0.35rem; margin-bottom: 0.75rem; }
+main form.search { max-width: 32rem; margin: 0.75rem 0 1.25rem; }
+input[type="search"] { flex: 1; min-width: 0; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font-size: 0.85rem; }
+button, .nav-toggle-label { padding: 0.35rem 0.6rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); cursor: pointer; font-size: 0.85rem; }
+.nav-toggle, .nav-toggle-label { display: none; }
+aside h2, aside summary { display: flex; align-items: center; gap: 0.4rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 1rem 0 0.3rem 0; padding: 0.1rem 0.35rem; }
+aside .nav-section:first-child > h2 { margin-top: 0.25rem; }
+aside summary { cursor: pointer; list-style: none; border-radius: 4px; }
+aside summary::-webkit-details-marker { display: none; }
+aside summary::after { content: "\25B8"; margin-left: auto; font-size: 0.8rem; transition: transform 0.15s; }
+aside details[open] > summary::after { transform: rotate(90deg); }
+aside summary:hover { color: var(--fg); background: var(--border); }
 aside ul { list-style: none; margin: 0; padding: 0; }
-aside li a { display: block; padding: 0.18rem 0.35rem; border-radius: 4px; color: var(--fg); text-decoration: none; font-size: 0.86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+aside ul.sub { margin: 0.1rem 0 0.25rem 0.75rem; padding-left: 0.4rem; border-left: 1px solid var(--border); }
+aside li a { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.18rem 0.35rem; border-radius: 4px; color: var(--fg); text-decoration: none; font-size: 0.86rem; }
+aside li a .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 aside li a:hover, aside li a.active { background: var(--border); color: var(--accent); }
-main { padding: 1.5rem 2.5rem; max-width: 960px; }
+aside li a.active { font-weight: 600; }
+aside a.folder .count::after { content: " \203A"; }
+.count { color: var(--muted); font-size: 0.75rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visible, .nav-toggle:focus-visible + .nav-toggle-label { outline: 2px solid var(--accent); outline-offset: 1px; }
+main { padding: 1.5rem 2.5rem; max-width: 960px; min-width: 0; overflow-wrap: anywhere; }
 header.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding-bottom: 0.75rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; color: var(--muted); }
 header.topbar a { color: var(--accent); text-decoration: none; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-width: 0; overflow-wrap: anywhere; }
+.crumbs .sep { color: var(--muted); opacity: 0.6; }
+.crumbs [aria-current] { color: var(--fg); }
+.meta { color: var(--muted); font-size: 0.9rem; }
+ul.listing { list-style: none; margin: 0.25rem 0 1.25rem; padding: 0; }
+ul.listing li { display: flex; align-items: baseline; gap: 0.75rem; padding: 0.3rem 0.2rem; border-bottom: 1px solid var(--border); }
+ul.listing li a { flex: 1; min-width: 0; overflow-wrap: anywhere; text-decoration: none; }
+ul.listing li a:hover { text-decoration: underline; }
+ul.listing .file { color: var(--muted); font-size: 0.8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); border-radius: 4px; }
 code { padding: 0.12rem 0.32rem; font-size: 0.88em; }
@@ -72,53 +104,149 @@ table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
 th, td { border: 1px solid var(--border); padding: 0.45rem 0.65rem; text-align: left; }
 th { background: var(--panel); }
 blockquote { border-left: 3px solid var(--border); margin: 1rem 0; padding: 0.15rem 1rem; color: var(--muted); }
-@media (max-width: 820px) { .layout { grid-template-columns: 1fr; } aside { position: static; max-height: none; border-right: none; border-bottom: 1px solid var(--border); } main { padding: 1rem; } }
+@media (max-width: 820px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  aside { position: static; max-height: none; border-right: none; border-bottom: 1px solid var(--border); padding: 0.75rem; }
+  .nav-toggle { display: block; position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .nav-toggle-label { display: flex; justify-content: space-between; align-items: center; }
+  .sidebar-nav { display: none; }
+  .nav-toggle:checked ~ .sidebar-nav { display: block; }
+  main { padding: 1rem; }
+  table { display: block; overflow-x: auto; }
+  aside li a, aside summary { padding-block: 0.5rem; }
+  aside li a .label { white-space: normal; overflow-wrap: anywhere; }
+  ul.listing li { flex-wrap: wrap; gap: 0.1rem 0.75rem; }
+}
 |}
 ;;
 
-let render_sidebar ~docs ~active_path ~query =
-  let grouped =
-    List.fold docs ~init:[] ~f:(fun acc (doc : Catalog.doc_entry) ->
-      match List.Assoc.find acc doc.category ~equal:String.equal with
-      | Some items ->
-        List.Assoc.add acc doc.category (items @ [ doc ]) ~equal:String.equal
-      | None -> acc @ [ doc.category, [ doc ] ])
+let nav_href (target : Nav.target) =
+  match target with
+  | Nav.Page path -> view_href path
+  | Nav.Folder dir -> browse_href dir
+;;
+
+let rec add_nav_item buf (item : Nav.item) =
+  let is_folder =
+    match item.target with
+    | Nav.Folder _ -> true
+    | Nav.Page _ -> false
   in
-  let buf = Buffer.create 4096 in
-  Buffer.add_string buf "<aside>";
-  Buffer.add_string
-    buf
-    {|<h1><a href="/view/wiki/index.md" style="text-decoration:none;color:inherit">moneymachine wiki</a></h1>|};
+  let classes =
+    List.filter_opt
+      [ Option.some_if item.current "active"; Option.some_if is_folder "folder" ]
+  in
+  let cls =
+    if List.is_empty classes
+    then ""
+    else sprintf " class=\"%s\"" (String.concat ~sep:" " classes)
+  in
+  let aria =
+    match item.current, is_folder with
+    | false, _ -> ""
+    | true, false -> " aria-current=\"page\""
+    | true, true -> " aria-current=\"location\""
+  in
+  let count =
+    match item.count with
+    | Some n -> sprintf "<span class=\"count\">%d</span>" n
+    | None -> ""
+  in
   Buffer.add_string
     buf
     (sprintf
-       {|<form action="/search" method="get"><input type="search" name="q" value="%s" placeholder="Search docs..."/><button type="submit">Go</button></form>|}
-       (html_escape query));
-  List.iter grouped ~f:(fun (cat, items) ->
-    Buffer.add_string buf (sprintf "<h2>%s</h2><ul>" (html_escape cat));
-    List.iter items ~f:(fun (doc : Catalog.doc_entry) ->
-      let cls =
-        match active_path with
-        | Some p when String.equal p doc.path -> " class=\"active\""
-        | Some _ | None -> ""
-      in
-      let href = "/view/" ^ url_encode_path doc.path in
-      let label = html_escape doc.title in
-      Buffer.add_string
-        buf
-        (sprintf
-           "<li><a%s href=\"%s\" title=\"%s\">%s</a></li>"
-           cls
-           href
-           (html_escape doc.path)
-           label));
+       "<li><a%s%s href=\"%s\" title=\"%s\"><span class=\"label\">%s</span>%s</a>"
+       cls
+       aria
+       (nav_href item.target)
+       (html_escape item.tooltip)
+       (html_escape item.label)
+       count);
+  if not (List.is_empty item.children)
+  then (
+    Buffer.add_string buf "<ul class=\"sub\">";
+    List.iter item.children ~f:(add_nav_item buf);
     Buffer.add_string buf "</ul>");
-  Buffer.add_string buf "</aside>";
+  Buffer.add_string buf "</li>"
+;;
+
+let add_nav_section buf (section : Nav.section) =
+  let heading = html_escape section.heading in
+  if section.collapsible
+  then
+    Buffer.add_string
+      buf
+      (sprintf
+         "<details class=\"nav-section\"%s><summary><span>%s</span><span \
+          class=\"count\">%d</span></summary><ul>"
+         (if section.expanded then " open" else "")
+         heading
+         section.total)
+  else
+    Buffer.add_string
+      buf
+      (sprintf "<section class=\"nav-section\"><h2>%s</h2><ul>" heading);
+  List.iter section.items ~f:(add_nav_item buf);
+  Buffer.add_string
+    buf
+    (if section.collapsible then "</ul></details>" else "</ul></section>")
+;;
+
+(* Without scripts: native <details> folds secondary sections, and on narrow
+   screens a checkbox toggles the whole list so content is not pushed below it. *)
+let render_sidebar ~docs ~here ~query =
+  let buf = Buffer.create 8192 in
+  Buffer.add_string buf "<aside>";
+  Buffer.add_string
+    buf
+    {|<div class="brand"><a href="/view/wiki/index.md">moneymachine wiki</a></div>|};
+  Buffer.add_string
+    buf
+    (sprintf
+       {|<form class="search" role="search" action="/search" method="get"><input type="search" name="q" value="%s" placeholder="Search docs..." aria-label="Search all documents"/><button type="submit">Go</button></form>|}
+       (html_escape query));
+  Buffer.add_string
+    buf
+    {|<input type="checkbox" id="nav-toggle" class="nav-toggle"/><label for="nav-toggle" class="nav-toggle-label"><span>Navigation</span><span aria-hidden="true">&#9776;</span></label>|};
+  Buffer.add_string buf {|<nav class="sidebar-nav" aria-label="Wiki">|};
+  List.iter (Nav.build ~docs ~here) ~f:(add_nav_section buf);
+  Buffer.add_string buf "</nav></aside>";
   Buffer.contents buf
 ;;
 
-let shell ~docs ~active_path ~page_title ~topbar ~body_html ?(query = "") () =
-  let sidebar = render_sidebar ~docs ~active_path ~query in
+(* Source-only directories have a file listing but no catalog entry. *)
+let breadcrumbs ~docs rel =
+  let parts = String.split rel ~on:'/' |> List.filter ~f:(Fn.non String.is_empty) in
+  let last = List.length parts - 1 in
+  let root =
+    if List.is_empty parts
+    then {|<span aria-current="page">All documents</span>|}
+    else {|<a href="/browse">All documents</a>|}
+  in
+  let crumbs =
+    List.mapi parts ~f:(fun i seg ->
+      if i = last
+      then sprintf {|<span aria-current="page">%s</span>|} (html_escape seg)
+      else (
+        let dir = String.concat ~sep:"/" (List.take parts (i + 1)) in
+        let has_docs =
+          List.exists docs ~f:(fun (d : Catalog.doc_entry) ->
+            String.is_prefix d.path ~prefix:(dir ^ "/"))
+        in
+        sprintf
+          {|<a href="%s">%s</a>|}
+          (if has_docs then browse_href dir else view_href dir)
+          (html_escape seg)))
+  in
+  sprintf
+    {|<nav class="crumbs" aria-label="Breadcrumb">%s</nav>|}
+    (String.concat
+       ~sep:{|<span class="sep" aria-hidden="true">/</span>|}
+       (root :: crumbs))
+;;
+
+let shell ~docs ~here ~page_title ~topbar ~body_html ?(query = "") () =
+  let sidebar = render_sidebar ~docs ~here ~query in
   sprintf
     {|<!DOCTYPE html>
 <html lang="en">
@@ -129,9 +257,10 @@ let shell ~docs ~active_path ~page_title ~topbar ~body_html ?(query = "") () =
 <style>%s</style>
 </head>
 <body>
+<a class="skip-link" href="#content">Skip to content</a>
 <div class="layout">
 %s
-<main>
+<main id="content">
 <header class="topbar">%s</header>
 %s
 </main>
@@ -150,22 +279,22 @@ let render_doc_page ~docs ~rel_path ~title ~markdown =
   let raw_href = "/raw/" ^ url_encode_path rel_path in
   let topbar =
     sprintf
-      "<span>%s</span><span><a href=\"%s\">Raw Markdown</a> &middot; <a \
-       href=\"/api/index\">JSON Index</a></span>"
-      (html_escape rel_path)
+      "%s<span><a href=\"%s\">Raw Markdown</a> &middot; <a href=\"/api/index\">JSON \
+       Index</a></span>"
+      (breadcrumbs ~docs rel_path)
       raw_href
   in
   let body_html = render_markdown_html markdown in
-  shell ~docs ~active_path:(Some rel_path) ~page_title:title ~topbar ~body_html ()
+  shell ~docs ~here:(Some (Nav.Page rel_path)) ~page_title:title ~topbar ~body_html ()
 ;;
 
 let render_text_page ~docs ~rel_path ~content =
   let raw_href = "/raw/" ^ url_encode_path rel_path in
   let topbar =
     sprintf
-      "<span>%s</span><span><a href=\"%s\">Raw File</a> &middot; <a \
-       href=\"/api/index\">JSON Index</a></span>"
-      (html_escape rel_path)
+      "%s<span><a href=\"%s\">Raw File</a> &middot; <a href=\"/api/index\">JSON \
+       Index</a></span>"
+      (breadcrumbs ~docs rel_path)
       raw_href
   in
   let body_html =
@@ -174,7 +303,7 @@ let render_text_page ~docs ~rel_path ~content =
       (html_escape rel_path)
       (html_escape content)
   in
-  shell ~docs ~active_path:(Some rel_path) ~page_title:rel_path ~topbar ~body_html ()
+  shell ~docs ~here:(Some (Nav.Page rel_path)) ~page_title:rel_path ~topbar ~body_html ()
 ;;
 
 let render_dir_page ~docs ~rel_dir ~entries =
@@ -188,22 +317,170 @@ let render_dir_page ~docs ~rel_dir ~entries =
         (html_escape name))
     |> String.concat ~sep:"\n"
   in
+  let browse =
+    if (Nav.listing ~docs ~dir:rel_dir).doc_count = 0
+    then ""
+    else sprintf "<a href=\"%s\">Browse documents</a> &middot; " (browse_href rel_dir)
+  in
   let topbar =
     sprintf
-      "<span>Directory: %s</span><span><a href=\"/api/index\">JSON Index</a></span>"
-      (html_escape (if String.is_empty rel_dir then "/" else rel_dir))
+      "%s<span>%s<a href=\"/api/index\">JSON Index</a></span>"
+      (breadcrumbs ~docs rel_dir)
+      browse
   in
   let body_html = sprintf "<h1>Index of %s</h1><ul>%s</ul>" (html_escape rel_dir) items in
-  shell ~docs ~active_path:None ~page_title:("Index: " ^ rel_dir) ~topbar ~body_html ()
+  shell
+    ~docs
+    ~here:(Some (Nav.Folder rel_dir))
+    ~page_title:("Index: " ^ rel_dir)
+    ~topbar
+    ~body_html
+    ()
 ;;
 
-let render_search_page ~docs ~query ~hits =
-  let api_href = "/api/search?q=" ^ url_encode_query query in
+let scoped_search_form ~within ~query =
+  let hidden =
+    if String.is_empty within
+    then ""
+    else sprintf {|<input type="hidden" name="in" value="%s"/>|} (html_escape within)
+  in
+  let where = if String.is_empty within then "all documents" else within ^ "/" in
+  sprintf
+    {|<form class="search" role="search" action="/search" method="get"><input type="search" name="q" value="%s" placeholder="Search %s" aria-label="Search %s"/>%s<button type="submit">Search</button></form>|}
+    (html_escape query)
+    (html_escape where)
+    (html_escape where)
+    hidden
+;;
+
+(* Directories with more direct documents than this page dated names by month. *)
+let browse_page_limit = 100
+
+let render_browse_page ~docs ~dir ~month =
+  let listing = Nav.listing ~docs ~dir in
+  let heading = if String.is_empty dir then "All documents" else dir ^ "/" in
+  let page_row (d : Catalog.doc_entry) =
+    sprintf
+      "<li><a href=\"%s\">%s</a><span class=\"file\">%s</span></li>"
+      (view_href d.path)
+      (html_escape d.title)
+      (html_escape (Filename.basename d.path))
+  in
+  let page_list pages =
+    sprintf "<ul class=\"listing\">%s</ul>" (String.concat (List.map pages ~f:page_row))
+  in
+  let month_of_doc (d : Catalog.doc_entry) = Nav.month_of (Filename.basename d.path) in
+  let dated, undated =
+    List.partition_tf listing.pages ~f:(fun d -> Option.is_some (month_of_doc d))
+  in
+  let folders_html =
+    if List.is_empty listing.folders
+    then ""
+    else
+      List.map listing.folders ~f:(fun (name, count) ->
+        let sub = if String.is_empty dir then name else dir ^ "/" ^ name in
+        sprintf
+          "<li><a href=\"%s\">%s/</a><span class=\"count\">%d</span></li>"
+          (browse_href sub)
+          (html_escape name)
+          count)
+      |> String.concat
+      |> sprintf "<h2>Folders</h2><ul class=\"listing\">%s</ul>"
+  in
+  let pages_html =
+    match month with
+    | Some m ->
+      let in_month =
+        List.filter dated ~f:(fun d ->
+          Option.equal String.equal (month_of_doc d) (Some m))
+      in
+      sprintf
+        "<h2>%s</h2><p class=\"meta\">%d documents &middot; <a href=\"%s\">All \
+         months</a></p>%s"
+        (html_escape m)
+        (List.length in_month)
+        (browse_href dir)
+        (if List.is_empty in_month
+         then "<p>No documents for this month.</p>"
+         else page_list in_month)
+    | None when List.length listing.pages > browse_page_limit && not (List.is_empty dated)
+      ->
+      let months =
+        List.filter_map dated ~f:month_of_doc
+        |> List.sort_and_group ~compare:String.compare
+        |> List.filter_map ~f:(function
+          | m :: _ as group -> Some (m, List.length group)
+          | [] -> None)
+        |> List.rev
+      in
+      let month_rows =
+        List.map months ~f:(fun (m, count) ->
+          sprintf
+            "<li><a href=\"%s?month=%s\">%s</a><span class=\"count\">%d</span></li>"
+            (browse_href dir)
+            (url_encode_query m)
+            (html_escape m)
+            count)
+        |> String.concat
+      in
+      sprintf
+        "%s<h2>By month</h2><ul class=\"listing\">%s</ul>"
+        (if List.is_empty undated then "" else "<h2>Documents</h2>" ^ page_list undated)
+        month_rows
+    | None ->
+      if List.is_empty listing.pages
+      then ""
+      else "<h2>Documents</h2>" ^ page_list listing.pages
+  in
+  let overview =
+    List.find listing.pages ~f:(fun (d : Catalog.doc_entry) ->
+      List.mem [ "index.md"; "README.md" ] (Filename.basename d.path) ~equal:String.equal)
+    |> Option.value_map ~default:"" ~f:(fun (d : Catalog.doc_entry) ->
+      sprintf
+        "<p>Overview: <a href=\"%s\">%s</a></p>"
+        (view_href d.path)
+        (html_escape d.title))
+  in
+  let body_html =
+    sprintf
+      "<h1>%s</h1><p class=\"meta\">%d documents%s</p>%s%s%s%s"
+      (html_escape heading)
+      listing.doc_count
+      (match List.length listing.folders with
+       | 0 -> ""
+       | n -> sprintf " in %d folders" n)
+      (scoped_search_form ~within:dir ~query:"")
+      overview
+      folders_html
+      pages_html
+  in
+  let topbar =
+    sprintf "%s<span><a href=\"/api/index\">JSON Index</a></span>" (breadcrumbs ~docs dir)
+  in
+  shell ~docs ~here:(Some (Nav.Folder dir)) ~page_title:heading ~topbar ~body_html ()
+;;
+
+let render_search_page ~docs ~query ~within ~hits =
+  let scope_query =
+    if String.is_empty within then "" else "&in=" ^ url_encode_query within
+  in
+  let api_href = "/api/search?q=" ^ url_encode_query query ^ scope_query in
   let topbar =
     sprintf
       "<span>Search results (%d)</span><span><a href=\"%s\">JSON Results</a></span>"
       (List.length hits)
-      api_href
+      (html_escape api_href)
+  in
+  let scope_html =
+    if String.is_empty within
+    then ""
+    else
+      sprintf
+        "<p class=\"meta\">Only documents under <a href=\"%s\">%s/</a> &middot; <a \
+         href=\"/search?q=%s\">Search everywhere</a></p>"
+        (browse_href within)
+        (html_escape within)
+        (url_encode_query query)
   in
   let items =
     if List.is_empty hits
@@ -221,15 +498,15 @@ let render_search_page ~docs ~query ~hits =
       |> String.concat ~sep:"\n"
       |> fun ul -> "<ul>" ^ ul ^ "</ul>"
   in
-  let body_html = sprintf "<h1>Search: %s</h1>%s" (html_escape query) items in
-  shell
-    ~docs
-    ~active_path:None
-    ~page_title:("Search: " ^ query)
-    ~topbar
-    ~body_html
-    ~query
-    ()
+  let body_html =
+    sprintf
+      "<h1>Search: %s</h1>%s%s%s"
+      (html_escape query)
+      scope_html
+      (if String.is_empty within then "" else scoped_search_form ~within ~query)
+      items
+  in
+  shell ~docs ~here:None ~page_title:("Search: " ^ query) ~topbar ~body_html ~query ()
 ;;
 
 let render_error_page ~docs ~code ~message =
@@ -239,11 +516,5 @@ let render_error_page ~docs ~code ~message =
       code
   in
   let body_html = sprintf "<h1>HTTP %d</h1><p>%s</p>" code (html_escape message) in
-  shell
-    ~docs
-    ~active_path:None
-    ~page_title:(sprintf "Error %d" code)
-    ~topbar
-    ~body_html
-    ()
+  shell ~docs ~here:None ~page_title:(sprintf "Error %d" code) ~topbar ~body_html ()
 ;;

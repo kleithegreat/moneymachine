@@ -188,16 +188,21 @@ let truncate_snippet s =
   if String.length trimmed <= 180 then trimmed else String.prefix trimmed 177 ^ "..."
 ;;
 
-let search ~root ~query =
+let search_in ~root ~within ~query =
   let tokens =
     String.lowercase query
     |> String.split_on_chars ~on:[ ' '; '\t'; '\n'; '\r' ]
     |> List.filter ~f:(fun s -> not (String.is_empty s))
   in
+  let scope = String.strip within ~drop:(Char.equal '/') in
   if List.is_empty tokens
   then []
   else (
-    let docs = discover_docs ~root in
+    let docs =
+      discover_docs ~root
+      |> List.filter ~f:(fun (d : doc_entry) ->
+        String.is_empty scope || String.is_prefix d.path ~prefix:(scope ^ "/"))
+    in
     let hits =
       List.filter_map docs ~f:(fun doc ->
         let abs = Filename.concat root doc.path in
@@ -254,12 +259,18 @@ let search ~root ~query =
             }
         | None -> None)
     in
+    (* Equal scores favor curated wiki pages over the audit archive. *)
     List.sort hits ~compare:(fun a b ->
       match Int.compare b.score a.score with
-      | 0 -> String.compare a.path b.path
+      | 0 ->
+        (match Int.compare (category_rank a.category) (category_rank b.category) with
+         | 0 -> String.compare a.path b.path
+         | c -> c)
       | c -> c)
     |> Fn.flip List.take 50)
 ;;
+
+let search ~root ~query = search_in ~root ~within:"" ~query
 
 let doc_to_yojson (d : doc_entry) =
   `Assoc

@@ -30,9 +30,11 @@ let search_cmd =
   Command.basic
     ~summary:"search markdown docs and print JSON results"
     (let%map_open.Command root = root_flag
+     and within =
+       flag "--in" (optional_with_default "" string) ~doc:"DIR only documents under DIR"
      and query = anon ("QUERY" %: string) in
      fun () ->
-       let hits = Mmwiki.Catalog.search ~root ~query in
+       let hits = Mmwiki.Catalog.search_in ~root ~within ~query in
        print_endline
          (Yojson.Safe.pretty_to_string (Mmwiki.Catalog.search_to_yojson ~query hits)))
 ;;

@@ -23,9 +23,19 @@ val render_dir_page
   -> entries:string list
   -> string
 
+(** One directory level of the catalog under [/browse/<dir>]; [month] narrows
+    a large dated directory to one [YYYY-MM] group. *)
+val render_browse_page
+  :  docs:Catalog.doc_entry list
+  -> dir:string
+  -> month:string option
+  -> string
+
+(** [within] is the directory the search was restricted to, or [""]. *)
 val render_search_page
   :  docs:Catalog.doc_entry list
   -> query:string
+  -> within:string
   -> hits:Catalog.search_hit list
   -> string
 
