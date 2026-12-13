@@ -400,3 +400,160 @@ let%expect_test "catalog instructions alias links to the canonical page only" =
     404 -
     |}]
 ;;
+
+let feasibility_excerpt =
+  {|# E · Feasibility: Cross-Venue Predicted Funding Dispersion
+
+| Dimension | Binance USDS-M | OKX Perp Swap | Bybit Linear Perp | Tardis Raw / `derivative_ticker` | Fields to Verify |
+|---|---|---|---|---|---|
+| **Predicted funding** | Lead: `r` (`@markPrice@1s`) | `fundingRate` current | `fundingRate` in V5 ticker | Lead: `funding_rate` mapped | Confirm upcoming vs next-cycle meaning. |
+
+Assume $N=8\text{h}$ on Binance and Peer; true funding pressure rises identically on both from $+8\text{ bps}$ (`12:00`) to $+16\text{ bps}$ (`12:15`). True 15m dispersion change is **$0.0\text{ bp/h}$**.
+
+*Interval-scaling variant:* if one venue switches $N:8\text{h}\to 4\text{h}$ without scaling its quoted rate (`+8 bps`), naive `rate/N` jumps `+1.0→+2.0 bp/h`.
+
+- Exclude if quote age $\ge 2\text{s}$ (stress: $\ge 1\text{s}$), funding publication age $\ge 120\text{s}$, or require $60\text{s}$ continuous recovery.
+|}
+;;
+
+let%expect_test "feasibility table wrapper and inline MathML rendering" =
+  let html = Mmwiki.Render.render_markdown_html feasibility_excerpt in
+  let has substring = String.is_substring html ~substring in
+  printf
+    "table_wrap=%b raw_paren=%b raw_bracket=%b\n"
+    (has {|<div class="table-wrap"><table>|})
+    (has {|\(|})
+    (has {|\[|});
+  List.iter
+    [ {|N=8\text{h}|}
+    ; {|+16\text{ bps}|}
+    ; {|\ge 2\text{s}|}
+    ; {|N:8\text{h}\to 4\text{h}|}
+    ]
+    ~f:(fun tex ->
+      let expected = Mmwiki.Mathml.to_mathml ~display:false tex in
+      printf "%s => in_html=%b => %s\n" tex (has expected) expected);
+  [%expect
+    {|
+    table_wrap=true raw_paren=false raw_bracket=false
+    N=8\text{h} => in_html=true => <math><mi>N</mi><mo>=</mo><mn>8</mn><mtext>h</mtext></math>
+    +16\text{ bps} => in_html=true => <math><mo>+</mo><mn>16</mn><mtext> bps</mtext></math>
+    \ge 2\text{s} => in_html=true => <math><mo>≥</mo><mn>2</mn><mtext>s</mtext></math>
+    N:8\text{h}\to 4\text{h} => in_html=true => <math><mi>N</mi><mo>:</mo><mn>8</mn><mtext>h</mtext><mo>→</mo><mn>4</mn><mtext>h</mtext></math>
+    |}]
+;;
+
+let%expect_test "MathML covers display math, fences, LaTeX constructs, and XSS escaping" =
+  let cases =
+    [ "display $$", {|$$\frac{a + b}{c^2}$$|}
+    ; ( "fenced math"
+      , "```math\n\\sum_{i=1}^{n} x_i^2 + \\sqrt[3]{y} = \\mathbb{E}[\\hat{\\theta}]\n```"
+      )
+    ; ( "fenced latex"
+      , "```latex\n\
+         \\mathcal{F}_t = \\left\\{ x \\in \\mathbb{R} \\mid \\alpha \\le x \\le \\Omega \
+         \\right\\}\n\
+         ```" )
+    ; ( "sub_sup_order"
+      , {|$a_i^j = a^j_i + \bar{x} + \tilde{\varphi} + \widehat{xy} + \mathbf{v} + \mathrm{d}x$|}
+      )
+    ; ( "greek_and_ops"
+      , {|$\varepsilon \vartheta \varrho \Gamma \forall \exists \land \lor \neg \implies \iff \notin \subseteq \pm \mp \times \cdot \infty \cdots \quad 50\% \_\$$|}
+      )
+    ; "unknown_macro", {|$\unknownmacro{x} + \customop$|}
+    ; "xss_inline", {|$<script>alert(1)</script> + \text{<script>x & "y"</script>}$|}
+    ; "xss_block", "```math\n<img src=x onerror=alert(1)>\n```"
+    ]
+  in
+  List.iter cases ~f:(fun (label, md) ->
+    let html = Mmwiki.Render.render_markdown_html md in
+    let has_raw_script =
+      String.is_substring html ~substring:"<script"
+      || String.is_substring html ~substring:"<img"
+    in
+    let has_raw_delim =
+      String.is_substring html ~substring:{|\(|}
+      || String.is_substring html ~substring:{|\[|}
+    in
+    printf
+      "[%s] safe=%b no_raw_delim=%b\n%s\n"
+      label
+      (not has_raw_script)
+      (not has_raw_delim)
+      (String.strip html));
+  [%expect
+    {|
+    [display $$] safe=true no_raw_delim=true
+    <p><math display="block"><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mfrac></math></p>
+    [fenced math] safe=true no_raw_delim=true
+    <math display="block"><munderover><mo movablelimits="true">∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><mroot><mi>y</mi><mn>3</mn></mroot><mo>=</mo><mi>𝔼</mi><mo>[</mo><mover accent="true"><mi>θ</mi><mo>^</mo></mover><mo>]</mo></math>
+    [fenced latex] safe=true no_raw_delim=true
+    <math display="block"><msub><mi>ℱ</mi><mi>t</mi></msub><mo>=</mo><mrow><mo stretchy="true">{</mo><mi>x</mi><mo>∈</mo><mi>ℝ</mi><mo>∣</mo><mi>α</mi><mo>≤</mo><mi>x</mi><mo>≤</mo><mi>Ω</mi><mo stretchy="true">}</mo></mrow></math>
+    [sub_sup_order] safe=true no_raw_delim=true
+    <p><math><msubsup><mi>a</mi><mi>i</mi><mi>j</mi></msubsup><mo>=</mo><msubsup><mi>a</mi><mi>i</mi><mi>j</mi></msubsup><mo>+</mo><mover accent="true"><mi>x</mi><mo stretchy="true">¯</mo></mover><mo>+</mo><mover accent="true"><mi>φ</mi><mo>~</mo></mover><mo>+</mo><mover accent="true"><mrow><mi>x</mi><mi>y</mi></mrow><mo stretchy="true">^</mo></mover><mo>+</mo><mi>𝐯</mi><mo>+</mo><mi mathvariant="normal">d</mi><mi>x</mi></math></p>
+    [greek_and_ops] safe=true no_raw_delim=true
+    <p><math><mi>ε</mi><mi>ϑ</mi><mi>ϱ</mi><mi>Γ</mi><mo>∀</mo><mo>∃</mo><mo>∧</mo><mo>∨</mo><mo>¬</mo><mo>⇒</mo><mo>⇔</mo><mo>∉</mo><mo>⊆</mo><mo>±</mo><mo>∓</mo><mo>×</mo><mo>⋅</mo><mi>∞</mi><mo>⋯</mo><mspace width="1em"></mspace><mn>50</mn><mo>%</mo><mo>_</mo><mo>$</mo></math></p>
+    [unknown_macro] safe=true no_raw_delim=true
+    <p><math><mi>unknownmacro</mi><mi>x</mi><mo>+</mo><mi>customop</mi></math></p>
+    [xss_inline] safe=true no_raw_delim=true
+    <p><math><mo>&lt;</mo><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mo>&gt;</mo><mi>a</mi><mi>l</mi><mi>e</mi><mi>r</mi><mi>t</mi><mo>(</mo><mn>1</mn><mo>)</mo><mo>&lt;</mo><mo>/</mo><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mo>&gt;</mo><mo>+</mo><mtext>&lt;script&gt;x &amp; &quot;y&quot;&lt;/script&gt;</mtext></math></p>
+    [xss_block] safe=true no_raw_delim=true
+    <math display="block"><mo>&lt;</mo><mi>i</mi><mi>m</mi><mi>g</mi><mi>s</mi><mi>r</mi><mi>c</mi><mo>=</mo><mi>x</mi><mi>o</mi><mi>n</mi><mi>e</mi><mi>r</mi><mi>r</mi><mi>o</mi><mi>r</mi><mo>=</mo><mi>a</mi><mi>l</mi><mi>e</mi><mi>r</mi><mi>t</mi><mo>(</mo><mn>1</mn><mo>)</mo><mo>&gt;</mo></math>
+    |}]
+;;
+
+let%expect_test "currency stays plain text and CSS avoids anywhere-wrapping on tables" =
+  let currency_md =
+    "The subscription costs $29 per month, or under $500 for an annual pilot.\n"
+  in
+  let currency_html = Mmwiki.Render.render_markdown_html currency_md in
+  printf
+    "currency: has_29=%b has_math=%b\n"
+    (String.is_substring currency_html ~substring:"$29")
+    (String.is_substring currency_html ~substring:"<math");
+  let page_html =
+    Mmwiki.Render.render_doc_page
+      ~docs:[]
+      ~rel_path:"wiki/test.md"
+      ~title:"Test"
+      ~markdown:feasibility_excerpt
+  in
+  let style_start =
+    String.substr_index_exn page_html ~pattern:"<style>" + String.length "<style>"
+  in
+  let style_end = String.substr_index_exn page_html ~pattern:"</style>" in
+  let css = String.sub page_html ~pos:style_start ~len:(style_end - style_start) in
+  let lines = String.split_lines css in
+  let find_rule prefix =
+    List.find lines ~f:(fun l -> String.is_prefix (String.strip l) ~prefix)
+    |> Option.value ~default:"<missing>"
+  in
+  let main_rule = find_rule "main {" in
+  let cell_rule = find_rule "th, td {" in
+  let wrap_rule = find_rule ".table-wrap {" in
+  let math_rule = find_rule "math {" in
+  let block_math_rule = find_rule "math[display=\"block\"] {" in
+  printf
+    "main_has_anywhere=%b main_has_break_word=%b\n"
+    (String.is_substring main_rule ~substring:"anywhere")
+    (String.is_substring main_rule ~substring:"overflow-wrap: break-word");
+  printf
+    "cell_has_anywhere=%b cell_has_break_word=%b cell_has_word_break_normal=%b \
+     cell_has_min_width=%b\n"
+    (String.is_substring cell_rule ~substring:"anywhere")
+    (String.is_substring cell_rule ~substring:"overflow-wrap: break-word")
+    (String.is_substring cell_rule ~substring:"word-break: normal")
+    (String.is_substring cell_rule ~substring:"min-width:");
+  printf
+    "wrap_scroll=%b math_styled=%b block_math_styled=%b\n"
+    (String.is_substring wrap_rule ~substring:"overflow-x: auto")
+    (String.is_substring math_rule ~substring:"font-size: 1.05em")
+    (String.is_substring block_math_rule ~substring:"overflow-x: auto");
+  [%expect
+    {|
+    currency: has_29=true has_math=false
+    main_has_anywhere=false main_has_break_word=true
+    cell_has_anywhere=false cell_has_break_word=true cell_has_word_break_normal=true cell_has_min_width=true
+    wrap_scroll=true math_styled=true block_math_styled=true
+    |}]
+;;

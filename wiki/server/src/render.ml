@@ -37,9 +37,119 @@ let url_encode_query s =
   Buffer.contents buf
 ;;
 
+let math_block_html cb =
+  let tex =
+    Cmarkit.Block.Code_block.code cb
+    |> List.map ~f:Cmarkit.Block_line.to_string
+    |> String.concat ~sep:"\n"
+  in
+  Mathml.to_mathml ~display:true tex
+;;
+
+let is_math_code_block cb =
+  match Cmarkit.Block.Code_block.info_string cb with
+  | None -> false
+  | Some (info, _) ->
+    (match Cmarkit.Block.Code_block.language_of_info_string info with
+     | Some (lang, _) ->
+       (match String.lowercase lang with
+        | "math" | "latex" -> true
+        | _ -> false)
+     | None -> false)
+;;
+
+let render_table c t =
+  let open Cmarkit_renderer in
+  let start align tag =
+    Context.byte c '<';
+    Context.string c tag;
+    match align with
+    | None -> Context.byte c '>'
+    | Some `Left -> Context.string c {| class="left">|}
+    | Some `Center -> Context.string c {| class="center">|}
+    | Some `Right -> Context.string c {| class="right">|}
+  in
+  let close tag =
+    Context.string c "</";
+    Context.string c tag;
+    Context.string c ">\n"
+  in
+  let rec cols tag ~align count cs =
+    match align, cs with
+    | (a, _) :: align, (col, _) :: cs ->
+      start (fst a) tag;
+      Context.inline c col;
+      close tag;
+      cols tag ~align (count - 1) cs
+    | (a, _) :: align, [] ->
+      start (fst a) tag;
+      close tag;
+      cols tag ~align (count - 1) []
+    | [], (col, _) :: cs ->
+      start None tag;
+      Context.inline c col;
+      close tag;
+      cols tag ~align:[] (count - 1) cs
+    | [], [] ->
+      for _ = count downto 1 do
+        start None tag;
+        close tag
+      done
+  in
+  let row tag ~align count cs =
+    Context.string c "<tr>\n";
+    cols tag ~align count cs;
+    Context.string c "</tr>\n"
+  in
+  let rec rows col_count ~align = function
+    | ((`Header cs, _), _) :: rs ->
+      let align, rs =
+        match rs with
+        | ((`Sep align, _), _) :: rs -> align, rs
+        | _ -> align, rs
+      in
+      row "th" ~align col_count cs;
+      rows col_count ~align rs
+    | ((`Data cs, _), _) :: rs ->
+      row "td" ~align col_count cs;
+      rows col_count ~align rs
+    | ((`Sep align, _), _) :: rs -> rows col_count ~align rs
+    | [] -> ()
+  in
+  Context.string c {|<div class="table-wrap"><table>|};
+  Context.byte c '\n';
+  rows (Cmarkit.Block.Table.col_count t) ~align:[] (Cmarkit.Block.Table.rows t);
+  Context.string c "</table></div>\n"
+;;
+
 let render_markdown_html md =
   let doc = Cmarkit.Doc.of_string ~heading_auto_ids:true ~strict:false md in
-  Cmarkit_html.of_doc ~safe:true doc
+  let default = Cmarkit_html.renderer ~safe:true () in
+  let inline c = function
+    | Cmarkit.Inline.Ext_math_span (ms, _) ->
+      let display = Cmarkit.Inline.Math_span.display ms in
+      let tex = Cmarkit.Inline.Math_span.tex ms in
+      Cmarkit_renderer.Context.string c (Mathml.to_mathml ~display tex);
+      true
+    | _ -> false
+  in
+  let block c = function
+    | Cmarkit.Block.Ext_table (t, _) ->
+      render_table c t;
+      true
+    | Cmarkit.Block.Ext_math_block (cb, _) ->
+      Cmarkit_renderer.Context.string c (math_block_html cb);
+      Cmarkit_renderer.Context.byte c '\n';
+      true
+    | Cmarkit.Block.Code_block (cb, _) when is_math_code_block cb ->
+      Cmarkit_renderer.Context.string c (math_block_html cb);
+      Cmarkit_renderer.Context.byte c '\n';
+      true
+    | _ -> false
+  in
+  let custom = Cmarkit_renderer.make ~inline ~block () in
+  let renderer = Cmarkit_renderer.compose default custom in
+  Cmarkit_renderer.doc_to_string renderer doc
 ;;
 
 let view_href path = "/view/" ^ url_encode_path path
@@ -83,7 +193,7 @@ aside li a.active { font-weight: 600; }
 aside a.folder .count::after { content: " \203A"; }
 .count { color: var(--muted); font-size: 0.75rem; font-weight: 400; font-variant-numeric: tabular-nums; }
 a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visible, .nav-toggle:focus-visible + .nav-toggle-label { outline: 2px solid var(--accent); outline-offset: 1px; }
-main { padding: 1.5rem 2.5rem; max-width: 960px; min-width: 0; overflow-wrap: anywhere; }
+main { padding: 1.5rem 2.5rem; max-width: 1080px; min-width: 0; overflow-wrap: break-word; }
 header.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding-bottom: 0.75rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; color: var(--muted); }
 header.topbar a { color: var(--accent); text-decoration: none; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-width: 0; overflow-wrap: anywhere; }
@@ -100,9 +210,13 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 code { padding: 0.12rem 0.32rem; font-size: 0.88em; }
 pre { padding: 0.85rem; overflow-x: auto; }
 pre code { padding: 0; background: none; }
-table { border-collapse: collapse; margin: 1rem 0; width: 100%; }
-th, td { border: 1px solid var(--border); padding: 0.45rem 0.65rem; text-align: left; }
+.table-wrap { overflow-x: auto; margin: 1rem 0; max-width: 100%; }
+table { border-collapse: collapse; margin: 0; width: 100%; }
+th, td { border: 1px solid var(--border); padding: 0.5rem 0.7rem; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: normal; min-width: 7.5rem; }
 th { background: var(--panel); }
+td code, th code { overflow-wrap: break-word; word-break: normal; }
+math { font-size: 1.05em; }
+math[display="block"] { margin: 1rem auto; overflow-x: auto; max-width: 100%; padding: 0.2rem 0; text-align: center; }
 blockquote { border-left: 3px solid var(--border); margin: 1rem 0; padding: 0.15rem 1rem; color: var(--muted); }
 @media (max-width: 820px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -112,7 +226,6 @@ blockquote { border-left: 3px solid var(--border); margin: 1rem 0; padding: 0.15
   .sidebar-nav { display: none; }
   .nav-toggle:checked ~ .sidebar-nav { display: block; }
   main { padding: 1rem; }
-  table { display: block; overflow-x: auto; }
   aside li a, aside summary { padding-block: 0.5rem; }
   aside li a .label { white-space: normal; overflow-wrap: anywhere; }
   ul.listing li { flex-wrap: wrap; gap: 0.1rem 0.75rem; }
