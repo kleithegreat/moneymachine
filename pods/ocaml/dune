@@ -78,11 +78,21 @@
  (modules funding_test)
  (libraries funding))
 
+(library
+ (name readiness)
+ (modules readiness))
+
 (executable
  (name readiness_main)
  (public_name readiness)
- (modules readiness_main readiness blind slots proposal_lock s4b_cli)
- (libraries yojson digestif))
+ (modules readiness_main blind slots proposal_lock s4b_cli)
+ (libraries readiness yojson digestif))
+
+(executable
+ (name discovery_probe)
+ (public_name discovery-probe)
+ (modules discovery_probe)
+ (libraries readiness))
 
 (rule
  (alias runtest)
@@ -92,6 +102,7 @@
    (run %{exe:milestones.exe})
    (run %{exe:funding_test.exe})
    (run %{exe:readiness_main.exe} --test)
+   (run %{exe:discovery_probe.exe} --test)
    (run %{exe:proposer.exe} --test))))
 
 (rule

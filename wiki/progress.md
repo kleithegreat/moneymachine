@@ -24,6 +24,8 @@ a live edge nor executable profitability has been established.
    Before a judged [S4b pilot](research/agent-selection/index.md), freeze
    independent seed/digest custody, `agy`/provider model attestation, packet
    count (from `--power`, e.g. `N=120–200`), budget and stopping rule.
+   **F · Learned Discovery** (Astra, base `490e5f9`): review Gemini's
+   proposed ceiling on the public S4b development distribution before training.
 3. **Storage & fabric.** Complete the full read-only `b4-local` replay on
    `/mnt/shared` (progressed past `N1/gen-173` with zero mismatches during
    Wave 9) and establish an independent backup before touching

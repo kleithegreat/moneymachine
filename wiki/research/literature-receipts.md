@@ -33,3 +33,13 @@ the [papers](papers.md) for article links.
 Omitted unsupported priority claims, unverified performance numbers and
 unconfirmed vendor or venue facts. The feasibility notes preserve specific
 questions for investigation. No survey establishes a tradable relationship.
+
+## Project F · Learned Discovery
+
+User-supplied Gemini Deep Research PDF on December 13, 2026: `Learning Quantitative Hypothesis Discovery.pdf`, SHA-256 `a9d0a49b5aac72f4d930db032fad6d67ebd761764d3b332611286643eee5e244` (kept outside Git). GPT-6.3 Astra verified the primary bibliographic records and key claims below; unverified Gemini chart numbers (`unknown_url` item 9) and full-grammar optimality claims remain flagged in the [feasibility review](learned-discovery/feasibility.md).
+
+- **Biggio et al. (2021),** [*Neural Symbolic Regression that Scales*](https://proceedings.mlr.press/v139/biggio21a.html) (NeSymReS, PMLR 139:936–945): procedural synthetic pretraining to guide equation search.
+- **d'Ascoli et al. (2025),** [*Boolformer: Symbolic Regression of Logic Functions with Transformers*](https://arxiv.org/abs/2309.12207v2): predicts compact Boolean formulas from noisy truth tables.
+- **Nagler (2023),** [*Statistical Foundations of Prior-Data Fitted Networks*](https://proceedings.mlr.press/v202/nagler23a.html) (PMLR 202:25660–25676): distinguishes variance reduction from conditions needed to control prior-induced bias.
+- **Shojaee et al. (2025),** [*LLM-SRBench: A New Benchmark for Scientific Equation Discovery with Large Language Models*](https://proceedings.mlr.press/v267/shojaee25a.html) (PMLR 267:55325–55359): transformed and synthetic equations to test beyond recall.
+- **Huang et al. (2026),** [*AlphaFormer: End-to-End Symbolic Regression of Alpha Factors with Transformers*](https://proceedings.mlr.press/v328/huang26a.html) (PMLR 328:61–82): synthetic pretraining for joint financial factor generation.

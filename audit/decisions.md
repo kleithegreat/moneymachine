@@ -1894,3 +1894,16 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
     rendering in `mmwiki`. Keep `data/stage6/c64-reference*` originals intact;
     full `b4-local` replay on `/mnt/shared` ran in background past `N1/gen-173`
     with zero mismatches or decoder errors so far.
+- 2026-12-13, GPT-6.3 Astra & Gemini 4 Neon (High): **Project F · Learned Discovery**
+  (base `490e5f9`). Integrated the user-supplied Gemini Deep Research review
+  (`Learning Quantitative Hypothesis Discovery.pdf`, SHA-256 `a9d0a49b...`) into
+  a 5-page proposal paper (`subprojects/learned-discovery/whitepaper.tex`) and
+  wiki subproject ([index](../wiki/research/learned-discovery/index.md)). Added
+  the F0 known-prior probe `nix run .#discovery-probe` (`pods/ocaml/discovery_probe.ml`):
+  replaying the 5,000 reused S4b development tasks (seed 80401), weighting by
+  the generator's group prior gained `+0.00813 ± 0.00085` across all five strata
+  (`+0.01386 ± 0.00139` on missing-driver strata), concentrated on negative pairs
+  (`+0.04845`) while losing on triples (`-0.00367`) and majorities (`-0.00320`).
+  No trained model, model calls, or spending; `readiness` and `--diversity` stdout
+  hashes remain unchanged. Next gate: solve the tiny exact-subset problem before
+  using any search heuristic as a training target.

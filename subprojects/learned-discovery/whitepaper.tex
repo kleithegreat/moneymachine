@@ -1,0 +1,179 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  rulecolor=\color{black!30},
+  xleftmargin=0.5em,
+  xrightmargin=0.5em,
+  commentstyle=\color{black!55},
+  morecomment=[l]{--},
+  literate={<=}{{$\le$}}1
+}
+
+\newcommand{\Shat}{\hat{S}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{Learning to Discover or Learning the Prior?\\
+Small Specialists and General Reasoners in Quantitative Hypothesis Generation}
+\author{moneymachine research lab}
+\date{Literature review and proposed study, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Can a small model trained on synthetic problems propose more useful formulas than a much larger general-purpose reasoning model? This literature review and proposed study identifies a confound: a specialist can learn which answers are common before it learns how to search. On a public development benchmark, a rule that uses the generator's prior improves on score screening by 0.00813 synthetic units per round. The gain comes from one family of expressions and conceals losses on others. We derive the rule, distinguish it from optimal proposal-set selection, and propose a comparison on raw observations with fixed proposal slots, independent selection and explicit null tasks. The decisive transfer test changes which mechanisms are common and withholds entire compositions. The development comparison involves no trained model. The specialist hypothesis remains open.
+\end{abstract}
+
+\section{What should a proposer learn?}\label{sec:question}
+
+Suppose a researcher can send four formulas to an independent evaluator. The researcher sees a small table of observations. The evaluator sees a different sample and can choose only one formula, including from an existing library. It may also decline to act. A good proposal might supply a missing interaction. A bad one can displace an adequate incumbent by winning a noisy contest. Even an accurate estimate of the most likely formula need not answer the question: \emph{which four, if any, should be sent together?}
+
+We ask whether repeated practice on synthetic problems can train a small specialist to make this decision better than a general reasoner and a strong statistical procedure. There are three levels of evidence. Success on new draws from a familiar generator shows that training can spread the cost of inference across tasks. Success on unfamiliar compositions suggests transfer within a language of formulas. Success under a second, independently specified generator is a stronger test of dependence on the simulator. None establishes that financial markets contain a corresponding signal.
+
+\section{What earlier work establishes}\label{sec:prior}
+
+Neural symbolic regression offers a direct precedent. Biggio et al.\ generate equations procedurally, train a Transformer on observations and use its output to guide search on new problems \cite{biggio}. Boolformer works especially close to our starting point: it predicts compact Boolean formulas from truth tables and approximate expressions under missing or noisy observations \cite{boolformer}. Both motivate a model that emits expressions rather than a black-box forecast. A predictor that accurately reconstructs one formula can still make poor choices about the other three slots.
+
+Prior-data fitted networks train on simulated datasets to infer on a new dataset without refitting. Nagler distinguishes variance reduction from the conditions needed to control bias \cite{nagler}. That distinction matters here. A learner may consistently favor pair products because training makes any given pair more likely than any given triple. More training on the same distribution could reinforce that choice. We can change the odds without changing the formulas or the observation noise.
+
+\begin{table}[ht]
+\centering\small
+\caption{Closest precedents and the comparison each motivates. These are task descriptions, not cross-paper performance rankings.}
+\label{tab:prior}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Work & What the authors study & Test needed here \\
+\midrule
+NeSymReS \cite{biggio} & Pretraining to guide equation search & Charge for search and evaluator feedback separately. \\
+Boolformer \cite{boolformer} & Boolean formulas from imperfect tables & Include signal-free tables and measure the cost of adding formulas. \\
+LLM-SRBench \cite{shojaee} & Transformed and synthetic scientific equations & Withhold function classes, including equivalent rewrites. \\
+AlphaFormer \cite{huang} & Synthetic pretraining for joint financial factor generation & Hold selection fixed and intervene on the training prior. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Shojaee et al.\ deliberately alter familiar equations to reduce opportunities for recall \cite{shojaee}. We can go further for small Boolean problems: two strings that agree on every input are one function. In finance, Huang et al.\ already generate complementary alpha factors with a Transformer pretrained on synthetic datasets \cite{huang}. Consequently neither synthetic pretraining nor the generation of a set of financial formulas is a defensible novelty claim. Our proposed contribution is a controlled comparison of what reaches a fixed, noisy selector when the relative frequency of plausible answers changes.
+
+\section{A finite benchmark with a known prior}\label{sec:finite}
+
+The laboratory's S4b development benchmark draws eight independent fair signs $X_1,\dots,X_8$. A driver $d$ is a signed function of them. With probability $0.30$ the response $Y$ copies $d(X)$; otherwise it is an independent fair sign. A null task always draws a fair sign. Each task belongs to one of five equally weighted groups: negative pair products, signed triple products, signed three-way majority votes, positive single signs, or noise. Within a non-null group the driver is uniform. Their respective counts are 28, 112, 112 and 8.
+
+There are 296 signed expressions in the visible grammar. The eight positive singles form the base library $B$. All 288 others are legal additions, including expressions the generator never chooses as drivers. The table of discovery statistics gives $s_e=\sum_{i=1}^{64}Y_i e(X_i)$ for every expression. This is a subset problem: nobody has to invent a formula to compute its score.
+
+For signs $a,b,c$, twice their majority is $a+b+c-abc$. Negation adds no dimension either. The remaining distinct products form an orthogonal basis for this span under the uniform input distribution, giving rank $8+28+56=92$. In particular, a majority has correlation $1/2$ with each constituent and $-1/2$ with their product. Pruning all correlated proposals can discard useful substitutes.
+
+Conditional on a driver, the probability of a match is $0.65$. Relative to the null, the likelihood for the entire discovery sample is
+\begin{equation}\label{eq:likelihood}
+ L_e=1.3^{(64+s_e)/2}\,0.7^{(64-s_e)/2},\qquad L_{\varnothing}=1 .
+\end{equation}
+The input distribution cancels. Because the likelihood depends on the sample only through these scores, the same likelihood ratios apply to the observed score vector. One must not multiply separate likelihoods for correlated columns.
+
+For an eligible driver in group $g$ of size $m_g$, the posterior mass is proportional to $L_e/m_g$. At equal scores a negative pair is four times as likely as a particular signed triple. Each extra match multiplies the odds by $13/7$. Two extra matches do not overcome a factor of four; three do. A model can therefore improve over sorting the scores by learning just a group offset.
+
+\subsection{Why a posterior ranking is not an optimal set}\label{sec:set}
+
+After a proposal $A$ is locked, the selector $T(B\cup A,S)$ ranks candidates by mean signed score on 96 independent rows $S$ from the same task. The base wins ties against additions; ties within each set follow grammar order. The winner enters only above $0.20$, or at least 58 matches. For a selected expression $e$ and non-null driver the expected fresh payoff is
+\begin{equation}\label{eq:net}
+ u(d,e)=0.30\,2^{-8}\sum_{x\in\{-1,1\}^8}d(x)e(x)-0.01 .
+\end{equation}
+Any entry on noise earns $-0.01$. No entry earns zero. Passing all four slots leaves the base eligible; it does not force the selector to abstain.
+
+Given discovery data $D$, the Bayes decision solves
+\begin{equation}\label{eq:set}
+ \max_{A:\, |A|\leq 4}\ \sum_d p(d\mid D)\,
+ \E_{S\mid d}\!\left[u\bigl(d,T(B\cup A,S)\bigr)\right].
+\end{equation}
+Equation~\eqref{eq:likelihood} gives the weights, not the optimizer. There are $284{,}701{,}993$ subsets including the empty set. A greedy search with single swaps yields a feasible policy, not a certificate of global optimality. Even knowing the true driver and adding it alone gives a privileged reference, not a proof that the best attainable set has been found. To separate the two optimization problems, first enumerate all sets in a reduced grammar and sum over the joint selection outcomes for a short horizon. Check approximate methods there before applying them to the full grammar.
+
+\section{Development check: how much can a prior buy?}\label{sec:check}
+
+We replayed the 5,000 public S4b development tasks. \emph{Screen} takes the four highest scores among 288 additions. \emph{Support} first removes the 36 impossible drivers (positive pairs and negative singles). \emph{Posterior} also adjusts for group size using equation~\eqref{eq:likelihood}. All fill four slots, break score ties in grammar order and use the same selection draw per task. Table~\ref{tab:probe} reports equation~\eqref{eq:net}, including zero for no entry.
+
+\begin{table}[ht]
+\centering\small
+\caption{Exploratory development replay. Means per synthetic round over 1,000 tasks per group. Difference and paired standard error compare Posterior with Screen.}
+\label{tab:probe}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Driver & Screen & Support & Posterior & Difference & $\SE$ \\
+\midrule
+Negative pair & .132710 & .139080 & .181160 & .048450 & .003543 \\
+Signed triple & .140710 & .146900 & .137040 & $-.003670$ & .001602 \\
+Signed majority & .143225 & .147065 & .140025 & $-.003200$ & .001533 \\
+Positive single & .235780 & .234860 & .234830 & $-.000950$ & .000759 \\
+Noise & $-.002800$ & $-.002770$ & $-.002780$ & .000020 & .000076 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+With equal weights on the three missing families the difference is $0.01386$ ($\SE=0.00139$); equally weighting all five gives $0.00813$ ($\SE=0.00085$). We combine independent group variances with squared weights. Only the negative pairs show a substantial gain. As a check on interpretation, averaging just the triple and majority differences gives $-0.003435$. A change of mixture alone can reverse the comparison without changing either policy.
+
+The generator was known when the rule was designed. The original blind prompt does not supply these family probabilities. Thus the comparison measures the value of extra knowledge, not superior inference at equal information. The tasks have been inspected before. These results neither replicate a uniform-expression experiment nor estimate an optimality gap. They identify a control that a learned model should face.
+
+\section{Proposed test on unseen formulas}\label{sec:proposal}
+
+\textit{Task.} Start from raw sign tables rather than the vector of precomputed scores. For a development pilot use twelve independent signs, 128 discovery rows and a separate 96-row selection sample. Keep the eight original base functions, cost and threshold. Use a declared grammar of sign reversal, products and three-input majority, with a cap of seven variable leaves. Balance variable use across task types, including nulls. Compute fresh utility by averaging over all $2^{12}$ inputs. Check the selector with a supplied driver and estimate the performance of simple search before paying for model calls. If the supplied driver rarely survives selection, the task cannot usefully distinguish proposers at that signal strength.
+
+\textit{Split.} Train on shallow compositions. Reserve a product of two disjoint three-way majorities as one example of a held-out structure. Generate its permutations and sign variants first and remove every truth-table collision from training and validation. Report a separate test on new samples of familiar functions. To isolate prior dependence, shift frequencies among familiar families while keeping their conditional data laws fixed. Then combine structural and frequency changes. Score each separately; new random seeds alone do not test structural transfer.
+
+\textit{Specialist.} Start with a small permutation-aware encoder trained from scratch. Pool across exchangeable observations while retaining a representation for each column. A grammar-constrained decoder points to columns and emits up to four postfix expressions, conditioning later choices on earlier ones. A stop token leaves remaining slots empty. Train first on known synthetic drivers and nulls. This teaches recovery, not joint utility: on the same training tasks compare an additional set-level objective using independent simulated selections. Keep the supervised checkpoint as an ablation. Include the cost of generating supervision in the training budget.
+
+\textit{Comparison.} Freeze one general reasoner and one classical procedure per primary contrast on development data. Candidates for the latter include a posterior rule where tractable, penalized interaction screening and bounded symbolic search. Give each arm the same rows, prior description, grammar, tie rule and four slots. Use one response, no external feedback and no retries. An invalid or repeated formula consumes its slot; a failed response falls back to the base. Log model revision, prompt, serialization, precision, attempts, time and charges. Equal slots do not imply equal computation. Show time and lifetime cost separately, including the number of tasks over which training is amortized. A second comparison can allow an equal number of discovery-only queries.
+
+\textit{Controls.} Reorder rows and rename columns while mapping expressions and the tie order back. Check null tasks and scrambled labels against the expected loss from false entry. A finite positive deviation on a noisy placebo warrants comparison with a simulated reference distribution; it does not by itself prove leakage. Verify proposal locks by attempting to substitute a task, a reply and a checkpoint. A broken lock invalidates the affected comparison.
+
+\section{What would change our minds?}\label{sec:decision}
+
+The proposed primary quantity is the paired difference in net utility on a fixed mixture of unseen compositions and null tasks, relative to each frozen comparator. Use a provisional margin of $0.005$ synthetic units per round. It is not a return in basis points. Freeze mixture weights, margin, budgets, training seeds and the stopping rule before generating confirmation tasks. Lock all proposals before exposing any selection sample. If using repeated selection draws, average paired differences within task first.
+
+For perspective, at a paired standard deviation of $0.08$, a one-sided test with size $0.025$ per contrast and 90\% marginal power needs about
+\begin{equation}\label{eq:power}
+ n=\left\lceil(1.960+1.282)^2(0.08/0.005)^2\right\rceil=2{,}691
+\end{equation}
+independent tasks to distinguish a true advantage of $0.010$ from the margin of $0.005$. This is a planning example for fixed models, not a sample-size commitment. Estimate paired variability from a separate pilot. If checkpoints share tasks, resample training runs and tasks as crossed factors. Repeating a task across seeds does not create independent tasks. With few families, show each contrast separately and limit inference to the declared mixture. Price the actual paired subset available to both models before claiming adequate power.
+
+Advance only if multiplicity-adjusted lower bounds clear the margin against both comparators and null losses meet a frozen tolerance. An upper bound below the margin rules out that useful gain for the tested comparison. Intervals crossing the margin leave it unresolved. An advantage confined to the familiar prior supports specialization there; it does not demonstrate robust transfer. Replication with an independently authored generator precedes any proposal to study financial data.
+
+\begin{thebibliography}{9}
+\bibitem{biggio}
+L. Biggio, T. Bendinelli, A. Neitz, A. Lucchi and G. Parascandolo.
+\href{https://proceedings.mlr.press/v139/biggio21a.html}{Neural Symbolic Regression that Scales}.
+\emph{ICML}, PMLR 139:936--945, 2021.
+\bibitem{boolformer}
+S. d'Ascoli, A. Renard, V. Papadopoulos, S. Bengio, J. Susskind and E. Abb\'e.
+\href{https://arxiv.org/abs/2309.12207v2}{Boolformer: Symbolic Regression of Logic Functions with Transformers}.
+Preprint, arXiv:2309.12207v2, 2025.
+\bibitem{nagler}
+T. Nagler. \href{https://proceedings.mlr.press/v202/nagler23a.html}{Statistical Foundations of Prior-Data Fitted Networks}.
+\emph{ICML}, PMLR 202:25660--25676, 2023.
+\bibitem{shojaee}
+P. Shojaee, N.-H. Nguyen, K. Meidani, A. Barati Farimani, K. D. Doan and C. K. Reddy.
+\href{https://proceedings.mlr.press/v267/shojaee25a.html}{LLM-SRBench: A New Benchmark for Scientific Equation Discovery with Large Language Models}.
+\emph{ICML}, PMLR 267:55325--55359, 2025.
+\bibitem{huang}
+H. Huang, J. Peng, Z. Ding, P. Li and T. Chen.
+\href{https://proceedings.mlr.press/v328/huang26a.html}{AlphaFormer: End-to-End Symbolic Regression of Alpha Factors with Transformers}.
+\emph{Conference on Parsimony and Learning}, PMLR 328:61--82, 2026.
+\end{thebibliography}
+\end{document}

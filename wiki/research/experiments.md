@@ -14,8 +14,10 @@ nix run .#pilot -- grade AADAcAaCcBBBDACADCCDDACB CDBAADBABDBACCCdDbBdBABB
 nix run .#shift
 nix run .#proposer
 nix run .#readiness
+nix run .#discovery-probe
 nix run .#weather
 nix run .#milestones
+nix run .#funding-probe
 nix run .#fabric-bench
 nix run .#book-probe
 nix run .#book-probe -- --control noise
@@ -30,6 +32,11 @@ markets with fixed selection. `proposer --test` runs hand controls only.
 **[S4b](agent-selection/index.md)** runs a public 5,000-packet calibration;
 `readiness --test` checks dummy-key packets, reply handling and the
 [proposal lock](agent-selection/index.md#offline-proposal-lock) offline.
+**[F0 discovery probe](learned-discovery/index.md)** replays those 5,000
+development tasks comparing score screening, driver-support filtering, and
+known-prior weighting (`discovery-probe --test` verifies the majority identity).
+**[E funding probe](funding-dispersion/index.md)** exercises 23 gate checks
+and synthetic §3 counterexamples, decoupled delays, and zero-lookahead causal outages.
 The [weather](weather-markets/index.md) and
 [milestone](milestone-delays/index.md) programs exercise
 invented clocks and outcomes. The [fabric benchmark](../operations.md#synthetic-retrieval)

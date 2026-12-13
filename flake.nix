@@ -56,7 +56,7 @@
         } // extra);
       paperProjects = [
         "confirmation-wall" "agent-selection" "payroll-revisions" "milestone-delays"
-        "panama-canal" "weather-markets" "funding-dispersion"
+        "panama-canal" "weather-markets" "funding-dispersion" "learned-discovery"
       ];
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
       feedPlan = import ./ops/feed-plan.nix { lib = nixpkgs.lib; };
@@ -562,6 +562,10 @@
           readiness = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/readiness";
+          };
+          discovery-probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/discovery-probe";
           };
           book-probe = {
             type = "app";

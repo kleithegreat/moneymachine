@@ -16,9 +16,10 @@
 | Do shipping delays predict importer returns? | [C · Panama Canal](panama-canal/index.md) | [6 pages](../../subprojects/panama-canal/whitepaper.pdf) | [TeX](../../subprojects/panama-canal/whitepaper.tex) |
 | Does forecaster prose improve bracket probabilities? | [D · Weather markets](weather-markets/index.md) | [5 pages](../../subprojects/weather-markets/whitepaper.pdf) | [TeX](../../subprojects/weather-markets/whitepaper.tex) |
 | Does funding dispersion predict relative returns? | [E · Funding dispersion](funding-dispersion/index.md) | [6 pages](../../subprojects/funding-dispersion/whitepaper.pdf) | [TeX](../../subprojects/funding-dispersion/whitepaper.tex) |
+| Can a small specialist beat a general reasoner at proposing formulas? | [F · Learned discovery](learned-discovery/index.md) | [5 pages](../../subprojects/learned-discovery/whitepaper.pdf) | [TeX](../../subprojects/learned-discovery/whitepaper.tex) |
 
 [Survey identities and verification limits](literature-receipts.md).
-The five papers report proposals. Synthetic examples test mechanics only.
+These papers report proposals. Synthetic examples test mechanics only.
 
 ## Building and reviewing papers
 
