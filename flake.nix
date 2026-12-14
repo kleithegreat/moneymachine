@@ -308,7 +308,9 @@
         '';
         # The cluster's one image: kept lean via `pythonFor` + `mmrec`.
         image = assert feedPlan.total > 0; let
-          tools = with pkgs; [ (pythonFor pkgs) coreutils util-linux sqlite self.packages.${system}.mmrec cacert ];
+          # Only mmops' `mirror`: the package's diskguard would pull libnotify into the image.
+          mirror = pkgs.runCommand "mirror" { } "install -Dm555 ${self.packages.${system}.mmops}/bin/mirror $out/bin/mirror";
+          tools = with pkgs; [ (pythonFor pkgs) coreutils util-linux sqlite self.packages.${system}.mmrec mirror cacert ];
         in pkgs.dockerTools.buildLayeredImage {
           name = "moneymachine";
           tag = self.shortRev or "dirty";
@@ -444,9 +446,9 @@
             test "$(stat -c %s ${./wiki/progress.md})" -le 12288 || { echo "wiki/progress.md is over 12 KiB"; exit 1; }
             touch $out
           '';
-          # The mirror copies diskguard.VOLUMES, and the workloads' table must say the same until the mirror leaves Python.
+          # The mirror copies mirror.ml's `volumes`, and the workloads' table (and so diskguard) must say the same.
           volume-table = pkgs.runCommand "volume-table" { } ''
-            sed -n '/^VOLUMES = {/,/^}/p' ${./ops/diskguard.py} | sed -n 's/^ *"\([a-z]*\)": "\([^"]*\)",$/\1 \2/p' | LC_ALL=C sort > guard
+            sed -n '/^let volumes =$/,/^;;$/p' ${./ops/ocaml/mirror.ml} | sed -n 's/^  [[;] "\([a-z]*\)", "\([^"]*\)"$/\1 \2/p' | LC_ALL=C sort > guard
             printf '%s\n' ${lib.escapeShellArgs (map (v: "${v.name} ${v.path}") workloads.mirrored)} | LC_ALL=C sort > table
             test -s guard
             diff table guard
@@ -495,7 +497,6 @@
             touch $out
           '';
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };
-          ops = pytestCheck { name = "ops"; paths = "ops"; };
           lean-proofs = self.packages.${system}.refmm;
           mmrec-tests = (mmrecFor pkgs).tests;
           recorder-style = (mmrecFor pkgs).style;

@@ -1,4 +1,4 @@
-(* Tests for OCaml mirror and verify parity (ops/live.py invariants). *)
+(* Tests for OCaml mirror and verify parity (invariants of the retired ops/live.py; wiki/cluster.md §5). *)
 
 let failures = ref 0
 
@@ -53,11 +53,10 @@ let truncate_file path len =
 ;;
 
 let sha256_string s = Digestif.SHA256.(to_hex (digest_string s))
+let mirror_bin = Filename.concat (Filename.dirname Sys.executable_name) "mirror_main.exe"
 
-let mirror_bin =
-  let dir = Filename.dirname Sys.executable_name in
-  let exe = Filename.concat dir "mirror.exe" in
-  if Sys.file_exists exe then exe else Filename.concat dir "mirror"
+let faults_bin =
+  Filename.concat (Filename.dirname Sys.executable_name) "mirror_faults.exe"
 ;;
 
 let scratch = Unix.realpath (Filename.temp_dir "mm-mirror-test." "")
@@ -101,6 +100,7 @@ let wait_mirror (pid, out_file, err_file) =
 ;;
 
 let run_mirror args = wait_mirror (spawn_mirror args)
+let fst3 (a, _, _) = a
 
 let volume_paths =
   [ "hl", "data/live"
@@ -113,6 +113,7 @@ let volume_paths =
 
 let make_env name =
   let root = Filename.concat scratch name in
+  rm_rf root;
   let app = Filename.concat root "app"
   and out = Filename.concat root "mirror" in
   List.iter (fun (_, p) -> mkdir_p (Filename.concat app p)) volume_paths;
@@ -592,6 +593,388 @@ let test_readonly_verify_and_missing_source_vol () =
     (c_skip = 0 && not (Sys.file_exists (Filename.concat out "hl")))
 ;;
 
+(* 8. Manifest mtimes are exact nanoseconds, as the retired ops/live.py wrote them (st_mtime_ns): a
+   float-rounded mtime never matches an existing manifest and recopies every plain file. *)
+let test_exact_mtime_ns () =
+  let app, out = make_env "exact_mtime" in
+  let plain = Filename.concat app "data/live/notes.txt"
+  and day = Filename.concat app "data/live/2026-10-01.jsonl" in
+  write_file plain "note\n";
+  write_file day "{}\n";
+  let touch path stamp =
+    let pid =
+      Unix.create_process
+        "touch"
+        [| "touch"; "-d"; stamp; path |]
+        Unix.stdin
+        Unix.stdout
+        Unix.stderr
+    in
+    ignore (Unix.waitpid [] pid)
+  in
+  touch plain "@1797273612.622927195";
+  touch day "@1797273612.000000001";
+  let c, _, err = run_mirror [ "mirror"; app; out ] in
+  expect ("exact mtime mirror ok " ^ err) (c = 0);
+  let mtime rel =
+    match
+      List.assoc_opt rel (manifest_files (Filename.concat out "hl/MANIFEST.json"))
+    with
+    | Some (`Assoc fields) -> List.assoc_opt "mtime" fields
+    | _ -> None
+  in
+  let is v = function
+    | Some (`Int i) -> Int64.equal (Int64.of_int i) v
+    | Some (`Intlit s) -> Int64.equal (Int64.of_string s) v
+    | _ -> false
+  in
+  expect
+    "plain file mtime is exact nanoseconds"
+    (is 1797273612622927195L (mtime "notes.txt"));
+  expect
+    "day file mtime is exact nanoseconds"
+    (is 1797273612000000001L (mtime "2026-10-01.jsonl"))
+;;
+
+(* 9. A mirror killed (SIGKILL) at any point leaves a mirror the next run accepts and completes, and verify then
+   passes: copies publish by rename and the manifest last. Kill points are timing-based, so this samples the run
+   rather than enumerating its steps; the invariant holds at every point. *)
+let test_killed_mirror_recovers () =
+  let app, out = make_env "killed" in
+  let big = Filename.concat app "data/live/big.bin"
+  and day = Filename.concat app "data/live/polls.jsonl"
+  and db = Filename.concat app "data/thesis/ledger.sqlite" in
+  with_db db (fun db -> exec_ok db "CREATE TABLE t (x INTEGER)");
+  let change i =
+    write_file big (String.make ((16 lsl 20) + i) (Char.chr (65 + (i mod 26))));
+    write_file ~append:true day (Printf.sprintf "{\"i\":%d}\n" i);
+    with_db db (fun db -> exec_ok db (Printf.sprintf "INSERT INTO t VALUES (%d)" i))
+  in
+  change 0;
+  let c0, _, _ = run_mirror [ "mirror"; app; out ] in
+  expect "killed: baseline mirror ok" (c0 = 0);
+  let killed = ref 0 in
+  List.iteri
+    (fun i delay ->
+       change (i + 1);
+       let pid, _, _ = spawn_mirror [ "mirror"; app; out ] in
+       Unix.sleepf delay;
+       (try Unix.kill pid Sys.sigkill with
+        | Unix.Unix_error (Unix.ESRCH, _, _) -> ());
+       (match Unix.waitpid [] pid with
+        | _, Unix.WSIGNALED _ -> incr killed
+        | _ -> ());
+       let c, _, err = run_mirror [ "mirror"; app; out ] in
+       expect (Printf.sprintf "killed after %gs: next mirror ok %s" delay err) (c = 0);
+       let c, _, err = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+       expect (Printf.sprintf "killed after %gs: verify ok %s" delay err) (c = 0);
+       expect
+         (Printf.sprintf "killed after %gs: big.bin is the latest" delay)
+         (manifest_entry_size (Filename.concat out "hl/MANIFEST.json") "big.bin"
+          = Int64.of_int ((16 lsl 20) + i + 1)))
+    [ 0.; 0.002; 0.01; 0.03; 0.06; 0.1; 0.2; 0.4 ];
+  Printf.printf "killed: %d of 8 runs died by the signal\n%!" !killed;
+  expect "killed: some runs died mid-run" (!killed > 0)
+;;
+
+(* 10. Source churn and faults mid-run, injected through mirror_faults (ported from the retired
+   ops/test_live_churn.py and the mirror cases of ops/test_live.py / ingest/tests/test_recorder_spec.py). *)
+
+let run_fault ~point ~path ~action ?(target = path) args =
+  let pid, o, e =
+    let out_file = Filename.temp_file ~temp_dir:scratch "stdout." ".log" in
+    let err_file = Filename.temp_file ~temp_dir:scratch "stderr." ".log" in
+    let openw f =
+      Unix.openfile f [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC; Unix.O_CLOEXEC ] 0o600
+    in
+    let out_fd = openw out_file
+    and err_fd = openw err_file in
+    let null = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+    let argv =
+      Array.of_list (faults_bin :: point :: path :: action :: target :: "--" :: args)
+    in
+    let pid = Unix.create_process faults_bin argv null out_fd err_fd in
+    Unix.close out_fd;
+    Unix.close err_fd;
+    Unix.close null;
+    pid, out_file, err_file
+  in
+  let code, out, err = wait_mirror (pid, o, e) in
+  code, out, err, contains err "fault: fired"
+;;
+
+let plain_rel = "swarm-null-3-N2-3/swarm/A4/home/.claude/.last-cleanup"
+
+let put root rel content =
+  let path = Filename.concat root rel in
+  mkdir_p (Filename.dirname path);
+  write_file path content;
+  path
+;;
+
+(* a fresh environment whose agent volume holds a complete "survivor" *)
+let churn_env name =
+  let app, out = make_env name in
+  let root = Filename.concat app "data/agent" in
+  ignore (put root "survivor" "complete");
+  app, out, root
+;;
+
+let agent_manifest out = Filename.concat out "agent/MANIFEST.json"
+let mirror_ok app out = fst3 (run_mirror [ "mirror"; app; out ]) = 0
+let verify_ok app out = fst3 (run_mirror [ "verify"; "--wait"; "0"; app; out ]) = 0
+
+let test_plain_source_disappearing () =
+  List.iter
+    (fun (published, phase, rel) ->
+       let what = Printf.sprintf "churn %s %s (published %b)" phase rel published in
+       let app, out, root = churn_env "plain_vanish" in
+       let source = put root rel "original" in
+       if published then expect (what ^ ": setup") (mirror_ok app out);
+       write_file source "a longer replacement";
+       let point = if phase = "comparison" then "hash" else phase in
+       let c, _, err, fired =
+         run_fault ~point ~path:source ~action:"unlink" [ "mirror"; app; out ]
+       in
+       expect (what ^ ": mirror succeeds and the fault fired " ^ err) (c = 0 && fired);
+       let files = manifest_files (agent_manifest out) in
+       expect
+         (what ^ ": omitted, survivor kept")
+         ((not (List.mem_assoc rel files))
+          && List.mem_assoc "survivor" files
+          && read_file (Filename.concat out "agent/survivor") = "complete");
+       let target = Filename.concat out ("agent/" ^ rel) in
+       expect
+         (what ^ ": published copy unchanged")
+         (if published
+          then read_file target = "original"
+          else not (Sys.file_exists target));
+       expect (what ^ ": verify") (verify_ok app out))
+    (List.concat_map
+       (fun published ->
+          List.concat_map
+            (fun phase ->
+               List.map
+                 (fun rel -> published, phase, rel)
+                 [ plain_rel
+                 ; "campaign/swarm/A4/work/nested/notes.jsonl"
+                 ; "campaign/swarm/A4/work/nested/notes.sqlite"
+                 ])
+            [ "stat"; "copy"; "comparison" ])
+       [ false; true ])
+;;
+
+let test_plain_directory_disappearing () =
+  List.iter
+    (fun phase ->
+       let what = "directory vanishes at " ^ phase in
+       let app, out, root = churn_env "dir_vanish" in
+       let rel = "scratch/nested/note" in
+       let source = put root rel "original" in
+       expect (what ^ ": setup") (mirror_ok app out);
+       write_file source "a longer replacement";
+       let point, path = if phase = "listing" then "listed", root else "copy", source in
+       let c, _, err, fired =
+         run_fault
+           ~point
+           ~path
+           ~action:"unlink-dirs"
+           ~target:source
+           [ "mirror"; app; out ]
+       in
+       expect (what ^ ": mirror succeeds and the fault fired " ^ err) (c = 0 && fired);
+       expect
+         (what ^ ": omitted, published copy unchanged")
+         ((not (List.mem_assoc rel (manifest_files (agent_manifest out))))
+          && read_file (Filename.concat out ("agent/" ^ rel)) = "original");
+       expect (what ^ ": verify") (verify_ok app out))
+    [ "listing"; "copy" ]
+;;
+
+let test_recording_disappearance_alarms () =
+  List.iter
+    (fun (name, phase) ->
+       let what = Printf.sprintf "recording %s vanishes (%s)" name phase in
+       let app, out, root = churn_env "rec_vanish" in
+       expect (what ^ ": setup") (mirror_ok app out);
+       let source = Filename.concat root name in
+       if Filename.check_suffix name ".sqlite"
+       then
+         with_db source (fun db ->
+           exec_ok db "CREATE TABLE recording (id INTEGER)";
+           exec_ok db "INSERT INTO recording VALUES (1)")
+       else write_file source "recorded bytes\n";
+       if phase = "previously manifested"
+       then expect (what ^ ": second setup") (mirror_ok app out);
+       let before = read_file (agent_manifest out) in
+       let c, fired =
+         if phase = "observed"
+         then (
+           let c, _, _, fired =
+             run_fault ~point:"stat" ~path:source ~action:"unlink" [ "mirror"; app; out ]
+           in
+           c, fired)
+         else (
+           Unix.unlink source;
+           fst3 (run_mirror [ "mirror"; app; out ]), true)
+       in
+       expect (what ^ ": alarms") (c <> 0 && fired);
+       expect (what ^ ": manifest kept") (read_file (agent_manifest out) = before))
+    [ "day.jsonl", "observed"
+    ; "day.jsonl", "previously manifested"
+    ; "ledger.sqlite", "observed"
+    ; "ledger.sqlite", "previously manifested"
+    ]
+;;
+
+let test_day_vanishing_after_snapshot () =
+  let app, out, root = churn_env "day_after_snapshot" in
+  expect "day vanishes after the size snapshot: setup" (mirror_ok app out);
+  let before = read_file (agent_manifest out) in
+  let source = put root "day.jsonl" "recorded bytes\n" in
+  let c, _, _, fired =
+    run_fault
+      ~point:"snapshot"
+      ~path:root
+      ~action:"unlink"
+      ~target:source
+      [ "mirror"; app; out ]
+  in
+  expect "day vanishes after the size snapshot: alarms" (c <> 0 && fired);
+  expect
+    "day vanishes after the size snapshot: manifest kept"
+    (read_file (agent_manifest out) = before)
+;;
+
+let test_verify_source_churn_vs_missing_mirror () =
+  List.iter
+    (fun (rel, missing) ->
+       let what = Printf.sprintf "verify, %s missing for %s" missing rel in
+       let app, out, root = churn_env "verify_churn" in
+       let source = put root rel "recorded bytes\n" in
+       expect (what ^ ": setup") (mirror_ok app out);
+       let before = read_file (agent_manifest out) in
+       if missing = "source" || missing = "both" then Unix.unlink source;
+       if missing = "mirror" || missing = "both"
+       then Unix.unlink (Filename.concat out ("agent/" ^ rel));
+       let c, fired =
+         if missing = "source at hash"
+         then (
+           let c, _, _, fired =
+             run_fault
+               ~point:"hash"
+               ~path:source
+               ~action:"unlink"
+               [ "verify"; "--wait"; "0"; app; out ]
+           in
+           c, fired)
+         else fst3 (run_mirror [ "verify"; "--wait"; "0"; app; out ]), false
+       in
+       let plain = rel = plain_rel in
+       let source_only = missing = "source" || missing = "source at hash" in
+       expect
+         (what ^ if plain && source_only then ": passes" else ": refuses")
+         (if plain && source_only then c = 0 else c <> 0);
+       if missing = "source at hash"
+       then expect (what ^ ": only a day source is hashed") (fired = not plain);
+       expect (what ^ ": manifest kept") (read_file (agent_manifest out) = before))
+    (List.concat_map
+       (fun rel ->
+          List.map (fun m -> rel, m) [ "source"; "mirror"; "both"; "source at hash" ])
+       [ plain_rel; "day.jsonl" ])
+;;
+
+let test_missing_destination_is_not_churn () =
+  List.iter
+    (fun (published, phase) ->
+       let what =
+         Printf.sprintf "destination vanishes at %s (published %b)" phase published
+       in
+       let app, out, root = churn_env "dst_missing" in
+       let source = put root plain_rel "original" in
+       if not published then Unix.unlink source;
+       expect (what ^ ": setup") (mirror_ok app out);
+       let before = read_file (agent_manifest out) in
+       ignore (put root plain_rel "a longer replacement");
+       let target = Filename.concat out ("agent/" ^ plain_rel) in
+       let tmp = target ^ ".tmp" in
+       let point, action =
+         if phase = "copy" then "copy-dst", "enoent" else "hash", "unlink"
+       in
+       let c, _, err, fired = run_fault ~point ~path:tmp ~action [ "mirror"; app; out ] in
+       expect
+         (what ^ ": refuses, naming the destination")
+         (c <> 0 && fired && contains err tmp && not (Sys.file_exists tmp));
+       expect
+         (what ^ ": source, manifest and published copy unchanged")
+         (read_file source = "a longer replacement"
+          && read_file (agent_manifest out) = before
+          &&
+          if published
+          then read_file target = "original"
+          else not (Sys.file_exists target)))
+    [ false, "copy"; false, "comparison"; true, "copy"; true, "comparison" ]
+;;
+
+let test_io_errors_are_not_churn () =
+  List.iter
+    (fun (error, phase) ->
+       let what = Printf.sprintf "%s at %s" error phase in
+       let app, out, root = churn_env "io_errors" in
+       let source = put root plain_rel "original" in
+       expect (what ^ ": setup") (mirror_ok app out);
+       let before = read_file (agent_manifest out) in
+       write_file source "a longer replacement";
+       let point, path, cmd =
+         match phase with
+         | "stat" -> "stat", source, [ "mirror"; app; out ]
+         | "copy" -> "copy", source, [ "mirror"; app; out ]
+         | "comparison" -> "hash", source, [ "mirror"; app; out ]
+         | _ ->
+           ( "hash"
+           , Filename.concat out ("agent/" ^ plain_rel)
+           , [ "verify"; "--wait"; "0"; app; out ] )
+       in
+       let c, _, _, fired = run_fault ~point ~path ~action:error cmd in
+       expect (what ^ ": refuses") (c <> 0 && fired);
+       expect (what ^ ": manifest kept") (read_file (agent_manifest out) = before))
+    (List.concat_map
+       (fun e -> List.map (fun p -> e, p) [ "stat"; "copy"; "comparison"; "verify" ])
+       [ "eacces"; "eio" ])
+;;
+
+(* A row and its body arriving mid-run wait for the next run; the captured prefix stays exact. *)
+let test_day_growth_mid_run () =
+  List.iter
+    (fun (point, initial) ->
+       let what = Printf.sprintf "day grows at %s (initial %b)" point initial in
+       let app, out = make_env "day_growth" in
+       let root = Filename.concat app "data/datalayer" in
+       let day = put root "datalayer-20261020.jsonl" "{\"n\":1}\n" in
+       ignore (put root "raw/old.gz" "old");
+       if not initial then expect (what ^ ": setup") (mirror_ok app out);
+       let path = if point = "hash" then day else root in
+       let c, _, err, fired =
+         run_fault ~point ~path ~action:"grow-day:abc" ~target:day [ "mirror"; app; out ]
+       in
+       expect (what ^ ": mirror ok " ^ err) (c = 0 && fired);
+       let copied = Filename.concat out "datalayer/datalayer-20261020.jsonl"
+       and manifest = Filename.concat out "datalayer/MANIFEST.json" in
+       expect
+         (what ^ ": only the captured prefix, no new body")
+         (read_file copied = "{\"n\":1}\n"
+          && not (List.mem_assoc "raw/new.gz" (manifest_files manifest)));
+       expect (what ^ ": verify") (verify_ok app out);
+       expect (what ^ ": next mirror") (mirror_ok app out);
+       expect
+         (what ^ ": next run catches up")
+         (read_file copied = "{\"n\":1}\n{\"n\":2}\n"
+          && read_file (Filename.concat out "datalayer/raw/new.gz") = "abc"
+          && List.mem_assoc "raw/new.gz" (manifest_files manifest));
+       expect (what ^ ": verify again") (verify_ok app out))
+    [ "listed", true; "listed", false; "hash", true ]
+;;
+
 let () =
   test_initial_and_append ();
   test_day_refusals ();
@@ -600,6 +983,16 @@ let () =
   test_workspace_and_malformed_jsonl ();
   test_verify_wait_behavior ();
   test_readonly_verify_and_missing_source_vol ();
+  test_exact_mtime_ns ();
+  test_killed_mirror_recovers ();
+  test_plain_source_disappearing ();
+  test_plain_directory_disappearing ();
+  test_recording_disappearance_alarms ();
+  test_day_vanishing_after_snapshot ();
+  test_verify_source_churn_vs_missing_mirror ();
+  test_missing_destination_is_not_churn ();
+  test_io_errors_are_not_churn ();
+  test_day_growth_mid_run ();
   if !failures > 0
   then (
     Printf.eprintf "%d failure(s)\n%!" !failures;

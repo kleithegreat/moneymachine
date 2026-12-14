@@ -3,11 +3,13 @@
 #include <errno.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
+#include <caml/unixsupport.h>
 
 CAMLprim value mm_statvfs(value path)
 {
@@ -30,4 +32,15 @@ CAMLprim value mm_statvfs(value path)
     Store_field(result, i, field);
   }
   CAMLreturn(result);
+}
+
+/* stat(2)'s st_mtim as nanoseconds since the epoch, exactly as Python's
+   st_mtime_ns (ops/ocaml/mirror.ml manifests); raises Unix.Unix_error. */
+CAMLprim value mm_mtime_ns(value path)
+{
+  CAMLparam1(path);
+  struct stat st;
+  if (stat(String_val(path), &st) < 0)
+    caml_uerror("stat", path);
+  CAMLreturn(caml_copy_int64((int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec));
 }
