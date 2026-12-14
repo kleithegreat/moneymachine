@@ -22,6 +22,7 @@ external feed_
   = "mm2_stub_machine_feed"
 
 external finish_ : t -> string * string * string = "mm2_stub_machine_finish"
+external finish_last_ : t -> string * string * string = "mm2_stub_machine_finish_last"
 external snapshot : t -> string = "mm2_stub_machine_snapshot"
 external count : t -> int64 = "mm2_stub_machine_count"
 external retained_bytes : t -> int64 = "mm2_stub_machine_retained"
@@ -38,6 +39,9 @@ external inspect_
 
 let start = start_
 
+(* [feed] consumes [state]: its Lean object moves into the engine, which then
+   updates it in place instead of copying every window it touches. Any later
+   use of [state] raises [Invalid_argument]; keep the returned state. *)
 let feed state chunk =
   let next, report, trace = feed_ state chunk.records chunk.integers chunk.doubles in
   next, { report; trace }
@@ -45,6 +49,13 @@ let feed state chunk =
 
 let finish state =
   let report, trace, summary = finish_ state in
+  { report; trace }, summary
+;;
+
+(* [finish] leaves [state] readable. [finish_last] consumes it, as [feed] does,
+   for a caller that never reads it again. *)
+let finish_last state =
+  let report, trace, summary = finish_last_ state in
   { report; trace }, summary
 ;;
 

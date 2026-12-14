@@ -89,5 +89,6 @@ let () =
     (test "x4_local")
     [ "--hosts"; "same"; "same"; "/invalid"; pin; "results" ]
     "distinct hosts required";
+  B4_local_synthetic.test ();
   print_endline "synthetic reference build and recovery passed"
 ;;

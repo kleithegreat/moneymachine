@@ -1,24 +1,30 @@
-(* Step 4 test 1 / step 5 test 13 (B4): every item against the MPFR reference. LOCAL: it reads data
-   the Nix sandbox cannot see, so it is an executable and not part of @runtest.
+(* Step 4 test 1 / step 5 test 13 / step 5a test 1 (B4): every item against an MPFR reference. LOCAL: it
+   reads data the Nix sandbox cannot see, so it is an executable and not part of @runtest.
 
      b4_local.exe REF_DIR OLD_DIR [AUDIT_DIR [LIMIT [SHARD COUNT]]]
 
    REF_DIR is the NEW MPFR reference (out/<N1|N2|N3>/<name>.json.zst and .bin.zst, each market's mk-*.json,
-   SHA256SUMS, raw-sha256.json, manifest.json); OLD_DIR is stage 6's stored glibc reference, never rerun.
-   manifest.json must say numeric_policy="mpfr-binary64", reference_source_sha256
-   (the frozen source tree), and oracle_stub_sha256 (test 12's actual C stub).
-   The advisor builds/stores the new streams under a hash with x4_reference_local;
-   the manifest's old_reference_sha256 pins OLD_DIR/SHA256SUMS, so old evidence cannot move.
+   SHA256SUMS, manifest.json); OLD_DIR is stage 6's stored glibc reference, never rerun.
+   manifest.json must say numeric_policy="mpfr-binary64" and reference_source_sha256 (the frozen source
+   tree). Its `machine` names the reference and what B4 asks of it (step 5a test 1's two parts):
+   - absent: stage 6 + MPFR (data/stage6/c64-reference-mpfr), built by x4_reference_local with test 12's
+     C stub (oracle_stub_sha256) beside raw-sha256.json. Since step 5a, programs with a `sum`, `mean` or
+     `std` window are left to the v2 reference and counted; every other item must be bit-identical.
+   - "v2": B4's v2 reference, stage 6 + MPFR + SWAG/Chan (reference/replay, `refreplay seal`), with its
+     own MPFR binding, refmm_sha256, corpus_sha256 equal to AUDIT_DIR's, and market_exports_sha256 equal to
+     each market's mk-*.json in REF_DIR and OLD_DIR. Every item, windows included, must be bit-identical.
+   Both manifests carry old_reference_sha256, which pins OLD_DIR/SHA256SUMS so old evidence cannot move
+   (refreplay seal records stage 6's stored hash there).
    AUDIT_DIR holds c64-corpus.jsonl and c64-manifest.json (default
    audit/stage6). LIMIT bounds the items taken from each market before sharding (default all). Exit 0 and one summary line when every
-   stream is bit-identical; exit 1 and the first divergence otherwise. Separately
+   stream compared is bit-identical; exit 1 and the first divergence otherwise. Separately
    prints the count of OLD/NEW stream ITEMS differing, and each old exp/log
    argument whose stored glibc result is not MPFR's AT THAT SAME ARGUMENT.
    Arguments are read from OLD_DIR's argument-node streams, never new-engine
    values. No taint/reach marking or exception from B4's comparison remains.
 
-   Checked first: SHA256SUMS over REF_DIR, the corpus's hash against its manifest, and the presence of manifest.json
-   and raw-sha256.json.
+   Checked first: SHA256SUMS over REF_DIR (covering manifest.json) and OLD_DIR, the corpus's hash against
+   its manifest, and the provenance above.
 
    Builder supplies Mm2_lean.Machine.start : string -> string -> (state,string) result,
    feed : state -> chunk -> state * rows; finish : state -> rows * string,
@@ -287,6 +293,19 @@ let compile ~present program_text =
   ; transcendentals = List.rev !transcendentals
   }
 ;;
+
+(* Whether a stage 6 program has a `sum`, `mean` or `std` window, the windows step 5a moves to SWAG + Chan.
+   The whole program is searched, so a window the walk above never reaches still counts. *)
+let rec has_window = function
+  | `Assoc fields ->
+    (match List.assoc_opt "op" fields with
+     | Some (`String ("sum" | "mean" | "std")) when List.mem_assoc "hours" fields -> true
+     | _ -> List.exists (fun (_, value) -> has_window value) fields)
+  | `List values -> List.exists has_window values
+  | _ -> false
+;;
+
+let uses_windows program_text = has_window (J.from_string program_text)
 
 type market =
   { coins : int
@@ -574,6 +593,118 @@ let reference_difference ~market ~name ~compiled ~old_stream ~new_stream =
   !different
 ;;
 
+type machine =
+  | Stage6_mpfr
+  | V2
+
+let markets = [ "N1"; "N2"; "N3" ]
+
+let is_hash text =
+  String.length text = 64
+  && String.for_all
+       (function
+         | '0' .. '9' | 'a' .. 'f' -> true
+         | _ -> false)
+       text
+;;
+
+let hash_field provenance key =
+  match member key provenance with
+  | `String text when is_hash text -> text
+  | _ -> fail "missing provenance: %s" key
+;;
+
+let market_export dir market =
+  let out = Filename.concat (Filename.concat dir "out") market in
+  match
+    List.filter
+      (fun f -> String.length f > 3 && String.sub f 0 3 = "mk-")
+      (Array.to_list (Sys.readdir out))
+  with
+  | [ one ] -> Filename.concat out one
+  | _ -> fail "%s must hold exactly one mk-*.json" out
+;;
+
+let sha256_text text =
+  let file = Filename.temp_file "b4-local" ".txt" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove file)
+    (fun () ->
+       write file text;
+       sha256_of file)
+;;
+
+(* The reference's provenance (see the head of this file), checked before any item runs. *)
+let provenance ~dir ~old_dir ~corpus_sha256 =
+  let required file =
+    if not (Sys.file_exists (Filename.concat dir file))
+    then fail "%s is missing: the reference's run is not finished" file
+  in
+  List.iter required [ "SHA256SUMS"; "manifest.json" ];
+  List.iter (fun root -> Local_support.verify root "SHA256SUMS") [ dir; old_dir ];
+  let provenance = J.from_file (Filename.concat dir "manifest.json") in
+  let machine =
+    match member "machine" provenance with
+    | `Null -> Stage6_mpfr
+    | `String "v2" -> V2
+    | other -> fail "manifest.json names an unknown machine %s" (J.to_string other)
+  in
+  check
+    "B4 requires the MPFR reference, not the old glibc streams"
+    (member "numeric_policy" provenance = `String "mpfr-binary64");
+  let source = hash_field provenance "reference_source_sha256" in
+  let old_pin = hash_field provenance "old_reference_sha256" in
+  check
+    "stage-6 evidence is pinned"
+    (old_pin = sha256_of (Filename.concat old_dir "SHA256SUMS"));
+  (match machine with
+   | Stage6_mpfr ->
+     required "raw-sha256.json";
+     check
+       "test-12 stub is the reference oracle"
+       (hash_field provenance "oracle_stub_sha256"
+        = sha256_of
+            (Filename.concat (Local_support.kernel ()) "ocaml/test/x4_mpfr_stubs.c"))
+   | V2 ->
+     let sealed =
+       List.map
+         (fun line -> String.sub line 66 (String.length line - 66))
+         (List.filter
+            (fun line -> String.length line > 66)
+            (lines (read (Filename.concat dir "SHA256SUMS"))))
+     in
+     check "SHA256SUMS covers manifest.json" (List.mem "manifest.json" sealed);
+     ignore (hash_field provenance "refmm_sha256" : string);
+     check
+       "the reference's source list is the one it hashed"
+       (match member "reference_source" provenance with
+        | `String text -> sha256_text text = source
+        | _ -> false);
+     check
+       "the reference ran this corpus"
+       (hash_field provenance "corpus_sha256" = corpus_sha256);
+     let exports =
+       match member "market_exports_sha256" provenance with
+       | `Assoc _ as exports -> exports
+       | _ -> fail "missing provenance: market_exports_sha256"
+     in
+     List.iter
+       (fun market ->
+          let pinned =
+            match member market exports with
+            | `String text when is_hash text -> text
+            | _ -> fail "missing provenance: market_exports_sha256.%s" market
+          in
+          check
+            ("market export pinned: " ^ market)
+            (sha256_of (market_export dir market) = pinned);
+          check
+            ("stage 6 ran the same market: " ^ market)
+            (sha256_of (market_export old_dir market) = pinned))
+       markets);
+  machine
+;;
+
 let () =
   let usage () =
     prerr_endline "usage: b4_local.exe REF_DIR OLD_DIR [AUDIT_DIR [LIMIT [SHARD COUNT]]]";
@@ -589,54 +720,24 @@ let () =
     | _ -> usage ()
   in
   if count <= 0 || shard < 0 || shard >= count then usage ();
-  List.iter
-    (fun file ->
-       if not (Sys.file_exists (Filename.concat dir file))
-       then fail "%s is missing: the reference's run is not finished" file)
-    [ "SHA256SUMS"; "manifest.json"; "raw-sha256.json" ];
-  List.iter (fun root -> Local_support.verify root "SHA256SUMS") [ dir; old_dir ];
-  let provenance = J.from_file (Filename.concat dir "manifest.json") in
-  check
-    "B4 requires the MPFR reference, not the old glibc streams"
-    (J.Util.to_string (member "numeric_policy" provenance) = "mpfr-binary64");
-  List.iter
-    (fun key ->
-       check
-         ("missing provenance: " ^ key)
-         (String.length (J.Util.to_string (member key provenance)) = 64))
-    [ "reference_source_sha256"; "oracle_stub_sha256" ];
-  check
-    "test-12 stub is the reference oracle"
-    (J.Util.to_string (member "oracle_stub_sha256" provenance)
-     = sha256_of (Filename.concat (Local_support.kernel ()) "ocaml/test/x4_mpfr_stubs.c")
-    );
-  check
-    "stage-6 evidence is pinned"
-    (J.Util.to_string (member "old_reference_sha256" provenance)
-     = sha256_of (Filename.concat old_dir "SHA256SUMS"));
-  X4_oracle.selfcheck ();
   let corpus_path = Filename.concat audit "c64-corpus.jsonl" in
   let manifest = J.from_file (Filename.concat audit "c64-manifest.json") in
-  if sha256_of corpus_path <> J.Util.to_string (member "corpus_sha256" manifest)
+  let corpus_sha256 = J.Util.to_string (member "corpus_sha256" manifest) in
+  let machine = provenance ~dir ~old_dir ~corpus_sha256 in
+  X4_oracle.selfcheck ();
+  if sha256_of corpus_path <> corpus_sha256
   then fail "the corpus differs from its manifest";
   let corpus = List.map (fun line -> J.from_string line) (lines (read corpus_path)) in
   let compared = ref 0
   and aborted = ref 0
   and ticks_total = ref 0
-  and changed_items = ref 0 in
+  and changed_items = ref 0
+  and left_to_v2 = ref 0
+  and changed_windows = ref 0 in
   List.iter
     (fun name ->
        let out = Filename.concat (Filename.concat dir "out") name in
-       let mk =
-         match
-           List.filter
-             (fun f -> String.length f > 3 && String.sub f 0 3 = "mk-")
-             (Array.to_list (Sys.readdir out))
-         with
-         | [ one ] -> Filename.concat out one
-         | _ -> fail "%s must hold exactly one mk-*.json" out
-       in
-       let market, present = load_market mk in
+       let market, present = load_market (market_export dir name) in
        let taken = ref 0 in
        List.iter
          (fun item ->
@@ -645,12 +746,15 @@ let () =
             then (
               let position = !taken in
               incr taken;
-              if position mod count = shard
-              then (
+              let program = J.Util.to_string (member "program" item) in
+              let windows = uses_windows program in
+              if position mod count <> shard
+              then ()
+              else if machine = Stage6_mpfr && windows
+              then incr left_to_v2
+              else (
                 let item_name = J.Util.to_string (member "name" item) in
-                let compiled =
-                  compile ~present (J.Util.to_string (member "program" item))
-                in
+                let compiled = compile ~present program in
                 let stream = Filename.concat out (item_name ^ ".bin.zst") in
                 let json_path = Filename.concat out (item_name ^ ".json.zst") in
                 let head = read_head json_path 9 in
@@ -680,28 +784,40 @@ let () =
                       (Filename.concat (Filename.concat old_dir "out") name)
                       (item_name ^ ".bin.zst")
                   in
-                  changed_items
-                  := !changed_items
-                     + reference_difference
-                         ~market
-                         ~name:label
-                         ~compiled
-                         ~old_stream
-                         ~new_stream:stream;
+                  let changed =
+                    reference_difference
+                      ~market
+                      ~name:label
+                      ~compiled
+                      ~old_stream
+                      ~new_stream:stream
+                  in
+                  changed_items := !changed_items + changed;
+                  if windows then changed_windows := !changed_windows + changed;
                   incr compared;
                   ticks_total := !ticks_total + market.ticks)))
          corpus;
        Printf.printf "%s: %d items taken\n%!" name !taken)
-    [ "N1"; "N2"; "N3" ];
+    markets;
+  let reference, short =
+    match machine with
+    | Stage6_mpfr -> "stage 6 + MPFR", "MPFR"
+    | V2 -> "the v2 reference (stage 6 + MPFR + SWAG/Chan)", "v2"
+  in
   Printf.printf
-    "b4: shard %d of %d: %d streams bit-identical over %d ticks, %d refused alike by \
-     start and the reference\n"
+    "b4 against %s: shard %d of %d: %d streams bit-identical over %d ticks, %d refused \
+     alike by start and the reference, %d with sum/mean/std left to the v2 reference\n"
+    reference
     shard
     count
     !compared
     !ticks_total
-    !aborted;
+    !aborted
+    !left_to_v2;
   Printf.printf
-    "stage6-vs-MPFR: %d stream items differ (reported separately from arguments)\n"
+    "stage6-vs-%s: %d stream items differ, %d of them in programs with sum/mean/std \
+     (reported separately from arguments)\n"
+    short
     !changed_items
+    !changed_windows
 ;;

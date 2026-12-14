@@ -174,12 +174,13 @@
             meta.mainProgram = "b4-local";
             nativeBuildInputs = common.nativeBuildInputs ++ [ pkgs.pkg-config pkgs.zstd ];
             buildPhase = buildFromStatic + ''
-              dune build --root kernel2/ocaml bin/mm2.exe test/{local_gate,local_tools_test,x4_reference_local,x4_local,lean_fixture,b4_local,archive_local,scale_local,scale_test,strings_scale_test}.exe
+              dune build --root kernel2/ocaml bin/mm2.exe test/{local_gate,local_tools_test,x4_reference_local,x4_local,lean_fixture,b4_local,archive_local,scale_local,scale_test,strings_scale_test,step5a_bench}.exe
               kernel2/ocaml/_build/default/test/x4_local.exe --check-linkage
               kernel2/ocaml/_build/default/test/local_tools_test.exe
             '';
             installPhase = ''
               install -D kernel2/ocaml/_build/default/test/b4_local.exe $out/bin/b4-local
+              install -D kernel2/ocaml/_build/default/test/step5a_bench.exe $out/bin/step5a-bench
             '';
           });
           style = pkgs.stdenv.mkDerivation (common // {

@@ -2,7 +2,7 @@
    Run from the repository root (nix run .#workload-tests) with nix, git and jq on PATH. It drives the flake from outside;
    nothing reaches the cluster or the registry. Each case prints ok or FAIL; the program exits nonzero on any FAIL.
 
-   Deployment children (the Python's apply and the flake's apply and push apps) run with a minimal environment: HOME, TMPDIR
+   Deployment children (the flake's apply and push apps) run with a minimal environment: HOME, TMPDIR
    and STUBLOG in a private scratch directory, and PATH = stubs. The stubs (kubectl, skopeo, nix, git) are symlinks to
    this binary, which acts as a stub when run under one of those names and never executes the real tool; outside the harness
    (no STUBLOG or MM_WORKLOAD_STUB) a stub refuses.
@@ -17,7 +17,7 @@
      `nix build ... --print-out-paths` for the image, then `skopeo copy --digestfile <file> ... docker://<registry>:<rev>`.
    - `ops/check-workloads.nix`: the boundary check over a directory of manifests: exit 0 if every clause holds, else nonzero
      naming the offending workload. Flake checks `workload-boundaries` and `volume-table` (the table against
-     diskguard.VOLUMES, read from ops/diskguard.py). *)
+     `volumes` in ops/ocaml/mirror.ml). *)
 
 (* ---- stub mode: must run before anything else ---- *)
 
@@ -431,32 +431,37 @@ let app_program dir attr =
 
 let repo = strip_nl (must ~cwd:(Sys.getcwd ()) [ git; "rev-parse"; "--show-toplevel" ])
 
-(* ---- 1. Equal to the Python's ---- *)
+(* ---- 1. apply sends the built manifests, by digest ---- *)
 
-let pybin =
-  match run ~cwd:repo [ nix; "develop"; "-c"; "which"; "python" ] with
-  | 0, out, _ when (not (Filename.is_relative (strip_nl out))) && is_exe (strip_nl out) ->
-    strip_nl out
-  | _ ->
-    fail "0. the devshell's python is found" [];
-    exit 1
+(* The flake's own `.#manifests`, which the boundary check (3) judges; the Python they were first checked against is
+   gone (wiki/cluster.md). *)
+let manifests_dir =
+  match
+    run ~cwd:repo [ nix; "build"; "--no-link"; "--print-out-paths"; ".#manifests" ]
+  with
+  | 0, out, _ when is_dir (strip_nl out) -> Some (strip_nl out)
+  | _, out, err ->
+    fail "1. .#manifests builds" (last_lines 3 (out ^ err));
+    None
 ;;
 
-(* the Python's apply, with kubectl stubbed *)
-let py_ok, py_json =
-  newlog ();
-  let code, out, _ =
-    run
-      ~env:deploy_env
-      ~merge:true
-      ~cwd:repo
-      ([ pybin; "ops/live.py"; "apply"; "sha256:0" ] @ names)
+(* a built manifest with every "image" string set to the registry's image at sha256:0 *)
+let expected name =
+  let rec image (j : Yojson.Safe.t) : Yojson.Safe.t =
+    match j with
+    | `Assoc l ->
+      `Assoc
+        (List.map
+           (fun (k, v) ->
+              match k, v with
+              | "image", `String _ -> k, `String (registry ^ "@sha256:0")
+              | _ -> k, image v)
+           l)
+    | `List l -> `List (List.map image l)
+    | other -> other
   in
-  if code = 0 && nonempty (logged "kubectl.stdin")
-  then true, load (logged "kubectl.stdin")
-  else (
-    fail "1. the Python's apply sent a List" (last_lines 3 out);
-    false, None)
+  Option.bind manifests_dir (fun d ->
+    Option.map image (load (Filename.concat d (name ^ ".json"))))
 ;;
 
 let app_apply, apply_ok, app_json =
@@ -473,61 +478,72 @@ let app_apply, apply_ok, app_json =
 ;;
 
 let () =
-  if py_ok && apply_ok
+  if apply_ok
   then (
-    let envelope (j : Yojson.Safe.t option) =
-      match j with
+    let envelope =
+      match app_json with
       | Some (`Assoc l) -> Some (norm (`Assoc (List.remove_assoc "items" l)))
       | _ -> None
     in
-    let a = envelope py_json
-    and b = envelope app_json in
-    let kind = Option.bind app_json (member "kind") in
     check
-      (a <> None && a = b && kind = Some (`String "List"))
-      "1a. the List envelope equals the Python's"
-      [ show a; show b ];
-    let items j = Option.bind j (member "items") in
-    let count j =
-      match items j with
+      (envelope
+       = Some (norm (`Assoc [ "apiVersion", `String "v1"; "kind", `String "List" ])))
+      "1a. apply sends one v1 List"
+      [ show envelope ];
+    let items = Option.bind app_json (member "items") in
+    let count =
+      match items with
       | Some (`List l) -> Some (List.length l)
       | _ -> None
     in
-    let app_count = count app_json in
     check
-      (app_count = Some 6 && count py_json = Some 6)
-      "1b. both lists hold six items"
-      [ "app: " ^ Option.fold ~none:"null" ~some:string_of_int app_count ];
+      (count = Some 6)
+      "1b. the list holds six items"
+      [ Option.fold ~none:"null" ~some:string_of_int count ];
+    List.iteri
+      (fun i name ->
+         let a = jq_e (expected name)
+         and b = jq_e (Option.bind items (index i)) in
+         check
+           (a <> None && a = b)
+           (Printf.sprintf "1c. item %d is .#manifests' %s at the digest" i name)
+           [])
+      names;
+    (* the mirror's two jobs run the OCaml mirror (ops/ocaml/mirror.ml), not a Python program *)
     List.iter
-      (fun i ->
-         let item j = Option.bind (items j) (index i) in
-         let a = jq_e (item py_json)
-         and b = jq_e (item app_json) in
-         if a <> None && a = b
-         then (
-           let name =
-             match
-               Option.bind (item app_json) (fun it -> get it [ `K "metadata"; `K "name" ])
-             with
-             | Some (`String s) -> s
-             | Some j -> Yojson.Safe.to_string j
-             | None -> "null"
-           in
-           pass (Printf.sprintf "1c. item %d equals the Python's (%s)" i name))
-         else fail (Printf.sprintf "1c. item %d equals the Python's" i) [])
-      [ 0; 1; 2; 3; 4; 5 ];
+      (fun (name, want) ->
+         let command =
+           Option.bind (expected name) (fun j ->
+             get
+               j
+               [ `K "spec"
+               ; `K "jobTemplate"
+               ; `K "spec"
+               ; `K "template"
+               ; `K "spec"
+               ; `K "containers"
+               ; `I 0
+               ; `K "command"
+               ])
+         in
+         check
+           (command = Some (`List (List.map (fun a -> `String a) want)))
+           (Printf.sprintf "1d. %s runs `%s`" name (String.concat " " want))
+           [ show command ])
+      [ "mirror", [ "mirror"; "mirror" ]; "mirror-verify", [ "mirror"; "verify" ] ];
     let args = strip_nl (read_opt (logged "kubectl.args"))
     and conf = strip_nl (read_opt (logged "kubectl.config")) in
     check
-      ~fail_as:"1d. kubectl is called as the Python calls it"
+      ~fail_as:"1e. kubectl applies the list from stdin in the live namespace"
       (args = "<-n><moneymachine-live><apply><-f><->"
        && conf = Filename.concat home ".kube/moneymachine-live.yaml")
-      "1d. kubectl is called as the Python calls it, under ~/.kube/moneymachine-live.yaml"
+      "1e. kubectl applies the list from stdin in the live namespace, under \
+       ~/.kube/moneymachine-live.yaml"
       [ args; conf ])
-  else fail "1. comparison with the Python's output (a side is missing)" []
+  else fail "1. the flake's apply output (missing)" []
 ;;
 
-(* ---- 2. The volume table equals diskguard.VOLUMES (flake check volume-table) ---- *)
+(* ---- 2. The volume table equals mirror.ml's volumes (flake check volume-table) ---- *)
 
 let t = at "t"
 
@@ -549,7 +565,7 @@ let fresh () =
            ; "flake.lock"
            ; "ops/*.nix"
            ; "ops/deploy"
-           ; "ops/diskguard.py"
+           ; "ops/ocaml/mirror.ml"
            ; "venue/sources.toml"
            ; "venue/sources/datalayer.json"
            ; "recorder"
@@ -646,39 +662,33 @@ let says_missing ~table out =
 
 let () =
   let volume_table = ".#checks.x86_64-linux.volume-table" in
-  let diskguard = "ops/diskguard.py" in
-  let original = read_opt (Filename.concat repo diskguard) in
-  let changed () = read_opt (Filename.concat t diskguard) <> original in
+  let mirror = "ops/ocaml/mirror.ml" in
+  let original = read_opt (Filename.concat repo mirror) in
+  let changed () = read_opt (Filename.concat t mirror) <> original in
   if not (fresh ())
   then (
     fail "fixture" [];
     exit 1);
   let code, out, _ = build [ volume_table ] in
   check (code = 0) "2a. volume-table passes on this tree" (last_lines 3 out);
-  let agent = "    \"agent\": \"data/agent\"," in
+  let agent = "  ; \"agent\", \"data/agent\"" in
   ignore
-    (edit_lines diskguard (fun l ->
-       if starts_with ~prefix:agent l
-       then (
-         let rest =
-           String.sub l (String.length agent) (String.length l - String.length agent)
-         in
-         [ agent; "    \"extra\": \"data/extra\"," ^ rest ])
-       else [ l ]));
+    (edit_lines mirror (fun l ->
+       if l = agent then [ l; "  ; \"extra\", \"data/extra\"" ] else [ l ]));
   if not (changed ())
-  then fail "2b. mutation applied (a volume added to diskguard.VOLUMES)" [];
-  let name = "2b. volume-table rejects a volume the guard has and the table lacks" in
+  then fail "2b. mutation applied (a volume added to mirror.ml's volumes)" [];
+  let name = "2b. volume-table rejects a volume the mirror has and the table lacks" in
   (match build [ volume_table ] with
    | 0, _, _ -> fail name []
    | _, out, _ ->
      check ~fail_as:"2b. volume-table exists" (not (says_missing ~table:true out)) name []);
   ignore (fresh ());
-  let thesis = "    \"thesis\": \"data/thesis\"," in
   ignore
-    (edit_lines diskguard (fun l -> if starts_with ~prefix:thesis l then [] else [ l ]));
+    (edit_lines mirror (fun l ->
+       if l = "  ; \"thesis\", \"data/thesis\"" then [] else [ l ]));
   if not (changed ())
-  then fail "2c. mutation applied (a volume removed from diskguard.VOLUMES)" [];
-  let name = "2c. volume-table rejects a volume the table has and the guard lacks" in
+  then fail "2c. mutation applied (a volume removed from mirror.ml's volumes)" [];
+  let name = "2c. volume-table rejects a volume the table has and the mirror lacks" in
   match build [ volume_table ] with
   | 0, _, _ -> fail name []
   | _, out, _ ->

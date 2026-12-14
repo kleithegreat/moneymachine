@@ -1,5 +1,6 @@
 (* Fixed, synthetic CAS and point-in-time workload. Report checked throughput,
    including validation. These reads are warm; no BM25 or network traffic. *)
+module Capture_b = Mmfabric.Capture_b
 module Cas = Mmfabric.Cas
 module Pit = Mmfabric.Pit
 
@@ -60,6 +61,68 @@ let row obs_id : Pit.obs =
   ; quality = 1
   ; license = "fixture"
   }
+;;
+
+let synthetic_feed =
+  {|<?xml version="1.0" encoding="ISO-8859-1" ?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <updated>2026-10-19T10:01:05-04:00</updated>
+  <entry>
+    <title>8-K - SYNTHETIC FILER (0001234567) (Filer)</title>
+    <updated>2026-10-19T09:44:12-04:00</updated>
+    <category scheme="https://www.sec.gov/" label="form type" term="8-K"/>
+    <id>urn:tag:sec.gov,2008:accession-number=0001234567-26-000042</id>
+  </entry>
+</feed>|}
+;;
+
+(* Study B EDGAR ingest against a ledger that already holds [n] rows from
+   another writer. [read_ledger] is what each ingest cost before the
+   incremental index; a warm capture should not depend on [n]. *)
+let ledger_capture root n =
+  let ledger_path = Filename.concat root (Printf.sprintf "ledger-%d.jsonl" n) in
+  let ns i = Int64.add 1_800_000_000_000_000_000L (Int64.of_int (i * 1_000_000_000)) in
+  let capture i =
+    let index = Capture_b.Ledger_index.shared ~path:ledger_path in
+    let before = Capture_b.Ledger_index.bytes_read index in
+    let rows, _ =
+      unwrap
+        (Capture_b.capture_edgar_feed
+           ~root
+           ~ledger_path
+           ~lab_fetch_start_utc_ns:(ns (n + i))
+           ~lab_receipt_complete_utc_ns:(ns (n + i))
+           synthetic_feed)
+    in
+    if List.length rows <> 1 then failwith "ledger capture mismatch";
+    Capture_b.Ledger_index.bytes_read index - before
+  in
+  let template =
+    match
+      Capture_b.capture_edgar_feed
+        ~root
+        ~ledger_path:(ledger_path ^ ".template")
+        ~lab_fetch_start_utc_ns:(ns 0)
+        ~lab_receipt_complete_utc_ns:(ns 0)
+        synthetic_feed
+    with
+    | Ok ([ row ], _) -> row
+    | _ -> failwith "ledger template"
+  in
+  unwrap
+    (Capture_b.append_ledger_rows
+       ~path:ledger_path
+       (List.init n (fun i ->
+          { template with
+            entity_key = Printf.sprintf "prior-%08d" i
+          ; lab_fetch_start_utc_ns = ns i
+          ; lab_receipt_complete_utc_ns = ns i
+          })));
+  phase (Printf.sprintf "ledger-full-read/%d" n) 4 (fun _ ->
+    ignore (unwrap (Capture_b.read_ledger ~path:ledger_path) : Capture_b.ledger_row list);
+    (Unix.stat ledger_path).st_size);
+  phase (Printf.sprintf "ledger-cold-ingest/%d" n) 1 capture;
+  phase (Printf.sprintf "ledger-warm-ingest/%d" n) 256 (fun i -> capture (i + 1))
 ;;
 
 let run root =
@@ -169,7 +232,8 @@ let run root =
       1024
       (asof (fun left_event_time -> Pit.Index.asof_match index ~left_event_time))
   in
-  List.iter fixed_cutoff [ 64; 512; 4096 ]
+  List.iter fixed_cutoff [ 64; 512; 4096 ];
+  List.iter (ledger_capture root) [ 1_000; 10_000; 100_000 ]
 ;;
 
 let () =
