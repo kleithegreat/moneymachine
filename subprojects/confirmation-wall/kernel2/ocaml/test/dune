@@ -143,6 +143,13 @@
   (pps ppx_js_style)))
 
 (test
+ (name machine_move_test)
+ (modules machine_move_test)
+ (libraries events_support)
+ (lint
+  (pps ppx_js_style)))
+
+(test
  (name step5a_test)
  (modules step5a_test)
  (libraries events_support mm2_lean digestif str)
@@ -272,7 +279,26 @@
 
 (executable
  (name local_tools_test)
- (modules local_tools_test)
- (libraries local_support unix)
+ (modules local_tools_test b4_local_synthetic)
+ (libraries local_support unix yojson)
+ (lint
+  (pps ppx_js_style)))
+
+; Step 5a test 7's one-core benchmarks; run by hand, never by @runtest.
+
+(executable
+ (name step5a_bench)
+ (modules step5a_bench)
+ (foreign_stubs
+  (language c)
+  (names step5a_bench_stubs))
+ (libraries
+  events_support
+  scale_test_support
+  mm2_lean
+  digestif
+  str
+  unix
+  yojson)
  (lint
   (pps ppx_js_style)))

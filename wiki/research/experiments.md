@@ -12,7 +12,7 @@ All commands below run from the repository root with no API keys, network access
 | `nix run .#ledger-audit -- <db>` | Read-only SQLite forecast ledger verification (timestamps, `-0.0` check, UTF-16 surrogates, ordering, hash chains). |
 | `nix run .#capture-b -- --help` | Study B (ClinicalTrials.gov v2 + SEC EDGAR) offline CAS, JSONL ledger, and Reg S-T Rule 13 eligibility CLI. |
 | `nix run .#gefs-capture -- simulate --out <dir>` | Study D GEFS `TMAX` byte-range capture against a synthetic S3 server: client receipt times, `Date`-header clock-skew bounds, `If-Match` pinning, CAS, hash-chained JSONL receipts; `verify` and `manifest` re-check them ([`gefs_capture.ml`](../../pods/ocaml/gefs_capture.ml)). |
-| `nix develop -c pytest -n 2 -q fabric/tests pods` | Python data fabric unit/differential tests and selector v1 parity test. |
+| `nix develop -c pytest -n 2 -q fabric/tests` | Python data fabric unit/differential tests. |
 
 ## Agent selection & formula discovery
 
@@ -28,7 +28,10 @@ All commands below run from the repository root with no API keys, network access
 | `nix run .#readiness` | 5,000-packet S4b development calibration; `--test` checks packet generation, reply parsing, and the [offline proposal lock](agent-selection/index.md#offline-proposal-lock); `--diversity` runs the non-redundant screening control. |
 | `nix run .#discovery-probe` | Replays 5,000 F0 development tasks comparing screening, driver-support filtering, and prior weighting (`--test` verifies the rank-92 majority identity). |
 | `nix run .#exact-subset` | Enumerates all 65,536 selection draws across 29 subsets on a tiny 3-sign grammar to test whether `Greedy + 1-swap` is globally exact (`--test` runs unit checks). |
-| `nix develop -c python -m pods.selector_trial --calibrate` | Retained Python v1 RNG/formatting replay matching published selector packet hashes. |
+| `nix run .#exact-subset-ext` | Extends exact analysis to a 4-sign grammar across $k \in \{2,3,4\}$ via multiset SOS DP ([`exact_subset_ext.ml`](../../pods/ocaml/exact_subset_ext.ml)). |
+| `nix run .#exact-subset-gen -- --test` | General exact `V[S][d]` solver for $n \le 6$ signs via truncated Möbius transform ([`exact_subset_gen.ml`](../../pods/ocaml/exact_subset_gen.ml)). |
+| `nix run .#discovery-gen -- --test` | Generates split-controlled Learned Discovery training-task JSONL datasets ([`discovery_gen.ml`](../../pods/ocaml/discovery_gen.ml)). |
+| `nix run .#selector-trial -- --calibrate` / `1 --grade D D` | Selector packet v1 replay ([`selector_trial.ml`](../../pods/ocaml/selector_trial.ml)): mirrors CPython 3.13 `random`, `fsum`, `pstdev` and float formatting to reproduce the frozen packet hashes and grades ([`2026-12-11-selector.md`](../../audit/context/2026-12-11-selector.md)); `--test` checks them. |
 
 ## Empirical study synthetic probes
 
@@ -38,6 +41,7 @@ All commands below run from the repository root with no API keys, network access
 | `nix run .#milestones` | Study B synthetic clock over 27 invented disclosure histories (postings, receipts, withdrawals, coverage gaps). |
 | `nix run .#panama-probe -- --test` / `nix run .#panama-probe` | Study C *Synthetic Importer X* 4-mechanism exposure bounds and 60-importer Go/Defer gates ([`panama_probe.ml`](../../pods/ocaml/panama_probe.ml)). |
 | `nix run .#weather` | Study D invented station-day lock, correction, retraction, and fallback controls ([`weather.ml`](../../pods/ocaml/weather.ml)). |
+| `nix run .#gefs-probe -- --test` | Study D offline GEFS `.idx` parsing, receipt-vs-`Last-Modified` separation, and synthetic 31-member EMOS calibration ([`gefs_probe.ml`](../../pods/ocaml/gefs_probe.ml)). |
 | `nix run .#funding-probe` | Study E 23 gate checks, synthetic stale-feed counterexamples, decoupled delays, and causal outage rules ([`funding.ml`](../../pods/ocaml/funding.ml)). |
 | `nix run .#book-probe` (`--control noise`, `--lag-ms 6000`) | Synthetic 32-day 60-second order-book imbalance probe vs. constant, lagged, size-noise, and freshness-timeout controls ([`imbalance.ml`](../../pods/ocaml/imbalance.ml)). |
 

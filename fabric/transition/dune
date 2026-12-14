@@ -43,6 +43,12 @@
  (libraries ledger unix yojson))
 
 (executable
+ (name ledger_cli)
+ (public_name forecast-ledger)
+ (modules ledger_cli)
+ (libraries ledger yojson))
+
+(executable
  (name ledger_audit)
  (public_name ledger-audit)
  (modules ledger_audit)
@@ -67,3 +73,11 @@
  (name ablation_test)
  (modules ablation_test)
  (libraries ledger paired_brier manifest ablation_ledger unix sqlite3 yojson))
+
+; Random scripts for the Lean model replay (`ledger-spec`, fabric/lean).
+
+(executable
+ (name ledger_trace)
+ (public_name ledger-trace)
+ (modules ledger_trace)
+ (libraries ledger unix sqlite3 yojson))

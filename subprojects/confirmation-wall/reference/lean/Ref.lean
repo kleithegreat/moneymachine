@@ -27,3 +27,5 @@ import Ref.Laws
 import Ref.Study1
 import Ref.SwagV2
 import Ref.SwagV2Test
+import Ref.MachineV2
+import Ref.SimV2

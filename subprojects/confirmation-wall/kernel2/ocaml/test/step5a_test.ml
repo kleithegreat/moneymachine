@@ -164,6 +164,33 @@ let exact n =
     got
 ;;
 
+(* Unconstrained eighths with gaps. Under A17's flips only sum must match
+   the exact window here; mean and std need exact sub-blocks, as [exact]
+   builds them (brief 3, corrections, 2026-12-14). *)
+let random_sums n =
+  let rand = Random.State.make [| 77; n |] in
+  let xs =
+    Array.init
+      ((12 * n) + 7)
+      (fun _ ->
+         if Random.State.int rand 9 = 0
+         then None
+         else Some (Random.State.int rand 241 - 120))
+  in
+  let got = sums n (Array.map (Option.map (fun x -> float_of_int x /. 8.)) xs) in
+  Array.iteri
+    (fun i actual ->
+       let window = List.init (min n (i + 1)) (fun k -> xs.(i - k)) in
+       let want =
+         if List.length window < n || List.mem None window
+         then "-"
+         else
+           hex (float_of_int (List.fold_left (fun a x -> a + Option.get x) 0 window) /. 8.)
+       in
+       expect "random sum" n i [ List.hd actual ] [ want ])
+    got
+;;
+
 let naive n =
   let rng = Random.State.make [| 55; n |] in
   let xs =
@@ -288,5 +315,6 @@ let () =
     "6ff4ef7e1bdcec47bc8d7ce01806ad5bb00cb58d6aee18c0be58f298bd27ddcc";
   vectors ();
   List.iter exact [ 1; 2; 4; 8; 16 ];
+  List.iter random_sums [ 1; 2; 4; 8; 16 ];
   List.iter naive [ 1; 2; 3; 8; 37; 100 ]
 ;;

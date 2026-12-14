@@ -1478,6 +1478,20 @@ let ledger_row_of_yojson json =
     }
 ;;
 
+let parse_ledger_line ~path ~line_no line =
+  let trimmed = String.strip line in
+  if String.is_empty trimmed
+  then Ok None
+  else (
+    match Yojson.Safe.from_string trimmed with
+    | exception Yojson.Json_error msg ->
+      Error (sprintf "malformed JSON at %s:%d: %s" path line_no msg)
+    | json ->
+      (match ledger_row_of_yojson json with
+       | Ok row -> Ok (Some row)
+       | Error msg -> Error (sprintf "invalid ledger row at %s:%d: %s" path line_no msg)))
+;;
+
 let read_ledger ~path =
   match Sys_unix.file_exists ~follow_symlinks:true path with
   | `No -> Ok []
@@ -1488,18 +1502,10 @@ let read_ledger ~path =
        let rec loop idx acc = function
          | [] -> Ok (List.rev acc)
          | line :: rest ->
-           let trimmed = String.strip line in
-           if String.is_empty trimmed
-           then loop (idx + 1) acc rest
-           else (
-             match Yojson.Safe.from_string trimmed with
-             | exception Yojson.Json_error msg ->
-               Error (sprintf "malformed JSON at %s:%d: %s" path idx msg)
-             | json ->
-               (match ledger_row_of_yojson json with
-                | Ok row -> loop (idx + 1) (row :: acc) rest
-                | Error msg ->
-                  Error (sprintf "invalid ledger row at %s:%d: %s" path idx msg)))
+           (match parse_ledger_line ~path ~line_no:idx line with
+            | Ok None -> loop (idx + 1) acc rest
+            | Ok (Some row) -> loop (idx + 1) (row :: acc) rest
+            | Error _ as err -> err)
        in
        loop 1 [] lines
      with
@@ -1508,61 +1514,284 @@ let read_ledger ~path =
        Error (sprintf "%s(%s): %s" fn arg (Core_unix.Error.message err)))
 ;;
 
+let rows_payload rows =
+  rows
+  |> List.map ~f:(fun row -> Yojson.Safe.to_string (ledger_row_to_yojson row) ^ "\n")
+  |> String.concat
+;;
+
+(* Caller holds the exclusive flock on [fd], which was opened with O_APPEND. *)
+let write_payload_fd fd payload =
+  let rec write_all off remaining =
+    if remaining > 0
+    then (
+      let written = Posix.write_substring fd payload off remaining in
+      write_all (off + written) (remaining - written))
+  in
+  write_all 0 (String.length payload);
+  Posix.fsync fd
+;;
+
+(* Every ledger writer opens with O_APPEND and holds an exclusive flock for the
+   whole write, so a reader holding any flock never sees a partial row. *)
+let with_ledger_fd ~path ~lock f =
+  try
+    Core_unix.mkdir_p (Filename.dirname path);
+    let fd =
+      Posix.openfile
+        path
+        [ Posix.O_RDWR; Posix.O_CREAT; Posix.O_APPEND; Posix.O_CLOEXEC ]
+        0o644
+    in
+    Exn.protect
+      ~finally:(fun () -> Posix.close fd)
+      ~f:(fun () ->
+        Core_unix.flock_blocking fd lock;
+        f fd)
+  with
+  | Sys_error msg -> Error msg
+  | Core_unix.Unix_error (err, fn, arg) ->
+    Error (sprintf "%s(%s): %s" fn arg (Core_unix.Error.message err))
+;;
+
 let append_ledger_rows ~path rows =
   if List.is_empty rows
   then Ok ()
-  else (
-    try
-      let dir = Filename.dirname path in
-      Core_unix.mkdir_p dir;
-      let payload =
-        rows
-        |> List.map ~f:(fun row ->
-          Yojson.Safe.to_string (ledger_row_to_yojson row) ^ "\n")
-        |> String.concat
-      in
-      let fd =
-        Posix.openfile
-          path
-          [ Posix.O_WRONLY; Posix.O_CREAT; Posix.O_APPEND; Posix.O_CLOEXEC ]
-          0o644
-      in
-      Exn.protect
-        ~finally:(fun () -> Posix.close fd)
-        ~f:(fun () ->
-          Core_unix.flock_blocking fd Core_unix.Flock_command.lock_exclusive;
-          let rec write_all off remaining =
-            if remaining > 0
-            then (
-              let written = Posix.write_substring fd payload off remaining in
-              write_all (off + written) (remaining - written))
-          in
-          write_all 0 (String.length payload);
-          Posix.fsync fd);
-      Ok ()
-    with
-    | Sys_error msg -> Error msg
-    | Core_unix.Unix_error (err, fn, arg) ->
-      Error (sprintf "%s(%s): %s" fn arg (Core_unix.Error.message err)))
+  else
+    with_ledger_fd ~path ~lock:Core_unix.Flock_command.lock_exclusive (fun fd ->
+      write_payload_fd fd (rows_payload rows);
+      Ok ())
 ;;
 
 let append_ledger_row ~path row = append_ledger_rows ~path [ row ]
+
+(* The row with the latest receipt wins; ties go to the later row in file order. *)
+let update_latest latest row =
+  Map.update latest row.entity_key ~f:(function
+    | None -> row
+    | Some cur ->
+      if Int64.(row.lab_receipt_complete_utc_ns >= cur.lab_receipt_complete_utc_ns)
+      then row
+      else cur)
+;;
 
 let latest_map_for_source rows ~source =
   List.fold
     rows
     ~init:(Map.empty (module String))
     ~f:(fun acc row ->
-      if equal_source row.source source
-      then
-        Map.update acc row.entity_key ~f:(function
-          | None -> row
-          | Some cur ->
-            if Int64.(row.lab_receipt_complete_utc_ns >= cur.lab_receipt_complete_utc_ns)
-            then row
-            else cur)
-      else acc)
+      if equal_source row.source source then update_latest acc row else acc)
 ;;
+
+module Ledger_index = struct
+  (* Invariant: each map is [latest_map_for_source] of the rows in the first
+     [offset] bytes of the file with inode [identity], and those bytes end with
+     [anchor]. A refresh parses only the bytes past [offset]. *)
+  type t =
+    { path : string
+    ; mutable identity : (int * int) option
+    ; mutable offset : int
+    ; mutable line_no : int
+    ; mutable anchor : string
+    ; mutable ctgov_version : ledger_row String.Map.t
+    ; mutable ctgov_study : ledger_row String.Map.t
+    ; mutable edgar_getcurrent : ledger_row String.Map.t
+    ; mutable rows : int
+    ; mutable bytes_read : int
+    }
+
+  let create ~path =
+    { path
+    ; identity = None
+    ; offset = 0
+    ; line_no = 0
+    ; anchor = ""
+    ; ctgov_version = String.Map.empty
+    ; ctgov_study = String.Map.empty
+    ; edgar_getcurrent = String.Map.empty
+    ; rows = 0
+    ; bytes_read = 0
+    }
+  ;;
+
+  let shared_tbl : (string, t) Hashtbl.t = Hashtbl.create (module String)
+  let shared ~path = Hashtbl.find_or_add shared_tbl path ~default:(fun () -> create ~path)
+  let path t = t.path
+  let offset t = t.offset
+  let rows t = t.rows
+  let bytes_read t = t.bytes_read
+
+  let map_for t = function
+    | Ctgov_version -> t.ctgov_version
+    | Ctgov_study -> t.ctgov_study
+    | Edgar_getcurrent -> t.edgar_getcurrent
+  ;;
+
+  let observe t row =
+    match row.source with
+    | Ctgov_version -> t.ctgov_version <- update_latest t.ctgov_version row
+    | Ctgov_study -> t.ctgov_study <- update_latest t.ctgov_study row
+    | Edgar_getcurrent -> t.edgar_getcurrent <- update_latest t.edgar_getcurrent row
+  ;;
+
+  let latest t ~source ~entity_key = Map.find (map_for t source) entity_key
+
+  let active_entities t ~source =
+    Map.fold_right (map_for t source) ~init:[] ~f:(fun ~key ~data acc ->
+      match data.state with
+      | Unchanged | Modified -> key :: acc
+      | Missing_or_withdrawn -> acc)
+  ;;
+
+  let read_at t fd ~pos ~len =
+    let buf = Bytes.create len in
+    let rec go off =
+      if off >= len
+      then Ok (Bytes.to_string buf)
+      else (
+        let n = Posix.read fd buf off (len - off) in
+        if n = 0
+        then Error (sprintf "short read of ledger %s at byte %d" t.path (pos + off))
+        else go (off + n))
+    in
+    ignore (Posix.lseek fd pos Posix.SEEK_SET : int);
+    t.bytes_read <- t.bytes_read + len;
+    go 0
+  ;;
+
+  (* The final line of [chunk], which ends with a newline, newline included. *)
+  let last_line chunk =
+    let len = String.length chunk in
+    if len < 2
+    then chunk
+    else (
+      match String.rindex_from chunk (len - 2) '\n' with
+      | Some i -> String.drop_prefix chunk (i + 1)
+      | None -> chunk)
+  ;;
+
+  (* Fails closed, leaving [t] unchanged, unless the file is still the one [t]
+     indexed and still begins with the bytes [t] indexed (checked at the tail). *)
+  let check_extension t fd =
+    let open Result.Let_syntax in
+    let st = Posix.fstat fd in
+    let identity = st.st_dev, st.st_ino in
+    let size = st.st_size in
+    let%bind () =
+      match t.identity with
+      | Some known when not ([%equal: int * int] known identity) ->
+        Error (sprintf "ledger %s was replaced since it was indexed" t.path)
+      | _ -> Ok ()
+    in
+    let%bind () =
+      if size < t.offset
+      then
+        Error
+          (sprintf
+             "ledger %s shrank from %d to %d bytes since it was indexed"
+             t.path
+             t.offset
+             size)
+      else Ok ()
+    in
+    let alen = String.length t.anchor in
+    let%bind () =
+      if alen = 0
+      then Ok ()
+      else (
+        let%bind seen = read_at t fd ~pos:(t.offset - alen) ~len:alen in
+        if String.equal seen t.anchor
+        then Ok ()
+        else
+          Error
+            (sprintf "ledger %s: line %d changed since it was indexed" t.path t.line_no))
+    in
+    Ok (identity, size)
+  ;;
+
+  let refresh_fd t fd =
+    let open Result.Let_syntax in
+    let%bind identity, size = check_extension t fd in
+    if size = t.offset
+    then (
+      t.identity <- Some identity;
+      Ok ())
+    else (
+      let%bind chunk = read_at t fd ~pos:t.offset ~len:(size - t.offset) in
+      (* Writers hold the exclusive lock for a whole append, so under our lock
+         an unterminated tail is a torn write, not one still in progress. *)
+      let%bind () =
+        if Char.equal chunk.[String.length chunk - 1] '\n'
+        then Ok ()
+        else Error (sprintf "ledger %s ends with an incomplete row" t.path)
+      in
+      let lines = String.split (String.drop_suffix chunk 1) ~on:'\n' in
+      let rec parse line_no acc = function
+        | [] -> Ok (line_no, List.rev acc)
+        | line :: rest ->
+          let line_no = line_no + 1 in
+          (match parse_ledger_line ~path:t.path ~line_no line with
+           | Ok None -> parse line_no acc rest
+           | Ok (Some row) -> parse line_no (row :: acc) rest
+           | Error _ as err -> err)
+      in
+      let%bind line_no, new_rows = parse t.line_no [] lines in
+      List.iter new_rows ~f:(observe t);
+      t.identity <- Some identity;
+      t.offset <- size;
+      t.line_no <- line_no;
+      t.anchor <- last_line chunk;
+      t.rows <- t.rows + List.length new_rows;
+      Ok ())
+  ;;
+
+  let refresh t =
+    match Sys_unix.file_exists ~follow_symlinks:true t.path with
+    | `No when Option.is_none t.identity -> Ok ()
+    | `No -> Error (sprintf "ledger %s disappeared since it was indexed" t.path)
+    | `Unknown -> Error (sprintf "cannot stat ledger file: %s" t.path)
+    | `Yes ->
+      with_ledger_fd ~path:t.path ~lock:Core_unix.Flock_command.lock_shared (fun fd ->
+        refresh_fd t fd)
+  ;;
+
+  (* Caller holds the exclusive flock and has just refreshed [t] from [fd]. *)
+  let append_fd t fd rows =
+    if List.is_empty rows
+    then Ok ()
+    else (
+      let payload = rows_payload rows in
+      write_payload_fd fd payload;
+      let size = (Posix.fstat fd).st_size in
+      let expected = t.offset + String.length payload in
+      if size <> expected
+      then
+        Error
+          (sprintf
+             "ledger %s is %d bytes after append, expected %d: a writer bypassed the lock"
+             t.path
+             size
+             expected)
+      else (
+        List.iter rows ~f:(observe t);
+        t.offset <- size;
+        t.line_no <- t.line_no + List.length rows;
+        t.anchor <- last_line payload;
+        t.rows <- t.rows + List.length rows;
+        Ok ()))
+  ;;
+
+  (* Refresh, decide and append under one exclusive lock, so concurrent
+     capturers never derive a state from a stale latest row. *)
+  let transact t f =
+    with_ledger_fd ~path:t.path ~lock:Core_unix.Flock_command.lock_exclusive (fun fd ->
+      let open Result.Let_syntax in
+      let%bind () = refresh_fd t fd in
+      let%bind rows, result = f t in
+      let%bind () = append_fd t fd rows in
+      Ok result)
+  ;;
+end
 
 let latest_for_entity rows ~source ~entity_key =
   Map.find (latest_map_for_source rows ~source) entity_key
@@ -1646,28 +1875,27 @@ let capture_present_batch
   let%bind () =
     validate_fetch_window ~lab_fetch_start_utc_ns ~lab_receipt_complete_utc_ns
   in
-  let%bind existing = read_ledger ~path:ledger_path in
-  let%bind cas_rec = Cas.put ?uri_prefix ?level ~root raw in
-  let latest = ref (latest_map_for_source existing ~source) in
-  let rows =
-    List.map items ~f:(fun (entity_key, summary) ->
-      let prev = Map.find !latest entity_key in
-      let state = next_state ~prev (Present { sha256_raw = cas_rec.sha256 }) in
-      let row =
-        { lab_fetch_start_utc_ns
-        ; lab_receipt_complete_utc_ns
-        ; source
-        ; entity_key
-        ; sha256_raw = Some cas_rec.sha256
-        ; state
-        ; summary
-        }
-      in
-      latest := Map.set !latest ~key:entity_key ~data:row;
-      row)
-  in
-  let%bind () = append_ledger_rows ~path:ledger_path rows in
-  Ok (rows, cas_rec)
+  Ledger_index.transact (Ledger_index.shared ~path:ledger_path) (fun index ->
+    let%bind cas_rec = Cas.put ?uri_prefix ?level ~root raw in
+    let latest = ref (Ledger_index.map_for index source) in
+    let rows =
+      List.map items ~f:(fun (entity_key, summary) ->
+        let prev = Map.find !latest entity_key in
+        let state = next_state ~prev (Present { sha256_raw = cas_rec.sha256 }) in
+        let row =
+          { lab_fetch_start_utc_ns
+          ; lab_receipt_complete_utc_ns
+          ; source
+          ; entity_key
+          ; sha256_raw = Some cas_rec.sha256
+          ; state
+          ; summary
+          }
+        in
+        latest := Map.set !latest ~key:entity_key ~data:row;
+        row)
+    in
+    Ok (rows, (rows, cas_rec)))
 ;;
 
 let capture_single_present
@@ -1815,26 +2043,25 @@ let capture_http_404
   let%bind () =
     validate_fetch_window ~lab_fetch_start_utc_ns ~lab_receipt_complete_utc_ns
   in
-  let%bind existing = read_ledger ~path:ledger_path in
-  let%bind cas_opt =
-    match raw_body with
-    | None -> Ok None
-    | Some body -> Result.map (Cas.put ?uri_prefix ?level ~root body) ~f:Option.some
-  in
-  let prev = latest_for_entity existing ~source ~entity_key in
-  let state = next_state ~prev Absent_or_404 in
-  let row =
-    { lab_fetch_start_utc_ns
-    ; lab_receipt_complete_utc_ns
-    ; source
-    ; entity_key
-    ; sha256_raw = Option.map cas_opt ~f:(fun r -> r.sha256)
-    ; state
-    ; summary = Summary_absent { reason = "http_404"; http_status = Some 404 }
-    }
-  in
-  let%bind () = append_ledger_row ~path:ledger_path row in
-  Ok (row, cas_opt)
+  Ledger_index.transact (Ledger_index.shared ~path:ledger_path) (fun index ->
+    let%bind cas_opt =
+      match raw_body with
+      | None -> Ok None
+      | Some body -> Result.map (Cas.put ?uri_prefix ?level ~root body) ~f:Option.some
+    in
+    let prev = Ledger_index.latest index ~source ~entity_key in
+    let state = next_state ~prev Absent_or_404 in
+    let row =
+      { lab_fetch_start_utc_ns
+      ; lab_receipt_complete_utc_ns
+      ; source
+      ; entity_key
+      ; sha256_raw = Option.map cas_opt ~f:(fun r -> r.sha256)
+      ; state
+      ; summary = Summary_absent { reason = "http_404"; http_status = Some 404 }
+      }
+    in
+    Ok ([ row ], (row, cas_opt)))
 ;;
 
 let capture_sweep_missing
@@ -1848,25 +2075,24 @@ let capture_sweep_missing
   let%bind () =
     validate_fetch_window ~lab_fetch_start_utc_ns ~lab_receipt_complete_utc_ns
   in
-  let%bind existing = read_ledger ~path:ledger_path in
-  let observed = Set.of_list (module String) observed_entity_keys in
-  let missing_keys =
-    active_entities existing ~source
-    |> List.filter ~f:(fun key -> not (Set.mem observed key))
-  in
-  let rows =
-    List.map missing_keys ~f:(fun entity_key ->
-      let prev = latest_for_entity existing ~source ~entity_key in
-      let state = next_state ~prev Absent_or_404 in
-      { lab_fetch_start_utc_ns
-      ; lab_receipt_complete_utc_ns
-      ; source
-      ; entity_key
-      ; sha256_raw = None
-      ; state
-      ; summary = Summary_absent { reason = "absent_from_sweep"; http_status = None }
-      })
-  in
-  let%bind () = append_ledger_rows ~path:ledger_path rows in
-  Ok rows
+  Ledger_index.transact (Ledger_index.shared ~path:ledger_path) (fun index ->
+    let observed = Set.of_list (module String) observed_entity_keys in
+    let missing_keys =
+      Ledger_index.active_entities index ~source
+      |> List.filter ~f:(fun key -> not (Set.mem observed key))
+    in
+    let rows =
+      List.map missing_keys ~f:(fun entity_key ->
+        let prev = Ledger_index.latest index ~source ~entity_key in
+        let state = next_state ~prev Absent_or_404 in
+        { lab_fetch_start_utc_ns
+        ; lab_receipt_complete_utc_ns
+        ; source
+        ; entity_key
+        ; sha256_raw = None
+        ; state
+        ; summary = Summary_absent { reason = "absent_from_sweep"; http_status = None }
+        })
+    in
+    Ok (rows, rows))
 ;;

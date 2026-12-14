@@ -9,8 +9,9 @@ This subproject holds the pilot rules, Stage 6 reference proofs, and work toward
   nix flake check --builders '' --cores 6 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
   ```
   - **Implemented:** `Ledger.step` and `Ledger.replay` enforce compiled half-open protected-window checks; DSL identifier validation (`[a-z][a-z0-9_]{0,31}` across all 5 sections) passes `identifier_test`; streaming `mm2 finish` uses private spools (40.86 / 40.82 MiB peak resident memory on 245 / 257 MiB state files in 24.15 / 25.46 s); `tickBody` reuses `marksArr` without changing the frozen Lean law statements; and proof/runtime builds are parallelized (`mm2-policy-tests` verifies compiled policy decisions).
-  - **Still open:** `Eval.lean` sliding-window `sum`/`mean`/`std` (two-stack SWAG with Chan variance) and linear `Mach.step`, `MachineCore.lean` `quotes` FIFO / `pending` min-heap queues, ledger attempt/result persistence, and the v2 reference replay.
-- [`reference/`](../../../subprojects/confirmation-wall/reference/): Stage 6 Lean 4 reference kernel (`refmm` executable and `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`.
+  - **Step 5a (items 1–5 built):** `Eval.lean` SWAG+Chan windows and linear `Mach.step`, `MachineCore.lean` `quotes` FIFO and `pending` min-heap. [One-core benchmarks](../../../audit/context/2026-12-14-kernel2-step5a-bench.md) (`b4-local`'s `bin/step5a-bench`): windows 215× faster at 20,000 ticks, pending heap 12×, streaming finish 783 MB → 32 MB. Moving fed states into Lean in `stubs.c` (`finish_last` on `mm2 finish`) cut the 1,048,576-tick max-window peak from 802 MB to **452 MB** (< 600 MB limit; [binding-move note](../../../audit/context/2026-12-14-kernel2-binding-move.md)), and `b4-local` now accepts B4's v2 reference manifest (`mm2-local-tools`). Test 2's first bullet was narrowed by an appended [correction](../../../audit/program/briefs/3-kernel-v2.md#corrections-appended-the-text-above-stands-as-frozen).
+  - **Still open:** test 1's desktop B4 v2 C6.4 corpus replay (`refreplay` + `b4-local`); `engine-proofs` on the desktop. Ledger attempt/result rows are step 9, not 5a.
+- [`reference/`](../../../subprojects/confirmation-wall/reference/): Stage 6 Lean 4 reference kernel (`refmm` executable and `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`. [B4's v2 reference](b4-v2-reference.md) (stage 6 + MPFR + SWAG/Chan) adds `refmm run-v2`, `.#refmm-mpfr` and the `.#refreplay` harness.
 - [`kernel-v1/`](../../../subprojects/confirmation-wall/kernel-v1/): Archived pilot test fixtures. [DSL](../../systems/DSL.md) · [Canonical semantics](../../systems/CANONICAL.md) · [Invariants](../../systems/INVARIANTS.md).
 
 ## Working on Kernel2
@@ -40,6 +41,8 @@ nix run --builders '' ./subprojects/confirmation-wall/kernel2#b4-local -- MPFR_D
 ```
 
 The final integer limits replay **per market** (omit it for the full corpus); both `SHA256SUMS` manifests are still verified in full. The synthetic test intentionally truncates one frame (`truncated.zst` diagnostic expected); a decompressor error on a real reference fails the run.
+
+`b4-local` reads the reference's `manifest.json` to choose what step 5a test 1 asks of it. A stage 6 + MPFR manifest (no `machine` field, `data/stage6/c64-reference-mpfr`) is part 1: programs without `sum`/`mean`/`std` must match, and those with a window are counted and left to part 2. A v2 manifest (`machine = "v2"`, written by `refreplay seal` from B4's v2 reference) is part 2: every program must match. The v2 manifest's corpus and market-export hashes must equal `audit/stage6` and both trees' `mk-*.json`. Both manifests pin `OLD_DIR`'s `SHA256SUMS` with `old_reference_sha256`. Pass the sealed v2 tree as `MPFR_DIR`. `mm2-local-tools` runs both modes on a synthetic one-coin market.
 
 For local driver development from the repository root:
 

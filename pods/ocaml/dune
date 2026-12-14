@@ -136,6 +136,22 @@
  (public_name exact-subset-ext)
  (modules exact_subset_ext))
 
+(library
+ (name exact_subset_gen)
+ (modules exact_subset_gen))
+
+(executable
+ (name exact_subset_gen_main)
+ (public_name exact-subset-gen)
+ (modules exact_subset_gen_main)
+ (libraries exact_subset_gen unix))
+
+(executable
+ (name discovery_gen)
+ (public_name discovery-gen)
+ (modules discovery_gen)
+ (libraries exact_subset_gen yojson digestif))
+
 (executable
  (name payroll_probe)
  (public_name payroll-probe)
@@ -178,6 +194,8 @@
   (progn
    (run %{exe:exact_subset.exe} --test)
    (run %{exe:exact_subset_ext.exe} --test)
+   (run %{exe:exact_subset_gen_main.exe} --test)
+   (run %{exe:discovery_gen.exe} --test)
    (run %{exe:payroll_probe.exe} --test)
    (run %{exe:panama_probe.exe} --test)
    (run %{exe:gefs_probe.exe} --test))))
@@ -192,3 +210,14 @@
  (alias runtest)
  (action
   (run %{exe:s4b_agy.exe} --test)))
+
+(executable
+ (name selector_trial)
+ (public_name selector-trial)
+ (modules selector_trial)
+ (libraries digestif zarith))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:selector_trial.exe} --test)))
