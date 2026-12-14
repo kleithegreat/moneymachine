@@ -279,8 +279,8 @@
 
 (executable
  (name local_tools_test)
- (modules local_tools_test)
- (libraries local_support unix)
+ (modules local_tools_test b4_local_synthetic)
+ (libraries local_support unix yojson)
  (lint
   (pps ppx_js_style)))
 
