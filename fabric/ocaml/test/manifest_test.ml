@@ -233,6 +233,13 @@ let%expect_test "timestamps need seconds and an explicit offset" =
     ; "2026-02-29T00:00:00Z"
     ; "2026-10-28T24:00:00Z"
     ; "0000-01-01T00:00:00Z"
+    ; "1823-11-13T00:00:00Z"
+    ; "2116-02-19T00:00:00Z"
+    ; "1800-01-01T00:00:00Z"
+    ; "1823-11-11T00:00:00Z"
+    ; "2116-02-21T00:00:00Z"
+    ; "2200-01-01T00:00:00Z"
+    ; "9999-12-31T23:59:59Z"
     ]
     ~f:(fun s ->
       printf
@@ -256,6 +263,13 @@ let%expect_test "timestamps need seconds and an explicit offset" =
     2026-02-29T00:00:00Z               rejected
     2026-10-28T24:00:00Z               rejected
     0000-01-01T00:00:00Z               rejected
+    1823-11-13T00:00:00Z               1823-11-13T00:00:00.000000000Z
+    2116-02-19T00:00:00Z               2116-02-19T00:00:00.000000000Z
+    1800-01-01T00:00:00Z               rejected
+    1823-11-11T00:00:00Z               rejected
+    2116-02-21T00:00:00Z               rejected
+    2200-01-01T00:00:00Z               rejected
+    9999-12-31T23:59:59Z               rejected
     |}]
 ;;
 

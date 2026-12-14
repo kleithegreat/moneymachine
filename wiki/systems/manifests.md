@@ -18,6 +18,7 @@ The OCaml validator rejects some input that Pydantic accepts:
 | Input | Pydantic | OCaml |
 |---|---|---|
 | Timestamp without an offset, date only, or a number | naive datetime, midnight, or Unix seconds | RFC 3339 with seconds and `Z` or `±HH:MM` only |
+| Timestamp before 1823-11-12 or after 2116-02-20 | any year 1 to 9999 | error (outside a 63-bit nanosecond `Time_ns.t`) |
 | Quoted number, `1e3`, hex, sexagesimal, `.inf` for `max_freshness_lag_hours` | coerced | plain decimal only, finite and `> 0` |
 | `1`, `0`, `"true"`, `y` for a boolean | coerced | plain YAML boolean only |
 | A key given twice | last value wins | error |

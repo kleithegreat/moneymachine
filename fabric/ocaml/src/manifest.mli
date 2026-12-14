@@ -110,6 +110,7 @@ module For_testing : sig
       scalar to something other than [str]. Errs toward [true]. *)
   val plain_may_be_non_string : string -> bool
 
-  (** Strict RFC 3339 with seconds and an explicit offset. *)
+  (** Strict RFC 3339 with seconds and an explicit offset, within the range
+      [Time_ns.t] holds (about 1823-11-12 to 2116-02-20). *)
   val parse_timestamp : string -> Time_ns.t option
 end

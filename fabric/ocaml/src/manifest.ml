@@ -203,6 +203,8 @@ let plain_may_be_non_string s =
   || full_match yaml_timestamp s
 ;;
 
+let max_seconds = (Int.max_value - 999_999_999) / 1_000_000_000
+
 (* RFC 3339 with seconds and an explicit offset; at most microseconds, as
    Python's datetime holds. *)
 let parse_timestamp s =
@@ -266,6 +268,10 @@ let parse_timestamp s =
   let%bind date = Option.try_with (fun () -> Date.create_exn ~y:year ~m:month ~d:day) in
   let days = Date.diff date Date.unix_epoch in
   let seconds = (days * 86_400) + (hour * 3600) + (minute * 60) + second - offset_s in
+  (* [Time_ns.t] counts nanoseconds in a 63-bit int, about 1823-11-12 to
+     2116-02-20. Python's datetime reaches year 9999, so refuse what we
+     cannot hold rather than let the product wrap. *)
+  let%bind () = Option.some_if (Int.abs seconds <= max_seconds) () in
   Some (Time_ns.of_int_ns_since_epoch ((seconds * 1_000_000_000) + frac_ns))
 ;;
 
