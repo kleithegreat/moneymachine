@@ -35,6 +35,7 @@ Here `Posterior Top-k` ranks the same as `Screen Top-k`. Under a uniform prior w
 
 - **Cost.** It grows with the number of selection multisets `C(2^(n+1)+s-1, s)` and the forbidden-set expansion. `n=6, s=4` takes 11.7M multisets and 397M expansion terms (about 2.7 min). `n ≥ 7`, or the proposal's 96 selection rows, cannot be enumerated this way. Those need a score-distribution recursion or Monte Carlo with stated error.
 - **Binary law only.** The grammar has at most 3-leaf formulas, so the proposal's 12-sign, 7-leaf compositional task is out of reach of exact set targets.
+- **Packed-key cap.** Forbidden sets pack up to 55 additions into an OCaml `int` (`n=6` with all default families plus `--product3` has 61 additions and is rejected).
 - **Tie rule.** Ties depend on the canonical grammar order, so relabeling columns changes tie-breaks. Column-permutation augmentation must remap the order and is not yet implemented.
 
 ```sh
