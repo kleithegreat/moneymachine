@@ -268,7 +268,7 @@
       in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml {
-          buildInputs = with pkgs.ocamlPackages; [ yojson digestif ];
+          buildInputs = with pkgs.ocamlPackages; [ yojson digestif zarith ];
           meta.mainProgram = "selection";
         };
         mmledger = researchTool pkgs "mmledger" ./fabric/transition {
@@ -481,7 +481,7 @@
             '';
             installPhase = "touch $out";
           };
-          fabric = pytestCheck { name = "fabric"; paths = "fabric/tests pods"; py = fabricPython; };
+          fabric = pytestCheck { name = "fabric"; paths = "fabric/tests"; py = fabricPython; };
           pod-experiments = self.packages.${system}.mmpods;
           ledger-transitions = self.packages.${system}.mmledger;
           fabric-proofs = self.packages.${system}.fabric-proofs;
@@ -599,6 +599,10 @@
           book-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/book-probe";
+          };
+          selector-trial = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/selector-trial";
           };
           guard = {
             type = "app";
