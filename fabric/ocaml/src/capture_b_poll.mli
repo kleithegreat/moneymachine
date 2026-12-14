@@ -49,8 +49,16 @@ val target_to_spec : target -> string
 val active : target -> utc_ns:int64 -> bool
 
 (** Whether a fetch of [target] should start at [now_utc_ns], given the start of
-    the previous attempt (successful or not). *)
-val due : target -> now_utc_ns:int64 -> last_start_utc_ns:int64 option -> bool
+    the previous attempt. After a failed attempt ([last_failed]) the wait is
+    [min every_s retry_s], so a daily sweep retries within its window. *)
+val due
+  :  ?last_failed:bool
+  -> target
+  -> now_utc_ns:int64
+  -> last_start_utc_ns:int64 option
+  -> bool
+
+val retry_s : int
 
 (** [url] with [{since}] replaced by the ET date [lookback_days] before
     [fetch_start_utc_ns], and with [pageToken] appended when given. *)
@@ -117,12 +125,25 @@ val memory_of_receipts : receipt list -> memory
 
 val last_start : memory -> target:string -> int64 option
 
+(** Whether the target's most recent poll failed (see {!sweeps}). *)
+val last_failed : memory -> target:string -> bool
+
+(** Each poll of [target] in [receipts] (log order) as its page-0 fetch start and
+    whether it succeeded: its last page succeeded and left no [nextPageToken]
+    unfetched. *)
+val sweeps : receipt list -> target:string -> (int64 * bool) list
+
 (** Runs one poll of [target]: one request, or for [Ctgov_page] one request per
     page until no [nextPageToken] or [max_pages]. Appends each receipt as it is
-    made and returns them in order. An [Error] means a receipt could not be
-    written; the poller must stop rather than capture unrecorded. *)
+    made and returns them in order. [between_pages] runs before each further
+    page (the CLI sleeps there), and [should_stop] is checked around it, so a
+    stop request ends a sweep early, as a failed sweep. Every page asks for
+    the [{since}] date of the sweep's first request. An [Error] means a receipt
+    could not be written; the poller must stop rather than capture unrecorded. *)
 val poll
   :  ?max_pages:int
+  -> ?between_pages:(unit -> unit)
+  -> ?should_stop:(unit -> bool)
   -> ?level:int
   -> clock:(unit -> int64)
   -> fetch:fetch
@@ -142,9 +163,9 @@ type gap =
 [@@deriving sexp_of, equal]
 
 (** Stretches of [\[from_utc_ns, to_utc_ns)] in which [target] was active for
-    more than [tolerance * every_s] seconds (default 2) with no successful
-    receipt starting. Active time is counted by whole UTC minutes strictly
-    inside the stretch. *)
+    more than [tolerance] (default 2) times its cadence, [min every_s] and one
+    day's window, with no successful poll ({!sweeps}) starting. Active time is
+    counted by whole UTC minutes strictly inside the stretch. *)
 val gaps
   :  ?tolerance:int
   -> target

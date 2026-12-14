@@ -164,6 +164,10 @@ let print_receipts rs =
 
 let stop = ref false
 
+(* Client guides put the ClinicalTrials.gov limit near 50 requests a minute per
+   IP (not confirmed in its own docs); 1.5 s between pages stays under it. *)
+let page_pause () = Core_unix.nanosleep 1.5 |> (ignore : float -> unit)
+
 let run_cmd =
   Command.basic
     ~summary:
@@ -188,12 +192,15 @@ let run_cmd =
            if
              (not !stop)
              && Poll.due
+                  ~last_failed:(Poll.last_failed memory ~target:t.name)
                   t
                   ~now_utc_ns:(now ())
                   ~last_start_utc_ns:(Poll.last_start memory ~target:t.name)
            then
              Poll.poll
                ~max_pages
+               ~between_pages:page_pause
+               ~should_stop:(fun () -> !stop)
                ?level
                ~clock:now
                ~fetch
@@ -230,6 +237,7 @@ let once_cmd =
          | Some t ->
            Poll.poll
              ~max_pages
+             ~between_pages:page_pause
              ?level
              ~clock:now
              ~fetch

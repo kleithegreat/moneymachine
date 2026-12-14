@@ -391,3 +391,171 @@ let%expect_test "receipts survive a JSON round trip" =
     true
     |}]
 ;;
+
+let print_gaps t receipts ~from_ ~to_ =
+  match Poll.gaps t ~receipts ~from_utc_ns:(ts from_) ~to_utc_ns:(ts to_) with
+  | [] -> print_endline "no gaps"
+  | gs ->
+    List.iter gs ~f:(fun (g : Poll.gap) ->
+      printf
+        "gap %s -> %s active_s=%d\n"
+        (Capture_b.format_utc_ns_iso g.from_utc_ns)
+        (Capture_b.format_utc_ns_iso g.to_utc_ns)
+        g.active_s)
+;;
+
+let sweep_ok ~target at = { (receipt ~target ~at ~ok:true) with kind = Ctgov_page }
+
+let%expect_test "missed daily sweeps and Monday sweeps show as gaps within days" =
+  let daily =
+    spec
+      "name=d,kind=ctgov_page,every=86400,window=06:30-08:30,lookback=2,url=https://clinicaltrials.gov/x?s={since}"
+  in
+  let on days = List.map days ~f:(fun at -> sweep_ok ~target:"d" at) in
+  (* 06:30 EDT is 10:30Z. One missed day is tolerated, two are not. *)
+  print_gaps
+    daily
+    (on [ "2026-10-19T10:30:00Z"; "2026-10-20T10:30:00Z" ])
+    ~from_:"2026-10-19T10:30:00Z"
+    ~to_:"2026-10-20T10:31:00Z";
+  print_gaps
+    daily
+    (on [ "2026-10-19T10:30:00Z"; "2026-10-21T10:30:00Z" ])
+    ~from_:"2026-10-19T10:30:00Z"
+    ~to_:"2026-10-21T10:31:00Z";
+  print_gaps
+    daily
+    (on [ "2026-10-19T10:30:00Z"; "2026-10-22T10:30:00Z" ])
+    ~from_:"2026-10-19T10:30:00Z"
+    ~to_:"2026-10-22T10:31:00Z";
+  let monday =
+    spec
+      "name=m,kind=ctgov_page,every=3600,window=09:45-10:00,days=mon,lookback=7,url=https://clinicaltrials.gov/x?s={since}"
+  in
+  let on days = List.map days ~f:(fun at -> sweep_ok ~target:"m" at) in
+  (* 09:45 ET is 13:45Z before the 1 November DST change and 14:45Z after. *)
+  print_gaps
+    monday
+    (on [ "2026-10-19T13:45:00Z"; "2026-10-26T13:45:00Z" ])
+    ~from_:"2026-10-19T13:45:00Z"
+    ~to_:"2026-10-26T13:46:00Z";
+  print_gaps
+    monday
+    (on [ "2026-10-19T13:45:00Z"; "2026-11-09T14:45:00Z" ])
+    ~from_:"2026-10-19T13:45:00Z"
+    ~to_:"2026-11-09T14:46:00Z";
+  [%expect
+    {|
+    no gaps
+    no gaps
+    gap 2026-10-19T10:30:00Z -> 2026-10-22T10:30:00Z active_s=21540
+    no gaps
+    gap 2026-10-19T13:45:00Z -> 2026-11-09T14:45:00Z active_s=2640
+    |}]
+;;
+
+let%expect_test "a sweep counts only when its last page completes" =
+  let ok = sweep_ok ~target:"d" in
+  let page n at outcome = { (ok at) with page = n; outcome } in
+  let more =
+    Poll.Ingested { rows = 2; next_page_token = Some "t"; possible_overflow = false }
+  in
+  let last =
+    Poll.Ingested { rows = 1; next_page_token = None; possible_overflow = false }
+  in
+  let receipts =
+    [ page 0 "2026-10-19T10:30:00Z" more
+    ; page 1 "2026-10-19T10:30:02Z" last (* complete *)
+    ; page 0 "2026-10-20T10:30:00Z" more
+    ; page 1 "2026-10-20T10:30:02Z" (Http_error 503) (* failed part-way *)
+    ; page 0 "2026-10-21T10:30:00Z" more (* cut short with a token left *)
+    ; page 0 "2026-10-22T10:30:00Z" last (* one page *)
+    ]
+  in
+  Poll.sweeps receipts ~target:"d"
+  |> List.iter ~f:(fun (start, ok) ->
+    printf "%s %b\n" (Capture_b.format_utc_ns_iso start) ok);
+  let memory = Poll.memory_of_receipts (List.take receipts 4) in
+  printf "last_failed after the 503 sweep: %b\n" (Poll.last_failed memory ~target:"d");
+  [%expect
+    {|
+    2026-10-19T10:30:00Z true
+    2026-10-20T10:30:00Z false
+    2026-10-21T10:30:00Z false
+    2026-10-22T10:30:00Z true
+    last_failed after the 503 sweep: true
+    |}]
+;;
+
+let%expect_test "a failed poll retries within its window" =
+  let daily =
+    spec
+      "name=d,kind=ctgov_page,every=86400,window=06:30-08:30,url=https://clinicaltrials.gov/x"
+  in
+  let now = ts "2026-10-19T10:40:00Z" in
+  let last = Some (ts "2026-10-19T10:30:00Z") in
+  printf
+    "after success: %b, after failure: %b (retry_s=%d)\n"
+    (Poll.due daily ~now_utc_ns:now ~last_start_utc_ns:last)
+    (Poll.due ~last_failed:true daily ~now_utc_ns:now ~last_start_utc_ns:last)
+    Poll.retry_s;
+  [%expect {| after success: false, after failure: true (retry_s=300) |}]
+;;
+
+let%expect_test "pages share the first page's {since}, pause between, and stop on request"
+  =
+  with_temp_dir (fun dir ->
+    let t =
+      spec
+        "name=ct,kind=ctgov_page,every=86400,lookback=1,url=https://clinicaltrials.gov/api/v2/studies?d={since}&pageSize=1"
+    in
+    let page tok nct =
+      ok
+        (sprintf
+           {|{"studies": [%s]%s}|}
+           (study nct)
+           (Option.value_map tok ~default:"" ~f:(sprintf {|, "nextPageToken": "%s"|})))
+    in
+    let fetch, seen =
+      scripted
+        [ page (Some "p2") "NCT00000001"
+        ; page (Some "p3") "NCT00000002"
+        ; page None "NCT00000003"
+        ; page (Some "p2") "NCT00000001"
+        ]
+    in
+    let pauses = ref 0 in
+    let run ?should_stop clock =
+      Poll.poll
+        ~between_pages:(fun () -> incr pauses)
+        ?should_stop
+        ~clock
+        ~fetch
+        ~root:(dir ^/ "cas")
+        ~ledger_path:(dir ^/ "ledger.jsonl")
+        ~receipts_path:(dir ^/ "receipts.jsonl")
+        ~memory:(Poll.fresh_memory ())
+        t
+      |> Result.ok_or_failwith
+      |> List.iter ~f:show
+    in
+    (* The sweep starts at 23:59:58 EDT and crosses midnight on page 2. *)
+    run (clock_from "2026-10-20T03:59:58Z");
+    printf "pauses=%d\n" !pauses;
+    run ~should_stop:(fun () -> !pauses >= 3) (clock_from "2026-10-21T10:30:00Z");
+    printf "pauses=%d\n" !pauses;
+    Queue.iter seen ~f:print_endline);
+  [%expect
+    {|
+    ct p0 ingested rows=1 next=p2 overflow=false bytes=271 dt=1 status=200 ok=true
+    ct p1 ingested rows=1 next=p3 overflow=false bytes=271 dt=1 status=200 ok=true
+    ct p2 ingested rows=1 next=- overflow=false bytes=248 dt=1 status=200 ok=true
+    pauses=2
+    ct p0 ingested rows=1 next=p2 overflow=false bytes=271 dt=1 status=200 ok=true
+    pauses=3
+    https://clinicaltrials.gov/api/v2/studies?d=2026-10-18&pageSize=1
+    https://clinicaltrials.gov/api/v2/studies?d=2026-10-18&pageSize=1&pageToken=p2
+    https://clinicaltrials.gov/api/v2/studies?d=2026-10-18&pageSize=1&pageToken=p3
+    https://clinicaltrials.gov/api/v2/studies?d=2026-10-20&pageSize=1
+    |}]
+;;

@@ -202,12 +202,15 @@ let active t ~utc_ns =
   | Some w -> m >= w.start_min && m < w.end_min
 ;;
 
-let due t ~now_utc_ns ~last_start_utc_ns =
+let retry_s = 300
+
+let due ?(last_failed = false) t ~now_utc_ns ~last_start_utc_ns =
+  let interval = if last_failed then Int.min t.every_s retry_s else t.every_s in
   active t ~utc_ns:now_utc_ns
   &&
   match last_start_utc_ns with
   | None -> true
-  | Some last -> Int64.(now_utc_ns - last >= of_int t.every_s * ns_per_sec)
+  | Some last -> Int64.(now_utc_ns - last >= of_int interval * ns_per_sec)
 ;;
 
 (* RFC 3986 unreserved characters pass; everything else is percent-encoded. *)
@@ -480,8 +483,32 @@ let read_receipts ~path =
 
 (* ---- polling ---- *)
 
+(* A poll is one sweep: its page-0 receipt and the pages after it, in log order.
+   It succeeded only if its last page did and left no page unfetched, so a sweep
+   that fails or is cut short part-way counts as failed. *)
+let sweeps receipts ~target =
+  let terminal_ok r =
+    is_success r
+    &&
+    match r.outcome with
+    | Ingested { next_page_token = Some _; _ } -> false
+    | _ -> true
+  in
+  List.fold receipts ~init:[] ~f:(fun acc r ->
+    if not (String.equal r.target target)
+    then acc
+    else if r.page = 0
+    then (r.lab_fetch_start_utc_ns, terminal_ok r) :: acc
+    else (
+      match acc with
+      | (start, _) :: rest -> (start, terminal_ok r) :: rest
+      | [] -> acc))
+  |> List.rev
+;;
+
 type slot =
   { mutable last_start : int64 option
+  ; mutable last_failed : bool
   ; mutable last_body : string option (* sha256 of the last ingested or identical body *)
   ; mutable last_keys :
       String.Set.t option (* EDGAR accessions of the last ingested feed *)
@@ -493,7 +520,7 @@ let fresh_memory () = String.Table.create ()
 
 let slot memory name =
   Hashtbl.find_or_add memory name ~default:(fun () ->
-    { last_start = None; last_body = None; last_keys = None })
+    { last_start = None; last_failed = false; last_body = None; last_keys = None })
 ;;
 
 let memory_of_receipts receipts =
@@ -508,6 +535,10 @@ let memory_of_receipts receipts =
             | Some t -> Int64.max t r.lab_fetch_start_utc_ns
             | None -> r.lab_fetch_start_utc_ns);
     if is_success r then s.last_body <- r.body_sha256);
+  Hashtbl.iteri m ~f:(fun ~key ~data ->
+    match List.last (sweeps receipts ~target:key) with
+    | Some (_, ok) -> data.last_failed <- not ok
+    | None -> ());
   m
 ;;
 
@@ -515,12 +546,17 @@ let last_start memory ~target =
   Option.bind (Hashtbl.find memory target) ~f:(fun s -> s.last_start)
 ;;
 
+let last_failed memory ~target =
+  Option.value_map (Hashtbl.find memory target) ~default:false ~f:(fun s -> s.last_failed)
+;;
+
 (* getcurrent shows the newest [count] filings (SEC's default is 40). *)
 let edgar_count url =
-  match String.substr_index url ~pattern:"count=" with
+  let at p = String.substr_index url ~pattern:p in
+  match Option.first_some (at "?count=") (at "&count=") with
   | None -> 40
   | Some i ->
-    String.drop_prefix url (i + 6)
+    String.drop_prefix url (i + 7)
     |> String.take_while ~f:Char.is_digit
     |> Int.of_string_opt
     |> Option.value ~default:40
@@ -583,6 +619,8 @@ let ingest ?level ~root ~ledger_path ~start ~complete ~slot ~kind body =
 
 let poll
       ?(max_pages = 500)
+      ?(between_pages = fun () -> ())
+      ?(should_stop = fun () -> false)
       ?level
       ~clock
       ~(fetch : fetch)
@@ -594,10 +632,12 @@ let poll
   =
   let open Result.Let_syntax in
   let slot = slot memory t.name in
-  let rec go page page_token acc =
+  let rec go ~sweep_start page page_token acc =
     let start = clock () in
+    let sweep_start = Option.value sweep_start ~default:start in
     if page = 0 then slot.last_start <- Some start;
-    let url = request_url t ~fetch_start_utc_ns:start ~page_token in
+    (* Every page of a sweep asks for the same {since} date as its first. *)
+    let url = request_url t ~fetch_start_utc_ns:sweep_start ~page_token in
     let result = fetch ~url in
     let complete = clock () in
     let receipt ~http_status ~body ~date outcome =
@@ -656,11 +696,19 @@ let poll
     let%bind () = append_receipt ~path:receipts_path r in
     let acc = r :: acc in
     match r.outcome with
-    | Ingested { next_page_token = Some tok; _ } when page + 1 < max_pages ->
-      go (page + 1) (Some tok) acc
+    | Ingested { next_page_token = Some tok; _ }
+      when page + 1 < max_pages && not (should_stop ()) ->
+      between_pages ();
+      if should_stop ()
+      then Ok (List.rev acc)
+      else go ~sweep_start:(Some sweep_start) (page + 1) (Some tok) acc
     | _ -> Ok (List.rev acc)
   in
-  go 0 None []
+  let%map receipts = go ~sweep_start:None 0 None [] in
+  (match List.last (sweeps receipts ~target:t.name) with
+   | Some (_, ok) -> slot.last_failed <- not ok
+   | None -> ());
+  receipts
 ;;
 
 (* ---- coverage gaps ---- *)
@@ -687,20 +735,28 @@ let active_seconds t a b =
   count first 0
 ;;
 
+(* The most active time one fetch can be expected to cover: [every_s], or one
+   day's window when that is shorter, as for a daily sweep in a two-hour window. *)
+let cadence_s t =
+  let per_day =
+    match t.window with
+    | Some w -> (w.end_min - w.start_min) * 60
+    | None -> 86_400
+  in
+  Int.min t.every_s per_day
+;;
+
 let gaps ?(tolerance = 2) t ~receipts ~from_utc_ns ~to_utc_ns =
   let starts =
-    List.filter_map receipts ~f:(fun r ->
+    sweeps receipts ~target:t.name
+    |> List.filter_map ~f:(fun (start, ok) ->
       Option.some_if
-        (String.equal r.target t.name
-         && r.page = 0
-         && is_success r
-         && Int64.(r.lab_fetch_start_utc_ns >= from_utc_ns)
-         && Int64.(r.lab_fetch_start_utc_ns < to_utc_ns))
-        r.lab_fetch_start_utc_ns)
+        (ok && Int64.(start >= from_utc_ns) && Int64.(start < to_utc_ns))
+        start)
     |> List.dedup_and_sort ~compare:Int64.compare
   in
   let bounds = (from_utc_ns :: starts) @ [ to_utc_ns ] in
-  let limit = tolerance * t.every_s in
+  let limit = tolerance * cadence_s t in
   let rec walk acc = function
     | a :: (b :: _ as rest) ->
       let s = active_seconds t a b in
