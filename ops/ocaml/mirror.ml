@@ -35,6 +35,13 @@ module StringMap = Map.Make (String)
 
 exception Mirror_error of string
 
+(* Test-only fault injection (mirror_test.ml via mirror_faults.ml): called with a named point and the path it is
+   about to touch. The deployed program (mirror_main.ml) never sets it. Points: "stat" (a source stat'd),
+   "snapshot" (a volume's day sizes captured, before the general listing), "listed" (the listing done), "copy"
+   (a source about to be opened for copying), "copy-dst" (a copy's destination about to be opened), "hash" (a
+   file about to be hashed). Each call sits where the real system call would fail, so an injected error meets the
+   same handlers. *)
+let fault : (string -> string -> unit) ref = ref (fun _ _ -> ())
 let fail fmt = Printf.ksprintf (fun msg -> raise (Mirror_error msg)) fmt
 
 let string_of_kind = function
@@ -113,7 +120,9 @@ let stat_opt path =
 let stat_source ~kind path =
   match
     let st = Unix.LargeFile.stat path in
-    st, mtime_ns path
+    let ns = mtime_ns path in
+    !fault "stat" path;
+    st, ns
   with
   | sample -> Some sample
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
@@ -186,7 +195,10 @@ let sha256_fd ?limit fd =
 ;;
 
 let sha256_source ~kind ?limit path =
-  match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+  match
+    !fault "hash" path;
+    Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0
+  with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
     (match kind with
      | Plain -> None
@@ -196,6 +208,7 @@ let sha256_source ~kind ?limit path =
 ;;
 
 let sha256_target ?limit path =
+  !fault "hash" path;
   let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> sha256_fd ?limit fd)
 ;;
@@ -230,7 +243,10 @@ let copy_fd ?exact_len src_fd dst_fd =
 ;;
 
 let copy_whole ~kind ~vol ~rel ~src ~dst_tmp ~exact_len ~perm =
-  match Unix.openfile src [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+  match
+    !fault "copy" src;
+    Unix.openfile src [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0
+  with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
     (match kind with
      | Plain -> false
@@ -242,6 +258,7 @@ let copy_whole ~kind ~vol ~rel ~src ~dst_tmp ~exact_len ~perm =
         Unix.close src_fd;
         if not !ok then unlink_if_exists dst_tmp)
       (fun () ->
+         !fault "copy-dst" dst_tmp;
          let dst_fd =
            Unix.openfile
              dst_tmp
@@ -261,7 +278,10 @@ let copy_whole ~kind ~vol ~rel ~src ~dst_tmp ~exact_len ~perm =
 
 let append_day ~vol ~rel ~src ~target ~start ~expected_end =
   let src_fd =
-    try Unix.openfile src [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+    try
+      !fault "copy" src;
+      Unix.openfile src [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0
+    with
     | Unix.Unix_error (Unix.ENOENT, _, _) -> fail "source %s: day file vanished" src
   in
   Fun.protect
@@ -579,6 +599,7 @@ let mirror_volume ~app ~out (vol, path) =
            match stat_source ~kind:Day full with
            | Some sample -> Hashtbl.replace days rel (full, sample)
            | None -> ()));
+       !fault "snapshot" src;
        (* Pass 2: list remaining files excluding transient writer artifacts. *)
        walk_tree ~src ~on_file:(fun ~rel ~full ~name ~st:_ ->
          if
@@ -587,7 +608,8 @@ let mirror_volume ~app ~out (vol, path) =
            && name <> ".writer.lock"
            && (not (contains_substring name "-wal"))
            && not (String.ends_with ~suffix:"-shm" name)
-         then Hashtbl.replace others rel full));
+         then Hashtbl.replace others rel full);
+       !fault "listed" src);
     let rels =
       let keys =
         Hashtbl.fold (fun rel _ acc -> rel :: acc) days []
@@ -884,8 +906,8 @@ let parse_verify_args args =
   app, out, !wait_s
 ;;
 
-let () =
-  let args = Array.to_list Sys.argv |> List.tl in
+(* [args]: the command line without the program name. *)
+let main args =
   try
     match args with
     | [ "--help" ] | [ "-h" ] ->
