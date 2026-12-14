@@ -39,9 +39,59 @@ let search_cmd =
          (Yojson.Safe.pretty_to_string (Mmwiki.Catalog.search_to_yojson ~query hits)))
 ;;
 
+let export_cmd =
+  Command.basic
+    ~summary:"write the wiki as a static HTML site (GitHub Pages)"
+    (let%map_open.Command root = root_flag
+     and out =
+       flag "--out" (required string) ~doc:"DIR output directory (absent or empty)"
+     and repo_url =
+       flag
+         "--repo-url"
+         (required string)
+         ~doc:"URL GitHub repository that links to unpublished files point at"
+     and branch =
+       flag
+         "--branch"
+         (optional_with_default "main" string)
+         ~doc:"BRANCH for GitHub links"
+     and base_path =
+       flag
+         "--base-path"
+         (optional_with_default "/" string)
+         ~doc:"PATH URL path the site is served under, e.g. /repo/"
+     and excluded =
+       flag "--exclude" (listed string) ~doc:"PATH repository path to keep off the site"
+     in
+     fun () ->
+       let summary =
+         Mmwiki.Export.export
+           { root
+           ; out
+           ; repo_url = String.rstrip repo_url ~drop:(Char.equal '/')
+           ; branch
+           ; base_path
+           ; excluded = List.map excluded ~f:(String.strip ~drop:(Char.equal '/'))
+           }
+       in
+       List.iter summary.missing ~f:(fun (page, target) ->
+         eprintf "missing link target: %s -> %s\n" page target);
+       printf
+         "exported %d pages, %d browse pages and %d assets to %s (%d missing link targets)\n"
+         summary.pages
+         summary.browse_pages
+         summary.assets
+         out
+         (List.length summary.missing))
+;;
+
 let () =
   Command_unix.run
     (Command.group
        ~summary:"moneymachine markdown wiki & docs server"
-       [ "serve", serve_cmd; "index", index_cmd; "search", search_cmd ])
+       [ "serve", serve_cmd
+       ; "index", index_cmd
+       ; "search", search_cmd
+       ; "export", export_cmd
+       ])
 ;;

@@ -1,0 +1,46 @@
+# Publishes the wiki to GitHub Pages: https://kleithegreat.github.io/moneymachine/
+# Builds `.#wiki-site` (mmwiki export, audit/ left out) and deploys it. Free on a
+# public repository; this is the only workflow, and it runs no checks (those stay
+# local, see wiki/operations.md). Needs Settings -> Pages -> Source: GitHub Actions.
+name: wiki pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wiki/**"
+      - "AGENTS.md"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build the site
+        run: |
+          nix build .#wiki-site
+          cp -rL result _site
+          chmod -R u+w _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5

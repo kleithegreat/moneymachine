@@ -4,6 +4,17 @@ val html_escape : string -> string
 val url_encode_path : string -> string
 val render_markdown_html : string -> string
 
+(** The page chrome (sidebar, top bar, theme) around [body_html]; [here]
+    marks the current sidebar entry. *)
+val render_page
+  :  docs:Catalog.doc_entry list
+  -> here:Nav.target option
+  -> page_title:string
+  -> topbar_left:string
+  -> topbar_right:string
+  -> body_html:string
+  -> string
+
 val render_doc_page
   :  docs:Catalog.doc_entry list
   -> rel_path:string

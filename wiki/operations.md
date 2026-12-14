@@ -39,6 +39,20 @@ nix run .#mmwiki -- index --root .
 nix run .#mmwiki -- search --root . "retraction"
 ```
 
+### Public wiki site
+
+The wiki is published at <https://kleithegreat.github.io/moneymachine/> by
+`.github/workflows/pages.yml`, the repository's only workflow, on each push to
+`main` that touches `wiki/`, `AGENTS.md` or the flake. It deploys `.#wiki-site`, the
+output of `mmwiki export`: every catalog page outside `audit/` as static HTML with
+relative links, linked images and PDFs, and in-browser search. Links to `audit/`,
+source files and other unpublished paths go to the GitHub repository instead.
+Anything merged under `wiki/` is public; keep credentials out of it.
+
+```bash
+nix build .#wiki-site   # the exact site that deploys; open result/index.html
+```
+
 ## 3. Data Fabric CLI (`python -m fabric` & `mmfabric`)
 
 ```bash

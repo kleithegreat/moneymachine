@@ -375,6 +375,11 @@
         mmrec = (mmrecFor pkgs).package;
         mmfabric = (mmfabricFor pkgs).package;
         mmwiki = (mmwikiFor pkgs).package;
+        # Static wiki published to GitHub Pages (wiki/operations.md#public-wiki-site).
+        wiki-site = pkgs.runCommand "wiki-site" { nativeBuildInputs = [ (mmwikiFor pkgs).package ]; } ''
+          mmwiki export --root ${self} --out $out --exclude audit \
+            --repo-url https://github.com/kleithegreat/moneymachine --base-path /moneymachine/
+        '';
         whitepaper = papers.confirmation-wall; # original target, for existing callers
         whitepapers = pkgs.linkFarm "whitepapers"
           (pkgs.lib.mapAttrsToList (k: path: { name = "${k}.pdf"; inherit path; }) papers);
@@ -489,6 +494,7 @@
           fabric-ocaml-style = (mmfabricFor pkgs).style;
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
+          wiki-site = self.packages.${system}.wiki-site;
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };
           ops = pytestCheck { name = "ops"; paths = "ops"; };
           lean-proofs = self.packages.${system}.refmm;
