@@ -1,7 +1,12 @@
 # Forecast ledger compatibility
 
-Forecasts are stored separately from outcomes in an append-only, SHA-256 hash-chained SQLite database so claims are locked before evaluation. The [OCaml implementation](../../fabric/transition/ledger.ml) shares SQLite
-storage with the [Python writer](../../fabric/ledger.py). Writes acquire an
+Forecasts are stored separately from outcomes in an append-only, SHA-256 hash-chained SQLite database so claims are locked before evaluation. The [OCaml implementation](../../fabric/transition/ledger.ml) is the only writer.
+Python callers use [`fabric.ledger`](../../fabric/ledger.py), which sends one
+JSON request per call to `forecast-ledger` ([CLI](../../fabric/transition/ledger_cli.ml))
+and keeps the old `ForecastLedger` API. A simulation sends one reading of its
+injected clock per write; a live ledger reads the system clock under the write
+lock. Python still normalizes `horizon_end` with `datetime.fromisoformat`, so
+callers keep every timestamp spelling the retired Python writer accepted. Writes acquire an
 immediate transaction before reading the clock. Roll back on failure. Enforce
 $\text{submitted\_at} < \text{horizon\_end} \le \text{resolved\_at}$, reject clock rollback, and
 store lowercase SHA-256 evidence identifiers. Keep live and simulated origins
@@ -11,9 +16,17 @@ separate. Legacy rows through `legacy_seq` stay in place but are untrusted.
 
 `ledger-parity NEW_DB_PATH` emits synthetic JSONL transitions. The
 [differential test](../../fabric/tests/test_views_and_ledger.py) replays
-original inputs with each recorded clock in a fresh Python database and
-compares rows, hashes and aggregate scores. Do not replay normalized outputs:
-that would mask timestamp and serialization differences.
+original inputs with each recorded clock through `fabric.ledger` and
+compares rows, hashes and aggregate scores. Both sides now run the native
+writer, so the test also recomputes each stored hash, citation string and
+`submitted_at` with Python's `json`, `hashlib` and `datetime`. Do not replay
+normalized outputs: that would mask timestamp and serialization differences.
+The retired Python writer is `5256d1b:fabric/ledger.py`; at the switch,
+1,500 random scripts gave identical rows, hashes, exception types and scores.
+
+Inputs outside the native subset below (non-finite floats or lone surrogates in
+citations, NUL in identifiers) now raise `ValueError` instead of being written.
+Error messages differ from the old writer's; exception types do not.
 
 The hash uses compact, sorted, ASCII-escaped Python JSON. The native writer
 requires valid UTF-8, escapes supplementary characters as surrogate pairs,
