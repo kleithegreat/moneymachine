@@ -361,7 +361,7 @@
             export HOME=$TMPDIR
             lake build
           '';
-          installPhase = "mkdir -p $out && touch $out/ok";
+          installPhase = "install -D .lake/build/bin/ledger-spec $out/bin/ledger-spec && touch $out/ok";
         };
         # The Lean reference kernel (Stage 6 subproject), built offline by Lake.
         refmm = pkgs.stdenv.mkDerivation {
@@ -487,6 +487,12 @@
           pod-experiments = self.packages.${system}.mmpods;
           ledger-transitions = self.packages.${system}.mmledger;
           fabric-proofs = self.packages.${system}.fabric-proofs;
+          # OCaml ledger traces replayed through the Lean model (wiki/systems/ledger.md).
+          ledger-model-replay = pkgs.runCommand "ledger-model-replay" { } ''
+            ${self.packages.${system}.mmledger}/bin/ledger-trace --seed 1 --scripts 400 > trace.tsv
+            ${self.packages.${system}.fabric-proofs}/bin/ledger-spec trace.tsv > $out
+            cat $out
+          '';
           mmfabric-tests = (mmfabricFor pkgs).tests;
           fabric-ocaml-style = (mmfabricFor pkgs).style;
           mmwiki-tests = (mmwikiFor pkgs).tests;

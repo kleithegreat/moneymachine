@@ -73,3 +73,11 @@
  (name ablation_test)
  (modules ablation_test)
  (libraries ledger paired_brier manifest ablation_ledger unix sqlite3 yojson))
+
+; Random scripts for the Lean model replay (`ledger-spec`, fabric/lean).
+
+(executable
+ (name ledger_trace)
+ (public_name ledger-trace)
+ (modules ledger_trace)
+ (libraries ledger unix sqlite3 yojson))

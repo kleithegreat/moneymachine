@@ -12,6 +12,33 @@ $\text{submitted\_at} < \text{horizon\_end} \le \text{resolved\_at}$, reject clo
 store lowercase SHA-256 evidence identifiers. Keep live and simulated origins
 separate. Legacy rows through `legacy_seq` stay in place but are untrusted.
 
+## Proofs and model replay
+
+[`Fabric/Ledger.lean`](../../fabric/lean/Fabric/Ledger.lean) models both tables as
+lists in `seq` order, with the hash as a parameter. It proves that committed writes
+only append and that a run never shrinks either table; that `verify_chain` equals the
+chain property, which is prefix-closed and preserved by every write; and that, for a
+hash injective on (content, previous hash) that never yields the genesis value, two
+valid chains with the same head are equal. Holding the head hash therefore detects any
+edit, insertion, deletion or reordering. Truncation of the newest rows still verifies.
+The clock rule reads only the newest trusted row of each table; under the invariants
+(`Good`) this equals checking every trusted reading, so committed writes carry
+non-decreasing times. Every trusted forecast has `submitted_at < horizon_end`, and
+every trusted resolution has `horizon_end <= resolved_at`. Legacy rows are outside
+these rules. Input formats (probabilities, NUL, evidence digests, timestamp text) are
+not modelled.
+
+The `ledger-model-replay` check links the model to the writer.
+`ledger-trace` ([source](../../fabric/transition/ledger_trace.ml)) runs 400 random
+scripts through `Ledger`: simulated clocks with ties and rollback, duplicate IDs,
+bad outcomes, and live ledgers with legacy rows dated 2000 or 2100. Each script also
+tries raw `UPDATE`/`DELETE`, edits copies of the database, and dumps both tables.
+`ledger-spec` replays each script through the same Lean `step` and `verify` that the
+proofs cover, with free terms standing for hashes. It requires the same commit or
+rejection kind, the same final tables, the same verdict on every edited copy, and a
+one-to-one mapping from SHA-256 digests to terms. The SHA-256 values themselves are
+rechecked by the Python differential test below.
+
 ## Replaying a chain
 
 `ledger-parity NEW_DB_PATH` emits synthetic JSONL transitions. The
