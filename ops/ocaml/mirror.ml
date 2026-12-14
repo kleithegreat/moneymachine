@@ -2,6 +2,10 @@
 
 external statvfs : string -> int64 * int64 * int64 * int64 = "mm_statvfs"
 
+(* stat's exact st_mtim in nanoseconds (Python's st_mtime_ns); raises Unix_error. The float
+   st_mtime cannot hold it, so manifests written by ops/live.py would never match. *)
+external mtime_ns : string -> int64 = "mm_mtime_ns"
+
 let default_app = "/app/repo"
 let default_out = "/mirror"
 let default_verify_wait = 2. *. 10. *. 60.
@@ -94,10 +98,6 @@ let valid_rel rel =
        (String.split_on_char '/' rel)
 ;;
 
-let mtime_ns_of_stat (st : Unix.LargeFile.stats) =
-  Int64.of_float (st.st_mtime *. 1_000_000_000.)
-;;
-
 let lstat_opt path =
   match Unix.LargeFile.lstat path with
   | st -> Some st
@@ -111,8 +111,11 @@ let stat_opt path =
 ;;
 
 let stat_source ~kind path =
-  match Unix.LargeFile.stat path with
-  | st -> Some st
+  match
+    let st = Unix.LargeFile.stat path in
+    st, mtime_ns path
+  with
+  | sample -> Some sample
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
     (match kind with
      | Plain -> None
@@ -574,7 +577,7 @@ let mirror_volume ~app ~out (vol, path) =
          if suffix_of_name name = ".jsonl" && kind_of_rel rel = Day
          then (
            match stat_source ~kind:Day full with
-           | Some st -> Hashtbl.replace days rel (full, st)
+           | Some sample -> Hashtbl.replace days rel (full, sample)
            | None -> ()));
        (* Pass 2: list remaining files excluding transient writer artifacts. *)
        walk_tree ~src ~on_file:(fun ~rel ~full ~name ~st:_ ->
@@ -598,14 +601,14 @@ let mirror_volume ~app ~out (vol, path) =
            let kind = kind_of_rel rel in
            let full, st_opt =
              match Hashtbl.find_opt days rel with
-             | Some (f, st) -> f, Some st
+             | Some (f, sample) -> f, Some sample
              | None ->
                let f = Hashtbl.find others rel in
                f, stat_source ~kind f
            in
            match st_opt with
            | None -> acc
-           | Some st ->
+           | Some (st, src_mtime) ->
              let prev = StringMap.find_opt rel old in
              let target = Filename.concat dst rel in
              (match prev with
@@ -625,10 +628,7 @@ let mirror_volume ~app ~out (vol, path) =
                 let digest, _ = sha256_target target in
                 StringMap.add
                   rel
-                  { size = target_st.st_size
-                  ; mtime = mtime_ns_of_stat st
-                  ; sha256 = digest
-                  }
+                  { size = target_st.st_size; mtime = src_mtime; sha256 = digest }
                   acc
               | Day | Plain ->
                 (match prev, kind with
@@ -643,7 +643,6 @@ let mirror_volume ~app ~out (vol, path) =
                    if not prefix_ok
                    then fail "%s/%s changed below its mirrored length %Ld" vol rel p.size
                  | _ -> ());
-                let src_mtime = mtime_ns_of_stat st in
                 (match prev with
                  | Some p
                    when Int64.equal st.st_size p.size && Int64.equal src_mtime p.mtime ->

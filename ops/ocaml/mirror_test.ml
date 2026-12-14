@@ -592,6 +592,49 @@ let test_readonly_verify_and_missing_source_vol () =
     (c_skip = 0 && not (Sys.file_exists (Filename.concat out "hl")))
 ;;
 
+(* 8. Manifest mtimes are exact nanoseconds, as ops/live.py wrote them (st_mtime_ns): a
+   float-rounded mtime never matches an existing manifest and recopies every plain file. *)
+let test_exact_mtime_ns () =
+  let app, out = make_env "exact_mtime" in
+  let plain = Filename.concat app "data/live/notes.txt"
+  and day = Filename.concat app "data/live/2026-10-01.jsonl" in
+  write_file plain "note\n";
+  write_file day "{}\n";
+  let touch path stamp =
+    let pid =
+      Unix.create_process
+        "touch"
+        [| "touch"; "-d"; stamp; path |]
+        Unix.stdin
+        Unix.stdout
+        Unix.stderr
+    in
+    ignore (Unix.waitpid [] pid)
+  in
+  touch plain "@1797273612.622927195";
+  touch day "@1797273612.000000001";
+  let c, _, err = run_mirror [ "mirror"; app; out ] in
+  expect ("exact mtime mirror ok " ^ err) (c = 0);
+  let mtime rel =
+    match
+      List.assoc_opt rel (manifest_files (Filename.concat out "hl/MANIFEST.json"))
+    with
+    | Some (`Assoc fields) -> List.assoc_opt "mtime" fields
+    | _ -> None
+  in
+  let is v = function
+    | Some (`Int i) -> Int64.equal (Int64.of_int i) v
+    | Some (`Intlit s) -> Int64.equal (Int64.of_string s) v
+    | _ -> false
+  in
+  expect
+    "plain file mtime is exact nanoseconds"
+    (is 1797273612622927195L (mtime "notes.txt"));
+  expect
+    "day file mtime is exact nanoseconds"
+    (is 1797273612000000001L (mtime "2026-10-01.jsonl"))
+;;
+
 let () =
   test_initial_and_append ();
   test_day_refusals ();
@@ -600,6 +643,7 @@ let () =
   test_workspace_and_malformed_jsonl ();
   test_verify_wait_behavior ();
   test_readonly_verify_and_missing_source_vol ();
+  test_exact_mtime_ns ();
   if !failures > 0
   then (
     Printf.eprintf "%d failure(s)\n%!" !failures;
