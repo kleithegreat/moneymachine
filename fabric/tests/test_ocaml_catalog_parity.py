@@ -135,6 +135,10 @@ _WORDS = [
     "outlook",
     "strong",
     "softened",
+    "19",
+    "COVID-19.",
+    "19.5%",
+    "page 199",
 ]
 _SOURCES = ["fred", "sec_edgar", "market", "clinicaltrials_v2"]
 _LICENSES = ["PUBLIC_DOMAIN", "PERSONAL_RESEARCH", "RESTRICTED_INTERNAL"]

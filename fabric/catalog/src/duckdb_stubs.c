@@ -3,6 +3,7 @@
    constructor tags below must stay in step with that type. */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <duckdb.h>
@@ -31,6 +32,8 @@ static void raise_duckdb(const char *msg)
   caml_failwith(msg ? msg : "duckdb error");
 }
 
+static const char *error_text(const char *err) { return err ? err : "unknown duckdb error"; }
+
 static void close_handle(handle *h)
 {
   if (h->open) {
@@ -56,7 +59,10 @@ CAMLprim value mmcat_duckdb_open(value v_path, value v_read_only)
   char *err = NULL;
   handle h = { 0 };
   if (duckdb_create_config(&config) == DuckDBError) raise_duckdb("duckdb: cannot create config");
-  if (Bool_val(v_read_only)) duckdb_set_config(config, "access_mode", "READ_ONLY");
+  if (Bool_val(v_read_only) && duckdb_set_config(config, "access_mode", "READ_ONLY") == DuckDBError) {
+    duckdb_destroy_config(&config);
+    raise_duckdb("duckdb: cannot request read-only access");
+  }
   const char *path = String_val(v_path);
   if (strcmp(path, ":memory:") == 0) path = NULL;
   if (duckdb_open_ext(path, &h.db, config, &err) == DuckDBError) {
@@ -145,7 +151,14 @@ static value read_cell(duckdb_type type, void *data, idx_t row, const char **uns
   case DUCKDB_TYPE_SMALLINT: CAMLreturn(make_some(TAG_INT, Val_long(((int16_t *)data)[row])));
   case DUCKDB_TYPE_INTEGER: CAMLreturn(make_some(TAG_INT, Val_long(((int32_t *)data)[row])));
   case DUCKDB_TYPE_UINTEGER: CAMLreturn(make_some(TAG_INT, Val_long(((uint32_t *)data)[row])));
-  case DUCKDB_TYPE_BIGINT: CAMLreturn(make_some(TAG_INT, Val_long(((int64_t *)data)[row])));
+  case DUCKDB_TYPE_BIGINT: {
+    int64_t v = ((int64_t *)data)[row];
+    if (v < Min_long || v > Max_long) {
+      *unsupported = "BIGINT out of int range";
+      CAMLreturn(Val_unit);
+    }
+    CAMLreturn(make_some(TAG_INT, Val_long(v)));
+  }
   case DUCKDB_TYPE_HUGEINT: {
     duckdb_hugeint v = ((duckdb_hugeint *)data)[row];
     /* Counts and sums of counts fit in an OCaml int; anything else is refused. */
@@ -162,8 +175,15 @@ static value read_cell(duckdb_type type, void *data, idx_t row, const char **uns
     arg = caml_copy_double(((double *)data)[row]);
     CAMLreturn(make_some(TAG_FLOAT, arg));
   case DUCKDB_TYPE_TIMESTAMP:
-  case DUCKDB_TYPE_TIMESTAMP_TZ:
-    CAMLreturn(make_some(TAG_TIMESTAMP, Val_long(((duckdb_timestamp *)data)[row].micros)));
+  case DUCKDB_TYPE_TIMESTAMP_TZ: {
+    /* Also refuses DuckDB's +/-infinity timestamps, stored as +/-INT64_MAX. */
+    int64_t v = ((duckdb_timestamp *)data)[row].micros;
+    if (v < Min_long || v > Max_long) {
+      *unsupported = "TIMESTAMP out of int range";
+      CAMLreturn(Val_unit);
+    }
+    CAMLreturn(make_some(TAG_TIMESTAMP, Val_long(v)));
+  }
   case DUCKDB_TYPE_VARCHAR: {
     duckdb_string_t *s = &((duckdb_string_t *)data)[row];
     uint32_t len = duckdb_string_t_length(*s);
@@ -196,13 +216,16 @@ static value read_result(duckdb_result *res)
   CAMLlocal1(out);
   idx_t ncols = duckdb_column_count(res);
   names = caml_alloc(ncols, 0);
+  for (idx_t c = 0; c < ncols; c++) Store_field(names, c, Val_int(0));
   duckdb_type *types = calloc(ncols ? ncols : 1, sizeof(duckdb_type));
   if (types == NULL) {
     duckdb_destroy_result(res);
     raise_duckdb("duckdb: out of memory");
   }
   for (idx_t c = 0; c < ncols; c++) {
-    Store_field(names, c, caml_copy_string(duckdb_column_name(res, c)));
+    /* Allocate into a root first: Store_field may compute its slot address before the call. */
+    cell = caml_copy_string(duckdb_column_name(res, c));
+    Store_field(names, c, cell);
     types[c] = duckdb_column_type(res, c);
   }
   rows = Val_emptylist;
@@ -243,7 +266,7 @@ CAMLprim value mmcat_duckdb_exec(value v_h, value v_sql)
   duckdb_result res;
   if (duckdb_query(h->conn, String_val(v_sql), &res) == DuckDBError) {
     char msg[4096];
-    snprintf(msg, sizeof msg, "%s", duckdb_result_error(&res));
+    snprintf(msg, sizeof msg, "%s", error_text(duckdb_result_error(&res)));
     duckdb_destroy_result(&res);
     raise_duckdb(msg);
   }
@@ -258,7 +281,7 @@ CAMLprim value mmcat_duckdb_query(value v_h, value v_sql, value v_params)
   duckdb_prepared_statement stmt;
   char msg[4096];
   if (duckdb_prepare(h->conn, String_val(v_sql), &stmt) == DuckDBError) {
-    snprintf(msg, sizeof msg, "%s", duckdb_prepare_error(stmt));
+    snprintf(msg, sizeof msg, "%s", error_text(duckdb_prepare_error(stmt)));
     duckdb_destroy_prepare(&stmt);
     raise_duckdb(msg);
   }
@@ -279,14 +302,14 @@ CAMLprim value mmcat_duckdb_query(value v_h, value v_sql, value v_params)
     }
     if (st == DuckDBError) {
       snprintf(msg, sizeof msg, "duckdb: cannot bind parameter %lu: %s", (unsigned long)(i + 1),
-               duckdb_prepare_error(stmt) ? duckdb_prepare_error(stmt) : "");
+               error_text(duckdb_prepare_error(stmt)));
       duckdb_destroy_prepare(&stmt);
       raise_duckdb(msg);
     }
   }
   duckdb_result res;
   if (duckdb_execute_prepared(stmt, &res) == DuckDBError) {
-    snprintf(msg, sizeof msg, "%s", duckdb_result_error(&res));
+    snprintf(msg, sizeof msg, "%s", error_text(duckdb_result_error(&res)));
     duckdb_destroy_result(&res);
     duckdb_destroy_prepare(&stmt);
     raise_duckdb(msg);

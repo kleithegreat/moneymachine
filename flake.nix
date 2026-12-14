@@ -280,6 +280,7 @@
               tools.ty
               tools.mmfabric
               tools.mmledger
+              tools.mmcatalog
               kubectl
               skopeo
             ];

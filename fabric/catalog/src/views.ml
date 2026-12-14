@@ -290,8 +290,8 @@ module Blinder = struct
     let at j c = j < n && Char.equal s.[j] c in
     if
       not
-        ((at i '1' && at (i + 1) '9')
-         || ((at i '2' && at (i + 1) '0') && digits_at s (i + 2) 2))
+        (((at i '1' && at (i + 1) '9') || (at i '2' && at (i + 1) '0'))
+         && digits_at s (i + 2) 2)
     then []
     else (
       let year_end = i + 4 in

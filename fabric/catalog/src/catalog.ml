@@ -181,38 +181,44 @@ let open_ ?ducklake_data_path ?(read_only = false) ?(path = ":memory:") () =
   then Core_unix.mkdir_p (Filename.dirname path);
   let db = Duckdb.open_ ~read_only path in
   let t = { db } in
-  Duckdb.exec db "SET TimeZone = 'UTC';";
-  Option.iter ducklake_data_path ~f:(fun data_path ->
-    Core_unix.mkdir_p data_path;
-    Duckdb.exec db "LOAD ducklake;";
-    let meta = Filename.concat data_path "catalog.ducklake" in
-    Duckdb.exec
-      db
-      (sprintf
-         "ATTACH 'ducklake:%s' AS core_lake (DATA_PATH '%s', DATA_INLINING_ROW_LIMIT \
-          100);"
-         (sql_quote meta)
-         (sql_quote data_path));
-    Duckdb.exec db "USE core_lake;");
-  if not read_only
-  then (
-    Duckdb.exec db Catalog_sql.schema;
-    Duckdb.exec db Catalog_sql.macros;
-    if Option.is_some ducklake_data_path
+  (* Release the file lock now if initialization fails, not at finalization. *)
+  try
+    Duckdb.exec db "SET TimeZone = 'UTC';";
+    Option.iter ducklake_data_path ~f:(fun data_path ->
+      Core_unix.mkdir_p data_path;
+      Duckdb.exec db "LOAD ducklake;";
+      let meta = Filename.concat data_path "catalog.ducklake" in
+      Duckdb.exec
+        db
+        (sprintf
+           "ATTACH 'ducklake:%s' AS core_lake (DATA_PATH '%s', DATA_INLINING_ROW_LIMIT \
+            100);"
+           (sql_quote meta)
+           (sql_quote data_path));
+      Duckdb.exec db "USE core_lake;");
+    if not read_only
     then (
-      Duckdb.exec
-        db
-        "ALTER TABLE core.fact_observations SET SORTED BY (entity_id, metric, \
-         event_time, known_at);";
-      Duckdb.exec
-        db
-        "ALTER TABLE core.fact_documents SET SORTED BY (entity_id, source_id, \
-         event_time, known_at);";
-      Duckdb.exec
-        db
-        "ALTER TABLE core.fact_expectations SET SORTED BY (entity_id, target_event, \
-         known_at);"));
-  t
+      Duckdb.exec db Catalog_sql.schema;
+      Duckdb.exec db Catalog_sql.macros;
+      if Option.is_some ducklake_data_path
+      then (
+        Duckdb.exec
+          db
+          "ALTER TABLE core.fact_observations SET SORTED BY (entity_id, metric, \
+           event_time, known_at);";
+        Duckdb.exec
+          db
+          "ALTER TABLE core.fact_documents SET SORTED BY (entity_id, source_id, \
+           event_time, known_at);";
+        Duckdb.exec
+          db
+          "ALTER TABLE core.fact_expectations SET SORTED BY (entity_id, target_event, \
+           known_at);"));
+    t
+  with
+  | exn ->
+    Duckdb.close db;
+    raise exn
 ;;
 
 let close t = Duckdb.close t.db

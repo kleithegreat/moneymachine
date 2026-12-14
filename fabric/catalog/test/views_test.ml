@@ -71,3 +71,31 @@ let%expect_test "pod view validation" =
     (Error "pod_id must be nonempty")
     |}]
 ;;
+
+let%expect_test "date masking needs four digits after 19 or 20" =
+  let blinder = Views.Blinder.create ~salt:"s" in
+  List.iter
+    [ "19"
+    ; "199"
+    ; "page 19"
+    ; "COVID-19."
+    ; "19.5%"
+    ; "1999"
+    ; "20"
+    ; "2026-04-12 08:00"
+    ; "x19990"
+    ]
+    ~f:(fun text ->
+      print_endline (Views.Blinder.redact_text blinder ~entity_aliases:[] text));
+  [%expect {|
+    19
+    199
+    page 19
+    COVID-19.
+    19.5%
+    [DATE]
+    20
+    [DATE]
+    x19990
+    |}]
+;;
