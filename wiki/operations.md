@@ -50,8 +50,8 @@ When a port deletes or moves a file, `wiki-links` names each wiki page that stil
 # Initialize Content-Addressed Store (CAS), DuckDB catalog, Tantivy index, and SQLite ForecastLedger
 python -m fabric --root data/fabric init
 
-# Validate YAML source manifests
-python -m fabric validate-manifests
+# Validate YAML source manifests (see wiki/systems/manifests.md)
+nix run .#mmfabric -- validate-manifests
 
 # Static endpoint counts, registry coverage, and credential checks (reads no secrets)
 nix eval --raw .#checks.x86_64-linux.feed-plan.text | jq .

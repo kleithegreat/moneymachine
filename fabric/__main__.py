@@ -46,25 +46,6 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_validate_manifests(args: argparse.Namespace) -> int:
-    manifests = load_all_manifests(Path(args.manifests))
-    payload = {
-        "count": len(manifests),
-        "sources": {
-            sid: {
-                "domain": m.domain,
-                "modality": m.modality,
-                "storage_tier": m.storage_tier,
-                "temporal_semantics": m.temporal_semantics,
-                "license_class": m.license_class,
-            }
-            for sid, m in manifests.items()
-        },
-    }
-    print(json.dumps(payload, indent=2))
-    return 0
-
-
 def _cmd_status(args: argparse.Namespace) -> int:
     root = Path(args.root)
     catalog_path, _, ledger_path = _paths(root)
@@ -163,10 +144,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="Initialize CAS, DuckDB catalog, Tantivy index, and SQLite ledger")
     p_init.add_argument("--manifests", default=str(_DEFAULT_MANIFEST_DIR), help="Directory of *.yaml source manifests")
     p_init.set_defaults(func=_cmd_init)
-
-    p_val = sub.add_parser("validate-manifests", help="Validate YAML source manifests against Pydantic schema")
-    p_val.add_argument("--manifests", default=str(_DEFAULT_MANIFEST_DIR), help="Directory of *.yaml source manifests")
-    p_val.set_defaults(func=_cmd_validate_manifests)
 
     p_status = sub.add_parser("status", help="Inspect catalog row counts and ledger integrity")
     p_status.set_defaults(func=_cmd_status)
