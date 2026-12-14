@@ -596,6 +596,10 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/gefs-probe";
           };
+          gefs-capture = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/gefs-capture";
+          };
           book-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/book-probe";

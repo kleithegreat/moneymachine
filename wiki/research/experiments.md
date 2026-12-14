@@ -11,6 +11,7 @@ All commands below run from the repository root with no API keys, network access
 | `nix run .#registration` | Synthetic document-reading vs. baseline forecast registration in a disposable OCaml ledger (must abstain on late-only packets). |
 | `nix run .#ledger-audit -- <db>` | Read-only SQLite forecast ledger verification (timestamps, `-0.0` check, UTF-16 surrogates, ordering, hash chains). |
 | `nix run .#capture-b -- --help` | Study B (ClinicalTrials.gov v2 + SEC EDGAR) offline CAS, JSONL ledger, and Reg S-T Rule 13 eligibility CLI. |
+| `nix run .#gefs-capture -- simulate --out <dir>` | Study D GEFS `TMAX` byte-range capture against a synthetic S3 server: client receipt times, `Date`-header clock-skew bounds, `If-Match` pinning, CAS, hash-chained JSONL receipts; `verify` and `manifest` re-check them ([`gefs_capture.ml`](../../pods/ocaml/gefs_capture.ml)). |
 | `nix develop -c pytest -n 2 -q fabric/tests pods` | Python data fabric unit/differential tests and selector v1 parity test. |
 
 ## Agent selection & formula discovery
