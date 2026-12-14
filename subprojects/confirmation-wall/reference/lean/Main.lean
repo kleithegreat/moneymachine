@@ -8,6 +8,11 @@ refmm: the Lean reference kernel's executable, on binary64.
                                       OUT_DIR/i.bin
   refmm bench PROGRAM MARKET REPS     evaluator-only milliseconds of REPS runs (`null` if not completed)
                                       written in mmdump's format (every float as its bits)
+  refmm run-v2 PROGRAMS MARKET OUT_DIR  as `run`, on B4's version-2 machine (Ref/SimV2.lean: `sum`, `mean` and `std`
+                                      by Ref/SwagV2's SWAG + Chan); built with reference/c/ref_mpfr.c (refmm-mpfr)
+                                      this is B4's v2 reference, stage 6 + MPFR + SWAG/Chan
+  refmm exp-log                       reads lines `OP BITS` (OP 0 = exp, 1 = log; BITS a binary64 as an unsigned
+                                      integer) and prints the result's bits: which `exp` and `log` this binary links
   refmm swag-v2-check                B4 v2 SWAG + Chan windows: the brief's 64-bit vectors and the exact-rational
                                       oracle (Ref/SwagV2Test.lean); exit 0 iff all pass
 -/
@@ -97,6 +102,73 @@ def writeStreams (h : IO.FS.Handle) (p : Program) (m : Market Float) (v : Venue 
     n := n + d
   return .ok n
 
+/-- `writeStreams` on the version-2 machine (`Ctx.startV2`, `V2.tickV2`): the same schedule and bytes. -/
+def writeStreamsV2 (h : IO.FS.Handle) (p : Program) (m : Market Float) (v : Venue Float) (pol : Policy) (stop : Int) :
+    IO (Except Abort Nat) := do
+  let c := Ctx.make p m v pol stop
+  let (s0, side0) ← match c.startV2 floatOps with
+    | .error a => return .error a
+    | .ok s => pure s
+  let mut s := s0
+  let mut side := side0
+  let (b0, n0) := tickBytes s.machine
+  h.write b0
+  let mut n := n0
+  for k in [1:4 * c.bounds.length + 1] do
+    let hr := pol.wStart + (k : Int) * HOUR
+    match c.deliver s (hr + pol.delta) with
+    | .error a => return .error a
+    | .ok s' =>
+      let (mach, side') := V2.tickV2 floatOps p s'.machine side (c.mask hr) hr
+      s := { s' with machine := mach }
+      side := side'
+    let (b, d) := tickBytes s.machine
+    h.write b
+    n := n + d
+  return .ok n
+
+/-- `refmm run` (stage 6's machine) or `refmm run-v2` (B4's version-2 machine). -/
+def runPrograms (v2 : Bool) (programs mkt outDir : String) : IO UInt32 := do
+  let some v := (Json.parse (← IO.FS.readFile mkt)).toOption | IO.eprintln "bad market"; return 3
+  let (m, venue, pol, stop) := market v
+  let paths := (← IO.FS.readFile programs).splitOn "\n" |>.filter (· ≠ "")
+  let mut i := 0
+  for prog in paths do
+    let streams : System.FilePath := outDir ++ s!"/{i}.bin"
+    let result ← match Ref.check (← IO.FS.readFile prog) with
+      | .error c => pure s!"\{\"reject\":\"{c.name}\"}"
+      | .ok p =>
+        let run := if v2 then Ref.runV2 floatOps p m venue pol stop else Ref.run floatOps p m venue pol stop
+        match run with
+        | .error a => pure s!"\{\"abort\":\"{a.code}\"}"
+        | .ok r => do
+          let defined ← IO.FS.withFile streams .write fun h =>
+            if v2 then writeStreamsV2 h p m venue pol stop else writeStreams h p m venue pol stop
+          let nodes := match defined with
+            | .ok n => s!"\{\"defined\":{n}}"
+            | .error a => s!"\"{a.code}\""
+          pure s!"\{\"trace\":{list (r.trace.map eventJson)},\"returns\":{list (r.returns.map fb)},\"gross_returns\":{list (r.grossReturns.map fb)},\"types\":{list (p.types.map tyJson)},\"nodes\":{nodes}}"
+    IO.FS.writeFile (outDir ++ s!"/{i}.json") result
+    i := i + 1
+  return 0
+
+/-- `refmm exp-log`: `exp` and `log` as this binary computes them (`floatOps`, so the C library's, or
+MPFR's where reference/c/ref_mpfr.c wraps them at link time). -/
+def expLog : IO UInt32 := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  repeat
+    let line ← stdin.getLine
+    if line.isEmpty then break
+    match (line.trimAscii.toString.splitOn " ").filter (· ≠ "") with
+    | [op, bits] =>
+      let x := Float.ofBits bits.toNat!.toUInt64
+      let y := if op == "0" then floatOps.exp x else floatOps.log x
+      stdout.putStrLn (toString y.toBits.toNat)
+    | _ => IO.eprintln s!"bad line: {line}"; return 2
+  stdout.flush
+  return 0
+
 open SwagV2Test in
 /-- `refmm swag-v2-check`: every vector with its verdict, the random exact-oracle count, and (diagnostic,
 not a gate) binary64 against the exact oracle rounded once. -/
@@ -123,26 +195,9 @@ def main (args : List String) : IO UInt32 := do
     match Ref.check (← IO.FS.readFile path) with
     | .ok _ => IO.println "ok"; return 0
     | .error c => IO.println c.name; return 1
-  | ["run", programs, mkt, outDir] =>
-    let some v := (Json.parse (← IO.FS.readFile mkt)).toOption | IO.eprintln "bad market"; return 3
-    let (m, venue, pol, stop) := market v
-    let paths := (← IO.FS.readFile programs).splitOn "\n" |>.filter (· ≠ "")
-    let mut i := 0
-    for prog in paths do
-      let streams : System.FilePath := outDir ++ s!"/{i}.bin"
-      let result ← match Ref.check (← IO.FS.readFile prog) with
-        | .error c => pure s!"\{\"reject\":\"{c.name}\"}"
-        | .ok p => match Ref.run floatOps p m venue pol stop with
-          | .error a => pure s!"\{\"abort\":\"{a.code}\"}"
-          | .ok r => do
-            let defined ← IO.FS.withFile streams .write fun h => writeStreams h p m venue pol stop
-            let nodes := match defined with
-              | .ok n => s!"\{\"defined\":{n}}"
-              | .error a => s!"\"{a.code}\""
-            pure s!"\{\"trace\":{list (r.trace.map eventJson)},\"returns\":{list (r.returns.map fb)},\"gross_returns\":{list (r.grossReturns.map fb)},\"types\":{list (p.types.map tyJson)},\"nodes\":{nodes}}"
-      IO.FS.writeFile (outDir ++ s!"/{i}.json") result
-      i := i + 1
-    return 0
+  | ["run", programs, mkt, outDir] => runPrograms false programs mkt outDir
+  | ["run-v2", programs, mkt, outDir] => runPrograms true programs mkt outDir
+  | ["exp-log"] => expLog
   | ["bench", prog, mkt, reps] =>
     let some v := (Json.parse (← IO.FS.readFile mkt)).toOption | IO.eprintln "bad market"; return 3
     let (m, venue, pol, stop) := market v
@@ -156,4 +211,4 @@ def main (args : List String) : IO UInt32 := do
     IO.println (list ms)
     return 0
   | ["swag-v2-check"] => swagV2Check
-  | _ => IO.eprintln "usage: refmm check PROGRAM | refmm run PROGRAMS MARKET OUT_DIR | refmm bench PROGRAM MARKET REPS | refmm swag-v2-check"; return 2
+  | _ => IO.eprintln "usage: refmm check PROGRAM | refmm run PROGRAMS MARKET OUT_DIR | refmm run-v2 PROGRAMS MARKET OUT_DIR | refmm exp-log | refmm bench PROGRAM MARKET REPS | refmm swag-v2-check"; return 2

@@ -1,0 +1,5 @@
+(lang dune 3.0)
+
+(package
+ (name refreplay)
+ (synopsis "Replay harness for B4's version-2 reference"))
