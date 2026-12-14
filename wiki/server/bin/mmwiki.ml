@@ -85,6 +85,31 @@ let export_cmd =
          (List.length summary.missing))
 ;;
 
+let links_cmd =
+  Command.basic
+    ~summary:"check that relative markdown links and anchors resolve"
+    ~readme:(fun () ->
+      "Scans catalogued markdown under each SCOPE (default: wiki) and exits 1 if any \
+       repository-relative link, image or #anchor does not resolve.")
+    (let%map_open.Command root = root_flag
+     and scopes = anon (sequence ("SCOPE" %: string)) in
+     fun () ->
+       let scopes = if List.is_empty scopes then [ "wiki" ] else scopes in
+       let report = Mmwiki.Links.check ~root ~scopes in
+       List.iter report.broken ~f:(fun b ->
+         print_endline (Mmwiki.Links.to_string_broken b));
+       printf
+         "%d documents, %d links checked, %d broken\n"
+         report.docs
+         report.links
+         (List.length report.broken);
+       if report.docs = 0
+       then (
+         eprintf "no markdown documents under %s\n" (String.concat ~sep:" " scopes);
+         exit 2);
+       if not (List.is_empty report.broken) then exit 1)
+;;
+
 let () =
   Command_unix.run
     (Command.group
@@ -93,5 +118,6 @@ let () =
        ; "index", index_cmd
        ; "search", search_cmd
        ; "export", export_cmd
+       ; "links", links_cmd
        ])
 ;;

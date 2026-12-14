@@ -410,12 +410,17 @@ let export cfg =
        ~topbar_right:{|<a href="/api/index">JSON Index</a>|}
        ~body_html:search_body);
   (* GitHub Pages serves 404.html at any depth, so its links resolve from the
-     site root through <base>. *)
-  emit
-    ~page:"404.html"
-    ~page_dir:""
+     site root through <base>, added after rewriting so the base itself is
+     never taken for a server route. *)
+  write_file
+    ~out:cfg.out
+    "404.html"
     (String.substr_replace_first
-       (Render.render_error_page ~docs ~code:404 ~message:"page not found")
+       (rewrite
+          ctx
+          ~page:"404.html"
+          ~page_dir:""
+          (Render.render_error_page ~docs ~code:404 ~message:"page not found"))
        ~pattern:"<head>\n"
        ~with_:(sprintf "<head>\n<base href=\"%s\"/>\n" (Render.html_escape cfg.base_path)));
   write_file ~out:cfg.out "index.html" redirect_page;

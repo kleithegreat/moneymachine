@@ -10,6 +10,8 @@ on:
     paths:
       - "wiki/**"
       - "AGENTS.md"
+      - "subprojects/**/*.pdf" # papers linked from wiki/research/papers.md
+      - "subprojects/**/*.md"
       - "flake.nix"
       - "flake.lock"
       - ".github/workflows/pages.yml"
@@ -33,7 +35,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Build the site
         run: |
           nix build .#wiki-site

@@ -944,3 +944,69 @@ let%expect_test
     plain_bq=true math_in_alert=true safe=true
     |}]
 ;;
+
+let%expect_test "links: relative paths, anchors and line anchors must resolve" =
+  with_temp_repo (fun root ->
+    Core_unix.mkdir_p (Filename.concat root "ops");
+    Out_channel.write_all
+      (Filename.concat root "ops/tool.ml")
+      ~data:"let a = 1\nlet b = 2\n";
+    Out_channel.write_all
+      (Filename.concat root "wiki/notes.md")
+      ~data:
+        "# Notes\n\n\
+         ## Storage & Recovery\n\n\
+         ## Storage & Recovery\n\n\
+         ## 4. Study A: bls.gov\n";
+    Out_channel.write_all (Filename.concat root "wiki/my file.md") ~data:"# Spaced\n";
+    Out_channel.write_all
+      (Filename.concat root "wiki/links.md")
+      ~data:
+        {|# Links
+
+## Same page
+
+- [ok file](notes.md) [ok dir](adrs/) [ok parent](../ops/tool.ml)
+- [ok anchor](notes.md#storage--recovery) [ok dup](notes.md#storage--recovery-1)
+- [ok numbered](notes.md#4-study-a-blsgov) [ok self](#same-page)
+- [ok lines](../ops/tool.ml#L1-L2) [ok spaces](my%20file.md) [ok angle](<my file.md>)
+- [ok external](https://example.com/x.md) ![ok image](adrs/0001-pivot.md)
+- [ok ref][r] `[code span](nope.md)`
+
+```
+[code block](nope.md)
+```
+
+- [missing](nope.md)
+- [bad anchor](notes.md#storage)
+- [past end](../ops/tool.ml#L3)
+- [not dir](notes.md/)
+- [absolute](/home/kevin/notes.md)
+- [file url](file:///home/kevin/x.md)
+- [escape](../../etc/passwd)
+- [bad ref][missing-ref]
+- [bad self](#nowhere)
+
+[r]: ../ops/tool.ml
+[missing-ref]: gone.md
+|};
+    let report = Mmwiki.Links.check ~root ~scopes:[ "wiki/links.md" ] in
+    printf "docs=%d links=%d\n" report.docs report.links;
+    List.iter report.broken ~f:(fun b -> print_endline (Mmwiki.Links.to_string_broken b));
+    let all = Mmwiki.Links.check ~root ~scopes:[ "wiki" ] in
+    printf "wiki docs=%d\n" all.docs);
+  [%expect
+    {|
+    docs=1 links=21
+    wiki/links.md:16: nope.md (no such file or directory)
+    wiki/links.md:17: notes.md#storage (no anchor #storage in wiki/notes.md)
+    wiki/links.md:18: ../ops/tool.ml#L3 (line anchor #L3 is past the end of ops/tool.ml)
+    wiki/links.md:19: notes.md/ (not a directory)
+    wiki/links.md:20: /home/kevin/notes.md (absolute path)
+    wiki/links.md:21: file:///home/kevin/x.md (file URL points outside the repository)
+    wiki/links.md:22: ../../etc/passwd (climbs above the repository root)
+    wiki/links.md:23: gone.md (no such file or directory)
+    wiki/links.md:24: #nowhere (no anchor #nowhere in wiki/links.md)
+    wiki docs=5
+    |}]
+;;

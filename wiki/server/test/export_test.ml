@@ -146,17 +146,25 @@ let%expect_test "export writes the site and rewrites every link off the server" 
 ;;
 
 let%expect_test "the 404 page resolves from the site root and refuses a dirty output" =
-  with_fixture (fun cfg ->
-    ignore (Mmwiki.Export.export cfg : Mmwiki.Export.summary);
-    let page = In_channel.read_all (Filename.concat cfg.out "404.html") in
-    printf "base=%b\n" (String.is_substring page ~substring:{|<base href="/r/"/>|});
-    match Mmwiki.Export.export cfg with
-    | _ -> print_endline "second export overwrote the site"
-    | exception Failure msg ->
-      print_endline (String.substr_replace_all msg ~pattern:cfg.out ~with_:"OUT"));
+  List.iter [ "/r/"; "/" ] ~f:(fun base_path ->
+    with_fixture (fun cfg ->
+      let cfg = { cfg with base_path } in
+      ignore (Mmwiki.Export.export cfg : Mmwiki.Export.summary);
+      let page = In_channel.read_all (Filename.concat cfg.out "404.html") in
+      let base = List.hd_exn (hrefs page) in
+      let home =
+        List.find_exn (hrefs page) ~f:(String.is_suffix ~suffix:"wiki/index.html")
+      in
+      printf "base_path=%s base=%s home=%s\n" base_path base home;
+      match Mmwiki.Export.export cfg with
+      | _ -> print_endline "second export overwrote the site"
+      | exception Failure msg ->
+        print_endline (String.substr_replace_all msg ~pattern:cfg.out ~with_:"OUT")));
   [%expect
     {|
-    base=true
+    base_path=/r/ base=/r/ home=wiki/index.html
+    export: output directory OUT is not empty
+    base_path=/ base=/ home=wiki/index.html
     export: output directory OUT is not empty
     |}]
 ;;
