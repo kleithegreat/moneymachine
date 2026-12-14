@@ -576,6 +576,14 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset";
           };
+          exact-subset-ext = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset-ext";
+          };
+          s4b-agy = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/s4b-agy";
+          };
           payroll-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/payroll-probe";
@@ -583,6 +591,10 @@
           panama-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/panama-probe";
+          };
+          gefs-probe = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/gefs-probe";
           };
           book-probe = {
             type = "app";

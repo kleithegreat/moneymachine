@@ -1941,3 +1941,50 @@ Append-only: the 05:30 UTC (00:30 EST) entry above stands; where it or `exit-v3.
     `Engine/Laws.lean` unchanged). Unsharded `b4-local` on `/mnt/shared` continues
     in background (past `N1/gen-69` with zero mismatches/decoder errors); originals
     under `data/stage6/c64-reference*` remain untouched.
+
+- 2026-12-14 (`06:06 UTC`, `01:06 EST`), Gemini 4 Neon (High) coordinating **Wave 11**
+  (base `7182f67`), with GPT-6.3 Astra (High via `opencode`, single worker, Kernel2
+  Step 5a), Claude Opus (High via `claude` CLI + partial `agy`, independent B4 v2
+  reference), Gemini 4 Neon (High via `agy` + partial Claude Opus 5.5, reading-ablation
+  infra), and Gemini 4 Neon (High/Medium via `agy`, Project F extended exact-subset,
+  S4b `agy` attestation, empirical probes, and Gruvbox `mmwiki` theme):
+  - **Kernel2 Step 5a & independent B4 v2 reference (`43cb42f`, `58081a3`):**
+    Completed `Eval.lean` circular `lag`/`min_over`/`max_over`, SWAG + Chan
+    `sum`/`mean`/`std` (KERNEL.md A17), linear `Mach.step`, `MachineCore.lean`
+    FIFO queues (`quotes`, `veffects`, `wishes`) and `(known, seq)` binary min-heap
+    (`StableHeap.lean`), keeping all 16 frozen law statements in `Engine/Laws.lean`
+    and `kernel2/flake.lock` untouched (`{propext, Classical.choice, Quot.sound}`).
+    Built independent `Ref/SwagV2.lean` without reading `Eval.lean` (`lean-proofs`
+    and all 26 64-bit hex vectors in `refmm swag-v2-check` pass). **Spec finding:**
+    `3-kernel-v2.md` Step 5a test 2 bullet 1 (binary64 bit-identity to exact
+    rationals on small dyadics at power-of-two `n`) holds for `sum` (`0/51,200`
+    diffs) and holds for `mean`/`std` only when block means are exact dyadics,
+    not across arbitrary A17 `k_b/k` flips (`mean` differed on `5,023/51,200`
+    random ticks, `std` on `2,187/51,200`); narrow that bullet before claiming
+    full corpus `mean`/`std` rational identity. Reversal: revert `43cb42f`/`58081a3`.
+  - **Reading-ablation infra (`2f126d8`):** Added `Paired_brier` (weekly-clustered
+    SE, 1/2-look Bonferroni, strict anti-selection cohort enforcement), `Manifest`
+    (scientific vs. operational digest split), and read-only `Ablation_ledger`
+    (`rationale_citations` linkage preserving `fabric/ledger.py` `schema_sql`
+    parity).
+  - **Project F extended solver (`2550432`):** `exact-subset-ext` (`4`-sign grammar,
+    $k \in \{2,3,4\}$, exact across all $32^4$ draws) found concrete local-search
+    counterexamples for `Greedy + 1-swap` ($k=2,3,4$), `Greedy + 2-swap` ($k=4$,
+    `1/25,000`), and `Beam(4/8)`, and showed OOD prior-shift regret where
+    skewed `Exact` loses to prior-free `Screen`/`Diverse`.
+  - **S4b `agy 1.5.21` attestation ([dry run](context/2026-12-14-agy-attestation.md),
+    `58a67a0`):** Verified stdout JSON omits served model and USD cost (client
+    `transcript.jsonl` records `"model"`, and `agy` persists `.db` + `brain/`
+    state). `s4b-agy` fails closed unless model/cost attestation is supplied and
+    tagged. Do not run judged S4b spend until isolated-dir `--sandbox` sizing and
+    external model/cost custody are settled.
+  - **Empirical gates ([Wave 11 sources](context/2026-12-14-wave11-sources.md),
+    `994d966`):** Certified `www.bls.gov/news.release/` in `venue/sources.toml`
+    (`retrieval = false`; `/news.release/` not disallowed in `robots.txt`); added
+    `gefs-probe` (GEFS `.idx` `06Z–06Z` parsing, `client_receipt_utc > s3_last_modified_utc`
+    gate, synthetic raw vs. EMOS calibration; Study D remains closed pending real
+    pre-`2026-11-01` `KORD` calibration and receipt logging); documented
+    `docs.tardis.dev` forward-fill and missing `fundingInfo` (<`2026-03-17`) gaps
+    for Study E (no spend/VPN); documented Study C Exhibit 21 blind-audit schema.
+  - **Offline wiki (`aeded76`):** Added offline Gruvbox Light/Dark theme and
+    header toggle switch in `wiki/server/`.
