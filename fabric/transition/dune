@@ -47,3 +47,23 @@
  (public_name ledger-audit)
  (modules ledger_audit)
  (libraries ledger yojson))
+
+(library
+ (name paired_brier)
+ (modules paired_brier)
+ (libraries ledger))
+
+(library
+ (name manifest)
+ (modules manifest)
+ (libraries ledger yojson))
+
+(library
+ (name ablation_ledger)
+ (modules ablation_ledger)
+ (libraries ledger paired_brier manifest sqlite3 unix yojson))
+
+(test
+ (name ablation_test)
+ (modules ablation_test)
+ (libraries ledger paired_brier manifest ablation_ledger unix sqlite3 yojson))
