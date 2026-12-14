@@ -148,3 +148,14 @@
    (run %{exe:exact_subset.exe} --test)
    (run %{exe:payroll_probe.exe} --test)
    (run %{exe:panama_probe.exe} --test))))
+
+(executable
+ (name s4b_agy)
+ (public_name s4b-agy)
+ (modules s4b_agy)
+ (libraries yojson digestif))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:s4b_agy.exe} --test)))
