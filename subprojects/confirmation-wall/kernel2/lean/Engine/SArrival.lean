@@ -1,4 +1,5 @@
 import Engine.SAcct
+import Engine.RInvArrival
 
 /-!
 # What an arrival does to the account (brief 3 step 5; S1)

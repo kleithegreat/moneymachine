@@ -115,23 +115,105 @@ derivations. The [builder limits](cluster.md#6-tests-no-live-workloads)
 apply per host. Remote cache misses and closure transfer can outweigh a
 short compile. Keep proof work local when remote caches are cold.
 
-Kernel2's `Engine.Laws` took 1,054 seconds when competing with an
-independent cold fixture build and 209 seconds in the new shared proof
-build. The first whole check took 48 min 16 s and failed formatting.
-After the formatting fix and proof reuse, a full check took 20 min 15 s
-and passed. Cache state and load differed; this is not a controlled speedup.
-Lean elaboration and kernel reduction use CPU and RAM. Extra Nix
-workers cannot share one Lake job. The [subflake](../subprojects/confirmation-wall/kernel2/flake.nix)
-keys proofs on Lean sources, the proof scanner and protected policy.
-The post-migration clean build measured 218 s for `Engine.Laws`. Separate fixtures and
-native builds take writable copies of a successful clean build's Lake
-output (81 MiB). Changing OCaml no longer invalidates that proof result.
-On December 13 the verification run with proofs cached and a fresh
-`mm2-tests` took 5 min 26 s (`--cores 2 --max-jobs 2`, desktop).
-The native test log built `Engine:shared` but did not rebuild `Engine.Laws`
-in its initial Lake build. The isolated policy rebuild remains necessary.
-Use the pinned dev shell and incremental Lake for proof editing;
-run the independent flake check for acceptance.
+### Kernel2 checks
+
+For the [Kernel2 subflake](research/confirmation-wall/index.md#working-on-kernel2)
+use the desktop command below. `engine-proofs` requires the desktop's
+`native-optimized-desktop` feature. Lake schedules modules within that
+one derivation. Keep one cold proof build active at a time: a single S1
+witness used about 6 GiB peak RSS on gmktec. Overlapping the old policy
+rebuild with another proof build triggered systemd-oomd on the desktop.
+The native and proof branches now share runtime elaboration; tests,
+style and local tools reuse one native build. Proof fixtures use writable
+copies of the checked Lake output.
+
+Desktop wall seconds, one clean run per revision with toolchains cached,
+`--builders '' --max-jobs 2`. The baseline used `--cores 2`; the new run
+used `--cores 6` and passes `NIX_BUILD_CORES` to `LEAN_NUM_THREADS`.
+New project derivations forced misses; no store paths were deleted.
+
+| Check | `8c788bd` | After |
+|---|---:|---:|
+| `engine-proofs`, including runtime | 229.0 | 80.2 |
+| `Engine.Laws` | 160 | 0.743 |
+| Slowest module | `Engine.Laws` 160 | `Engine.Witnesses.Orders` 32 |
+| `mm2-tests` | 326.6 including policy | 19.7 |
+| Compiled policy | 312.1 inside tests | 26.0 standalone |
+| `engine-proofs-fixtures` after proofs | 29.0 | 4.0 |
+| Full subflake | 561.1 | 87.1 |
+
+Module timings come from `proofs.txt`; other intervals use timestamped
+Nix logs and a timer around the old protected test. The fixture interval
+includes scheduling gaps. Jobs overlap, so don't add the rows. Runtime
+elaboration took 9.9 s; the proof branch then took 70.3 s alongside the
+native build and tests. The daemon's anonymous memory peaked at 10.8 GiB
+in one-second samples. Load and thread settings differed between runs.
+
+To seed the pinned Lean closure (3.0 GiB) on the two non-recorder hosts:
+
+```sh
+K=./subprojects/confirmation-wall/kernel2
+lean=$(nix build --builders '' --no-link --print-out-paths "$K#lean")
+for host in 192.168.8.153 192.168.8.229; do
+  nix copy --to "ssh-ng://kevin@$host?remote-program=/nix/var/nix/profiles/default/bin/nix-daemon" "$lean"
+  ssh "kevin@$host" "$lean/bin/lean" --version
+done
+```
+
+For daemon distribution, select just those two machines. Join the entries
+with a semicolon: literal newlines break the signing hook's `NIX_CONFIG`.
+Check for `building ... on ...` in the log; a successful check can also
+mean local fallback.
+
+```sh
+builders=$(grep -E '192\.168\.8\.(153|229) ' /etc/nix/machines | paste -sd ';')
+nix flake check --builders "$builders" --cores 6 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
+```
+
+The cold filtered check passed in 88.1 s **locally**: both configured
+`nixremote` connections failed at SSH startup. The role
+forces `nix-daemon --stdio` and the desktop owns the private key. To
+diagnose as an administrator, test the actual key and pinned host keys:
+
+```sh
+for host in 192.168.8.153 192.168.8.229; do
+  sudo nix store info --store "ssh-ng://nixremote@$host?ssh-key=/etc/nix/remote-builder_ed25519"
+done
+```
+
+If the authorized key or signing trust has drifted, verify the public
+keys in `~/repos/Homelab/roles/nix-remote-builder/defaults/main.yml`,
+then from `~/repos/Homelab` run
+`ansible-playbook playbooks/nodes.yml --tags nix-remote-builder --limit gmktec,prodesk5`.
+For stale desktop host keys, verify fingerprints out of band, update
+`homelabNodes` in `~/repos/dotfiles/hosts/desktop/system.nix`, then run
+`sudo nixos-rebuild switch --flake .#desktop --builders ''` from that
+repository. Keep the remote users untrusted. No system changes were
+needed for direct builds.
+
+For a direct check, copy its derivation, then build on the selected host.
+For example, with `K` and the Lean installation above:
+
+```sh
+host=192.168.8.229
+drv=$(nix path-info --derivation "$K#checks.x86_64-linux.mm2-tests")
+nix copy --to "ssh-ng://kevin@$host?remote-program=/nix/var/nix/profiles/default/bin/nix-daemon" "$drv"
+ssh "kevin@$host" "/nix/var/nix/profiles/default/bin/nix --extra-experimental-features nix-command build --builders '' --no-link --max-jobs 2 --cores 3 -L $drv^out"
+```
+
+Remote substitutes stalled in the first trial. To seed dependencies from
+the desktop, include the store paths printed by `nix-store -q --binding`
+for `stdenv`, `nativeBuildInputs` and `buildInputs` of the check in the
+copy. For the timed builds we also copied the signed `engine-runtime`
+output and used `--no-substitute` remotely. With transfers excluded:
+
+- prodesk5 (`--cores 3`): native build, tests and local tools passed
+  in 51.5 s. Proof fixtures passed in 10.5 s with the desktop proof cache.
+- gmktec (`--cores 4`): native build, policy and style passed in 108.4 s.
+
+Prefer local checks for latency. The independent branches can free
+desktop capacity during larger builds, but gmktec's policy run alone
+took 79.1 s.
 
 ### Desktop and homelab measurements
 
@@ -149,8 +231,8 @@ This measures one serial OCaml experiment, not Lean or saturated throughput.
 Prefer the desktop for a short critical path. For long independent runs
 copy the signed executable closure once, then distribute fixed packet
 ranges or independent experiments. `mmpods` needed a 55.8 MiB closure;
-both nodes already had its runtime. Neither had the 3 GiB Lean install
-in the store at inspection. Reserve prodesk7 for recording.
+both nodes already had its runtime. Both now have Lean 4.34.0;
+repeat the copy after remote garbage collection. Reserve prodesk7 for recording.
 
 To repeat on a configured non-recorder node, get `OUT` with
 `nix build --builders '' --no-link --print-out-paths .#mmpods`. Replace
@@ -186,7 +268,7 @@ nix run .#selection
 nix build --no-link .#checks.x86_64-linux.style
 
 # Verify moved confirmation-wall Kernel v2 sub-flake
-nix flake check --builders '' --cores 2 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
+nix flake check --builders '' --cores 6 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
 ```
 
 `nix run .#test` also runs machine-local tests, some requiring real data.

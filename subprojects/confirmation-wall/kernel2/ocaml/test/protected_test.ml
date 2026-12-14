@@ -243,9 +243,9 @@ let build_mutations original path =
     check (out ^ err) (status = Unix.WEXITED 0);
     out
   in
-  let lake () = run "lean" "lake" [ "build"; "Engine:static" ] in
+  let lake target = run "lean" "lake" [ "build"; target ] in
   let build () =
-    ignore (require (lake ()) : string);
+    ignore (require (lake "Engine:static") : string);
     let lib = "MM2_ENGINE_LIB=" ^ at "lean/.lake/build/lib/libengine_Engine.a" in
     ignore
       (require (run "ocaml" "env" [ lib; "dune"; "build"; "--root"; "."; "bin/mm2.exe" ])
@@ -301,7 +301,7 @@ let build_mutations original path =
   List.iter
     (fun invalid ->
        write policy invalid;
-       let status, out, err = lake () in
+       let status, out, err = lake "+Engine.Policy" in
        let policy_error =
          String.split_on_char '\n' (out ^ err)
          |> List.exists (String.starts_with ~prefix:"error: Engine/Policy.lean:")

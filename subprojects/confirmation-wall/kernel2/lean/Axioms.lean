@@ -1,6 +1,6 @@
 import Lean
 import Lean.Compiler.ImplementedByAttr
-import Engine
+import Engine.Proofs
 open Lean
 
 def allowed : List Name := [`propext, `Classical.choice, `Quot.sound]

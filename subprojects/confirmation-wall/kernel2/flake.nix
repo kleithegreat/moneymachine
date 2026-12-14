@@ -21,6 +21,7 @@
             fileset = pkgs.lib.fileset.unions [ ./lean ./ocaml ./protected-windows.json ./flake.lock ];
           };
           unpackPhase = ''
+            export LEAN_NUM_THREADS=$NIX_BUILD_CORES
             mkdir -p kernel2
             cp -r "$src"/. kernel2/
             chmod -R u+w kernel2
@@ -29,7 +30,8 @@
             version = "0";
             src = leanSrc;
             inherit unpackPhase;
-            nativeBuildInputs = [ lean pkgs.autoPatchelfHook ];
+            nativeBuildInputs = [ lean ];
+            dontFixup = true;
             buildInputs = [
               pkgs.stdenv.cc.cc.lib
               pkgs.zlib
@@ -45,13 +47,27 @@
             mkdir -p $out/bin
             ocamlopt -I +unix -I +str unix.cmxa str.cmxa proof_check.ml -o $out/bin/proof-check
           '';
-          # Only this clean check supplies reusable Lake outputs. No worktree cache.
-          proofs = pkgs.stdenv.mkDerivation (leanBuild // {
-            pname = "engine-proofs";
-            outputs = [ "out" "cache" ];
-            dontFixup = true;
+          # Fork after runtime elaboration: neither native linking nor OCaml
+          # tests wait on the proof chain. Only sandbox outputs seed Lake.
+          runtime = pkgs.stdenv.mkDerivation (leanBuild // {
+            pname = "engine-runtime";
             buildPhase = ''
               export HOME=$TMPDIR
+              (cd kernel2/lean && lake build Engine)
+            '';
+            installPhase = "mv kernel2/lean/.lake/build $out";
+          });
+          reuseLake = artifacts: ''
+            export HOME=$TMPDIR DUNE_CACHE=disabled
+            mkdir -p kernel2/lean/.lake
+            cp -r ${artifacts} kernel2/lean/.lake/build
+            chmod -R u+w kernel2/lean/.lake
+          '';
+          proofs = pkgs.stdenv.mkDerivation (leanBuild // {
+            pname = "engine-proofs";
+            requiredSystemFeatures = [ "native-optimized-desktop" ];
+            outputs = [ "out" "cache" ];
+            buildPhase = reuseLake runtime + ''
               ${proofCheck}/bin/proof-check kernel2/lean > proofs.txt || {
                 cat proofs.txt
                 exit 1
@@ -59,21 +75,15 @@
             '';
             installPhase = ''
               install -D proofs.txt $out/proofs.txt
-              cp -r kernel2/lean/.lake/build "$cache"
+              mv kernel2/lean/.lake/build "$cache"
             '';
           });
-          reuseProofs = ''
-            export HOME=$TMPDIR DUNE_CACHE=disabled
-            mkdir -p kernel2/lean/.lake
-            cp -r ${proofs.cache} kernel2/lean/.lake/build
-            chmod -R u+w kernel2/lean/.lake
-          '';
           fixture = name: expected: pkgs.stdenv.mkDerivation (leanBuild // {
             pname = "engine-fixture-${name}";
-            buildPhase = reuseProofs + ''
+            buildPhase = reuseLake proofs.cache + ''
               cd kernel2/lean
               cp test-fixtures/${name}.lean Engine/Fixture.lean
-              sed -i '1i import Engine.Fixture' Engine.lean
+              sed -i '1i import Engine.Fixture' Engine/Proofs.lean
               status=0
               ${proofCheck}/bin/proof-check . > result 2>&1 || status=$?
               if ! test "$status" ${if name == "Clean" then "-eq" else "-ne"} 0 ||
@@ -93,20 +103,16 @@
           };
           engineStatic = pkgs.stdenv.mkDerivation (leanBuild // {
             pname = "mm2-engine-static";
-            buildPhase = reuseProofs + ''
-              (cd kernel2/lean && lake build Engine:static)
+            outputs = [ "out" "cache" ];
+            buildPhase = reuseLake runtime + ''
+              export LAKE_CACHE_DIR=$cache LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=true
+              (cd kernel2/lean && lake build Engine:static Engine:shared)
             '';
             installPhase = ''
-              install -D kernel2/lean/.lake/build/lib/libengine_Engine.a $out/lib/libengine_Engine.a
+              mkdir -p $out/lib
+              cp kernel2/lean/.lake/build/lib/libengine_Engine.{a,so} $out/lib/
             '';
           });
-          build = reuseProofs + ''
-            # The policy test rebuilds a clean copy, changes policy, then restores
-            # it. Share only content-addressed artifacts inside this sandbox.
-            export LAKE_CACHE_DIR="$TMPDIR/lake-cache" LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=true
-            (cd kernel2/lean && lake build Engine:static)
-            export MM2_ENGINE_LIB=$PWD/kernel2/lean/.lake/build/lib/libengine_Engine.a
-          '';
           buildFromStatic = ''
             export HOME=$TMPDIR DUNE_CACHE=disabled
             mkdir -p kernel2/lean/.lake/build/lib
@@ -144,11 +150,25 @@
               "kernel2/flake.lock differs from the pinned lock";
             pkgs.stdenv.mkDerivation (common // {
               pname = "mm2-tests";
-              buildPhase = build + ''
+              dontFixup = true;
+              buildPhase = buildFromStatic + ''
+                export LEAN_PATH=${runtime}/lib/lean
+                export MM2_ENGINE_SHARED=${engineStatic}/lib/libengine_Engine.so
                 (cd kernel2/ocaml && dune build --root . @runtest)
               '';
               installPhase = "touch $out";
             });
+          policyTests = pkgs.stdenv.mkDerivation (common // {
+            pname = "mm2-policy-tests";
+            dontFixup = true;
+            buildPhase = buildFromStatic + ''
+              export LAKE_CACHE_DIR=$TMPDIR/lake-cache LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=true
+              cp -r ${engineStatic.cache} "$LAKE_CACHE_DIR"
+              chmod -R u+w "$LAKE_CACHE_DIR"
+              (cd kernel2/ocaml && dune build --root . @policy)
+            '';
+            installPhase = "touch $out";
+          });
           localTools = pkgs.stdenv.mkDerivation (common // {
             pname = "mm2-local-tools";
             meta.mainProgram = "b4-local";
@@ -164,6 +184,7 @@
           });
           style = pkgs.stdenv.mkDerivation (common // {
             pname = "mm2-style";
+            dontFixup = true;
             nativeBuildInputs = common.nativeBuildInputs ++ [ o.ocamlformat o.ppx_js_style ];
             buildInputs = common.buildInputs ++ [ o.ppx_js_style ];
             buildPhase = buildFromStatic + ''
@@ -251,6 +272,7 @@
           engine-proofs = mm2.proofs;
           engine-proofs-fixtures = mm2.proofsFixtures;
           mm2-tests = mm2.tests;
+          mm2-policy-tests = mm2.policyTests;
           mm2-local-tools = self.packages.x86_64-linux.b4-local;
           mm2-style = mm2.style;
         };

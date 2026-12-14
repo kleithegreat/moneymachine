@@ -89,14 +89,17 @@
  (lint
   (pps ppx_js_style)))
 
-(test
+(executable
  (name protected_test)
  (modules protected_test)
  (libraries events_support mm2_identity)
- (action
-  (run %{test} %{exe:../bin/mm2.exe}))
  (lint
   (pps ppx_js_style)))
+
+(rule
+ (alias policy)
+ (action
+  (run %{exe:protected_test.exe} %{exe:../bin/mm2.exe})))
 
 (test
  (name finish_stream_test)
@@ -204,6 +207,7 @@
 (alias
  (name step3-fast-readings)
  (deps
+  (alias policy)
   (alias runtest)))
 
 (rule
@@ -222,6 +226,7 @@
 (alias
  (name step5-orders)
  (deps
+  (alias policy)
   (alias runtest)))
 
 ; Test-side MPFR oracle bindings (x4_mpfr_stubs.c) from the same pinned nixpkgs MPFR/GMP.

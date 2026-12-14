@@ -8,13 +8,13 @@ partial. Study 2 has no reported result.
 
 - [`kernel2/`](../../../subprojects/confirmation-wall/kernel2/): Independent Nix sub-flake (`kernel2/flake.nix`) implementing A18 Bar Market verification in Lean 4.34.0 + OCaml 5.4.1 with pinned MPFR transcendental arithmetic (`exp`/`log`). Run its checks via:
   ```bash
-  nix flake check --builders '' --cores 2 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
+  nix flake check --builders '' --cores 6 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
   ```
   `Ledger.step` and `Ledger.replay` now check fill and funding times against
   the compiled half-open windows before invoking the ledger. The shared
   attempt/result row half of step 2 test 5 still awaits step 9 persistence.
   Step 5a items 4, 5, and `tickBody` marks reuse (item 2) are integrated with
-  `Engine/Laws.lean` unchanged (`identifier_test` passing across all 5 sections;
+  the frozen law statements intact (`identifier_test` passing across all 5 sections;
   local streaming `mm2 finish` measured 40.86 MiB / 40.82 MiB peak RSS on
   244.83 MiB / 257.08 MiB state files in 24.15 s / 25.46 s).
 - [`reference/`](../../../subprojects/confirmation-wall/reference/): Stage 6 Lean 4 reference kernel (`refmm` executable & `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`.
@@ -23,28 +23,42 @@ partial. Study 2 has no reported result.
 ## Working on Kernel2
 
 From the repository root, choose the shortest check that exercises the
-change. See [compute measurements](../../operations.md#compute-placement).
+change. See [timings and builder setup](../../operations.md#kernel2-checks).
 
 ```sh
 nix build --builders '' --no-link ./subprojects/confirmation-wall/kernel2#mm2
+nix build --builders '' --no-link ./subprojects/confirmation-wall/kernel2#checks.x86_64-linux.mm2-tests
+nix build --builders '' --no-link ./subprojects/confirmation-wall/kernel2#checks.x86_64-linux.mm2-policy-tests
 nix build --builders '' --no-link ./subprojects/confirmation-wall/kernel2#checks.x86_64-linux.mm2-style
 nix build --builders '' --no-link --print-out-paths ./subprojects/confirmation-wall/kernel2#checks.x86_64-linux.engine-proofs
 ```
 
-The proof result includes `proofs.txt` with Lake timings and theorem
-dependencies. `engine-proofs-fixtures` checks the required law names,
-accepts a clean theorem and verifies the specific rejection reason for
-each invalid fixture. Native builds use the same checked Lake artifacts.
-An OCaml edit leaves those proofs cached; a Lean or window-policy change
-invalidates them. The lock digest is checked by Nix.
+`Engine.lean` is the native entry point. Its imports determine the
+runtime closure; keep proof-only imports under `Engine/Proofs.lean`.
+`engine-runtime` elaborates the runtime once. The native branch builds
+`Engine:static` and `Engine:shared` together; `mm2-tests` links the archive
+and runs the Lean fixtures with the matching oleans and shared library.
+An OCaml edit reuses both Lean branches. Nix checks the lock digest.
 
-`mm2-tests` also builds an isolated copy with synthetic policy changes.
+For incremental proof work, run `nix develop --builders '' ./subprojects/confirmation-wall/kernel2`
+from the root, then `cd subprojects/confirmation-wall/kernel2/lean` and
+`proof-check .`. The default Lake target `proofs` checks the rest as oleans only. The
+[witness modules](../../../subprojects/confirmation-wall/kernel2/lean/Engine/Witnesses/)
+run alongside the universal proofs. X1, R1 and S1 inspect a single kernel
+evaluation of the same order stream. `Engine/Laws.lean` assembles the
+frozen statements. `proof-check` scans the sources and runs `Axioms.lean`
+over the full import closure. `proofs.txt` records Lake timings and each
+theorem's axiom dependencies. `engine-proofs-fixtures` checks all 16 names,
+accepts a clean theorem and checks each invalid fixture's rejection reason.
+
+`mm2-policy-tests` (`@policy`) builds an isolated copy with synthetic policy changes.
 It checks the compiled decision, not just the JSON parser. A release
 must change identity without changing the build digest. Restoring the
 policy and adding whitespace to the lock must recover both; changing
 source bytes must change the build. Invalid policies must fail in
-`Engine/Policy.lean`. Only this derivation shares a temporary Lake cache
-between those rebuilds. Keep the full flake check for acceptance.
+`Engine/Policy.lean`. Valid mutations rebuild `Engine:static`; malformed
+inputs target `+Engine.Policy` directly. The private writable cache starts
+from the sandbox's runtime artifacts. Use the full flake check for acceptance.
 
 ### Local checks
 

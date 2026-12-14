@@ -37,9 +37,11 @@ let () =
   in
   let up = Filename.dirname in
   Unix.chdir (up (up (up (up library))));
-  match mode with
-  | "exact" -> run "lake" [ "env"; "lean"; fixture ]
-  | _ ->
+  match mode, Sys.getenv_opt "MM2_ENGINE_SHARED" with
+  | "exact", Some _ -> run "lean" [ fixture ]
+  | "exact", _ -> run "lake" [ "env"; "lean"; fixture ]
+  | _, Some shared -> run "lean" [ "--load-dynlib=" ^ shared; fixture ]
+  | _, None ->
     run "lake" [ "build"; "Engine:shared" ];
     run
       "lake"
