@@ -3,7 +3,7 @@
 external statvfs : string -> int64 * int64 * int64 * int64 = "mm_statvfs"
 
 (* stat's exact st_mtim in nanoseconds (Python's st_mtime_ns); raises Unix_error. The float
-   st_mtime cannot hold it, so manifests written by ops/live.py would never match. *)
+   st_mtime cannot hold it, so manifests the retired ops/live.py wrote would never match. *)
 external mtime_ns : string -> int64 = "mm_mtime_ns"
 
 let default_app = "/app/repo"

@@ -1,4 +1,4 @@
-(* Tests for OCaml mirror and verify parity (ops/live.py invariants). *)
+(* Tests for OCaml mirror and verify parity (invariants of the retired ops/live.py; wiki/cluster.md §5). *)
 
 let failures = ref 0
 
@@ -592,7 +592,7 @@ let test_readonly_verify_and_missing_source_vol () =
     (c_skip = 0 && not (Sys.file_exists (Filename.concat out "hl")))
 ;;
 
-(* 8. Manifest mtimes are exact nanoseconds, as ops/live.py wrote them (st_mtime_ns): a
+(* 8. Manifest mtimes are exact nanoseconds, as the retired ops/live.py wrote them (st_mtime_ns): a
    float-rounded mtime never matches an existing manifest and recopies every plain file. *)
 let test_exact_mtime_ns () =
   let app, out = make_env "exact_mtime" in
@@ -635,6 +635,47 @@ let test_exact_mtime_ns () =
     (is 1797273612000000001L (mtime "2026-10-01.jsonl"))
 ;;
 
+(* 9. A mirror killed (SIGKILL) at any point leaves a mirror the next run accepts and completes, and verify then
+   passes: copies publish by rename and the manifest last. Kill points are timing-based, so this samples the run
+   rather than enumerating its steps; the invariant holds at every point. *)
+let test_killed_mirror_recovers () =
+  let app, out = make_env "killed" in
+  let big = Filename.concat app "data/live/big.bin"
+  and day = Filename.concat app "data/live/polls.jsonl"
+  and db = Filename.concat app "data/thesis/ledger.sqlite" in
+  with_db db (fun db -> exec_ok db "CREATE TABLE t (x INTEGER)");
+  let change i =
+    write_file big (String.make ((16 lsl 20) + i) (Char.chr (65 + (i mod 26))));
+    write_file ~append:true day (Printf.sprintf "{\"i\":%d}\n" i);
+    with_db db (fun db -> exec_ok db (Printf.sprintf "INSERT INTO t VALUES (%d)" i))
+  in
+  change 0;
+  let c0, _, _ = run_mirror [ "mirror"; app; out ] in
+  expect "killed: baseline mirror ok" (c0 = 0);
+  let killed = ref 0 in
+  List.iteri
+    (fun i delay ->
+       change (i + 1);
+       let pid, _, _ = spawn_mirror [ "mirror"; app; out ] in
+       Unix.sleepf delay;
+       (try Unix.kill pid Sys.sigkill with
+        | Unix.Unix_error (Unix.ESRCH, _, _) -> ());
+       (match Unix.waitpid [] pid with
+        | _, Unix.WSIGNALED _ -> incr killed
+        | _ -> ());
+       let c, _, err = run_mirror [ "mirror"; app; out ] in
+       expect (Printf.sprintf "killed after %gs: next mirror ok %s" delay err) (c = 0);
+       let c, _, err = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+       expect (Printf.sprintf "killed after %gs: verify ok %s" delay err) (c = 0);
+       expect
+         (Printf.sprintf "killed after %gs: big.bin is the latest" delay)
+         (manifest_entry_size (Filename.concat out "hl/MANIFEST.json") "big.bin"
+          = Int64.of_int ((16 lsl 20) + i + 1)))
+    [ 0.; 0.002; 0.01; 0.03; 0.06; 0.1; 0.2; 0.4 ];
+  Printf.printf "killed: %d of 8 runs died by the signal\n%!" !killed;
+  expect "killed: some runs died mid-run" (!killed > 0)
+;;
+
 let () =
   test_initial_and_append ();
   test_day_refusals ();
@@ -644,6 +685,7 @@ let () =
   test_verify_wait_behavior ();
   test_readonly_verify_and_missing_source_vol ();
   test_exact_mtime_ns ();
+  test_killed_mirror_recovers ();
   if !failures > 0
   then (
     Printf.eprintf "%d failure(s)\n%!" !failures;

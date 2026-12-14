@@ -1,6 +1,6 @@
 # The live workloads' manifests (wiki/cluster.md) as data, a pure function of this file: each is the bare manifest with a placeholder
-# digest, which `apply` replaces. `mirrored` is the volume table the Python mirror copies, in the order of diskguard.VOLUMES; the
-# flake check `volume-table` holds the two equal until the mirror leaves Python.
+# digest, which `apply` replaces. `mirrored` is the volume table the mirror copies, in the order of `volumes` in
+# ops/ocaml/mirror.ml; the flake check `volume-table` holds the two equal, and diskguard reads its names from here.
 { lib }:
 let
   registry = "git.home.lab/admin/moneymachine";
@@ -58,7 +58,7 @@ let
     };
     mirror = {
       kind = "CronJob";
-      command = [ "python" "ops/live.py" "mirror" ];
+      command = [ "mirror" "mirror" ];
       volumes = allMirrored (v: !(builtins.elem v ledgers)) ++ [ (mount "mirror" false) ];
       size = { cpu = "200m"; request = "256Mi"; limit = "512Mi"; };
       grace = 600;
@@ -66,7 +66,7 @@ let
     };
     mirror-verify = {
       kind = "CronJob";
-      command = [ "python" "ops/live.py" "verify" ];
+      command = [ "mirror" "verify" ];
       volumes = allMirrored (_: true) ++ [ (mount "mirror" true) ];
       size = { cpu = "200m"; request = "256Mi"; limit = "512Mi"; };
       grace = 600;
