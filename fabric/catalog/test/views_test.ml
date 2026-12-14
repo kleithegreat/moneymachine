@@ -87,7 +87,8 @@ let%expect_test "date masking needs four digits after 19 or 20" =
     ]
     ~f:(fun text ->
       print_endline (Views.Blinder.redact_text blinder ~entity_aliases:[] text));
-  [%expect {|
+  [%expect
+    {|
     19
     199
     page 19
