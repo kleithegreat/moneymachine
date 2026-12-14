@@ -283,6 +283,14 @@ let () =
   expect "parse: mid" (List.map (fun s -> s.A.mid) snaps = [ 101.5; 102.5; 103.5 ]);
   write_file path (Ingest.Lz4.compress "\n");
   expect "parse: an empty file" (A.parse path = []);
+  let frame = book_file "BTC" [ 1; 2; 3 ] in
+  let size = String.length (Ingest.Lz4.decompress frame) in
+  expect
+    "lz4: a frame at the size limit decodes"
+    (String.length (Ingest.Lz4.decompress ~max:size frame) = size);
+  raises "lz4: a frame past the size limit is refused" (fun () ->
+    Ingest.Lz4.decompress ~max:(size - 1) frame);
+  raises "lz4: empty input is a truncated frame" (fun () -> Ingest.Lz4.decompress "");
   write_file path (book_file "BTC" [ 7 ] ^ book_file "BTC" [ 8 ]);
   expect
     "parse: bytes after the first frame are ignored, as lz4.frame.decompress ignores them"
@@ -397,6 +405,64 @@ let () =
     (A.iso (A.date_of_iso "2026-10-01") = "2026-10-01" && A.compact day = "20261001");
   raises "not a date" (fun () -> A.date_of_iso "2026-02-30");
   expect "an hour unpadded" (A.key day 7 "BTC" = "market_data/20261001/7/l2Book/BTC.lz4")
+;;
+
+(* Several coins and days in one run, a coin named twice: each table is written once, by the pool. *)
+let () =
+  let root = tmp_dir () in
+  let coins = [ "BTC"; "ETH"; "BTC"; "@107" ] in
+  let objects =
+    List.concat_map
+      (fun d ->
+         List.concat_map
+           (fun h ->
+              List.map
+                (fun c ->
+                   ( A.key (day + d) h c
+                   , book_file c [ base + (d * 86_400_000) + (h * hour_ms) + 7 ] ))
+                [ "BTC"; "ETH"; "@107" ])
+           [ 0; 5 ])
+      [ 0; 1; 2 ]
+  in
+  let f = fake objects in
+  ignore
+    (quiet (fun () ->
+       A.fetch ~hours:[ 0; 5 ] ~start:day ~stop:(day + 3) ~coins ~root f.client)
+     : unit * string);
+  expect "a coin named twice is fetched once" (List.length !(f.gets) = List.length objects);
+  List.iter
+    (fun d ->
+       List.iter
+         (fun c ->
+            let path = A.snapshot_path root c (day + d) in
+            let t0 = base + (d * 86_400_000) + 7 in
+            expect
+              (Printf.sprintf "table %s day %d" c d)
+              (table_times path = [ t0; t0 + (5 * hour_ms) ]
+               && A.built_hours path = Some [ 0; 5 ]))
+         [ "BTC"; "ETH"; "@107" ])
+    [ 0; 1; 2 ];
+  expect
+    "no .part file is left"
+    (not
+       (Array.exists
+          (fun c ->
+             Array.exists
+               (fun f -> Filename.check_suffix f ".part")
+               (Sys.readdir (Filename.concat (Filename.concat (adir root) "snapshots") c)))
+          (Sys.readdir (Filename.concat (adir root) "snapshots"))))
+;;
+
+let () =
+  expect
+    "map_parallel on four domains keeps input order"
+    (Ingest.Compute.map_parallel 4 (fun x -> x * x) (List.init 100 Fun.id)
+     = List.init 100 (fun x -> x * x));
+  raises "map_parallel re-raises a task's exception" (fun () ->
+    Ingest.Compute.map_parallel
+      4
+      (fun x -> if x = 37 then failwith "x" else x)
+      (List.init 100 Fun.id))
 ;;
 
 let () = finish ()

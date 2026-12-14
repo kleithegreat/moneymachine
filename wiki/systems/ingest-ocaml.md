@@ -9,7 +9,7 @@ An OCaml port of `ingest/terms.py`, `live.py`, `datalayer.py`, `archive.py` and 
 | `datalayer.py` | `datalayer.ml`, `httpq.ml` | `mmingest datalayer-record OUT_DIR [--feeds F] [--keys F]` |
 | `archive.py`, `compute.py` | `archive.ml`, `s3.ml`, `sigv4.ml`, `lz4.ml`, `compute.ml` | `mmingest archive-fetch START END COIN... [--hours H...] [--max-dollars X] [--root DIR]` |
 
-`nix build .#mmingest` runs the tests (check `ingest-ocaml`); `nix run .#mmingest -- ...` runs the command. Paths default to the repository layout relative to the working directory, as the image runs in `/app/repo`.
+`nix build .#mmingest` runs the tests (check `ingest-ocaml`); `nix run .#mmingest -- ...` runs the command. Paths default to the repository layout relative to the working directory, as the image runs in `/app/repo`. The archive finds DuckDB as `$MM_DUCKDB` or `duckdb` on `PATH`; the flake's app puts it there, and the package itself references no DuckDB, so an image that only records does not carry it.
 
 ## What stays identical
 
@@ -25,6 +25,7 @@ An OCaml port of `ingest/terms.py`, `live.py`, `datalayer.py`, `archive.py` and 
 - An empty credential value is not redacted (Python's `bytes.replace(b"", ...)` would insert the marker between every byte).
 - Snapshot tables are written by the DuckDB CLI with zstd; their Parquet bytes differ from polars', not their contents.
 - S3 requests are signed in OCaml (Signature Version 4, checked against botocore's signatures). Credentials come from the environment or the shared credentials file's profile; SSO, assumed roles and instance metadata are not read. Five attempts on throttling, a 5xx or a transport error, as botocore's legacy retries.
+- A raw archive file whose first frame decodes past 1 GiB is refused (an hour of one coin's books is tens of MB); a coin named twice in one fetch is fetched and built once.
 - A discovery pattern's `\d` matches ASCII digits only (Python's matches any Unicode digit). The one declared pattern, GDELT's, reads ASCII.
 
 ## Not yet covered

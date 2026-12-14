@@ -9,13 +9,9 @@ let download_workers = 16
 let snapshot_bytes = 1_250_000_000
 let hours_key = "source_hours"
 
-(* The DuckDB executable: the store path Nix substitutes, else $MM_DUCKDB, else [duckdb] on PATH. *)
-let duckdb () =
-  let built = "@duckdb@" in
-  if not (String.starts_with ~prefix:"@" built)
-  then built
-  else Option.value (Sys.getenv_opt "MM_DUCKDB") ~default:"duckdb"
-;;
+(* The DuckDB executable: $MM_DUCKDB, else [duckdb] on PATH (the flake's app puts it there), so that the
+   binary carries no DuckDB closure into an image that only records. *)
+let duckdb () = Option.value (Sys.getenv_opt "MM_DUCKDB") ~default:"duckdb"
 
 exception Refused of string
 
@@ -190,30 +186,41 @@ let parse path =
   |> sort_unique
 ;;
 
+let rec waitpid_retrying pid =
+  match Unix.waitpid [] pid with
+  | _, status -> status
+  | exception Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_retrying pid
+;;
+
+(* DuckDB's stdout for [sql]; [Failure] if it exits otherwise than 0. Its output file is removed whatever
+   happens. *)
 let run_duckdb sql =
   let out = Filename.temp_file "duckdb" ".out" in
-  let fd = Unix.openfile out [ Unix.O_WRONLY; Unix.O_TRUNC; Unix.O_CLOEXEC ] 0o600 in
-  let code =
-    Fun.protect
-      ~finally:(fun () -> Unix.close fd)
-      (fun () ->
-         let exe = duckdb () in
-         let pid =
-           Unix.create_process
-             exe
-             [| exe; "-batch"; "-noheader"; "-list"; "-c"; sql |]
-             Unix.stdin
-             fd
-             Unix.stderr
-         in
-         match snd (Unix.waitpid [] pid) with
-         | Unix.WEXITED c -> c
-         | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> -1)
-  in
-  let text = In_channel.with_open_bin out In_channel.input_all in
-  Sys.remove out;
-  if code <> 0 then failwith (Printf.sprintf "duckdb exited %d on: %s" code sql);
-  text
+  Fun.protect
+    ~finally:(fun () ->
+      try Sys.remove out with
+      | Sys_error _ -> ())
+    (fun () ->
+       let fd = Unix.openfile out [ Unix.O_WRONLY; Unix.O_TRUNC; Unix.O_CLOEXEC ] 0o600 in
+       let code =
+         Fun.protect
+           ~finally:(fun () -> Unix.close fd)
+           (fun () ->
+              let exe = duckdb () in
+              let pid =
+                Unix.create_process
+                  exe
+                  [| exe; "-batch"; "-noheader"; "-list"; "-c"; sql |]
+                  Unix.stdin
+                  fd
+                  Unix.stderr
+              in
+              match waitpid_retrying pid with
+              | Unix.WEXITED c -> c
+              | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> -1)
+       in
+       if code <> 0 then failwith (Printf.sprintf "duckdb exited %d on: %s" code sql);
+       In_channel.with_open_bin out In_channel.input_all)
 ;;
 
 let sql_string s = "'" ^ String.concat "''" (String.split_on_char '\'' s) ^ "'"
@@ -381,6 +388,10 @@ let fetch
       (client : S3.client)
   =
   refuse_window start stop;
+  (* A coin named twice would have two domains writing one table's .part file. *)
+  let coins =
+    List.fold_left (fun acc c -> if List.mem c acc then acc else acc @ [ c ]) [] coins
+  in
   let days = List.init (max 0 (stop - start)) (fun i -> start + i) in
   let wanted =
     List.concat_map

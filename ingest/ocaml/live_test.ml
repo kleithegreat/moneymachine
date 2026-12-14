@@ -133,9 +133,10 @@ let () =
   expect "the torn line is named" (contains err "x-19700101.jsonl:2")
 ;;
 
-(* One writer per directory, and SIGTERM wakes the owner's wait without killing it. *)
+(* One writer per directory, and SIGTERM wakes the owner's wait without killing it. The directory is nested
+   and absent, as data/datalayer is on a fresh volume: the recorder creates it, parents included. *)
 let () =
-  let dir = tmp_dir () in
+  let dir = Filename.concat (tmp_dir ()) "data/datalayer" in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let pid =
     Unix.create_process
@@ -148,6 +149,7 @@ let () =
   Unix.close out_w;
   let ic = Unix.in_channel_of_descr out_r in
   expect "the first writer takes the lock" (input_line ic = "LOCKED");
+  expect "the nested directory is created" (Sys.is_directory dir);
   let _, err =
     capture_stderr (fun () ->
       let other =
@@ -166,6 +168,15 @@ let () =
     "SIGTERM wakes the owner, which exits cleanly"
     (snd (Unix.waitpid [] pid) = Unix.WEXITED 0);
   close_in ic
+;;
+
+(* fold streams what read lists. *)
+let () =
+  let dir = tmp_dir () in
+  List.iter (fun i -> L.append dir "s" (i * 86_400_000) (n i)) [ 0; 1; 2 ];
+  expect
+    "fold visits every record in file order"
+    (List.rev (L.fold dir "s" ~init:[] ~f:(fun acc v -> v :: acc)) = List.init 3 n)
 ;;
 
 let () = finish ()

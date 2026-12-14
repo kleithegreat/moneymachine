@@ -54,27 +54,39 @@ let files dir prefix =
     |> List.map (Filename.concat dir)
 ;;
 
-(* Every record of [<dir>/<prefix>-*.jsonl], in file order; a line that does not parse (a write cut short) is
-   named on stderr and skipped. Unlike live.py, a torn UTF-8 sequence is skipped too, not raised. *)
-let read dir prefix =
-  List.concat_map
-    (fun path ->
-       let lines =
-         String.split_on_char '\n' (In_channel.with_open_bin path In_channel.input_all)
-       in
-       let lines =
-         match List.rev lines with
-         | "" :: rest -> List.rev rest
-         | _ -> lines
-       in
-       List.mapi (fun i line -> i + 1, line) lines
-       |> List.filter_map (fun (n, line) ->
-         match Yojson.Safe.from_string line with
-         | v -> Some v
-         | exception Yojson.Json_error _ ->
-           Printf.eprintf "torn record skipped: %s:%d\n%!" path n;
-           None))
+(* [f] over every record of [<dir>/<prefix>-*.jsonl], in file order, one line in memory at a time; a line
+   that does not parse (a write cut short) is named on stderr and skipped. Unlike live.py, a torn UTF-8
+   sequence is skipped too, not raised. *)
+let fold dir prefix ~init ~f =
+  List.fold_left
+    (fun acc path ->
+       In_channel.with_open_bin path (fun ic ->
+         let rec go acc n =
+           match In_channel.input_line ic with
+           | None -> acc
+           | Some line ->
+             (match Yojson.Safe.from_string line with
+              | v -> go (f acc v) (n + 1)
+              | exception Yojson.Json_error _ ->
+                Printf.eprintf "torn record skipped: %s:%d\n%!" path n;
+                go acc (n + 1))
+         in
+         go acc 1))
+    init
     (files dir prefix)
+;;
+
+let read dir prefix = List.rev (fold dir prefix ~init:[] ~f:(fun acc v -> v :: acc))
+
+let mkdir_p dir =
+  let rec go d =
+    if not (Sys.file_exists d)
+    then (
+      go (Filename.dirname d);
+      try Unix.mkdir d 0o755 with
+      | Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  go dir
 ;;
 
 (* flock(2), not fcntl locks, so that the lock excludes the Python recorder's [fcntl.flock] too. *)
@@ -109,8 +121,7 @@ let wait r seconds =
 
 (* Hold [dir]'s writer lock, exiting if another recorder holds it; SIGTERM stops the returned recording. *)
 let recording dir =
-  (try Unix.mkdir dir 0o755 with
-   | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  mkdir_p dir;
   let wake_r, wake_w = Unix.pipe ~cloexec:true () in
   Unix.set_nonblock wake_w;
   let stopped = Atomic.make false in

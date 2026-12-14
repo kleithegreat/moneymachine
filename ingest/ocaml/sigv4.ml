@@ -95,11 +95,17 @@ let sign ~credentials ~region ~service ~host ~path ~query ~headers ~time =
 (* Credentials as boto3's default chain finds them in the common cases: the environment, then the shared
    credentials file's profile ($AWS_PROFILE, else "default"). SSO, assumed roles and instance metadata are
    not read. *)
+(* An empty value is no value: an empty session token must not be sent, and an empty key is no key. *)
+let nonempty = function
+  | Some v when String.trim v <> "" -> Some (String.trim v)
+  | _ -> None
+;;
+
 let credentials_from_env () =
   let env = Sys.getenv_opt in
   match env "AWS_ACCESS_KEY_ID", env "AWS_SECRET_ACCESS_KEY" with
   | Some a, Some s when a <> "" && s <> "" ->
-    { access_key = a; secret_key = s; session_token = env "AWS_SESSION_TOKEN" }
+    { access_key = a; secret_key = s; session_token = nonempty (env "AWS_SESSION_TOKEN") }
   | _ ->
     let file =
       match env "AWS_SHARED_CREDENTIALS_FILE" with
@@ -129,15 +135,10 @@ let credentials_from_env () =
         ("", [])
         lines
     in
-    (match
-       ( List.assoc_opt "aws_access_key_id" found
-       , List.assoc_opt "aws_secret_access_key" found )
-     with
+    let get k = nonempty (List.assoc_opt k found) in
+    (match get "aws_access_key_id", get "aws_secret_access_key" with
      | Some a, Some s ->
-       { access_key = a
-       ; secret_key = s
-       ; session_token = List.assoc_opt "aws_session_token" found
-       }
+       { access_key = a; secret_key = s; session_token = get "aws_session_token" }
      | _ ->
        failwith
          (Printf.sprintf

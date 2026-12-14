@@ -98,4 +98,44 @@ let () =
   expect "no error document: the status" (S.error_code 403 "" = "403")
 ;;
 
+(* Empty values are no values: an empty session token is not signed or sent. *)
+let () =
+  let dir = tmp_dir () in
+  let file = Filename.concat dir "credentials" in
+  Unix.putenv "AWS_ACCESS_KEY_ID" "AKIDENV";
+  Unix.putenv "AWS_SECRET_ACCESS_KEY" "secret";
+  Unix.putenv "AWS_SESSION_TOKEN" "";
+  expect
+    "an empty AWS_SESSION_TOKEN is no token"
+    ((V.credentials_from_env ()).session_token = None);
+  let headers =
+    V.sign
+      ~credentials:(V.credentials_from_env ())
+      ~region:"us-east-1"
+      ~service:"s3"
+      ~host:"h"
+      ~path:"/"
+      ~query:[]
+      ~headers:[]
+      ~time
+  in
+  expect "and no token header" (not (List.mem_assoc "x-amz-security-token" headers));
+  Unix.putenv "AWS_ACCESS_KEY_ID" "";
+  Unix.putenv "AWS_SHARED_CREDENTIALS_FILE" file;
+  Unix.putenv "AWS_PROFILE" "lab";
+  write_file
+    file
+    "[default]\n\
+     aws_access_key_id = WRONG\n\
+     [lab]\n\
+     aws_access_key_id = AKIDFILE\n\
+     aws_secret_access_key = s\n\
+     aws_session_token =\n";
+  let c = V.credentials_from_env () in
+  expect "the profile's keys" (c.access_key = "AKIDFILE" && c.secret_key = "s");
+  expect "a blank token in the file is no token" (c.session_token = None);
+  write_file file "[lab]\naws_access_key_id = AKIDFILE\naws_secret_access_key =\n";
+  raises "an empty secret is refused" V.credentials_from_env
+;;
+
 let () = finish ()

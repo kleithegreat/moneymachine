@@ -1,5 +1,9 @@
-/* C stubs for the ingest port: flock(2) for the writer lock, and liblz4's frame decoder for the archive. */
+/* C stubs for the ingest port: flock(2) for the writer lock, and liblz4's frame codec for the archive.
+   No stub allocates memory that outlives it: the OCaml side allocates every result buffer, so an OCaml
+   allocation failure cannot leak C memory. The runtime lock is held throughout, so the OCaml strings and
+   bytes passed in cannot move. */
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/file.h>
 #include <lz4frame.h>
@@ -7,7 +11,6 @@
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
-#include <caml/threads.h>
 #include <caml/unixsupport.h>
 
 /* true if the lock was taken; false if another open file description holds it. */
@@ -19,70 +22,68 @@ value mm_flock_exclusive(value fd)
   uerror("flock", Nothing);
 }
 
-/* The first LZ4 frame of src, decoded; bytes after it are ignored, as Python's lz4.frame.decompress ignores
-   them. Raises Failure on a malformed or truncated frame. */
-value mm_lz4_frame_decompress(value src)
+/* Decode the first LZ4 frame of src. With dst NULL, count the decoded bytes in a fixed scratch buffer and
+   fail past max; otherwise write them into dst, which holds exactly that many. Bytes after the first frame
+   are ignored, as Python's lz4.frame.decompress ignores them. Returns NULL or an error message (static). */
+static const char *decode_first_frame(const char *src, size_t len, char *dst, size_t max, size_t *out)
 {
-  CAMLparam1(src);
-  CAMLlocal1(out);
-  size_t len = caml_string_length(src);
-  char *in = malloc(len ? len : 1);
-  if (in == NULL) caml_raise_out_of_memory();
-  memcpy(in, String_val(src), len);
+  static __thread char scratch[65536];
   LZ4F_dctx *ctx;
-  if (LZ4F_isError(LZ4F_createDecompressionContext(&ctx, LZ4F_VERSION))) {
-    free(in);
-    caml_failwith("lz4: cannot create a decompression context");
-  }
-  size_t cap = len * 4 + 65536, used = 0;
-  char *buf = malloc(cap);
+  if (LZ4F_isError(LZ4F_createDecompressionContext(&ctx, LZ4F_VERSION)))
+    return "lz4: cannot create a decompression context";
   const char *err = NULL;
-  size_t pos = 0, hint = 1;
-  caml_release_runtime_system();
-  if (buf == NULL) err = "lz4: out of memory";
-  while (err == NULL && pos < len && hint != 0) {
-    if (cap - used < 65536) {
-      char *grown = realloc(buf, cap * 2);
-      if (grown == NULL) { err = "lz4: out of memory"; break; }
-      buf = grown;
-      cap *= 2;
-    }
-    size_t dst = cap - used, srcn = len - pos;
-    hint = LZ4F_decompress(ctx, buf + used, &dst, in + pos, &srcn, NULL);
+  size_t pos = 0, used = 0, hint = 1;
+  while (err == NULL && hint != 0) {
+    if (pos == len) { err = "lz4: truncated frame"; break; }
+    size_t room = dst == NULL ? sizeof scratch : max - used;
+    size_t srcn = len - pos;
+    hint = LZ4F_decompress(ctx, dst == NULL ? scratch : dst + used, &room, src + pos, &srcn, NULL);
     if (LZ4F_isError(hint)) { err = LZ4F_getErrorName(hint); break; }
-    used += dst;
+    if (room > max - used) { err = "lz4: frame decodes past the size limit"; break; }
+    used += room;
     pos += srcn;
-    if (srcn == 0 && dst == 0) { err = "lz4: no progress"; break; }
+    if (srcn == 0 && room == 0 && hint != 0) err = "lz4: no progress";
   }
-  /* hint is 0 only at the end of a frame; anything else means the input stopped inside one. */
-  if (err == NULL && (len == 0 || hint != 0)) err = "lz4: truncated frame";
-  caml_acquire_runtime_system();
   LZ4F_freeDecompressionContext(ctx);
-  free(in);
-  if (err != NULL) {
-    free(buf);
-    caml_failwith(err);
-  }
-  out = caml_alloc_initialized_string(used, buf);
-  free(buf);
-  CAMLreturn(out);
+  *out = used;
+  return err;
 }
 
-/* One LZ4 frame holding src, with liblz4's default preferences: the tests' fixtures. */
-value mm_lz4_frame_compress(value src)
+/* The decoded size of src's first frame; Failure if it is malformed, truncated or larger than max. */
+value mm_lz4_frame_decoded_size(value src, value max)
 {
-  CAMLparam1(src);
-  CAMLlocal1(out);
-  size_t len = caml_string_length(src);
-  size_t cap = LZ4F_compressFrameBound(len, NULL);
-  char *buf = malloc(cap);
-  if (buf == NULL) caml_raise_out_of_memory();
-  size_t n = LZ4F_compressFrame(buf, cap, String_val(src), len, NULL);
-  if (LZ4F_isError(n)) {
-    free(buf);
-    caml_failwith(LZ4F_getErrorName(n));
-  }
-  out = caml_alloc_initialized_string(n, buf);
-  free(buf);
-  CAMLreturn(out);
+  CAMLparam2(src, max);
+  size_t limit = (size_t)Long_val(max), used;
+  const char *err = decode_first_frame(String_val(src), caml_string_length(src), NULL, limit, &used);
+  if (err != NULL) caml_failwith(err);
+  CAMLreturn(Val_long(used));
+}
+
+/* Decode src's first frame into dst, sized by mm_lz4_frame_decoded_size. */
+value mm_lz4_frame_decode_into(value src, value dst)
+{
+  CAMLparam2(src, dst);
+  size_t cap = caml_string_length(dst), used;
+  const char *err = decode_first_frame(String_val(src), caml_string_length(src), (char *)Bytes_val(dst), cap, &used);
+  if (err != NULL) caml_failwith(err);
+  if (used != cap) caml_failwith("lz4: frame size changed between passes");
+  CAMLreturn(Val_unit);
+}
+
+/* The most bytes one frame holding n bytes takes (liblz4's default preferences). */
+value mm_lz4_frame_bound(value n)
+{
+  CAMLparam1(n);
+  size_t bound = LZ4F_compressFrameBound((size_t)Long_val(n), NULL);
+  if (LZ4F_isError(bound) || bound > (size_t)Max_long) caml_failwith("lz4: input too large");
+  CAMLreturn(Val_long(bound));
+}
+
+/* Encode src as one frame into dst, sized by mm_lz4_frame_bound; the frame's length. */
+value mm_lz4_frame_encode_into(value src, value dst)
+{
+  CAMLparam2(src, dst);
+  size_t n = LZ4F_compressFrame(Bytes_val(dst), caml_string_length(dst), String_val(src), caml_string_length(src), NULL);
+  if (LZ4F_isError(n)) caml_failwith(LZ4F_getErrorName(n));
+  CAMLreturn(Val_long(n));
 }

@@ -110,12 +110,6 @@ let retryable status code =
        ]
 ;;
 
-let ca_file () =
-  Option.value
-    (Sys.getenv_opt "SSL_CERT_FILE")
-    ~default:"/etc/ssl/certs/ca-certificates.crt"
-;;
-
 let perform url headers =
   let h = Curl.init () in
   Fun.protect
@@ -131,7 +125,7 @@ let perform url headers =
        Curl.set_lowspeedtime h 60;
        Curl.set_sslverifypeer h true;
        Curl.set_sslverifyhost h Curl.SSLVERIFYHOST_HOSTNAME;
-       Curl.set_cainfo h (ca_file ());
+       Curl.set_cainfo h (Net.ca_file ());
        Curl.set_httpheader
          h
          (List.map (fun (k, v) -> k ^ ": " ^ v) headers @ [ "Expect:" ]);
@@ -187,6 +181,7 @@ let request ~credentials ~region ~bucket ~path ~query =
 ;;
 
 let client ?(region = "us-east-1") ~bucket credentials =
+  Net.init ();
   { list_objects =
       (fun ~prefix ~token ->
         let query =

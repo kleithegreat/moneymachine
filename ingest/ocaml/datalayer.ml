@@ -281,23 +281,22 @@ let quarantine ctx raw name url =
   Unix.rename raw (Filename.concat (Filename.dirname raw) kept)
 ;;
 
-(* Each feed's last scheduled poll time, ignoring later retry attempts on indexed feeds. *)
+(* Each feed's last scheduled poll time, ignoring later retry attempts on indexed feeds; the logs are read
+   a line at a time. *)
 let last_polls out_dir =
   let last = Hashtbl.create 64 in
   let indexed = Hashtbl.create 4 in
-  List.iter
-    (fun p ->
-       match member "feed" p, member "sent" p with
-       | Some (`String feed), Some (`Int sent) ->
-         if String.ends_with ~suffix:"/index" feed
-         then (
-           let base = String.sub feed 0 (String.length feed - 6) in
-           Hashtbl.replace indexed base ();
-           Hashtbl.replace last base sent)
-         else if not (Hashtbl.mem indexed feed)
-         then Hashtbl.replace last feed sent
-       | _ -> failwith "a poll row without its feed or sent time")
-    (Live.read out_dir "datalayer");
+  Live.fold out_dir "datalayer" ~init:() ~f:(fun () p ->
+    match member "feed" p, member "sent" p with
+    | Some (`String feed), Some (`Int sent) ->
+      if String.ends_with ~suffix:"/index" feed
+      then (
+        let base = String.sub feed 0 (String.length feed - 6) in
+        Hashtbl.replace indexed base ();
+        Hashtbl.replace last base sent)
+      else if not (Hashtbl.mem indexed feed)
+      then Hashtbl.replace last feed sent
+    | _ -> failwith "a poll row without its feed or sent time");
   last
 ;;
 
@@ -323,16 +322,7 @@ let replace_all s ~sub ~by =
     Buffer.contents b)
 ;;
 
-let mkdir_p dir =
-  let rec go d =
-    if not (Sys.file_exists d)
-    then (
-      go (Filename.dirname d);
-      try Unix.mkdir d 0o755 with
-      | Unix.Unix_error (Unix.EEXIST, _, _) -> ())
-  in
-  go dir
-;;
+let mkdir_p = Live.mkdir_p
 
 let write_gzip_durably path content =
   let gz = Gzip.open_out ~level:9 path in
@@ -519,12 +509,6 @@ let run ctx stop spec keys =
   done
 ;;
 
-let ca_file () =
-  Option.value
-    (Sys.getenv_opt "SSL_CERT_FILE")
-    ~default:"/etc/ssl/certs/ca-certificates.crt"
-;;
-
 let has_header name headers =
   List.exists
     (fun (k, _) -> String.lowercase_ascii k = String.lowercase_ascii name)
@@ -535,46 +519,47 @@ let has_header name headers =
    read timeouts, the client's User-Agent unless the request carries one, [Accept: */*] unless the feed
    declares one, gzip and deflate accepted and undone so that the stored body is the entity. *)
 let curl_http ?(allow_http = false) ~user_agent () : http =
+  Net.init ();
   fun url headers ->
-  let h = Curl.init () in
-  Fun.protect
-    ~finally:(fun () -> Curl.cleanup h)
-    (fun () ->
-       let buf = Buffer.create 65536 in
-       let headers =
-         (if has_header "User-Agent" headers then [] else [ "User-Agent", user_agent ])
-         @ (if has_header "Accept" headers then [] else [ "Accept", "*/*" ])
-         @ headers
-       in
-       Curl.set_url h url;
-       (* Plain HTTP only for the tests' local server: every feed URL is validated as HTTPS. *)
-       Curl.set_protocols
-         h
-         (Curl.CURLPROTO_HTTPS :: (if allow_http then [ Curl.CURLPROTO_HTTP ] else []));
-       Curl.set_httpversion h Curl.HTTP_VERSION_1_1;
-       Curl.set_followlocation h false;
-       Curl.set_nosignal h true;
-       Curl.set_connecttimeout h 120;
-       Curl.set_lowspeedlimit h 1;
-       Curl.set_lowspeedtime h 120;
-       Curl.set_sslverifypeer h true;
-       Curl.set_sslverifyhost h Curl.SSLVERIFYHOST_HOSTNAME;
-       Curl.set_cainfo h (ca_file ());
-       Curl.set_encoding h Curl.CURL_ENCODING_GZIP;
-       Curl.set_httpheader
-         h
-         (("Accept-Encoding: gzip, deflate"
-           :: List.map (fun (k, v) -> k ^ ": " ^ v) headers)
-          @ [ "Expect:" ]);
-       Curl.set_writefunction h (fun s ->
-         Buffer.add_string buf s;
-         String.length s);
-       match Curl.perform h with
-       | () -> { status = Some (Curl.get_responsecode h); body = Buffer.contents buf }
-       | exception Curl.CurlException (code, n, msg) ->
-         raise
-           (Transport_error
-              (Printf.sprintf "CurlException(%d, %S, %S)" n (Curl.strerror code) msg)))
+    let h = Curl.init () in
+    Fun.protect
+      ~finally:(fun () -> Curl.cleanup h)
+      (fun () ->
+         let buf = Buffer.create 65536 in
+         let headers =
+           (if has_header "User-Agent" headers then [] else [ "User-Agent", user_agent ])
+           @ (if has_header "Accept" headers then [] else [ "Accept", "*/*" ])
+           @ headers
+         in
+         Curl.set_url h url;
+         (* Plain HTTP only for the tests' local server: every feed URL is validated as HTTPS. *)
+         Curl.set_protocols
+           h
+           (Curl.CURLPROTO_HTTPS :: (if allow_http then [ Curl.CURLPROTO_HTTP ] else []));
+         Curl.set_httpversion h Curl.HTTP_VERSION_1_1;
+         Curl.set_followlocation h false;
+         Curl.set_nosignal h true;
+         Curl.set_connecttimeout h 120;
+         Curl.set_lowspeedlimit h 1;
+         Curl.set_lowspeedtime h 120;
+         Curl.set_sslverifypeer h true;
+         Curl.set_sslverifyhost h Curl.SSLVERIFYHOST_HOSTNAME;
+         Curl.set_cainfo h (Net.ca_file ());
+         Curl.set_encoding h Curl.CURL_ENCODING_GZIP;
+         Curl.set_httpheader
+           h
+           (("Accept-Encoding: gzip, deflate"
+             :: List.map (fun (k, v) -> k ^ ": " ^ v) headers)
+            @ [ "Expect:" ]);
+         Curl.set_writefunction h (fun s ->
+           Buffer.add_string buf s;
+           String.length s);
+         match Curl.perform h with
+         | () -> { status = Some (Curl.get_responsecode h); body = Buffer.contents buf }
+         | exception Curl.CurlException (code, n, msg) ->
+           raise
+             (Transport_error
+                (Printf.sprintf "CurlException(%d, %S, %S)" n (Curl.strerror code) msg)))
 ;;
 
 (* The recorder: hold [out_dir]'s writer lock and poll until SIGTERM. *)

@@ -308,12 +308,12 @@
         mmingest = researchTool pkgs "mmingest" ./ingest/ocaml {
           buildInputs = (with pkgs.ocamlPackages; [ yojson digestif camlzip curl re otoml xmlm ])
             ++ [ pkgs.lz4.dev pkgs.lz4 pkgs.curl.dev ];
-          nativeCheckInputs = [ pkgs.ocamlPackages.ocamlformat ];
+          # DuckDB (archive tables) is found on PATH: in the checks here, in the app below; not in the package.
+          nativeCheckInputs = [ pkgs.ocamlPackages.ocamlformat pkgs.duckdb ];
           INGEST_REPO = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [ ./venue/sources.toml ./venue/sources/datalayer.json ];
           };
-          postPatch = "substituteInPlace archive.ml --replace-fail '@duckdb@' '${pkgs.lib.getExe pkgs.duckdb}'";
           meta.mainProgram = "mmingest";
         };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
@@ -657,7 +657,11 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/probe";
           };
-          mmingest = app self.packages.x86_64-linux.mmingest;
+          mmingest = app (pkgs.writeShellApplication {
+            name = "mmingest";
+            runtimeInputs = [ self.packages.x86_64-linux.mmingest pkgs.duckdb ];
+            text = ''exec mmingest "$@"'';
+          });
           mmwiki = app (mmwikiFor pkgs).package;
           wiki = app (pkgs.writeShellApplication {
             name = "wiki";

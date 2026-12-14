@@ -2,7 +2,7 @@
 
 (library
  (name ingest)
- (modules pyjson live terms httpq datalayer compute lz4 sigv4 s3 archive)
+ (modules pyjson live terms net httpq datalayer compute lz4 sigv4 s3 archive)
  (libraries unix threads.posix yojson digestif.c zip curl re otoml xmlm)
  (foreign_stubs
   (language c)
