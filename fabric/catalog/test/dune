@@ -1,0 +1,8 @@
+(library
+ (name mmcatalog_tests)
+ (libraries core core_unix digestif mmcatalog yojson)
+ (inline_tests)
+ (preprocess
+  (pps ppx_jane))
+ (lint
+  (pps ppx_js_style)))

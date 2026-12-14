@@ -1,0 +1,9 @@
+(executable
+ (name mmcatalog)
+ (public_name mmcatalog)
+ (package mmcatalog)
+ (libraries mmcatalog core core_unix core_unix.command_unix yojson)
+ (preprocess
+  (pps ppx_jane))
+ (lint
+  (pps ppx_js_style)))
