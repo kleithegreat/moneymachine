@@ -154,6 +154,76 @@ let render_table c t =
   Context.string c "</table></div>\n"
 ;;
 
+let rec flatten_blocks = function
+  | Cmarkit.Block.Blocks (bs, _) -> List.concat_map bs ~f:flatten_blocks
+  | Cmarkit.Block.Blank_line _ -> []
+  | b -> [ b ]
+;;
+
+let rec flatten_inlines = function
+  | Cmarkit.Inline.Inlines (is, _) -> List.concat_map is ~f:flatten_inlines
+  | i -> [ i ]
+;;
+
+let rec split_leading_text acc = function
+  | Cmarkit.Inline.Text (s, _) :: tl -> split_leading_text (s :: acc) tl
+  | tl -> String.concat (List.rev acc), tl
+;;
+
+let alert_of_marker marker =
+  match String.uppercase (String.strip marker) with
+  | "[!NOTE]" -> Some ("note", "Note")
+  | "[!TIP]" -> Some ("tip", "Tip")
+  | "[!IMPORTANT]" -> Some ("important", "Important")
+  | "[!WARNING]" -> Some ("warning", "Warning")
+  | "[!CAUTION]" -> Some ("caution", "Caution")
+  | _ -> None
+;;
+
+let render_alert_blockquote c bq =
+  match flatten_blocks (Cmarkit.Block.Block_quote.block bq) with
+  | Cmarkit.Block.Paragraph (p, _) :: rest ->
+    let leading, after_text =
+      split_leading_text [] (flatten_inlines (Cmarkit.Block.Paragraph.inline p))
+    in
+    (match alert_of_marker leading, after_text with
+     | Some (kind, title), [] ->
+       let open Cmarkit_renderer in
+       Context.string
+         c
+         (sprintf
+            {|<div class="markdown-alert markdown-alert-%s" role="note">
+<p class="markdown-alert-title"><span class="markdown-alert-icon" aria-hidden="true">%s</span>%s</p>
+|}
+            kind
+            (Theme.alert_icon kind)
+            title);
+       List.iter rest ~f:(Context.block c);
+       Context.string c "</div>\n";
+       true
+     | Some (kind, title), Cmarkit.Inline.Break _ :: body_inlines ->
+       let open Cmarkit_renderer in
+       Context.string
+         c
+         (sprintf
+            {|<div class="markdown-alert markdown-alert-%s" role="note">
+<p class="markdown-alert-title"><span class="markdown-alert-icon" aria-hidden="true">%s</span>%s</p>
+|}
+            kind
+            (Theme.alert_icon kind)
+            title);
+       if not (List.is_empty body_inlines)
+       then (
+         Context.string c "<p>";
+         Context.inline c (Cmarkit.Inline.Inlines (body_inlines, Cmarkit.Meta.none));
+         Context.string c "</p>\n");
+       List.iter rest ~f:(Context.block c);
+       Context.string c "</div>\n";
+       true
+     | _ -> false)
+  | _ -> false
+;;
+
 let render_markdown_html md =
   let doc = Cmarkit.Doc.of_string ~heading_auto_ids:true ~strict:false md in
   let default = Cmarkit_html.renderer ~safe:true () in
@@ -166,6 +236,7 @@ let render_markdown_html md =
     | _ -> false
   in
   let block c = function
+    | Cmarkit.Block.Block_quote (bq, _) -> render_alert_blockquote c bq
     | Cmarkit.Block.Ext_table (t, _) ->
       render_table c t;
       true
@@ -191,94 +262,6 @@ let view_href path = "/view/" ^ url_encode_path path
 
 let browse_href dir =
   if String.is_empty dir then "/browse" else "/browse/" ^ url_encode_path dir
-;;
-
-let css =
-  {|
-:root { color-scheme: light dark; --bg: #fdfdfd; --fg: #181a1f; --muted: #5f6672; --panel: #f4f5f7; --border: #dde1e7; --accent: #0969da; --code-bg: #f1f3f5; --hl-kw: #cf222e; --hl-ty: #953800; --hl-str: #0a3069; --hl-num: #0550ae; --hl-com: #57606a; --hl-fn: #8250df; --hl-attr: #116329; --hl-add: #116329; --hl-add-bg: #dafbe1; --hl-del: #82071e; --hl-del-bg: #ffebe9; --hl-hdr: #0550ae; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --panel: #161b22; --border: #30363d; --accent: #58a6ff; --code-bg: #1c2128; --hl-kw: #ff7b72; --hl-ty: #ffa657; --hl-str: #a5d6ff; --hl-num: #79c0ff; --hl-com: #8b949e; --hl-fn: #d2a8ff; --hl-attr: #7ee787; --hl-add: #aff5b4; --hl-add-bg: rgba(46,160,67,0.18); --hl-del: #ffdcd7; --hl-del-bg: rgba(248,81,73,0.18); --hl-hdr: #79c0ff; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; }
-.skip-link { position: absolute; left: -999px; top: 0.5rem; z-index: 10; padding: 0.35rem 0.7rem; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px; }
-.skip-link:focus { left: 0.5rem; }
-.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 100vh; }
-aside { background: var(--panel); border-right: 1px solid var(--border); padding: 1rem 0.85rem 1.5rem; overflow-y: auto; max-height: 100vh; position: sticky; top: 0; }
-aside .brand { font-size: 1rem; font-weight: 700; margin: 0 0 0.75rem 0.35rem; }
-aside .brand a { color: inherit; text-decoration: none; }
-form.search { display: flex; gap: 0.35rem; margin-bottom: 0.75rem; }
-main form.search { max-width: 32rem; margin: 0.75rem 0 1.25rem; }
-input[type="search"] { flex: 1; min-width: 0; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font-size: 0.85rem; }
-button, .nav-toggle-label { padding: 0.35rem 0.6rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); cursor: pointer; font-size: 0.85rem; }
-.nav-toggle, .nav-toggle-label { display: none; }
-aside h2, aside summary { display: flex; align-items: center; gap: 0.4rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 1rem 0 0.3rem 0; padding: 0.1rem 0.35rem; }
-aside .nav-section:first-child > h2 { margin-top: 0.25rem; }
-aside summary { cursor: pointer; list-style: none; border-radius: 4px; }
-aside summary::-webkit-details-marker { display: none; }
-aside summary::after { content: "\25B8"; margin-left: auto; font-size: 0.8rem; transition: transform 0.15s; }
-aside details[open] > summary::after { transform: rotate(90deg); }
-aside summary:hover { color: var(--fg); background: var(--border); }
-aside ul { list-style: none; margin: 0; padding: 0; }
-aside ul.sub { margin: 0.1rem 0 0.25rem 0.75rem; padding-left: 0.4rem; border-left: 1px solid var(--border); }
-aside li a { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.18rem 0.35rem; border-radius: 4px; color: var(--fg); text-decoration: none; font-size: 0.86rem; }
-aside li a .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-aside li a:hover, aside li a.active { background: var(--border); color: var(--accent); }
-aside li a.active { font-weight: 600; }
-aside a.folder .count::after { content: " \203A"; }
-.count { color: var(--muted); font-size: 0.75rem; font-weight: 400; font-variant-numeric: tabular-nums; }
-a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visible, .nav-toggle:focus-visible + .nav-toggle-label { outline: 2px solid var(--accent); outline-offset: 1px; }
-main { padding: 1.5rem 2.5rem; max-width: 1080px; min-width: 0; overflow-wrap: break-word; }
-header.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding-bottom: 0.75rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; color: var(--muted); }
-header.topbar a { color: var(--accent); text-decoration: none; }
-.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-width: 0; overflow-wrap: anywhere; }
-.crumbs .sep { color: var(--muted); opacity: 0.6; }
-.crumbs [aria-current] { color: var(--fg); }
-.meta { color: var(--muted); font-size: 0.9rem; }
-ul.listing { list-style: none; margin: 0.25rem 0 1.25rem; padding: 0; }
-ul.listing li { display: flex; align-items: baseline; gap: 0.75rem; padding: 0.3rem 0.2rem; border-bottom: 1px solid var(--border); }
-ul.listing li a { flex: 1; min-width: 0; overflow-wrap: anywhere; text-decoration: none; }
-ul.listing li a:hover { text-decoration: underline; }
-ul.listing .file { color: var(--muted); font-size: 0.8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-a { color: var(--accent); }
-pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); border-radius: 4px; }
-code { padding: 0.12rem 0.32rem; font-size: 0.88em; }
-pre { padding: 0.85rem; overflow-x: auto; }
-pre code { padding: 0; background: none; }
-pre.code-block { position: relative; border: 1px solid var(--border); }
-pre.code-block[data-lang] { padding-top: 1.55rem; }
-pre.code-block[data-lang]::before { content: attr(data-lang); position: absolute; top: 0.25rem; right: 0.65rem; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); user-select: none; pointer-events: none; }
-.hl-kw { color: var(--hl-kw); font-weight: 600; }
-.hl-ty { color: var(--hl-ty); }
-.hl-str { color: var(--hl-str); }
-.hl-num { color: var(--hl-num); }
-.hl-com { color: var(--hl-com); font-style: italic; }
-.hl-fn { color: var(--hl-fn); }
-.hl-attr { color: var(--hl-attr); }
-.hl-add { color: var(--hl-add); background: var(--hl-add-bg); display: inline-block; width: 100%; }
-.hl-del { color: var(--hl-del); background: var(--hl-del-bg); display: inline-block; width: 100%; }
-.hl-hdr { color: var(--hl-hdr); font-weight: 600; }
-.table-wrap { overflow-x: auto; margin: 1rem 0; max-width: 100%; }
-table { border-collapse: collapse; margin: 0; width: 100%; }
-th, td { border: 1px solid var(--border); padding: 0.5rem 0.7rem; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: normal; min-width: 7.5rem; }
-th { background: var(--panel); }
-td code, th code { overflow-wrap: break-word; word-break: normal; }
-math { font-size: 1.05em; }
-math[display="block"] { margin: 1rem auto; overflow-x: auto; max-width: 100%; padding: 0.2rem 0; text-align: center; }
-blockquote { border-left: 3px solid var(--border); margin: 1rem 0; padding: 0.15rem 1rem; color: var(--muted); }
-@media (max-width: 820px) {
-  .layout { grid-template-columns: minmax(0, 1fr); }
-  aside { position: static; max-height: none; border-right: none; border-bottom: 1px solid var(--border); padding: 0.75rem; }
-  .nav-toggle { display: block; position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .nav-toggle-label { display: flex; justify-content: space-between; align-items: center; }
-  .sidebar-nav { display: none; }
-  .nav-toggle:checked ~ .sidebar-nav { display: block; }
-  main { padding: 1rem; }
-  aside li a, aside summary { padding-block: 0.5rem; }
-  aside li a .label { white-space: normal; overflow-wrap: anywhere; }
-  ul.listing li { flex-wrap: wrap; gap: 0.1rem 0.75rem; }
-}
-|}
 ;;
 
 let nav_href (target : Nav.target) =
@@ -406,8 +389,15 @@ let breadcrumbs ~docs rel =
        (root :: crumbs))
 ;;
 
-let shell ~docs ~here ~page_title ~topbar ~body_html ?(query = "") () =
+let shell ~docs ~here ~page_title ~topbar_left ~topbar_right ~body_html ?(query = "") () =
   let sidebar = render_sidebar ~docs ~here ~query in
+  let topbar =
+    sprintf
+      {|%s<div class="topbar-actions"><span class="topbar-links">%s</span>%s</div>|}
+      topbar_left
+      topbar_right
+      Theme.toggle_button
+  in
   sprintf
     {|<!DOCTYPE html>
 <html lang="en">
@@ -415,6 +405,7 @@ let shell ~docs ~here ~page_title ~topbar ~body_html ?(query = "") () =
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>%s — moneymachine wiki</title>
+%s
 <style>%s</style>
 </head>
 <body>
@@ -426,36 +417,44 @@ let shell ~docs ~here ~page_title ~topbar ~body_html ?(query = "") () =
 %s
 </main>
 </div>
+%s
 </body>
 </html>
 |}
     (html_escape page_title)
-    css
+    Theme.head_script
+    Theme.css
     sidebar
     topbar
     body_html
+    Theme.toggle_script
 ;;
 
 let render_doc_page ~docs ~rel_path ~title ~markdown =
   let raw_href = "/raw/" ^ url_encode_path rel_path in
-  let topbar =
+  let topbar_left = breadcrumbs ~docs rel_path in
+  let topbar_right =
     sprintf
-      "%s<span><a href=\"%s\">Raw Markdown</a> &middot; <a href=\"/api/index\">JSON \
-       Index</a></span>"
-      (breadcrumbs ~docs rel_path)
+      "<a href=\"%s\">Raw Markdown</a> &middot; <a href=\"/api/index\">JSON Index</a>"
       raw_href
   in
   let body_html = render_markdown_html markdown in
-  shell ~docs ~here:(Some (Nav.Page rel_path)) ~page_title:title ~topbar ~body_html ()
+  shell
+    ~docs
+    ~here:(Some (Nav.Page rel_path))
+    ~page_title:title
+    ~topbar_left
+    ~topbar_right
+    ~body_html
+    ()
 ;;
 
 let render_text_page ~docs ~rel_path ~content =
   let raw_href = "/raw/" ^ url_encode_path rel_path in
-  let topbar =
+  let topbar_left = breadcrumbs ~docs rel_path in
+  let topbar_right =
     sprintf
-      "%s<span><a href=\"%s\">Raw File</a> &middot; <a href=\"/api/index\">JSON \
-       Index</a></span>"
-      (breadcrumbs ~docs rel_path)
+      "<a href=\"%s\">Raw File</a> &middot; <a href=\"/api/index\">JSON Index</a>"
       raw_href
   in
   let lang = Highlight.language_of_path rel_path in
@@ -473,7 +472,14 @@ let render_text_page ~docs ~rel_path ~content =
       sprintf {|<pre class="code-block code-file"><code>%s</code></pre>|} highlighted
   in
   let body_html = sprintf "<h1>%s</h1>%s" (html_escape rel_path) code_html in
-  shell ~docs ~here:(Some (Nav.Page rel_path)) ~page_title:rel_path ~topbar ~body_html ()
+  shell
+    ~docs
+    ~here:(Some (Nav.Page rel_path))
+    ~page_title:rel_path
+    ~topbar_left
+    ~topbar_right
+    ~body_html
+    ()
 ;;
 
 let render_dir_page ~docs ~rel_dir ~entries =
@@ -492,18 +498,15 @@ let render_dir_page ~docs ~rel_dir ~entries =
     then ""
     else sprintf "<a href=\"%s\">Browse documents</a> &middot; " (browse_href rel_dir)
   in
-  let topbar =
-    sprintf
-      "%s<span>%s<a href=\"/api/index\">JSON Index</a></span>"
-      (breadcrumbs ~docs rel_dir)
-      browse
-  in
+  let topbar_left = breadcrumbs ~docs rel_dir in
+  let topbar_right = sprintf "%s<a href=\"/api/index\">JSON Index</a>" browse in
   let body_html = sprintf "<h1>Index of %s</h1><ul>%s</ul>" (html_escape rel_dir) items in
   shell
     ~docs
     ~here:(Some (Nav.Folder rel_dir))
     ~page_title:("Index: " ^ rel_dir)
-    ~topbar
+    ~topbar_left
+    ~topbar_right
     ~body_html
     ()
 ;;
@@ -624,10 +627,16 @@ let render_browse_page ~docs ~dir ~month =
       folders_html
       pages_html
   in
-  let topbar =
-    sprintf "%s<span><a href=\"/api/index\">JSON Index</a></span>" (breadcrumbs ~docs dir)
-  in
-  shell ~docs ~here:(Some (Nav.Folder dir)) ~page_title:heading ~topbar ~body_html ()
+  let topbar_left = breadcrumbs ~docs dir in
+  let topbar_right = {|<a href="/api/index">JSON Index</a>|} in
+  shell
+    ~docs
+    ~here:(Some (Nav.Folder dir))
+    ~page_title:heading
+    ~topbar_left
+    ~topbar_right
+    ~body_html
+    ()
 ;;
 
 let render_search_page ~docs ~query ~within ~hits =
@@ -635,12 +644,8 @@ let render_search_page ~docs ~query ~within ~hits =
     if String.is_empty within then "" else "&in=" ^ url_encode_query within
   in
   let api_href = "/api/search?q=" ^ url_encode_query query ^ scope_query in
-  let topbar =
-    sprintf
-      "<span>Search results (%d)</span><span><a href=\"%s\">JSON Results</a></span>"
-      (List.length hits)
-      (html_escape api_href)
-  in
+  let topbar_left = sprintf "<span>Search results (%d)</span>" (List.length hits) in
+  let topbar_right = sprintf "<a href=\"%s\">JSON Results</a>" (html_escape api_href) in
   let scope_html =
     if String.is_empty within
     then ""
@@ -666,7 +671,7 @@ let render_search_page ~docs ~query ~within ~hits =
           hit.line_no
           (html_escape hit.snippet))
       |> String.concat ~sep:"\n"
-      |> fun ul -> "<ul>" ^ ul ^ "</ul>"
+      |> fun ul -> "<ul class=\"search-results\">" ^ ul ^ "</ul>"
   in
   let body_html =
     sprintf
@@ -676,15 +681,27 @@ let render_search_page ~docs ~query ~within ~hits =
       (if String.is_empty within then "" else scoped_search_form ~within ~query)
       items
   in
-  shell ~docs ~here:None ~page_title:("Search: " ^ query) ~topbar ~body_html ~query ()
+  shell
+    ~docs
+    ~here:None
+    ~page_title:("Search: " ^ query)
+    ~topbar_left
+    ~topbar_right
+    ~body_html
+    ~query
+    ()
 ;;
 
 let render_error_page ~docs ~code ~message =
-  let topbar =
-    sprintf
-      "<span>HTTP %d</span><span><a href=\"/view/wiki/index.md\">Home</a></span>"
-      code
-  in
+  let topbar_left = sprintf "<span>HTTP %d</span>" code in
+  let topbar_right = {|<a href="/view/wiki/index.md">Home</a>|} in
   let body_html = sprintf "<h1>HTTP %d</h1><p>%s</p>" code (html_escape message) in
-  shell ~docs ~here:None ~page_title:(sprintf "Error %d" code) ~topbar ~body_html ()
+  shell
+    ~docs
+    ~here:None
+    ~page_title:(sprintf "Error %d" code)
+    ~topbar_left
+    ~topbar_right
+    ~body_html
+    ()
 ;;

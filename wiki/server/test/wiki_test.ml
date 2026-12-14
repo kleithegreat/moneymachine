@@ -728,3 +728,219 @@ let%expect_test "Viewable source files render with syntax highlighting and XSS e
     view/notes.txt => code=200 hl=false data_lang=false safe=true
     |}]
 ;;
+
+let%expect_test "Gruvbox Light/Dark CSS variables, syntax tokens, and offline hygiene" =
+  let html =
+    Mmwiki.Render.render_doc_page
+      ~docs:[]
+      ~rel_path:"wiki/index.md"
+      ~title:"Theme Check"
+      ~markdown:"# Hello\n\nParagraph.\n"
+  in
+  let style_start =
+    String.substr_index_exn html ~pattern:"<style>" + String.length "<style>"
+  in
+  let style_end = String.substr_index_exn html ~pattern:"</style>" in
+  let css = String.sub html ~pos:style_start ~len:(style_end - style_start) in
+  let has_css s = String.is_substring css ~substring:s in
+  let light_hexes =
+    [ "#fbf1c7"
+    ; "#f2e5bc"
+    ; "#ebdbb2"
+    ; "#d5c4a1"
+    ; "#3c3836"
+    ; "#504945"
+    ; "#7c6f64"
+    ; "#af3a03"
+    ; "#9d0006"
+    ; "#79740e"
+    ; "#b57614"
+    ; "#076678"
+    ; "#8f3f71"
+    ; "#427b58"
+    ]
+  in
+  let dark_hexes =
+    [ "#282828"
+    ; "#3c3836"
+    ; "#504945"
+    ; "#665c54"
+    ; "#ebdbb2"
+    ; "#d5c4a1"
+    ; "#a89984"
+    ; "#fe8019"
+    ; "#fb4934"
+    ; "#b8bb26"
+    ; "#fabd2f"
+    ; "#83a598"
+    ; "#d3869b"
+    ; "#8ec07c"
+    ]
+  in
+  let hl_rules =
+    [ ".hl-kw { color: var(--hl-kw);"
+    ; ".hl-ty { color: var(--hl-ty);"
+    ; ".hl-str { color: var(--hl-str);"
+    ; ".hl-num { color: var(--hl-num);"
+    ; ".hl-com { color: var(--hl-com);"
+    ; ".hl-fn { color: var(--hl-fn);"
+    ; ".hl-attr { color: var(--hl-attr);"
+    ; ".hl-add { color: var(--hl-add); background: var(--hl-add-bg);"
+    ; ".hl-del { color: var(--hl-del); background: var(--hl-del-bg);"
+    ; ".hl-hdr { color: var(--hl-hdr);"
+    ]
+  in
+  let hl_gruvbox_vars =
+    [ "--hl-kw: var(--gb-red);"
+    ; "--hl-ty: var(--gb-yellow);"
+    ; "--hl-str: var(--gb-green);"
+    ; "--hl-num: var(--gb-purple);"
+    ; "--hl-com: var(--gb-gray);"
+    ; "--hl-fn: var(--gb-blue);"
+    ; "--hl-attr: var(--gb-aqua);"
+    ; "--hl-hdr: var(--gb-orange);"
+    ]
+  in
+  let alert_css =
+    [ ".markdown-alert-note"
+    ; ".markdown-alert-tip"
+    ; ".markdown-alert-important"
+    ; ".markdown-alert-warning"
+    ; ".markdown-alert-caution"
+    ]
+  in
+  printf
+    "selectors: light=%b dark=%b media_dark=%b not_light_fallback=%b\n"
+    (has_css {|:root, [data-theme="light"]|})
+    (has_css {|[data-theme="dark"]|})
+    (has_css "@media (prefers-color-scheme: dark)")
+    (has_css {|:root:not([data-theme="light"])|});
+  printf
+    "palettes: light=%b dark=%b hl_rules=%b hl_gb_vars=%b alerts_css=%b zebra=%b hover=%b\n"
+    (List.for_all light_hexes ~f:has_css)
+    (List.for_all dark_hexes ~f:has_css)
+    (List.for_all hl_rules ~f:has_css)
+    (List.for_all hl_gruvbox_vars ~f:has_css)
+    (List.for_all alert_css ~f:has_css)
+    (has_css "tr:nth-child(even) td")
+    (has_css "tr:hover td");
+  let lower_html = String.lowercase html in
+  let has_external =
+    List.exists
+      [ "http://"; "https://"; "<link"; "@import"; "fonts.googleapis"; "cdn." ]
+      ~f:(fun pat -> String.is_substring lower_html ~substring:pat)
+  in
+  printf "zero_external_links=%b\n" (not has_external);
+  [%expect
+    {|
+    selectors: light=true dark=true media_dark=true not_light_fallback=true
+    palettes: light=true dark=true hl_rules=true hl_gb_vars=true alerts_css=true zebra=true hover=true
+    zero_external_links=true
+    |}]
+;;
+
+let%expect_test
+    "Theme toggle button and pre-paint localStorage script appear on all pages"
+  =
+  let pages =
+    [ ( "doc"
+      , Mmwiki.Render.render_doc_page
+          ~docs:[]
+          ~rel_path:"wiki/index.md"
+          ~title:"Doc"
+          ~markdown:"# Doc\n" )
+    ; ( "text"
+      , Mmwiki.Render.render_text_page
+          ~docs:[]
+          ~rel_path:"src/app.ml"
+          ~content:"let x = 1\n" )
+    ; ( "dir"
+      , Mmwiki.Render.render_dir_page ~docs:[] ~rel_dir:"wiki" ~entries:[ "index.md" ] )
+    ; "browse", Mmwiki.Render.render_browse_page ~docs:[] ~dir:"" ~month:None
+    ; "search", Mmwiki.Render.render_search_page ~docs:[] ~query:"x" ~within:"" ~hits:[]
+    ; "error", Mmwiki.Render.render_error_page ~docs:[] ~code:404 ~message:"missing"
+    ]
+  in
+  List.iter pages ~f:(fun (name, html) ->
+    let head_end = String.substr_index_exn html ~pattern:"</head>" in
+    let head = String.prefix html head_end in
+    let has s = String.is_substring html ~substring:s in
+    let in_head s = String.is_substring head ~substring:s in
+    let pre_paint =
+      in_head "mmwiki-theme-init"
+      && in_head "localStorage.getItem('mmwiki-theme')"
+      && in_head "prefers-color-scheme: dark"
+      && in_head "document.documentElement.dataset.theme"
+    in
+    let toggle_btn =
+      has {|id="theme-toggle"|}
+      && has {|type="button"|}
+      && has {|aria-pressed="false"|}
+      && has {|aria-label=|}
+    in
+    let toggle_js =
+      has "mmwiki-theme-toggle"
+      && has "localStorage.setItem('mmwiki-theme'"
+      && has "setAttribute('aria-pressed'"
+    in
+    let offline =
+      not
+        (String.is_substring (String.lowercase html) ~substring:"http://"
+         || String.is_substring (String.lowercase html) ~substring:"https://")
+    in
+    printf
+      "%s: pre_paint=%b toggle_btn=%b toggle_js=%b offline=%b\n"
+      name
+      pre_paint
+      toggle_btn
+      toggle_js
+      offline);
+  [%expect
+    {|
+    doc: pre_paint=true toggle_btn=true toggle_js=true offline=true
+    text: pre_paint=true toggle_btn=true toggle_js=true offline=true
+    dir: pre_paint=true toggle_btn=true toggle_js=true offline=true
+    browse: pre_paint=true toggle_btn=true toggle_js=true offline=true
+    search: pre_paint=true toggle_btn=true toggle_js=true offline=true
+    error: pre_paint=true toggle_btn=true toggle_js=true offline=true
+    |}]
+;;
+
+let%expect_test
+    "GitHub-style alerts render with semantic classes and preserve blockquotes"
+  =
+  let md =
+    {|
+> [!NOTE]
+> Useful context with $x + 1$ and `<script>no</script>`.
+
+> [!TIP]
+> Helpful hint.
+
+> [!IMPORTANT]
+> Crucial invariant.
+
+> [!WARNING]
+> Check receipt timestamps.
+
+> [!CAUTION]
+> Never touch holdout data.
+
+> Plain blockquote stays a blockquote.
+|}
+  in
+  let html = Mmwiki.Render.render_markdown_html md in
+  let has s = String.is_substring html ~substring:s in
+  List.iter [ "note"; "tip"; "important"; "warning"; "caution" ] ~f:(fun kind ->
+    printf "%s=%b " kind (has (sprintf {|class="markdown-alert markdown-alert-%s"|} kind)));
+  printf
+    "\nplain_bq=%b math_in_alert=%b safe=%b\n"
+    (has "<blockquote>\n<p>Plain blockquote stays a blockquote.</p>\n</blockquote>")
+    (has "<math><mi>x</mi><mo>+</mo><mn>1</mn></math>")
+    (not (has "<script>"));
+  [%expect
+    {|
+    note=true tip=true important=true warning=true caution=true 
+    plain_bq=true math_in_alert=true safe=true
+    |}]
+;;
