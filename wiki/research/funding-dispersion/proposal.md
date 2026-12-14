@@ -13,7 +13,7 @@ can create the same appearance without predictive information.
 - **Roster.** Each month select the top 20 co-listed USDT linear perpetuals
   by trailing 30-day Binance volume as known then. Require 14 days listed,
   normal trading and a valid instrument crosswalk. Exclude auctions,
-  suspensions and Binance outages; require Binance and ≥1 valid peer.
+  suspensions and Binance outages; require Binance and $\ge 1$ valid peer.
 - **Decision.** Use UTC quarter-hours. Convert each *predicted interval*
   rate to a fraction per hour using its then-known interval. Subtract a
   freshness- and volume-weighted peer average from Binance, then difference
@@ -32,7 +32,7 @@ can create the same appearance without predictive information.
   interaction variants, with Holm adjustment.
 - **Clock.** Retain exchange and capture times separately, flag fallback
   timestamps and distinguish vendor capture from laboratory receipt.
-  Reject quote age ≥2 seconds and funding age ≥120 seconds. A disconnect,
+  Reject quote age $\ge 2$ seconds and funding age $\ge 120$ seconds. A disconnect,
   consecutive errors, active suspension or five seconds of venue-wide
   quote silence triggers outage. Require 60 seconds of continuous sequenced
   recovery. Historical outage knowledge cannot be applied in advance.
@@ -40,7 +40,7 @@ can create the same appearance without predictive information.
   by 5 seconds. Compare under a stricter one-second quote cap. Controls:
   unrelated volume-matched symbols and time-displaced peer funding.
 - **Score.** Paired change in cross-sectional Spearman rank IC per
-  quarter-hour, summarized by day, plus out-of-sample R², paired squared
+  quarter-hour, summarized by day, plus out-of-sample $R^2$, paired squared
   losses with dependence adjustment and a gross quintile spread. Proposed
   60 train/validation and 60 test days. Neither 5,760 time blocks nor
   20 symbols per block establish independence.
@@ -71,19 +71,19 @@ or explicitly narrow the check to schema, clocks and common coverage.
 4. At the proposed daily paired SD .035 and one-sided 1% level, the
    normal planning approximation needs about 193 independent days for
    .008 lift at 80% power, before multiplicity. Sixty days target about
-   .0143. The calculation is `ceil(((2.32635 + .84162) × .035 / .008)²)`.
+   .0143. The calculation is $\lceil ((2.32635 + 0.84162) \times 0.035 / 0.008)^2 \rceil$.
    Measure the SD of **paired differences**, not standalone daily IC.
    Size the smaller agent-versus-raw contrast separately.
 
 ## Proposed promotion criteria, not authorization
 
 Stage 1 adds a subscription of unknown price and an estimated $300 compute.
-The web design stops at lift ≤.005, adjusted loss-test p ≥.05, failure
-to beat controls or loss of more than half the lift at +2 seconds.
-Advancing to an execution study is stricter: ≥.008 over baseline and
-≥.003 over raw, corrected loss-test p ≤.01, both controls p ≤.005,
-≥75% retention under symmetric and asymmetric stress, gross spread
->2.5 times estimated round-trip friction, gains in at least four of six
+The web design stops at lift $\le .005$, adjusted loss-test $p \ge .05$, failure
+to beat controls or loss of more than half the lift at $+2$ seconds.
+Advancing to an execution study is stricter: $\ge .008$ over baseline and
+$\ge .003$ over raw, corrected loss-test $p \le .01$, both controls $p \le .005$,
+$\ge 75\%$ retention under symmetric and asymmetric stress, gross spread
+$> 2.5$ times estimated round-trip friction, gains in at least four of six
 ten-day blocks, and seven days of read-only clock parity within 5%.
 Specify the parity statistic, predefine the intermediate inconclusive
 region and establish power for each primary contrast. These are forecasts,

@@ -19,8 +19,8 @@ the resolved bracket, not one independent binary trial per strike.
   for next-day afternoon/evening and same-day morning forecasts at least
   four hours before expected peak heating. Verify each series, station,
   time zone, observation day and settlement source per expiry. Proposed
-  modal-bracket filters: spread ≤.04, ≥$250 resting depth each side,
-  update or trade within 15 minutes and price in [.05,.95].
+  modal-bracket filters: spread $\le .04$, $\ge \$250$ resting depth each side,
+  update or trade within 15 minutes and price in $[.05, .95]$.
 - **Comparison.** Normalize fresh bracket midpoints as a market forecast.
   Fit a calibrated NBM quantile and station model, then add a fixed market
   blend and simple directional flags from the AFD diff. The agent sees
@@ -66,7 +66,7 @@ features and NBM plus the reader. Record unavailable cases.
    Fees, spread, fill depth and adverse selection belong to another study.
 
 **Call budget.** One real and one placebo call per city, target date
-and horizon gives up to `6 × 90 × 2 × 2 = 2,160` calls before exclusions
+and horizon gives up to $6 \times 90 \times 2 \times 2 = 2{,}160$ calls before exclusions
 if both horizons run. The web estimate of about 450 needs an explicit
 sampling or eligibility assumption. Start with one horizon. Under a
 one-sided 5% normal approximation, 80% power for a standardized .35

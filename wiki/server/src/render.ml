@@ -37,25 +37,57 @@ let url_encode_query s =
   Buffer.contents buf
 ;;
 
-let math_block_html cb =
-  let tex =
-    Cmarkit.Block.Code_block.code cb
-    |> List.map ~f:Cmarkit.Block_line.to_string
-    |> String.concat ~sep:"\n"
-  in
-  Mathml.to_mathml ~display:true tex
+let code_block_raw cb =
+  Cmarkit.Block.Code_block.code cb
+  |> List.map ~f:Cmarkit.Block_line.to_string
+  |> String.concat ~sep:"\n"
+;;
+
+let math_block_html cb = Mathml.to_mathml ~display:true (code_block_raw cb)
+
+let code_block_lang cb =
+  match Cmarkit.Block.Code_block.info_string cb with
+  | None -> None
+  | Some (info, _) ->
+    (match Cmarkit.Block.Code_block.language_of_info_string info with
+     | Some (lang, _) -> Some lang
+     | None -> None)
 ;;
 
 let is_math_code_block cb =
-  match Cmarkit.Block.Code_block.info_string cb with
+  match code_block_lang cb with
+  | Some lang ->
+    (match String.lowercase lang with
+     | "math" | "latex" -> true
+     | _ -> false)
   | None -> false
-  | Some (info, _) ->
-    (match Cmarkit.Block.Code_block.language_of_info_string info with
-     | Some (lang, _) ->
-       (match String.lowercase lang with
-        | "math" | "latex" -> true
-        | _ -> false)
-     | None -> false)
+;;
+
+let render_code_block c cb =
+  let raw_lang = code_block_lang cb in
+  let canonical = Option.bind raw_lang ~f:Highlight.normalize_lang in
+  let code = code_block_raw cb in
+  let highlighted = Highlight.highlight ~lang:canonical code in
+  let open Cmarkit_renderer in
+  Context.string c {|<pre class="code-block"|};
+  (match canonical, raw_lang with
+   | Some label, _ ->
+     Context.string c {| data-lang="|};
+     Context.string c (html_escape label);
+     Context.byte c '"'
+   | None, Some raw ->
+     Context.string c {| data-lang="|};
+     Context.string c (html_escape (String.lowercase raw));
+     Context.byte c '"'
+   | None, None -> ());
+  Context.string c "><code";
+  Option.iter raw_lang ~f:(fun raw ->
+    Context.string c {| class="language-|};
+    Context.string c (html_escape raw);
+    Context.byte c '"');
+  Context.byte c '>';
+  Context.string c highlighted;
+  Context.string c "</code></pre>\n"
 ;;
 
 let render_table c t =
@@ -145,6 +177,9 @@ let render_markdown_html md =
       Cmarkit_renderer.Context.string c (math_block_html cb);
       Cmarkit_renderer.Context.byte c '\n';
       true
+    | Cmarkit.Block.Code_block (cb, _) ->
+      render_code_block c cb;
+      true
     | _ -> false
   in
   let custom = Cmarkit_renderer.make ~inline ~block () in
@@ -160,9 +195,9 @@ let browse_href dir =
 
 let css =
   {|
-:root { color-scheme: light dark; --bg: #fdfdfd; --fg: #181a1f; --muted: #5f6672; --panel: #f4f5f7; --border: #dde1e7; --accent: #0969da; --code-bg: #f1f3f5; }
+:root { color-scheme: light dark; --bg: #fdfdfd; --fg: #181a1f; --muted: #5f6672; --panel: #f4f5f7; --border: #dde1e7; --accent: #0969da; --code-bg: #f1f3f5; --hl-kw: #cf222e; --hl-ty: #953800; --hl-str: #0a3069; --hl-num: #0550ae; --hl-com: #57606a; --hl-fn: #8250df; --hl-attr: #116329; --hl-add: #116329; --hl-add-bg: #dafbe1; --hl-del: #82071e; --hl-del-bg: #ffebe9; --hl-hdr: #0550ae; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --panel: #161b22; --border: #30363d; --accent: #58a6ff; --code-bg: #1c2128; }
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --panel: #161b22; --border: #30363d; --accent: #58a6ff; --code-bg: #1c2128; --hl-kw: #ff7b72; --hl-ty: #ffa657; --hl-str: #a5d6ff; --hl-num: #79c0ff; --hl-com: #8b949e; --hl-fn: #d2a8ff; --hl-attr: #7ee787; --hl-add: #aff5b4; --hl-add-bg: rgba(46,160,67,0.18); --hl-del: #ffdcd7; --hl-del-bg: rgba(248,81,73,0.18); --hl-hdr: #79c0ff; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; }
@@ -210,6 +245,19 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 code { padding: 0.12rem 0.32rem; font-size: 0.88em; }
 pre { padding: 0.85rem; overflow-x: auto; }
 pre code { padding: 0; background: none; }
+pre.code-block { position: relative; border: 1px solid var(--border); }
+pre.code-block[data-lang] { padding-top: 1.55rem; }
+pre.code-block[data-lang]::before { content: attr(data-lang); position: absolute; top: 0.25rem; right: 0.65rem; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); user-select: none; pointer-events: none; }
+.hl-kw { color: var(--hl-kw); font-weight: 600; }
+.hl-ty { color: var(--hl-ty); }
+.hl-str { color: var(--hl-str); }
+.hl-num { color: var(--hl-num); }
+.hl-com { color: var(--hl-com); font-style: italic; }
+.hl-fn { color: var(--hl-fn); }
+.hl-attr { color: var(--hl-attr); }
+.hl-add { color: var(--hl-add); background: var(--hl-add-bg); display: inline-block; width: 100%; }
+.hl-del { color: var(--hl-del); background: var(--hl-del-bg); display: inline-block; width: 100%; }
+.hl-hdr { color: var(--hl-hdr); font-weight: 600; }
 .table-wrap { overflow-x: auto; margin: 1rem 0; max-width: 100%; }
 table { border-collapse: collapse; margin: 0; width: 100%; }
 th, td { border: 1px solid var(--border); padding: 0.5rem 0.7rem; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: normal; min-width: 7.5rem; }
@@ -410,12 +458,21 @@ let render_text_page ~docs ~rel_path ~content =
       (breadcrumbs ~docs rel_path)
       raw_href
   in
-  let body_html =
-    sprintf
-      "<h1>%s</h1><pre><code>%s</code></pre>"
-      (html_escape rel_path)
-      (html_escape content)
+  let lang = Highlight.language_of_path rel_path in
+  let highlighted = Highlight.highlight ~lang content in
+  let code_html =
+    match lang with
+    | Some l ->
+      let esc = html_escape l in
+      sprintf
+        {|<pre class="code-block code-file" data-lang="%s"><code class="language-%s">%s</code></pre>|}
+        esc
+        esc
+        highlighted
+    | None ->
+      sprintf {|<pre class="code-block code-file"><code>%s</code></pre>|} highlighted
   in
+  let body_html = sprintf "<h1>%s</h1>%s" (html_escape rel_path) code_html in
   shell ~docs ~here:(Some (Nav.Page rel_path)) ~page_title:rel_path ~topbar ~body_html ()
 ;;
 

@@ -31,12 +31,12 @@ Require publication, capture, and laboratory receipt before a decision; measure 
 
 Assume $N=8\text{h}$ on Binance and Peer; true funding pressure rises identically on both from $+8\text{ bps}$ (`12:00`) to $+16\text{ bps}$ (`12:15`). True 15m dispersion change is **$0.0\text{ bp/h}$**.
 
-| UTC | Binance (`age` → `bp/h`) | Peer (`age`, stale/FF → `bp/h`) | Spread (`bp/h`) |
+| UTC | Binance ($\text{age} \to \text{bp/h}$) | Peer ($\text{age}$, stale/FF $\to \text{bp/h}$) | Spread ($\text{bp/h}$) |
 |---|---|---|---|
-| `12:00` | `+8 bps` (`1s` → `+1.0`) | `+8 bps` (`10s` → `+1.0`) | `0.0` |
-| `12:15` | `+16 bps` (`1s` → `+2.0`) | `+8 bps` (`90s`, `<120s` → `+1.0`) | `+1.0` |
+| `12:00` | $+8\text{ bps}$ ($1\text{s} \to +1.0$) | $+8\text{ bps}$ ($10\text{s} \to +1.0$) | $0.0$ |
+| `12:15` | $+16\text{ bps}$ ($1\text{s} \to +2.0$) | $+8\text{ bps}$ ($90\text{s}$, $<120\text{s} \to +1.0$) | $+1.0$ |
 
-Observed 15m dispersion jumps **`+1.0 bp/h`** purely from slow peer cadence or CSV forward-filling. *Interval-scaling variant:* if one venue switches $N:8\text{h}\to 4\text{h}$ without scaling its quoted rate (`+8 bps`), naive `rate/N` jumps `+1.0→+2.0 bp/h` without any positioning change.
+Observed 15m dispersion jumps **$+1.0\text{ bp/h}$** purely from slow peer cadence or CSV forward-filling. *Interval-scaling variant:* if one venue switches $N:8\text{h}\to 4\text{h}$ without scaling its quoted rate ($+8\text{ bps}$), naive $\text{rate}/N$ jumps $+1.0\to +2.0\text{ bp/h}$ without any positioning change.
 
 ## 4. Explicit Point-in-Time Exclusion Logic
 

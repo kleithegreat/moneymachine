@@ -37,9 +37,9 @@ The target is the timing of public disclosures, not a medical outcome.
 
 ## First check and lab review
 
-The suggested one-week, <$500 check samples 100 known delays, at least
+The suggested one-week, $< \$500$ check samples 100 known delays, at least
 20 from delisted issuers. Ask whether an eligible registry update preceded
-the first public delay disclosure by ≥14 days in at least 20% of cases.
+the first public delay disclosure by $\ge 14$ days in at least $20\%$ of cases.
 Measure prior repricing separately. **Cases alone cannot estimate false
 alarms.** Include a comparison cohort sampled from the same at-risk roster
 before reading outcomes. Keep ambiguous links and missing histories in
@@ -59,7 +59,7 @@ coverage counts. Do not infer a relationship from lead time alone.
    repeated Mondays as independent outcomes; lock one origin per milestone
    or weight accordingly. Purge unresolved labels across fit boundaries.
 4. The suggested stops include no Brier gain, a log-loss interval spanning
-   zero, placebo gains or a >50% loss of lift under masking without prospective
+   zero, placebo gains or a $> 50\%$ loss of lift under masking without prospective
    recovery. Distinguish low precision from harm. Estimate power from
    clustered paired losses rather than assuming the event count suffices.
 

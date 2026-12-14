@@ -12,12 +12,12 @@
 | :--- | :--- | :--- | :--- |
 | Consensus | `< 08:30:00` | Frozen with pre-release receipt timestamp | Date-only stamp or post-08:30 edit |
 | 5/20/60d momentum | Prior closes | Locked before release day | Same-day intraday data |
-| BLS release, Table B-1, response rates, notes | `08:30:00`–`< 08:45:00` | Receipt-certified `< 08:45:00` | No receipt proof or arrival `>= 08:45:00` |
-| Initial `ZT` reaction | `08:29:00`–`< 08:45:00` | Ends strictly before lock; fresh mid quotes | Includes `>= 08:45:00` target start quote |
-| Target entry `t0` (`ZT`) | `>= 08:45:00` | First fresh quote at/after lock within delay cap | Backfilled into features; exceeds cap |
-| Target exit `t1` (`ZT`) | `<= 15:00:00` | Last fresh quote within tolerance; pre-frozen roll, conversion, DV01, sign (higher price = lower yield) | Missing or stale past tolerance |
-| Exclusions & 10:00 ET releases | Known `< 08:45:00` | Primary exclusions limited to pre-lock info | Post-lock emergency news (sensitivity only) |
-| BLS errata / corrections | `>= 08:45:00` | Ineligible for point-in-time (PIT) features | Overwriting lock snapshot; sensitivity only |
+| BLS release, Table B-1, response rates, notes | `08:30:00`–`< 08:45:00` | Receipt-certified `< 08:45:00` | No receipt proof or arrival $\ge \text{08:45:00}$ |
+| Initial `ZT` reaction | `08:29:00`–`< 08:45:00` | Ends strictly before lock; fresh mid quotes | Includes $\ge \text{08:45:00}$ target start quote |
+| Target entry `t0` (`ZT`) | $\ge \text{08:45:00}$ | First fresh quote at/after lock within delay cap | Backfilled into features; exceeds cap |
+| Target exit `t1` (`ZT`) | $\le \text{15:00:00}$ | Last fresh quote within tolerance; pre-frozen roll, conversion, DV01, sign (higher price $=$ lower yield) | Missing or stale past tolerance |
+| Exclusions & 10:00 ET releases | Known $< \text{08:45:00}$ | Primary exclusions limited to pre-lock info | Post-lock emergency news (sensitivity only) |
+| BLS errata / corrections | $\ge \text{08:45:00}$ | Ineligible for point-in-time (PIT) features | Overwriting lock snapshot; sensitivity only |
 
 ## Synthetic PIT Timeline and Falsification Check
 
@@ -31,9 +31,9 @@
 - **14:59:59:** Last eligible fresh quote sets `t1` for DV01-normalized yield drift (a `15:00:03` quote cannot fill a gap).
 
 **PIT Regression Falsification Checks:**
-1. **Post-lock masking:** Masking or perturbing all `>= 08:45:00` fields (`09:12:00` erratum, `08:45:04` quote) must yield bit-identical forecasts; any delta proves lookahead.
-2. **Boundary audit:** Assert `max(feature_quote_ts) < 08:45:00 <= t0_ts` on every release.
-3. **Past-only placebo:** Resample earlier revision features (holding reaction/momentum fixed) and test matched non-release Fridays; positive placebo IC (`p < .10`) flags leakage or misspecification.
+1. **Post-lock masking:** Masking or perturbing all $\ge \text{08:45:00}$ fields (`09:12:00` erratum, `08:45:04` quote) must yield bit-identical forecasts; any delta proves lookahead.
+2. **Boundary audit:** Assert $\max(\text{feature\_quote\_ts}) < \text{08:45:00} \le t_{0,\text{ts}}$ on every release.
+3. **Past-only placebo:** Resample earlier revision features (holding reaction/momentum fixed) and test matched non-release Fridays; positive placebo IC ($p < .10$) flags leakage or misspecification.
 
 ## What to Request Before Purchase
 

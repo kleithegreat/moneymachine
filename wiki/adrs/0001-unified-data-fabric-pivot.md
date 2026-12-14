@@ -10,7 +10,7 @@ Earlier development narrowed the entire repository to a single statistical confi
 ## Decision
 
 1. **Pivot project mission** to an open, hypothesis-driven **Unified Multi-Modal Quantitative Data Fabric & Agentic Quant Experiment Platform** (`fabric/`, `pods/`) guided by [`wiki/research/library/fabric-blueprint.md`](../research/library/fabric-blueprint.md).
-2. **Separate idea generation from causal validation:** Encourage broad cross-domain hypotheses (macro vintage revisions, clinical trial/SEC diffs, geospatial/supply-chain signals, prediction markets, microstructure) while enforcing strict bitemporal isolation (`known_at <= as_of`, `OBS` vs `FCST`, non-resurrecting `RETRACTED` rows, blinded views, hash-chained `ForecastLedger`) at evaluation time.
+2. **Separate idea generation from causal validation:** Encourage broad cross-domain hypotheses (macro vintage revisions, clinical trial/SEC diffs, geospatial/supply-chain signals, prediction markets, microstructure) while enforcing strict bitemporal isolation ($\text{known\_at} \le \text{as\_of}$, `OBS` vs `FCST`, non-resurrecting `RETRACTED` rows, blinded views, hash-chained `ForecastLedger`) at evaluation time.
 3. **Retire artificial tooling suppression:** Delete `ops/test-python-left.sh` and re-enable analytics/ML/data libraries (`numpy`, `scipy`, `duckdb`, `pyarrow`, `tantivy`, `mcp`, `xarray`).
 
 ## Consequences

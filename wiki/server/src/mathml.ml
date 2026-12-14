@@ -229,9 +229,36 @@ let symbol_macro = function
   | "sin" -> Some (mi "sin")
   | "cos" -> Some (mi "cos")
   | "tan" -> Some (mi "tan")
+  | "tanh" -> Some (mi "tanh")
+  | "sinh" -> Some (mi "sinh")
+  | "cosh" -> Some (mi "cosh")
+  | "arcsin" -> Some (mi "arcsin")
+  | "arccos" -> Some (mi "arccos")
+  | "arctan" -> Some (mi "arctan")
+  | "sec" -> Some (mi "sec")
+  | "csc" -> Some (mi "csc")
+  | "cot" -> Some (mi "cot")
+  | "gcd" -> Some (mi "gcd")
+  | "deg" -> Some (mi "deg")
+  | "hom" -> Some (mi "hom")
   | "det" -> Some (mi "det")
   | "dim" -> Some (mi "dim")
   | "ker" -> Some (mi "ker")
+  | "bmod" -> Some (mo "mod")
+  | "triangleq" -> Some (mo "≜")
+  | "coloneqq" | "coloneq" -> Some (mo "≔")
+  | "eqqcolon" -> Some (mo "≕")
+  | "nleq" -> Some (mo "≰")
+  | "ngeq" -> Some (mo "≱")
+  | "longmapsto" -> Some (mo "⟼")
+  | "longrightarrow" -> Some (mo "⟶")
+  | "longleftrightarrow" -> Some (mo "⟷")
+  | "uparrow" -> Some (mo "↑")
+  | "downarrow" -> Some (mo "↓")
+  | "Updownarrow" -> Some (mo "⇕")
+  | "bullet" -> Some (mo "•")
+  | "dagger" -> Some (mo "†")
+  | "ddagger" -> Some (mo "‡")
   | "partial" -> Some (mo "∂")
   | "nabla" -> Some (mo "∇")
   | "forall" -> Some (mo "∀")
@@ -612,6 +639,14 @@ and parse_atom p ~single_char_arg ~stop_at_rbrace =
          done
        | _ -> ());
       Some (Mn (String.sub p.src ~pos:start ~len:(p.pos - start))))
+  | Some '.' when (not single_char_arg) && Option.exists (peek_at p 1) ~f:is_ascii_digit
+    ->
+    let start = p.pos in
+    advance p;
+    while (not (at_end p)) && is_ascii_digit p.src.[p.pos] do
+      advance p
+    done;
+    Some (Mn (String.sub p.src ~pos:start ~len:(p.pos - start)))
   | Some c when is_ascii_alpha c ->
     advance p;
     Some (mi (String.of_char c))
@@ -621,6 +656,9 @@ and parse_atom p ~single_char_arg ~stop_at_rbrace =
   | Some '\'' ->
     advance p;
     Some (mo "′")
+  | Some '~' ->
+    advance p;
+    Some (Mspace "0.25em")
   | Some
       (( '+'
        | '='
@@ -637,8 +675,7 @@ and parse_atom p ~single_char_arg ~stop_at_rbrace =
        | ')'
        | '['
        | ']'
-       | '|'
-       | '~' ) as c) ->
+       | '|' ) as c) ->
     advance p;
     Some (mo (String.of_char c))
   | Some _ -> Some (mi (read_utf8_char p))
@@ -728,6 +765,11 @@ and parse_macro p =
     if String.contains s ' '
     then Some (Mtext (preserve_edge_spaces s))
     else Some (mi ~upright:true s)
+  | "mathit" ->
+    let s = read_raw_arg p in
+    Some (mi s)
+  | "mathrel" | "mathbin" | "mathord" | "mathpunct" | "mathopen" | "mathclose" ->
+    Some (parse_arg p)
   | "mathbf" | "textbf" | "boldsymbol" | "bm" ->
     let s = read_raw_arg p in
     let bolded = map_style_string ~f:bold_char s in
@@ -827,6 +869,7 @@ and parse_macro p =
      | _ -> Some (parse_arg p))
   | "begin" ->
     let env = read_raw_arg p in
+    if String.equal env "array" then ignore (read_raw_arg p : string);
     let delimiter_pair =
       match env with
       | "cases" -> Some (Some "{", None)

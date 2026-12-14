@@ -549,11 +549,182 @@ let%expect_test "currency stays plain text and CSS avoids anywhere-wrapping on t
     (String.is_substring wrap_rule ~substring:"overflow-x: auto")
     (String.is_substring math_rule ~substring:"font-size: 1.05em")
     (String.is_substring block_math_rule ~substring:"overflow-x: auto");
+  let hl_var = String.is_substring css ~substring:"--hl-kw:" in
+  let hl_cls = String.is_substring css ~substring:".hl-kw {" in
+  printf "hl_var=%b hl_cls=%b\n" hl_var hl_cls;
   [%expect
     {|
     currency: has_29=true has_math=false
     main_has_anywhere=false main_has_break_word=true
     cell_has_anywhere=false cell_has_break_word=true cell_has_word_break_normal=true cell_has_min_width=true
     wrap_scroll=true math_styled=true block_math_styled=true
+    hl_var=true hl_cls=true
+    |}]
+;;
+
+let%expect_test
+    "MathML supports hyperbolic/relation macros, decimals, ties, arrays, and table lvert"
+  =
+  let tex_cases =
+    [ "tanh_dot", {|$\tanh(.005) \triangleq x \coloneqq 120~\text{s}$|}
+    ; "mathrel", {|$x \mathrel{-}= 1$|}
+    ; "array", {|$$\begin{array}{cc} a & b \\ c & d \end{array}$$|}
+    ]
+  in
+  List.iter tex_cases ~f:(fun (label, md) ->
+    printf "[%s]\n%s\n" label (String.strip (Mmwiki.Render.render_markdown_html md)));
+  let table_md = "| Rule |\n|---|\n| $\\lvert q \\rvert \\le 10$ |\n" in
+  let table_html = Mmwiki.Render.render_markdown_html table_md in
+  printf
+    "table_single_td=%b has_lvert=%b\n"
+    (String.substr_index_all table_html ~may_overlap:false ~pattern:"<td>"
+     |> List.length
+     = 1)
+    (String.is_substring table_html ~substring:"<mo>|</mo><mi>q</mi><mo>|</mo>");
+  [%expect
+    {|
+    [tanh_dot]
+    <p><math><mi>tanh</mi><mo>(</mo><mn>.005</mn><mo>)</mo><mo>≜</mo><mi>x</mi><mo>≔</mo><mn>120</mn><mspace width="0.25em"></mspace><mtext>s</mtext></math></p>
+    [mathrel]
+    <p><math><mi>x</mi><mo>−</mo><mo>=</mo><mn>1</mn></math></p>
+    [array]
+    <p><math display="block"><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math></p>
+    table_single_td=true has_lvert=true
+    |}]
+;;
+
+let%expect_test "Syntax highlighting covers fenced markdown code blocks and escapes XSS" =
+  let cases =
+    [ "ocaml", "```ocaml\n(* <script> *) let x : 'a = 42\n```"
+    ; "lean", "```lean\n-- comment\ntheorem foo (n : Nat) : True := by trivial\n```"
+    ; "nix", "```nix\n# pkg\n{ pkgs }: let x = ./foo; in true\n```"
+    ; "python", "```python\n@dec\ndef f(x: int) -> None:\n  return \"<hi>\"\n```"
+    ; "bash", "```sh\n# run\nfor x in \"$HOME\"; do echo --flag 1; done\n```"
+    ; "json", "```json\n{\"k\": \"v\", \"n\": 12, \"ok\": true}\n```"
+    ; "yaml", "```yaml\n---\nkey: \"val\" # c\ncount: 3\n```"
+    ; "toml", "```toml\n[section]\nname = \"a\"\nport = 8080\n```"
+    ; "tex", "```tex\n\\section{Title} % <tag>\n$x + 1$\n```"
+    ; "latex_is_math", "```latex\nx + 1\n```"
+    ; "rust", "```rust\n#[inline] fn f<'a>(x: &'a u64) { println!(\"ok\"); }\n```"
+    ; "sql", "```sql\nSELECT a FROM t WHERE b = 'x' AND c = 1;\n```"
+    ; "sexp", "```dune\n(library (name mmwiki))\n```"
+    ; "diff", "```diff\n--- a/x\n+++ b/x\n+added\n-removed\n```"
+    ; "untagged", "```\nplain <script>alert(1)</script>\n```"
+    ]
+  in
+  List.iter cases ~f:(fun (label, md) ->
+    let html = Mmwiki.Render.render_markdown_html md |> String.strip in
+    let safe = not (String.is_substring html ~substring:"<script>") in
+    let has_hl = String.is_substring html ~substring:"<span class=\"hl-" in
+    let has_math = String.is_substring html ~substring:"<math" in
+    printf "[%s] safe=%b hl=%b math=%b\n%s\n" label safe has_hl has_math html);
+  [%expect
+    {|
+    [ocaml] safe=true hl=true math=false
+    <pre class="code-block" data-lang="ocaml"><code class="language-ocaml"><span class="hl-com">(* &lt;script&gt; *)</span> <span class="hl-kw">let</span> x : <span class="hl-ty">&#39;a</span> = <span class="hl-num">42</span></code></pre>
+    [lean] safe=true hl=true math=false
+    <pre class="code-block" data-lang="lean"><code class="language-lean"><span class="hl-com">-- comment</span>
+    <span class="hl-kw">theorem</span> foo (n : <span class="hl-ty">Nat</span>) : True := <span class="hl-kw">by</span> trivial</code></pre>
+    [nix] safe=true hl=true math=false
+    <pre class="code-block" data-lang="nix"><code class="language-nix"><span class="hl-com"># pkg</span>
+    { pkgs }: <span class="hl-kw">let</span> x = <span class="hl-str">./foo</span>; <span class="hl-kw">in</span> <span class="hl-num">true</span></code></pre>
+    [python] safe=true hl=true math=false
+    <pre class="code-block" data-lang="python"><code class="language-python"><span class="hl-attr">@dec</span>
+    <span class="hl-kw">def</span> f(x: <span class="hl-ty">int</span>) -&gt; <span class="hl-num">None</span>:
+      <span class="hl-kw">return</span> <span class="hl-str">&quot;&lt;hi&gt;&quot;</span></code></pre>
+    [bash] safe=true hl=true math=false
+    <pre class="code-block" data-lang="bash"><code class="language-sh"><span class="hl-com"># run</span>
+    <span class="hl-kw">for</span> x <span class="hl-kw">in</span> <span class="hl-str">&quot;</span><span class="hl-attr">$HOME</span><span class="hl-str">&quot;</span>; <span class="hl-kw">do</span> echo <span class="hl-fn">--flag</span> <span class="hl-num">1</span>; <span class="hl-kw">done</span></code></pre>
+    [json] safe=true hl=true math=false
+    <pre class="code-block" data-lang="json"><code class="language-json">{<span class="hl-fn">&quot;k&quot;</span>: <span class="hl-str">&quot;v&quot;</span>, <span class="hl-fn">&quot;n&quot;</span>: <span class="hl-num">12</span>, <span class="hl-fn">&quot;ok&quot;</span>: <span class="hl-num">true</span>}</code></pre>
+    [yaml] safe=true hl=true math=false
+    <pre class="code-block" data-lang="yaml"><code class="language-yaml"><span class="hl-hdr">---</span>
+    <span class="hl-fn">key</span>: <span class="hl-str">&quot;val&quot;</span> <span class="hl-com"># c</span>
+    <span class="hl-fn">count</span>: <span class="hl-num">3</span></code></pre>
+    [toml] safe=true hl=true math=false
+    <pre class="code-block" data-lang="toml"><code class="language-toml"><span class="hl-attr">[section]</span>
+    <span class="hl-fn">name</span> = <span class="hl-str">&quot;a&quot;</span>
+    <span class="hl-fn">port</span> = <span class="hl-num">8080</span></code></pre>
+    [tex] safe=true hl=true math=false
+    <pre class="code-block" data-lang="tex"><code class="language-tex"><span class="hl-kw">\section</span>{Title} <span class="hl-com">% &lt;tag&gt;</span>
+    <span class="hl-attr">$</span>x + 1<span class="hl-attr">$</span></code></pre>
+    [latex_is_math] safe=true hl=false math=true
+    <math display="block"><mi>x</mi><mo>+</mo><mn>1</mn></math>
+    [rust] safe=true hl=true math=false
+    <pre class="code-block" data-lang="rust"><code class="language-rust"><span class="hl-attr">#[inline]</span> <span class="hl-kw">fn</span> f&lt;<span class="hl-attr">&#39;a</span>&gt;(x: &amp;<span class="hl-attr">&#39;a</span> <span class="hl-ty">u64</span>) { <span class="hl-fn">println!</span>(<span class="hl-str">&quot;ok&quot;</span>); }</code></pre>
+    [sql] safe=true hl=true math=false
+    <pre class="code-block" data-lang="sql"><code class="language-sql"><span class="hl-kw">SELECT</span> a <span class="hl-kw">FROM</span> t <span class="hl-kw">WHERE</span> b = <span class="hl-str">&#39;x&#39;</span> <span class="hl-kw">AND</span> c = <span class="hl-num">1</span>;</code></pre>
+    [sexp] safe=true hl=true math=false
+    <pre class="code-block" data-lang="sexp"><code class="language-dune">(<span class="hl-kw">library</span> (<span class="hl-kw">name</span> mmwiki))</code></pre>
+    [diff] safe=true hl=true math=false
+    <pre class="code-block" data-lang="diff"><code class="language-diff"><span class="hl-hdr">--- a/x</span>
+    <span class="hl-hdr">+++ b/x</span>
+    <span class="hl-add">+added</span>
+    <span class="hl-del">-removed</span></code></pre>
+    [untagged] safe=true hl=false math=false
+    <pre class="code-block"><code>plain &lt;script&gt;alert(1)&lt;/script&gt;</code></pre>
+    |}]
+;;
+
+let%expect_test "Viewable source files render with syntax highlighting and XSS escaping" =
+  with_temp_repo (fun root ->
+    let write rel data =
+      let abs = Filename.concat root rel in
+      Core_unix.mkdir_p (Filename.dirname abs);
+      Out_channel.write_all abs ~data
+    in
+    write "src/app.ml" "let f x = x + 1 (* <script> *)\n";
+    write "src/proof.lean" "theorem t : Prop := True\n";
+    write "src/mod.py" "def g(): return True\n";
+    write "flake.nix" "{ pkgs ? import <nixpkgs> {} }: pkgs.hello\n";
+    write "paper.tex" "\\begin{document}x\\end{document}\n";
+    write "cfg.json" "{\"a\": 1}\n";
+    write "audit/control-1/log.jsonl" "{\"ok\": true}\n";
+    write "cfg.toml" "[s]\nk = 1\n";
+    write "cfg.yaml" "k: true\n";
+    write "run.sh" "export X=1\n";
+    write "notes.txt" "hello <script>world</script>\n";
+    let paths =
+      [ [ "view"; "src"; "app.ml" ]
+      ; [ "view"; "src"; "proof.lean" ]
+      ; [ "view"; "src"; "mod.py" ]
+      ; [ "view"; "flake.nix" ]
+      ; [ "view"; "paper.tex" ]
+      ; [ "view"; "cfg.json" ]
+      ; [ "view"; "audit"; "control-1"; "log.jsonl" ]
+      ; [ "view"; "cfg.toml" ]
+      ; [ "view"; "cfg.yaml" ]
+      ; [ "view"; "run.sh" ]
+      ; [ "view"; "notes.txt" ]
+      ]
+    in
+    List.iter paths ~f:(fun parts ->
+      let resp =
+        Mmwiki.Server.dispatch ~root ~meth:`GET ~path_components:parts ~query:[]
+      in
+      let body = body_string resp in
+      let has_hl = String.is_substring body ~substring:"<span class=\"hl-" in
+      let has_lang = String.is_substring body ~substring:"data-lang=\"" in
+      let safe = not (String.is_substring body ~substring:"<script>") in
+      printf
+        "%s => code=%d hl=%b data_lang=%b safe=%b\n"
+        (String.concat ~sep:"/" parts)
+        resp.code
+        has_hl
+        has_lang
+        safe));
+  [%expect
+    {|
+    view/src/app.ml => code=200 hl=true data_lang=true safe=true
+    view/src/proof.lean => code=200 hl=true data_lang=true safe=true
+    view/src/mod.py => code=200 hl=true data_lang=true safe=true
+    view/flake.nix => code=200 hl=true data_lang=true safe=true
+    view/paper.tex => code=200 hl=true data_lang=true safe=true
+    view/cfg.json => code=200 hl=true data_lang=true safe=true
+    view/audit/control-1/log.jsonl => code=200 hl=true data_lang=true safe=true
+    view/cfg.toml => code=200 hl=true data_lang=true safe=true
+    view/cfg.yaml => code=200 hl=true data_lang=true safe=true
+    view/run.sh => code=200 hl=true data_lang=true safe=true
+    view/notes.txt => code=200 hl=false data_lang=false safe=true
     |}]
 ;;

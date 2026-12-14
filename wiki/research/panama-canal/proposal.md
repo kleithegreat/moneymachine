@@ -12,12 +12,12 @@ surcharges could matter before the next earnings call.
 - **Exposure.** At Tuesday 16:30 New York time, estimate the trailing
   12-month weight share of waterborne imports loaded in East Asia and
   unloaded on the East or Gulf Coast. Link consignees to dated SEC Exhibit
-  21 subsidiary rosters. Compare >50% exposed firms with firms routing
-  >80% of East Asian volume to the West Coast. Match industry, size,
+  21 subsidiary rosters. Compare $> 50\%$ exposed firms with firms routing
+  $> 80\%$ of East Asian volume to the West Coast. Match industry, size,
   inventory/COGS and East Asia import intensity.
 - **Roster.** U.S. common stocks in consumer sectors and industrials,
-  $300M–10B capitalization, ≥2 analysts, ≥12 months of identifiable
-  manifests and ≥$2M trailing average daily dollar volume. Exclude freight
+  \$300M–10B capitalization, $\ge 2$ analysts, $\ge 12$ months of identifiable
+  manifests and $\ge \$2\text{M}$ trailing average daily dollar volume. Exclude freight
   intermediaries and infrastructure operators. Flag confidential records
   as missing. Only preannounced buffer-period events may exclude a firm.
 - **Shock.** Require a contemporaneous capacity advisory (lock, draft or
@@ -39,9 +39,9 @@ surcharges could matter before the next earnings call.
 
 The web proposal starts with 60 importers disclosing East Asian sourcing,
 their subsidiary lists and a one-month manifest sample. Within five days
-and <$500, count redactions, intermediary masking and agreement with
-distribution-center disclosures. The proposed gate is ≥40% clean matches
-(24 of 60), before a six-week pilot estimated at $4,000–12,000.
+and $< \$500$, count redactions, intermediary masking and agreement with
+distribution-center disclosures. The proposed gate is $\ge 40\%$ clean matches
+(24 of 60), before a six-week pilot estimated at \$4,000–12,000.
 
 **A port pair is not proof of canal transit.** Goods can travel via Suez
 or intermodal routes. Audit route precision independently on a blinded
@@ -53,8 +53,8 @@ Define continuous shocks as episodes before looking at prices. Weekly
 20-day labels overlap; 12–20 episodes is a web estimate, not an observed
 sample. Report episode-level effects and leave-one-episode-out sensitivity.
 Many firms do not rescue a handful of shocks. The proposed stop criteria
-are one-sided p ≥ .10 or rank IC < .02, a placebo absolute t-statistic
-at least half the main one, or agent lift < .015 IC. Treat them as pilot
+are one-sided $p \ge .10$ or rank $\text{IC} < .02$, a placebo absolute $t$-statistic
+at least half the main one, or agent lift $< .015$ IC. Treat them as pilot
 spending choices. Do not rely on large-sample panel errors for confirmation.
 Use a fixed matching rule known at decision time and explicitly define
 whether the primary spread is raw matched or additionally factor-adjusted.

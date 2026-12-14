@@ -55,11 +55,13 @@ the API can show a fill. Both are in each run's `start` event.
 Under `<root>/vault/<user>/`, append-only like the recorder's (with strictly monotonic `<run>` IDs per root across
 restarts even if the wall clock steps backwards):
 
-```
-<kind>/<YYYYMMDD>/<HH>.<run>.jsonl.zst    kind ∈ fills, funding, fees, orders; one line per response
+```text
+<kind>/<YYYYMMDD>/<HH>.<run>.jsonl.zst    one line per response
 events/<YYYYMMDD>/<HH>.<run>.jsonl.zst    the run's own facts
 state.json                                 the watermark and the last daily re-read; replaced atomically
 ```
+
+Where $\text{kind} \in \{\text{fills}, \text{funding}, \text{fees}, \text{orders}\}$.
 
 - **A response line** is `{"recv": <ms>, "request": <the request body>, "date": <IMF-fixdate or null>, "msg": <the response>}`,
   the response spliced in byte for byte as the recorder's frames are. A fills or funding page whose items are all

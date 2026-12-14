@@ -52,7 +52,7 @@ Coverage is set by Hyperliquid's own listings, re-read every hour, never by a ha
    - **Only its flag delists a coin:** a whole read whose dex's `meta` marks it `isDelisted`. A coin missing from its
      dex's `universe`, or a dex missing from `perpDexs`, changes nothing.
    - **A failed read is retried with backoff.** A read stops at its first failed request. The next begins after a wait
-     that starts at 60 s and doubles with each failed read in a row, never past the listings interval, with ±20 %
+     that starts at 60 s and doubles with each failed read in a row, never past the listings interval, with $\pm 20\%$
      jitter; a whole read resets it.
 2. **One `allDexsAssetCtxs` subscription:** funding, mark, oracle, open interest and impact prices for every perp on
    every dex.
@@ -95,7 +95,7 @@ subscription, and writes a `refused` event naming the coin.
   One that is not acknowledged within 30 s is an `unacked` event, and it is retried on the next reconnect.
 - **Heartbeat.** A connection that has received nothing for 30 s sends `{"method": "ping"}`.
 - **Reconnecting.** A connection that closes, errors, or receives nothing for 45 s is closed and reopened. Backoff starts at 1 s and doubles to 60 s, with
-  ±20 % jitter, and resets after 10 minutes up. On reopening it resubscribes everything it held.
+  $\pm 20\%$ jitter, and resets after 10 minutes up. On reopening it resubscribes everything it held.
 - **Listings change.** Each hour's whole listings read is compared with the listing in force. A new perp is
   subscribed. A delisted one (What it records, item 1) is unsubscribed and stays recorded up to then.
 - **Failures stay in their connection.** Anything raised while a connection connects, handshakes, subscribes, reads or
@@ -109,10 +109,12 @@ subscription, and writes a `refused` event naming the coin.
 
 Under one root, `data/ws/`:
 
-```
-<root>/<channel>/<YYYYMMDD>/<HH>.<run>.jsonl.zst     channel ∈ trades, l2Book, l2Book-fast, allDexsAssetCtxs, events
+```text
+<root>/<channel>/<YYYYMMDD>/<HH>.<run>.jsonl.zst
 <root>/listings/<YYYYMMDD>/<HH>.<run>.jsonl.zst      one line per REST response
 ```
+
+Where $\text{channel} \in \{\text{trades}, \text{l2Book}, \text{l2Book-fast}, \text{allDexsAssetCtxs}, \text{events}\}$.
 
 `<run>` is `max(now_ms, max_existing_run + 1)` across existing recording filenames under `<root>`: each run writes its
 own new files (`O_CREAT | O_EXCL`), and `<run>` is strictly monotonic across restarts even if the wall clock steps
@@ -127,7 +129,7 @@ stepping back never reopens a closed file.
   byte for byte, except that a raw CR or LF becomes a space. JSON forbids raw control characters inside strings, so
   this changes no value. Nothing is parsed into a different shape or dropped.
 - **Routing.** A single-pass zero-AST scanner extracts the top-level `channel` field (validating RFC 8259 JSON syntax
-  with depth <= 64, handling string escapes and skipping nested structures without allocating an AST). A frame goes to
+  with $\text{depth} \le 64$, handling string escapes and skipping nested structures without allocating an AST). A frame goes to
   the file of its `channel` field, except that an `l2Book` frame received on a fast connection goes to `l2Book-fast`.
   `subscriptionResponse`, `pong`, `error`, anything unknown, and invalid JSON go to `events`.
 - **Events** also record the recorder's own facts, one line each, with `"msg": {"event": ...}`:

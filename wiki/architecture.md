@@ -4,7 +4,7 @@ How raw data enters the repository, becomes point-in-time facts, and feeds forec
 
 1. [HTTP polls](../ingest/datalayer.py) and [WebSocket frames](systems/recorder.md) record raw received bytes and receipt timestamps. [Book archives](systems/archive.md) are an offline historical source whose availability lag must be stated explicitly.
 2. [Adapters](../fabric/adapters/) store raw bytes in the [OCaml Content-Addressed Store (CAS)](../fabric/ocaml/src/cas.ml) under their SHA-256 digest and record derived facts against those hashes in the [DuckDB catalog](../fabric/catalog.py). A raw JSON number is not a dated economic release until its knowledge time is recorded.
-3. A [pod view](../fabric/views.py) scopes an [MCP service](../fabric/mcp_server.py) to a decision clock (`known_at <= as_of`). Selecting only versions available at the decision time (point-in-time, PIT) differs from joining on event time in a final snapshot.
+3. A [pod view](../fabric/views.py) scopes an [MCP service](../fabric/mcp_server.py) to a decision clock ($\text{known\_at} \le \text{as\_of}$). Selecting only versions available at the decision time (point-in-time, PIT) differs from joining on event time in a final snapshot.
 4. [Forecasts](../fabric/ledger.py) are logged in an append-only SQLite ledger and scored against later outcomes. For executable trading strategies see the [Confirmation Wall subproject](research/confirmation-wall/index.md).
 
 The [architecture blueprint](research/library/fabric-blueprint.md) and [source playbook](research/library/fabric-sources.pdf) are historical proposals. A manifest is not a deployed feed, a model theorem does not certify an adapter, and a content hash alone does not establish when a fact was known.

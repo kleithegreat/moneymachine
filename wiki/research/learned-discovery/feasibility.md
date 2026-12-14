@@ -23,7 +23,7 @@ The strongest contribution of the underlying Deep Research report is separating 
 
 ## Tiny-grammar exact check (completed)
 
-Constructed and evaluated in [`pods/ocaml/exact_subset.ml`](../../../pods/ocaml/exact_subset.ml): three fair signs, three positive-single incumbents, seven candidate additions (three negative singles, three negative pairs, one majority), at most two submission slots, uniform driver prior over the 10 drivers plus noise, enumerating all 29 subsets and all `16^4 = 65,536` selection draws per driver.
+Constructed and evaluated in [`pods/ocaml/exact_subset.ml`](../../../pods/ocaml/exact_subset.ml): three fair signs, three positive-single incumbents, seven candidate additions (three negative singles, three negative pairs, one majority), at most two submission slots, uniform driver prior over the 10 drivers plus noise, enumerating all 29 subsets and all $16^4 = 65{,}536$ selection draws per driver.
 
 - `Greedy + 1-swap` failed optimality on `2` exhaustive `m=1..5` cases and `4/220,000` cases in an `m=16` stream (max regret `0.00010245`).
 - `Screen Top-2` and `Posterior Top-2` were suboptimal on `35.14%` of `2,200` `m=16` draws (max regret `0.020468`).

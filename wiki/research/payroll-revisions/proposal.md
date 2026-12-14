@@ -26,10 +26,10 @@ Serially correlated revisions alone would not show delayed pricing.
 - **Controls and score.** Match non-release Fridays by month and past
   volatility. Permute revision features while retaining reaction and
   momentum. Compare expanding-window squared losses, incremental
-  out-of-sample R² and one-sided Diebold–Mariano (DM) results. Secondary:
+  out-of-sample $R^2$ and one-sided Diebold–Mariano (DM) results. Secondary:
   rank correlation, directional Brier and the subset opposing both
   headline and momentum. The suggested stops are nonpositive lift,
-  DM p > .10, no lift after conditioning, or positive placebo IC at p < .10.
+  DM $p > .10$, no lift after conditioning, or positive placebo IC at $p < .10$.
 - **Proposed cost.** One day for a public-data screen, then an unquoted
   $1,000–3,000 for quotes and consensus and under $150 for parsing.
 
@@ -59,8 +59,8 @@ or coverage report for the actual intraday interval, without buying history.
    the text contribution. Block uncertainty across releases; overlapping
    streaks weaken independence. Reconcile the proposed .05 power calculation
    with .10 stops and the primary loss metric. Even the simpler Fisher-z
-   approximation for correlation gives `tanh((1.645 + .842)/sqrt(115−3))`
-   ≈ .231 at 80% power under independence. That does not size a paired
+   approximation for correlation gives $\tanh\bigl((1.645 + 0.842)/\sqrt{115 - 3}\bigr) \approx 0.231$
+   at $80\%$ power under independence. That does not size a paired
    forecast-loss comparison. Use past-only placebo inputs.
 
 ## Source leads

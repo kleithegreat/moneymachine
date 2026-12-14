@@ -31,7 +31,7 @@ nix flake check --builders '' --cores 6 --max-jobs 2 -L ./subprojects/confirmati
 ## 2. Offline Wiki & Docs Server (`mmwiki`)
 
 ```bash
-# Serve offline HTML + JSON Wiki on localhost:8080 (offline MathML + scrollable tables)
+# Serve offline HTML + JSON Wiki on localhost:8080 (offline MathML, syntax highlighting, and scrollable tables)
 nix run .#wiki
 
 # CLI JSON queries for agents

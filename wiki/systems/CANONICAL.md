@@ -27,18 +27,18 @@ yield 1.0 or 0.0, and `and`/`or`/`not` treat any nonzero as true.
 
 | Rule | Side condition |
 |---|---|
-| `neg(neg x) → x` | well-typed |
-| `abs(abs x) → abs x` | well-typed |
-| `abs(neg x) → abs x` | well-typed |
-| `mul(x, const 1 [1]) → x` | dimensionless constant 1 |
-| `div(x, const 1 [1]) → x` | dimensionless constant 1 |
-| `sub(x, const +0 [u]) → x` | constant +0 of x's unit u |
-| `add(a, b) ↔ add(b, a)` | well-typed |
-| `mul(a, b) ↔ mul(b, a)` | well-typed |
-| `and(a, b) ↔ and(b, a)`, `or(a, b) ↔ or(b, a)` | Bool operands |
-| `not(not c) → c` | c is Bool |
-| `if(not c, a, b) ↔ if(c, b, a)` | c is Bool; branches have identical types |
-| `gt(a, b) ↔ lt(b, a)`, `ge(a, b) ↔ le(b, a)` | well-typed |
+| $\operatorname{neg}(\operatorname{neg} x) \to x$ | well-typed |
+| $\operatorname{abs}(\operatorname{abs} x) \to \operatorname{abs} x$ | well-typed |
+| $\operatorname{abs}(\operatorname{neg} x) \to \operatorname{abs} x$ | well-typed |
+| $\operatorname{mul}(x, \operatorname{const} 1\;[1]) \to x$ | dimensionless constant $1$ |
+| $\operatorname{div}(x, \operatorname{const} 1\;[1]) \to x$ | dimensionless constant $1$ |
+| $\operatorname{sub}(x, \operatorname{const} +0\;[u]) \to x$ | constant $+0$ of $x$'s unit $u$ |
+| $\operatorname{add}(a, b) \leftrightarrow \operatorname{add}(b, a)$ | well-typed |
+| $\operatorname{mul}(a, b) \leftrightarrow \operatorname{mul}(b, a)$ | well-typed |
+| $\operatorname{and}(a, b) \leftrightarrow \operatorname{and}(b, a)$, $\operatorname{or}(a, b) \leftrightarrow \operatorname{or}(b, a)$ | $\text{Bool}$ operands |
+| $\operatorname{not}(\operatorname{not} c) \to c$ | $c$ is $\text{Bool}$ |
+| $\operatorname{if}(\operatorname{not} c, a, b) \leftrightarrow \operatorname{if}(c, b, a)$ | $c$ is $\text{Bool}$; branches have identical types |
+| $\operatorname{gt}(a, b) \leftrightarrow \operatorname{lt}(b, a)$, $\operatorname{ge}(a, b) \leftrightarrow \operatorname{le}(b, a)$ | well-typed |
 
 Only R above is admitted; excluded-law counterexamples are in the paper's appendix "Exact rewrites" (`app:rewrites`).
 
