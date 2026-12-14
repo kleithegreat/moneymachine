@@ -92,20 +92,28 @@ let valid_civil y mo d =
   && civil_from_days (days_from_civil y mo d) = (y, mo, d)
 ;;
 
+(* Exactly [width] ASCII digits; rejects signs, "0x", and "_" that
+   [int_of_string] would accept. *)
+let digits ~width str =
+  if String.length str = width && String.for_all (fun c -> c >= '0' && c <= '9') str
+  then Some (int_of_string str)
+  else None
+;;
+
 let ms_of_http_date str =
   let fail () = Error (Printf.sprintf "unparseable HTTP date %S" str) in
   match String.split_on_char ' ' (String.trim str) with
   | [ wd; dd; mon; yyyy; hms; "GMT" ] ->
     (match
        ( index_of weekdays (String.sub wd 0 (max 0 (String.length wd - 1)))
-       , int_of_string_opt dd
+       , digits ~width:2 dd
        , index_of months mon
-       , int_of_string_opt yyyy
+       , digits ~width:4 yyyy
        , String.split_on_char ':' hms )
      with
      | Some wdi, Some d, Some moi, Some y, [ hh; mm; ss ]
        when String.length wd = 4 && wd.[3] = ',' && valid_civil y (moi + 1) d ->
-       (match int_of_string_opt hh, int_of_string_opt mm, int_of_string_opt ss with
+       (match digits ~width:2 hh, digits ~width:2 mm, digits ~width:2 ss with
         | Some h, Some mi, Some s when h < 24 && mi < 60 && s < 60 ->
           let days = days_from_civil y (moi + 1) d in
           if ((days mod 7) + 7 + 4) mod 7 <> wdi
@@ -254,7 +262,12 @@ module Synthetic = struct
         { key : string
         ; count : int
         }
-  (* first [count] requests on [key] return 503 *)
+      (* first [count] requests on [key] return 503 *)
+    | Drop_header of
+        { key : string
+        ; name : string
+        }
+  (* responses for [key] omit header [name] *)
 
   type t =
     { mutable clock_ms : int
@@ -312,7 +325,7 @@ module Synthetic = struct
     { status; headers = [ "content-type", "application/xml" ]; body = code }
   ;;
 
-  let serve t (req : request) =
+  let serve_raw t (req : request) =
     let now = t.clock_ms + t.server_skew_ms in
     let date = [ "date", http_date_of_ms now ] in
     let with_date r = { r with headers = date @ r.headers } in
@@ -387,6 +400,21 @@ module Synthetic = struct
                     }))))
   ;;
 
+  let serve t (req : request) =
+    let r = serve_raw t req in
+    match key_of_url req.url with
+    | None -> r
+    | Some key ->
+      let dropped =
+        List.filter_map
+          (function
+            | Drop_header d when d.key = key -> Some d.name
+            | _ -> None)
+          t.faults
+      in
+      { r with headers = List.filter (fun (n, _) -> not (List.mem n dropped)) r.headers }
+  ;;
+
   let transport t =
     let perform req =
       let sent_ms = t.clock_ms in
@@ -442,13 +470,17 @@ let check_grib2_message s =
   else if String.sub s (n - 4) 4 <> "7777"
   then Error "GRIB2 slice does not end with \"7777\""
   else (
-    let declared = ref 0 in
+    (* Section 0 carries an unsigned 64-bit length: decode it as Int64 so a high
+       bit cannot be shifted out of OCaml's 63-bit int. *)
+    let declared = ref 0L in
     for i = 8 to 15 do
-      declared := (!declared lsl 8) lor Char.code s.[i]
+      declared
+      := Int64.logor (Int64.shift_left !declared 8) (Int64.of_int (Char.code s.[i]))
     done;
-    if !declared <> n
+    if !declared <> Int64.of_int n
     then
-      Error (Printf.sprintf "GRIB2 declared length %d but slice has %d bytes" !declared n)
+      Error
+        (Printf.sprintf "GRIB2 declared length %Lu but slice has %d bytes" !declared n)
     else Ok ())
 ;;
 
@@ -507,18 +539,29 @@ let rec mkdir_p dir =
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
+let is_sha256_hex hex =
+  String.length hex = 64
+  && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) hex
+;;
+
+(* Only a 64-character lower-case hex digest names a blob, so a value read from
+   a ledger can neither crash the lookup nor point outside the store. *)
 let cas_path ~root hex =
-  Filename.concat
-    root
-    (String.concat
-       Filename.dir_sep
-       [ "cas"; "sha256"; String.sub hex 0 2; String.sub hex 2 2; hex ])
+  if not (is_sha256_hex hex)
+  then Error (Printf.sprintf "invalid SHA-256 digest %S" hex)
+  else
+    Ok
+      (Filename.concat
+         root
+         (String.concat
+            Filename.dir_sep
+            [ "cas"; "sha256"; String.sub hex 0 2; String.sub hex 2 2; hex ]))
 ;;
 
 (* Write-once: an existing blob is checked, never overwritten. *)
 let cas_put ~root body =
   let hex = sha256_hex body in
-  let path = cas_path ~root hex in
+  let path = Result.get_ok (cas_path ~root hex) in
   if Sys.file_exists path
   then
     if sha256_hex (read_file path) = hex
@@ -533,12 +576,14 @@ let cas_put ~root body =
 ;;
 
 let cas_get ~root hex =
-  let path = cas_path ~root hex in
-  if not (Sys.file_exists path)
-  then Error ("CAS blob missing: " ^ hex)
-  else (
-    let body = read_file path in
-    if sha256_hex body = hex then Ok body else Error ("CAS blob hash mismatch: " ^ hex))
+  match cas_path ~root hex with
+  | Error _ as e -> e
+  | Ok path ->
+    if not (Sys.file_exists path)
+    then Error ("CAS blob missing: " ^ hex)
+    else (
+      let body = read_file path in
+      if sha256_hex body = hex then Ok body else Error ("CAS blob hash mismatch: " ^ hex))
 ;;
 
 (* ---------- Receipt records ---------- *)
@@ -942,6 +987,24 @@ let log_exchange ?sha256 (ex : exchange) =
     }
 ;;
 
+let last_modified_ms r =
+  Option.bind (header r "last-modified") (fun v -> Result.to_option (ms_of_http_date v))
+;;
+
+(* The server write time a receipt is compared against: the latest
+   Last-Modified among successful exchanges. Every successful exchange must
+   carry one, or there is nothing to separate the receipt from. *)
+let s3_last_modified_of xs =
+  let ok = List.filter (fun x -> x.x_status / 100 = 2) xs in
+  if ok = []
+  then Error "no successful exchange"
+  else if List.exists (fun x -> x.x_last_modified_ms = None) ok
+  then Error "a successful exchange lacks a valid Last-Modified"
+  else
+    Ok
+      (List.fold_left (fun acc x -> max acc (Option.get x.x_last_modified_ms)) min_int ok)
+;;
+
 let max_skew_ms xs =
   List.fold_left
     (fun acc x ->
@@ -1027,6 +1090,9 @@ let attempt ~root ~(transport : transport) ~run_id ~config p =
   | Reply r when r.status <> 200 ->
     record idx_ex ();
     fail (Printf.sprintf ".idx GET returned HTTP %d" r.status)
+  | Reply r when last_modified_ms r = None ->
+    record idx_ex ();
+    fail ".idx GET lacks a valid Last-Modified"
   | Reply idx_resp ->
     (match cas_put ~root idx_resp.body with
      | Error e ->
@@ -1046,10 +1112,10 @@ let attempt ~root ~(transport : transport) ~run_id ~config p =
         | Reply head ->
           (match
              ( Option.bind (header head "content-length") int_of_string_opt
-             , header head "etag" )
+             , header head "etag"
+             , last_modified_ms head )
            with
-           | None, _ | _, None -> fail "GRIB2 HEAD lacks Content-Length or ETag"
-           | Some size, Some etag ->
+           | Some size, Some etag, Some _ when size > 0 ->
              (match
                 Gefs_idx.extract_tmax_slice ~fhour:t.fhour ~grb2_size:size idx_resp.body
               with
@@ -1086,6 +1152,8 @@ let attempt ~root ~(transport : transport) ~run_id ~config p =
                             expect_cr)
                      else if header r "etag" <> Some etag
                      then Error "TMAX range ETag differs from HEAD"
+                     else if last_modified_ms r = None
+                     then Error "TMAX range GET lacks a valid Last-Modified"
                      else check_grib2_message r.body
                    in
                    (match check with
@@ -1101,93 +1169,107 @@ let attempt ~root ~(transport : transport) ~run_id ~config p =
                          fail e
                        | Ok slice_sha ->
                          record range_ex ~sha256:slice_sha ();
-                         let lm =
-                           List.fold_left
-                             (fun acc x ->
-                                match x.x_last_modified_ms with
-                                | Some v when x.x_status / 100 = 2 -> max acc v
-                                | _ -> acc)
-                             min_int
-                             p.log
-                         in
-                         finish
-                           (Captured
-                              { idx_sha256 = idx_sha
-                              ; slice
-                              ; slice_sha256 = slice_sha
-                              ; grib_size = size
-                              ; grib_etag = etag
-                              ; client_receipt_ms = range_ex.done_ms
-                              ; s3_last_modified_ms = lm
-                              }))))))))
+                         (match s3_last_modified_of p.log with
+                          | Error e -> fail e
+                          | Ok lm ->
+                            finish
+                              (Captured
+                                 { idx_sha256 = idx_sha
+                                 ; slice
+                                 ; slice_sha256 = slice_sha
+                                 ; grib_size = size
+                                 ; grib_etag = etag
+                                 ; client_receipt_ms = range_ex.done_ms
+                                 ; s3_last_modified_ms = lm
+                                 }))))))
+           | _ ->
+             fail
+               "GRIB2 HEAD lacks a positive Content-Length, an ETag or a valid \
+                Last-Modified")))
 ;;
 
 (* Round-robin polling: each pass tries every pending target once, so a target
    published early is not held back behind one published late. *)
 let capture ~root ~(transport : transport) ~run_id ~config targets =
-  let pending =
-    ref
+  let cycles = List.sort_uniq compare (List.map (fun t -> t.cycle) targets) in
+  match
+    all_ok
       (List.map
-         (fun t ->
-            { p_target = t
-            ; attempts = 0
-            ; first_poll = None
-            ; restarts = 0
-            ; server_errors = 0
-            ; log = []
-            })
-         targets)
-  in
-  let out = ref [] in
-  let emit r =
-    append_receipts ~root [ r ];
-    out := r :: !out
-  in
-  while !pending <> [] do
-    let pass_start = transport.now_ms () in
-    pending
-    := List.filter
-         (fun p ->
-            match attempt ~root ~transport ~run_id ~config p with
-            | Done r ->
-              emit r;
-              false
-            | Not_yet | Retry_later -> true)
-         !pending;
-    let next = pass_start + config.poll_interval_ms in
-    if !pending <> [] && next > config.deadline_ms
-    then (
-      List.iter
-        (fun p ->
-           let last =
-             match p.log with
-             | x :: _ -> Printf.sprintf "last HTTP %d" x.x_status
-             | [] -> "never polled"
-           in
-           emit
-             { target = p.p_target
-             ; run_id
-             ; clock_source = transport.clock_source
-             ; poll_attempts = p.attempts
-             ; first_poll_ms = Option.value p.first_poll ~default:0
-             ; etag_restarts = p.restarts
-             ; exchanges = List.rev p.log
-             ; max_clock_skew_ms = max_skew_ms p.log
-             ; outcome =
-                 Failed
-                   { reason =
-                       Printf.sprintf
-                         "not captured by deadline %s (%s)"
-                         (iso_of_ms config.deadline_ms)
-                         last
-                   }
-             })
-        !pending;
-      pending := [])
-    else if !pending <> []
-    then transport.sleep_until_ms next
-  done;
-  List.rev !out
+         (fun cycle ->
+            check_unprotected
+              ~cycle
+              ~max_fhour:
+                (List.fold_left
+                   (fun acc t -> if t.cycle = cycle then max acc t.fhour else acc)
+                   0
+                   targets))
+         cycles)
+  with
+  | Error _ as e -> e
+  | Ok _ ->
+    let pending =
+      ref
+        (List.map
+           (fun t ->
+              { p_target = t
+              ; attempts = 0
+              ; first_poll = None
+              ; restarts = 0
+              ; server_errors = 0
+              ; log = []
+              })
+           targets)
+    in
+    let out = ref [] in
+    let emit r =
+      append_receipts ~root [ r ];
+      out := r :: !out
+    in
+    while !pending <> [] do
+      let pass_start = transport.now_ms () in
+      pending
+      := List.filter
+           (fun p ->
+              match attempt ~root ~transport ~run_id ~config p with
+              | Done r ->
+                emit r;
+                false
+              | Not_yet | Retry_later -> true)
+           !pending;
+      let next = pass_start + config.poll_interval_ms in
+      if !pending <> [] && next > config.deadline_ms
+      then (
+        List.iter
+          (fun p ->
+             let last =
+               match p.log with
+               | x :: _ -> Printf.sprintf "last HTTP %d" x.x_status
+               | [] -> "never polled"
+             in
+             emit
+               { target = p.p_target
+               ; run_id
+               ; clock_source = transport.clock_source
+               ; poll_attempts = p.attempts
+               ; first_poll_ms = Option.value p.first_poll ~default:0
+               ; etag_restarts = p.restarts
+               ; exchanges = List.rev p.log
+               ; max_clock_skew_ms = max_skew_ms p.log
+               ; outcome =
+                   Failed
+                     { reason =
+                         Printf.sprintf
+                           "not captured by deadline %s (%s)"
+                           (iso_of_ms config.deadline_ms)
+                           last
+                     }
+               })
+          !pending;
+        pending := [])
+      else if !pending <> []
+      then transport.sleep_until_ms next
+    done;
+    Ok (List.rev !out)
 ;;
 
 (* ---------- Ledger verification ---------- *)
@@ -1200,13 +1282,18 @@ type verify_summary =
   }
 
 (* Re-derives every receipt claim from the ledger and CAS: hash chain and
-   sequence, blob hashes, TMAX slice position from the stored .idx, GRIB2
-   framing, local exchange ordering, and that the receipt and Last-Modified
-   values are the ones the exchanges show. Receipt-after-Last-Modified is a
-   decision gate, checked by [window_manifest], not a ledger invariant. *)
+   sequence, each line equal to the serialization of what it parses to (so
+   derived fields cannot drift), exchange URLs, ordering and blob hashes,
+   skew bound, TMAX slice position from the stored .idx, GRIB2 framing, and
+   that receipt, digests, ETag, size and Last-Modified are the ones the
+   exchanges show. Receipt-after-Last-Modified is a decision gate, checked by
+   [window_manifest], not a ledger invariant. *)
 let verify ~root ~skew_tolerance_ms =
   let ( let* ) = Result.bind in
-  let lines = read_lines (ledger_path ~root) in
+  let path = ledger_path ~root in
+  let* lines =
+    if Sys.file_exists path then Ok (read_lines path) else Error ("no ledger at " ^ path)
+  in
   let rec go i prev acc = function
     | [] -> Ok acc
     | line :: rest ->
@@ -1222,12 +1309,24 @@ let verify ~root ~skew_tolerance_ms =
           if seq = i then Ok () else Error (Printf.sprintf "seq %d, expected %d" seq i)
         in
         let* () = if p = prev then Ok () else Error "hash chain broken" in
-        let* () =
-          if Yojson.Safe.to_string j = line
-          then Ok ()
-          else Error "line is not in canonical form"
-        in
         let* r = receipt_of_json j in
+        let* () =
+          if Yojson.Safe.to_string (json_of_receipt ~seq ~prev r) = line
+          then Ok ()
+          else Error "line differs from the serialization of its record"
+        in
+        let idx_url = url_of (idx_key r.target) in
+        let grib_url = url_of (grib_key r.target) in
+        let* () =
+          if List.for_all (fun x -> x.x_url = idx_url || x.x_url = grib_url) r.exchanges
+          then Ok ()
+          else Error "exchange URL is not this target's .idx or GRIB2 object"
+        in
+        let* () =
+          if r.max_clock_skew_ms = max_skew_ms r.exchanges
+          then Ok ()
+          else Error "max_clock_skew_ms does not match the exchanges"
+        in
         let* () =
           if List.for_all (fun x -> x.x_sent_ms <= x.x_done_ms) r.exchanges
           then Ok ()
@@ -1277,6 +1376,24 @@ let verify ~root ~skew_tolerance_ms =
               then Ok ()
               else Error "TMAX slice does not match stored .idx"
             in
+            let* () =
+              if c.slice.slice_cycle = "d=" ^ cycle_tag r.target.cycle
+              then Ok ()
+              else Error "TMAX slice is from another cycle"
+            in
+            let latest pred = List.find_opt pred (List.rev r.exchanges) in
+            let* () =
+              match latest (fun x -> x.x_url = idx_url && x.x_status = 200) with
+              | Some x when x.x_sha256 = Some c.idx_sha256 -> Ok ()
+              | _ -> Error "idx_sha256 is not the last .idx GET's body"
+            in
+            let* () =
+              match latest (fun x -> x.x_meth = "HEAD" && x.x_status = 200) with
+              | Some x
+                when x.x_etag = Some c.grib_etag && x.x_content_length = Some c.grib_size
+                -> Ok ()
+              | _ -> Error "grib_etag or grib_size is not the last GRIB2 HEAD's"
+            in
             let* body = cas_get ~root c.slice_sha256 in
             let* () = check_grib2_message body in
             let* () =
@@ -1288,19 +1405,14 @@ let verify ~root ~skew_tolerance_ms =
             let* () =
               match last with
               | Some x
-                when x.x_sha256 = Some c.slice_sha256 && x.x_done_ms = c.client_receipt_ms
-                -> Ok ()
+                when x.x_sha256 = Some c.slice_sha256
+                     && x.x_done_ms = c.client_receipt_ms
+                     && x.x_status = 206
+                     && x.x_url = grib_url
+                     && x.x_etag = Some c.grib_etag -> Ok ()
               | _ -> Error "client receipt is not the completion of the TMAX range GET"
             in
-            let lm =
-              List.fold_left
-                (fun acc x ->
-                   match x.x_last_modified_ms with
-                   | Some v when x.x_status / 100 = 2 -> max acc v
-                   | _ -> acc)
-                min_int
-                r.exchanges
-            in
+            let* lm = s3_last_modified_of r.exchanges in
             if lm <> c.s3_last_modified_ms
             then Error "s3_last_modified does not match the exchanges"
             else Ok ()
@@ -1357,6 +1469,14 @@ let default_lock_utc cycle = (cycle_start_ms { cycle with hour = 0 } / 1000) + (
    than measured. Clock-flagged receipts are refused rather than trusted. *)
 let window_manifest ~root ~skew_tolerance_ms ~cycle ~member ~decision_lock_utc =
   let ( let* ) = Result.bind in
+  let* () =
+    check_unprotected ~cycle ~max_fhour:(List.fold_left max 0 Gefs_idx.required_fhours)
+  in
+  let* _ =
+    Result.map_error
+      (fun e -> "ledger failed verification: " ^ e)
+      (verify ~root ~skew_tolerance_ms)
+  in
   let* receipts = load_receipts ~root in
   let mine =
     List.filter_map
@@ -1391,7 +1511,13 @@ let window_manifest ~root ~skew_tolerance_ms ~cycle ~member ~decision_lock_utc =
                         member
                         fhour
                         s)
-                 | _ ->
+                 | None ->
+                   Error
+                     (Printf.sprintf
+                        "%s f%03d: no Date header, so the local clock was never checked"
+                        member
+                        fhour)
+                 | Some _ ->
                    let* idx_body = cas_get ~root c.idx_sha256 in
                    Ok
                      { Gefs_idx.fhour

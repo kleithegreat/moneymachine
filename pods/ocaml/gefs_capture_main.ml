@@ -127,7 +127,7 @@ let () =
       | Some hm ->
         (match String.split_on_char ':' hm with
          | [ h; m ] ->
-           (match int_of_string_opt h, int_of_string_opt m with
+           (match digits ~width:2 h, digits ~width:2 m with
             | Some h, Some m when h < 24 && m < 60 -> day0 + (((h * 60) + m) * 60_000)
             | _ -> die "--deadline-utc expects HH:MM")
          | _ -> die "--deadline-utc expects HH:MM")
@@ -140,12 +140,13 @@ let () =
         []
     in
     let receipts =
-      capture
-        ~root
-        ~transport:(Synthetic.transport server)
-        ~run_id:(synthetic_run_id ~cycle ~members ~fhours ~start_ms)
-        ~config:(default_config ~deadline_ms)
-        (plan ~cycle ~members ~fhours)
+      ok_or_die
+        (capture
+           ~root
+           ~transport:(Synthetic.transport server)
+           ~run_id:(synthetic_run_id ~cycle ~members ~fhours ~start_ms)
+           ~config:(default_config ~deadline_ms)
+           (plan ~cycle ~members ~fhours))
     in
     let captured =
       List.filter

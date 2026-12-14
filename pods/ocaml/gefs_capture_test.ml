@@ -41,12 +41,14 @@ let run
     | None -> synthetic_objects ~cycle ~members ~fhours
   in
   let server = Synthetic.make ~server_skew_ms ~start_ms objects faults in
-  capture
-    ~root
-    ~transport:(Synthetic.transport server)
-    ~run_id:(synthetic_run_id ~cycle ~members ~fhours ~start_ms)
-    ~config:(default_config ~deadline_ms)
-    (plan ~cycle ~members ~fhours)
+  expect_ok
+    "capture"
+    (capture
+       ~root
+       ~transport:(Synthetic.transport server)
+       ~run_id:(synthetic_run_id ~cycle ~members ~fhours ~start_ms)
+       ~config:(default_config ~deadline_ms)
+       (plan ~cycle ~members ~fhours))
 ;;
 
 let captured r =
@@ -321,6 +323,31 @@ let replace_first ~sub ~by s =
   go 0
 ;;
 
+(* Replaces every integer value of [field] with null. *)
+let null_ints ~field s =
+  let key = Printf.sprintf "\"%s\":" field in
+  let n = String.length key in
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i >= String.length s
+    then ()
+    else if i + n <= String.length s && String.sub s i n = key
+    then (
+      Buffer.add_string b key;
+      let j = ref (i + n) in
+      while !j < String.length s && s.[!j] >= '0' && s.[!j] <= '9' do
+        incr j
+      done;
+      if !j > i + n then Buffer.add_string b "null";
+      go !j)
+    else (
+      Buffer.add_char b s.[i];
+      go (i + 1))
+  in
+  go 0;
+  Buffer.contents b
+;;
+
 let test_tamper () =
   let root = tmp () in
   ignore (run ~root [ "gec00" ]);
@@ -333,31 +360,161 @@ let test_tamper () =
   let first = List.hd lines in
   let rest = List.tl lines in
   let c = captured (List.hd (expect_ok "load" (load_receipts ~root))) in
-  (* Backdating a receipt contradicts the range GET it claims to be. *)
-  let backdated =
+  (* Backdating only the epoch field leaves the ISO copy behind. *)
+  let backdate_ms line =
     replace_first
       ~sub:(Printf.sprintf "\"client_receipt_utc_ms\":%d" c.client_receipt_ms)
       ~by:(Printf.sprintf "\"client_receipt_utc_ms\":%d" (c.client_receipt_ms - 60_000))
-      first
+      line
+  in
+  write (String.concat "\n" (backdate_ms first :: rest) ^ "\n");
+  expect_err
+    "backdated ms"
+    ~mentions:"serialization"
+    (verify ~root ~skew_tolerance_ms:2_000);
+  (* Backdating both copies contradicts the range GET it claims to be. *)
+  let backdated =
+    replace_first
+      ~sub:
+        (Printf.sprintf "\"client_receipt_utc\":\"%s\"" (iso_of_ms c.client_receipt_ms))
+      ~by:
+        (Printf.sprintf
+           "\"client_receipt_utc\":\"%s\""
+           (iso_of_ms (c.client_receipt_ms - 60_000)))
+      (backdate_ms first)
   in
   write (String.concat "\n" (backdated :: rest) ^ "\n");
   expect_err "backdated" ~mentions:"range GET" (verify ~root ~skew_tolerance_ms:2_000);
+  expect_err "manifest refuses" ~mentions:"failed verification" (manifest root "gec00");
+  (* Stripping every Last-Modified must not let a receipt through. *)
+  write (String.concat "\n" (null_ints ~field:"last_modified_utc_ms" first :: rest) ^ "\n");
+  expect_err "no LM" ~mentions:"Last-Modified" (verify ~root ~skew_tolerance_ms:2_000);
+  (* Digests read from the ledger can neither crash nor escape the store. *)
+  List.iter
+    (fun bad ->
+       let forged =
+         replace_first
+           ~sub:(Printf.sprintf "\"idx_sha256\":\"%s\"" c.idx_sha256)
+           ~by:(Printf.sprintf "\"idx_sha256\":\"%s\"" bad)
+           first
+       in
+       write (String.concat "\n" (forged :: rest) ^ "\n");
+       expect_err
+         ("digest " ^ bad)
+         ~mentions:"invalid SHA-256"
+         (verify ~root ~skew_tolerance_ms:2_000))
+    [ ""; "../../../etc/passwd"; String.make 64 'A' ];
   (* Any other edit breaks the next line's link. *)
   let edited = replace_first ~sub:"\"poll_attempts\":" ~by:"\"poll_attempts\":1" first in
   write (String.concat "\n" (edited :: rest) ^ "\n");
   expect_err "edited" ~mentions:"chain" (verify ~root ~skew_tolerance_ms:2_000);
+  expect_err
+    "manifest refuses edit"
+    ~mentions:"failed verification"
+    (manifest root "gec00");
   (* Dropping a line breaks the sequence. *)
   write (String.concat "\n" (List.hd lines :: List.tl (List.tl lines)) ^ "\n");
   expect_err "dropped" ~mentions:"seq" (verify ~root ~skew_tolerance_ms:2_000);
   (* A swapped CAS blob is caught by its hash. *)
   write orig;
-  let blob = cas_path ~root c.slice_sha256 in
+  let blob = expect_ok "cas_path" (cas_path ~root c.slice_sha256) in
   let body = read_file blob in
   Out_channel.with_open_bin blob (fun oc -> Out_channel.output_string oc "GRIB");
   expect_err "blob" ~mentions:"hash mismatch" (verify ~root ~skew_tolerance_ms:2_000);
   (* Write-once: re-storing the true bytes reports the damage, never overwrites. *)
   expect_err "cas_put" ~mentions:"corrupt" (cas_put ~root body);
   check "not overwritten" (read_file blob = "GRIB")
+;;
+
+(* Review hardening: missing headers, protected cycles, missing ledger, CAS
+   digests, and parser edge cases. *)
+let test_hardening () =
+  let t24 = { cycle; member = "gec00"; fhour = 24 } in
+  let t30 = { cycle; member = "gec00"; fhour = 30 } in
+  (* A response without Last-Modified fails the target instead of capturing it. *)
+  let root = tmp () in
+  let faults =
+    [ Synthetic.Drop_header { key = grib_key t24; name = "last-modified" }
+    ; Synthetic.Drop_header { key = idx_key t30; name = "last-modified" }
+    ]
+  in
+  let rs = run ~root ~faults [ "gec00" ] in
+  List.iter
+    (fun t ->
+       match (find rs t.member t.fhour).outcome with
+       | Failed f -> expect_err "no LM reason" ~mentions:"Last-Modified" (Error f.reason)
+       | Captured _ -> fail "FAIL: captured without Last-Modified")
+    [ t24; t30 ];
+  ignore (captured (find rs "gec00" 36));
+  ignore (verify_ok "no-LM verify" root);
+  expect_err
+    "s3_last_modified_of"
+    ~mentions:"Last-Modified"
+    (s3_last_modified_of
+       (List.map
+          (fun x -> { x with x_last_modified_ms = None })
+          (find rs "gec00" 36).exchanges));
+  (* No Date header: the clock was never checked, so the manifest refuses. *)
+  let root = tmp () in
+  let faults =
+    List.concat_map
+      (fun t ->
+         [ Synthetic.Drop_header { key = idx_key t; name = "date" }
+         ; Synthetic.Drop_header { key = grib_key t; name = "date" }
+         ])
+      (plan ~cycle ~members:[ "gec00" ] ~fhours)
+  in
+  let rs = run ~root ~faults [ "gec00" ] in
+  check "no skew bound" (List.for_all (fun r -> r.max_clock_skew_ms = None) rs);
+  ignore (verify_ok "no-date verify" root);
+  expect_err "no-date manifest" ~mentions:"no Date header" (manifest root "gec00");
+  (* The library refuses protected cycles itself, before any request. *)
+  let sealed = expect_ok "sealed cycle" (parse_cycle ~date:"20261201" ~hour:12) in
+  let server = Synthetic.make ~start_ms [] [] in
+  expect_err
+    "capture sealed"
+    ~mentions:"sealed"
+    (capture
+       ~root:(tmp ())
+       ~transport:(Synthetic.transport server)
+       ~run_id:"x"
+       ~config:(default_config ~deadline_ms:(start_ms + 60_000))
+       (plan ~cycle:sealed ~members:[ "gec00" ] ~fhours:[ 24 ]));
+  expect_err
+    "manifest sealed"
+    ~mentions:"sealed"
+    (window_manifest
+       ~root
+       ~skew_tolerance_ms:2_000
+       ~cycle:sealed
+       ~member:"gec00"
+       ~decision_lock_utc:(default_lock_utc sealed));
+  (* A missing ledger is an error, not an empty success. *)
+  expect_err
+    "no ledger"
+    ~mentions:"no ledger"
+    (verify ~root:(tmp ()) ~skew_tolerance_ms:2_000);
+  (* Digest validation. *)
+  List.iter
+    (fun bad ->
+       expect_err ("cas_get " ^ bad) ~mentions:"invalid SHA-256" (cas_get ~root bad))
+    [ ""; "ab"; "../" ^ String.make 61 'a'; String.make 63 'a' ^ "/" ];
+  (* Signed or short time fields. *)
+  List.iter
+    (fun d -> expect_err ("http date " ^ d) ~mentions:"unparseable" (ms_of_http_date d))
+    [ "Thu, 15 Oct 2026 -1:-2:-3 GMT"
+    ; "Thu, 15 Oct 2026 15:56:4 GMT"
+    ; "Thu, +5 Oct 2026 15:56:04 GMT"
+    ; "Thu, 15 Oct 2026 15:56:0x GMT"
+    ];
+  check "digits" (digits ~width:2 "-5" = None && digits ~width:2 "05" = Some 5);
+  (* A 64-bit length whose top bit is set must not wrap to the slice size. *)
+  let m = Bytes.of_string (grib2_message ~seed:3 ~len:64) in
+  Bytes.set m 8 '\x80';
+  expect_err
+    "high-bit length"
+    ~mentions:"declared length"
+    (check_grib2_message (Bytes.to_string m))
 ;;
 
 let () =
@@ -371,7 +528,8 @@ let () =
   test_clock_skew ();
   test_faults ();
   test_tamper ();
+  test_hardening ();
   print_endline
     "gefs_capture_test OK: time, plan/guard, GRIB2 framing, 124-target capture, late \
-     publication, idx-before-grib, ETag restart, clock skew, faults, tamper"
+     publication, idx-before-grib, ETag restart, clock skew, faults, tamper, hardening"
 ;;
