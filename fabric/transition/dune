@@ -43,6 +43,12 @@
  (libraries ledger unix yojson))
 
 (executable
+ (name ledger_cli)
+ (public_name forecast-ledger)
+ (modules ledger_cli)
+ (libraries ledger yojson))
+
+(executable
  (name ledger_audit)
  (public_name ledger-audit)
  (modules ledger_audit)

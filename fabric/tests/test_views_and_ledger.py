@@ -28,7 +28,10 @@ def _run_ledger_audit(db_path: Path, *extra_args: str) -> tuple[int, dict[str, A
 
 
 def test_native_ledger_replay(tmp_path: Path) -> None:
-    """Replay original inputs, not the OCaml-normalized timestamps or citation strings."""
+    """Replay original inputs, not the OCaml-normalized timestamps or citation strings.
+
+    `ForecastLedger` now drives the native writer too, so Python recomputes formats and hashes.
+    """
     native, reference = tmp_path / "native.db", tmp_path / "reference.db"
     lines = subprocess.check_output(["ledger-parity", native]).splitlines()
     opening, *steps, summary = map(json.loads, lines)
@@ -49,6 +52,8 @@ def test_native_ledger_replay(tmp_path: Path) -> None:
                 rationale_citations=step["rationale_citations"],
             )
             assert entry.entry_hash == step["entry_hash"]
+            # Both writers are native now: Python's datetime stays the format oracle.
+            assert entry.submitted_at == now.astimezone(UTC).isoformat()
         else:
             assert step["op"] == "resolve"
             ledger.resolve_forecast(step["forecast_id"], step["outcome"], step["evidence_hash_input"])
@@ -60,6 +65,26 @@ def test_native_ledger_replay(tmp_path: Path) -> None:
         for table in ("ledger_origin", "forecasts", "resolutions"):
             query = f"SELECT * FROM {table} ORDER BY 1"
             assert py.execute(query).fetchall() == ml.execute(query).fetchall()
+        # ... and Python's json and hashlib the hash oracle for every stored row.
+        ml.row_factory = sqlite3.Row
+        prev = ForecastLedger.GENESIS_HASH
+        for row in ml.execute("SELECT * FROM forecasts ORDER BY seq"):
+            citations = row["rationale_citations"]
+            assert citations == json.dumps(json.loads(citations), sort_keys=True, separators=(",", ":"))
+            assert row["prev_hash"] == prev
+            prev = _raw_hash(
+                forecast_id=row["forecast_id"],
+                pod_id=row["pod_id"],
+                submitted_at=row["submitted_at"],
+                entity_id=row["entity_id"],
+                target_event=row["target_event"],
+                horizon_end=row["horizon_end"],
+                prob_estimate=row["prob_estimate"],
+                crowd_baseline=row["crowd_baseline"],
+                rationale_json=citations,
+                prev_hash=prev,
+            )
+            assert row["entry_hash"] == prev
     rc_native, audit_native = _run_ledger_audit(native)
     rc_ref, audit_ref = _run_ledger_audit(reference)
     assert rc_native == 0 and rc_ref == 0

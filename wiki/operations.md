@@ -57,7 +57,7 @@ python -m fabric --root data/fabric status
 # Run all causal, provenance, retraction, and hash-chain invariants
 python -m fabric --root data/fabric audit
 
-# Read-only OCaml ForecastLedger verification (exits 0 iff safe to cut over from Python)
+# Read-only OCaml ForecastLedger verification (exits 0 iff the native writer supports every row)
 nix run .#ledger-audit -- data/fabric/ledger.sqlite
 
 # Bridge synthetic or explicitly released poll logs or Hyperliquid captures into the fabric
