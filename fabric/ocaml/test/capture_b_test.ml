@@ -609,3 +609,248 @@ let%test_unit "DST boundaries, unzoned CT.gov timestamp, and EDGAR CAS dedup" =
     assert (
       List.for_all rows2 ~f:(fun r -> Capture_b.equal_state r.state Capture_b.Unchanged)))
 ;;
+
+(* Incremental ledger index: cost bounded by new rows, equivalence with a full
+   reread, and fail-closed append-only checks. *)
+
+let sample_sha = String.make 64 'a'
+
+let sample_summary : Capture_b.source -> Capture_b.summary = function
+  | Ctgov_version ->
+    Summary_ctgov_version
+      (Capture_b.parse_ctgov_version ctgov_version_json |> Result.ok_or_failwith)
+  | Ctgov_study ->
+    Summary_ctgov_study
+      (Capture_b.parse_ctgov_study ctgov_study_v1 |> Result.ok_or_failwith)
+  | Edgar_getcurrent ->
+    (match Capture_b.parse_edgar_atom edgar_atom_sample with
+     | Ok { entries = e :: _; _ } -> Summary_edgar_entry e
+     | _ -> failwith "sample feed")
+;;
+
+let synthetic_row ~source ~key ~receipt_s ~state : Capture_b.ledger_row =
+  let ns = Int64.(of_int receipt_s * 1_000_000_000L) in
+  let present = not (Capture_b.equal_state state Missing_or_withdrawn) in
+  { lab_fetch_start_utc_ns = ns
+  ; lab_receipt_complete_utc_ns = ns
+  ; source
+  ; entity_key = key
+  ; sha256_raw = (if present then Some sample_sha else None)
+  ; state
+  ; summary =
+      (if present
+       then sample_summary source
+       else Summary_absent { reason = "absent_from_sweep"; http_status = None })
+  }
+;;
+
+let all_sources = Capture_b.[ Ctgov_version; Ctgov_study; Edgar_getcurrent ]
+
+(* The index agrees with folding over a full [read_ledger] for every key. *)
+let index_matches_full_read index ~path ~keys =
+  let rows = Capture_b.read_ledger ~path |> Result.ok_or_failwith in
+  List.for_all all_sources ~f:(fun source ->
+    [%equal: string list]
+      (Capture_b.active_entities rows ~source)
+      (Capture_b.Ledger_index.active_entities index ~source)
+    && List.for_all keys ~f:(fun entity_key ->
+      [%equal: Capture_b.ledger_row option]
+        (Capture_b.latest_for_entity rows ~source ~entity_key)
+        (Capture_b.Ledger_index.latest index ~source ~entity_key)))
+;;
+
+let%expect_test "ledger index equals a full reread under random appends" =
+  with_temp_dir (fun root ->
+    let path = Filename.concat root "ledger.jsonl" in
+    let rng = Random.State.make [| 20261214 |] in
+    let keys = List.init 8 ~f:(sprintf "k%d") in
+    let long_lived = Capture_b.Ledger_index.create ~path in
+    let checks = ref 0 in
+    for _ = 1 to 200 do
+      let batch =
+        List.init (Random.State.int rng 4) ~f:(fun _ ->
+          synthetic_row
+            ~source:(List.random_element_exn ~random_state:rng all_sources)
+            ~key:(List.random_element_exn ~random_state:rng keys)
+              (* A narrow clock range forces ties and out-of-order receipts. *)
+            ~receipt_s:(1_800_000_000 + Random.State.int rng 20)
+            ~state:
+              (List.random_element_exn
+                 ~random_state:rng
+                 Capture_b.[ Unchanged; Modified; Missing_or_withdrawn ]))
+      in
+      Capture_b.append_ledger_rows ~path batch |> Result.ok_or_failwith;
+      if Random.State.int rng 3 = 0
+      then (
+        Capture_b.Ledger_index.refresh long_lived |> Result.ok_or_failwith;
+        assert (index_matches_full_read long_lived ~path ~keys);
+        incr checks)
+    done;
+    Capture_b.Ledger_index.refresh long_lived |> Result.ok_or_failwith;
+    let fresh = Capture_b.Ledger_index.create ~path in
+    Capture_b.Ledger_index.refresh fresh |> Result.ok_or_failwith;
+    printf
+      "checks=%d long_lived_matches=%b fresh_matches=%b same_rows=%b\n"
+      (!checks + 1)
+      (index_matches_full_read long_lived ~path ~keys)
+      (index_matches_full_read fresh ~path ~keys)
+      (Capture_b.Ledger_index.rows long_lived = Capture_b.Ledger_index.rows fresh));
+  [%expect {| checks=62 long_lived_matches=true fresh_matches=true same_rows=true |}]
+;;
+
+let%expect_test "per-capture ledger cost does not grow with ledger size" =
+  let measure n =
+    with_temp_dir (fun root ->
+      let ledger_path = Filename.concat root "ledger.jsonl" in
+      (* Prior history written by another process, not through this index. *)
+      Capture_b.append_ledger_rows
+        ~path:ledger_path
+        (List.init n ~f:(fun i ->
+           synthetic_row
+             ~source:Edgar_getcurrent
+             ~key:(sprintf "h%08d" i)
+             ~receipt_s:(1_700_000_000 + i)
+             ~state:Modified))
+      |> Result.ok_or_failwith;
+      let index = Capture_b.Ledger_index.shared ~path:ledger_path in
+      let capture minute =
+        let before = Capture_b.Ledger_index.bytes_read index in
+        let rows, _ =
+          Capture_b.capture_edgar_feed
+            ~root
+            ~ledger_path
+            ~lab_fetch_start_utc_ns:(ts (sprintf "2026-10-19T10:%02d:00-04:00" minute))
+            ~lab_receipt_complete_utc_ns:
+              (ts (sprintf "2026-10-19T10:%02d:01-04:00" minute))
+            edgar_atom_sample
+          |> Result.ok_or_failwith
+        in
+        ( Capture_b.Ledger_index.bytes_read index - before
+        , List.map rows ~f:(fun r -> Capture_b.state_to_string r.state) )
+      in
+      let cold, cold_states = capture 0 in
+      let warm = List.init 5 ~f:(fun i -> fst (capture (i + 1))) in
+      (* One foreign row appended between captures is read, and nothing else. *)
+      let foreign =
+        synthetic_row
+          ~source:Edgar_getcurrent
+          ~key:"foreign0"
+          ~receipt_s:1_900_000_000
+          ~state:Modified
+      in
+      Capture_b.append_ledger_row ~path:ledger_path foreign |> Result.ok_or_failwith;
+      let after_foreign, last_states = capture 10 in
+      let foreign_len =
+        String.length (Yojson.Safe.to_string (Capture_b.ledger_row_to_yojson foreign)) + 1
+      in
+      let full = Capture_b.read_ledger ~path:ledger_path |> Result.ok_or_failwith in
+      assert (
+        index_matches_full_read
+          index
+          ~path:ledger_path
+          ~keys:
+            [ "0001234567-26-000042"; "0000987654-26-000108"; "foreign0"; "h00000000" ]);
+      assert (Capture_b.Ledger_index.rows index = List.length full);
+      cold, cold_states, warm, after_foreign - foreign_len, last_states)
+  in
+  let small_cold, s_states, small_warm, small_foreign, s_last = measure 10 in
+  let large_cold, l_states, large_warm, large_foreign, l_last = measure 20_000 in
+  printf
+    "cold read grows: %b (%d -> %d bytes)\n"
+    (large_cold > 100 * small_cold)
+    small_cold
+    large_cold;
+  printf
+    "warm bytes per capture, 10 vs 20000 rows: %s vs %s\n"
+    (List.map small_warm ~f:Int.to_string |> String.concat ~sep:",")
+    (List.map large_warm ~f:Int.to_string |> String.concat ~sep:",");
+  printf
+    "foreign append overhead equal: %b; states %s/%s\n"
+    (small_foreign = large_foreign)
+    (String.concat ~sep:"," s_states)
+    (String.concat ~sep:"," s_last);
+  assert ([%equal: string list] s_states l_states);
+  assert ([%equal: string list] s_last l_last);
+  assert ([%equal: int list] small_warm large_warm);
+  [%expect
+    {|
+    cold read grows: true (3930 -> 7860000 bytes)
+    warm bytes per capture, 10 vs 20000 rows: 429,429,429,429,428 vs 429,429,429,429,428
+    foreign append overhead equal: true; states MODIFIED,MODIFIED/UNCHANGED,UNCHANGED
+    |}]
+;;
+
+let%expect_test "ledger index fails closed when history is altered" =
+  let scenario name alter =
+    with_temp_dir (fun root ->
+      let ledger_path = Filename.concat root "ledger.jsonl" in
+      let capture minute =
+        Capture_b.capture_edgar_feed
+          ~root
+          ~ledger_path
+          ~lab_fetch_start_utc_ns:(ts (sprintf "2026-10-19T10:%02d:00-04:00" minute))
+          ~lab_receipt_complete_utc_ns:(ts (sprintf "2026-10-19T10:%02d:01-04:00" minute))
+          edgar_atom_sample
+      in
+      ignore (capture 0 |> Result.ok_or_failwith : _ * _);
+      ignore (capture 1 |> Result.ok_or_failwith : _ * _);
+      alter ledger_path;
+      let size_before = (Core_unix.stat ledger_path).st_size in
+      let result = capture 2 in
+      let size_after = (Core_unix.stat ledger_path).st_size in
+      let msg =
+        match result with
+        | Ok _ -> "accepted"
+        | Error e ->
+          (* Drop the temp path so the expectation is stable. *)
+          (match String.substr_index e ~pattern:"ledger.jsonl" with
+           | Some i ->
+             String.drop_prefix e (i + String.length "ledger.jsonl")
+             |> String.lstrip ~drop:(fun c -> Char.equal c ':' || Char.equal c ' ')
+           | None -> e)
+      in
+      printf "%s: %s (appended=%b)\n" name msg (Int64.( <> ) size_after size_before))
+  in
+  let rewrite path f =
+    let contents = In_channel.read_all path in
+    Out_channel.with_file path ~f:(fun oc -> Out_channel.output_string oc (f contents))
+  in
+  scenario "untouched" (fun _ -> ());
+  scenario "foreign append" (fun path ->
+    Capture_b.append_ledger_row
+      ~path
+      (synthetic_row
+         ~source:Ctgov_study
+         ~key:"x"
+         ~receipt_s:1_800_000_000
+         ~state:Missing_or_withdrawn)
+    |> Result.ok_or_failwith);
+  scenario "truncated" (fun path ->
+    rewrite path (fun s ->
+      String.prefix s (String.rindex_exn (String.drop_suffix s 1) '\n' + 1)));
+  scenario "last row edited in place" (fun path ->
+    (* Same length, still valid: only the indexed tail bytes can reveal it. *)
+    rewrite path (fun s ->
+      let start = String.rindex_exn (String.drop_suffix s 1) '\n' + 1 in
+      String.prefix s start
+      ^ String.substr_replace_all
+          (String.drop_prefix s start)
+          ~pattern:"26-000108"
+          ~with_:"26-000109"));
+  scenario "replaced by a copy" (fun path ->
+    let tmp = path ^ ".tmp" in
+    Out_channel.write_all tmp ~data:(In_channel.read_all path);
+    Core_unix.rename ~src:tmp ~dst:path);
+  scenario "torn trailing row" (fun path ->
+    Out_channel.with_file path ~append:true ~f:(fun oc ->
+      Out_channel.output_string oc {|{"lab_fetch_start_utc_ns":|}));
+  [%expect
+    {|
+    untouched: accepted (appended=true)
+    foreign append: accepted (appended=true)
+    truncated: shrank from 1666 to 1237 bytes since it was indexed (appended=false)
+    last row edited in place: line 4 changed since it was indexed (appended=false)
+    replaced by a copy: was replaced since it was indexed (appended=false)
+    torn trailing row: ends with an incomplete row (appended=false)
+    |}]
+;;

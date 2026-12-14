@@ -168,6 +168,42 @@ val latest_for_entity
 
 val active_entities : ledger_row list -> source:source -> string list
 
+(** Incremental view of one ledger file: the latest row per source and entity,
+    as [latest_for_entity] would compute it from [read_ledger]. A refresh reads
+    only the bytes appended since the last one, so the per-capture cost is
+    bounded by the new rows, not by the ledger's length.
+
+    The capture functions below keep one shared index per ledger path for the
+    life of the process. Each capture refreshes, decides states and appends
+    while holding the ledger's exclusive lock.
+
+    A refresh fails closed, and leaves the index unchanged, if the file was
+    replaced (inode changed), shrank, no longer ends with the row last indexed,
+    ends with an incomplete row, or holds a malformed row. It does not reread
+    earlier bytes: [read_ledger] remains the full validation. *)
+module Ledger_index : sig
+  type t
+
+  val create : path:string -> t
+
+  (** The index used by the capture functions for [path] in this process. *)
+  val shared : path:string -> t
+
+  val path : t -> string
+  val refresh : t -> (unit, string) Result.t
+  val latest : t -> source:source -> entity_key:string -> ledger_row option
+  val active_entities : t -> source:source -> string list
+
+  (** Bytes of the ledger file indexed so far. *)
+  val offset : t -> int
+
+  (** Rows indexed so far. *)
+  val rows : t -> int
+
+  (** Bytes this index has read from disk, cumulative. A cost counter for tests. *)
+  val bytes_read : t -> int
+end
+
 val check_row_eligibility
   :  ?is_business_day:(Date.t -> bool)
   -> cutoff_utc_ns:int64
