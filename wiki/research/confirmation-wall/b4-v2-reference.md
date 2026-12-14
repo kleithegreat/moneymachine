@@ -12,18 +12,18 @@ Kernel2 step 5a test 1 ([brief](../../../audit/program/briefs/3-kernel-v2.md), Â
 
 ## Desktop procedure
 
-Run from the repository root with `zstd` on `PATH`. `MPFR` is `data/stage6/c64-reference-mpfr` (or its restore copy), and its `out/<market>/mk-*.json` files are the market exports.
+Run from the repository root with `zstd` on `PATH`. `MPFR` is `data/stage6/c64-reference-mpfr` (or its restore copy), and its `out/<market>/mk-*.json` files are the market exports. `OLD` is stage 6's stored glibc reference, `data/stage6/c64-reference`.
 
 ```sh
 REFMM=$(nix build --builders '' --no-link --print-out-paths .#refmm-mpfr)
-nix run --builders '' .#refreplay -- run "$REFMM" audit/stage6 MPFR/out NEW        # one host; seals NEW
-# several hosts: `run ... NEW k n` for each shard k of n, merge the NEW trees, then:
-nix run --builders '' .#refreplay -- seal "$REFMM" audit/stage6 MPFR/out NEW
+nix run --builders '' .#refreplay -- run "$REFMM" audit/stage6 MPFR/out OLD NEW    # one host; seals NEW
+# several hosts: `run ... OLD NEW k n` for each shard k of n, merge the NEW trees, then:
+nix run --builders '' .#refreplay -- seal "$REFMM" audit/stage6 MPFR/out OLD NEW
 nix run --builders '' .#refreplay -- verify NEW MPFR audit/stage6                    # part 1: plain items identical
 nix run --builders '' .#refreplay -- verify NEW OLD audit/stage6 counts-only         # diff counts vs stage 6's glibc streams
 ```
 
-`run` refuses a refmm whose `numeric-policy` is not `mpfr-binary64` and an `audit/stage6` corpus whose hash does not match its manifest. `seal` requires every `(market, item)` verdict, then writes `manifest.json`, with the refmm, source, corpus and market-export hashes, and `SHA256SUMS`. It prints the hash of `SHA256SUMS` for [decisions](../../../audit/decisions.md). `verify` re-hashes both trees, requires identical market exports, and fails if any program without `sum`/`mean`/`std` differs. Programs with those windows are only counted. Plan disk space before running: the v1 MPFR reference takes 24 GB.
+`run` refuses a refmm whose `numeric-policy` is not `mpfr-binary64` and an `audit/stage6` corpus whose hash does not match its manifest. `seal` requires every `(market, item)` verdict, then writes `manifest.json` and `SHA256SUMS`. The manifest records the refmm, source, corpus and market-export hashes, and `old_reference_sha256`: the hash of `OLD/SHA256SUMS`, which Kernel2's `b4_local` uses to pin stage 6's stored streams. It prints the hash of `SHA256SUMS` for [decisions](../../../audit/decisions.md). `verify` re-hashes both trees, requires identical market exports, and fails if any program without `sum`/`mean`/`std` differs. Programs with those windows are only counted. Plan disk space before running: the v1 MPFR reference takes 24 GB.
 
 ## Limits
 

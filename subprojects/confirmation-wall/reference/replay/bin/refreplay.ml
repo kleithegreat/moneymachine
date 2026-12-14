@@ -1,13 +1,15 @@
 (* refreplay: B4's version-2 reference over the frozen C6.4 corpus. See
    wiki/research/confirmation-wall/b4-v2-reference.md.
 
-     refreplay run REFMM AUDIT MARKETS OUT [SHARD COUNT]
-     refreplay seal REFMM AUDIT MARKETS OUT
+     refreplay run REFMM AUDIT MARKETS STAGE6 OUT [SHARD COUNT]
+     refreplay seal REFMM AUDIT MARKETS STAGE6 OUT
      refreplay verify V2 OLD AUDIT [counts-only]
 
    REFMM is the refmm-mpfr package (bin/refmm, share/refmm/{numeric-policy,SOURCE_SHA256SUMS}).
    AUDIT holds c64-corpus.jsonl and c64-manifest.json. MARKETS/<market>/mk-*.json are the market
-   exports (the stored MPFR reference's out/ directory has them). `run` without a shard seals OUT;
+   exports (the stored MPFR reference's out/ directory has them). STAGE6 is stage 6's stored glibc
+   reference (data/stage6/c64-reference); the manifest records the hash of its SHA256SUMS as
+   old_reference_sha256. `run` without a shard seals OUT;
    with one it writes only that shard's items, and `seal` checks and seals the merged directory. *)
 
 open Replay
@@ -25,17 +27,18 @@ let setup refmm_dir audit markets_dir =
   refmm, corpus_sha256, items, markets
 ;;
 
-let seal_out refmm corpus_sha256 items markets markets_dir out =
-  let manifest = manifest ~refmm ~corpus_sha256 ~markets ~markets_dir in
+let seal_out refmm corpus_sha256 items markets markets_dir stage6 out =
+  let manifest = manifest ~refmm ~corpus_sha256 ~markets ~markets_dir ~stage6 in
   let hash = seal ~out ~manifest ~items ~markets in
   Printf.printf "B4 v2 reference SHA256SUMS: %s\n%!" hash
 ;;
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
-  | [ "run"; refmm_dir; audit; markets_dir; out ] ->
+  | [ "run"; refmm_dir; audit; markets_dir; stage6; out ] ->
     let refmm, corpus_sha256, items, markets = setup refmm_dir audit markets_dir in
     check "OUT must be fresh" (not (Sys.file_exists out));
+    check "STAGE6/SHA256SUMS exists" (Sys.file_exists (path stage6 "SHA256SUMS"));
     mkdir_p out;
     replay
       ~exe:refmm.exe
@@ -43,9 +46,10 @@ let () =
       ~markets_dir
       ~out
       (jobs items markets ~shard:0 ~count:1);
-    seal_out refmm corpus_sha256 items markets markets_dir out
-  | [ "run"; refmm_dir; audit; markets_dir; out; shard; count ] ->
+    seal_out refmm corpus_sha256 items markets markets_dir stage6 out
+  | [ "run"; refmm_dir; audit; markets_dir; stage6; out; shard; count ] ->
     let refmm, _, items, markets = setup refmm_dir audit markets_dir in
+    check "STAGE6/SHA256SUMS exists" (Sys.file_exists (path stage6 "SHA256SUMS"));
     let shard = int_of_string shard
     and count = int_of_string count in
     check "0 <= SHARD < COUNT" (0 <= shard && shard < count);
@@ -56,10 +60,10 @@ let () =
       ~markets_dir
       ~out
       (jobs items markets ~shard ~count)
-  | [ "seal"; refmm_dir; audit; markets_dir; out ] ->
+  | [ "seal"; refmm_dir; audit; markets_dir; stage6; out ] ->
     let refmm, corpus_sha256, items, markets = setup refmm_dir audit markets_dir in
     check "OUT not sealed yet" (not (Sys.file_exists (path out "SHA256SUMS")));
-    seal_out refmm corpus_sha256 items markets markets_dir out
+    seal_out refmm corpus_sha256 items markets markets_dir stage6 out
   | "verify" :: v2 :: old :: audit :: rest ->
     let counts_only =
       match rest with
@@ -95,7 +99,7 @@ let () =
     if c.differ_plain <> [] && not counts_only then exit 1
   | _ ->
     prerr_endline
-      "usage: refreplay run REFMM AUDIT MARKETS OUT [SHARD COUNT] | refreplay seal REFMM \
-       AUDIT MARKETS OUT | refreplay verify V2 OLD AUDIT [counts-only]";
+      "usage: refreplay run REFMM AUDIT MARKETS STAGE6 OUT [SHARD COUNT] | refreplay \
+       seal REFMM AUDIT MARKETS STAGE6 OUT | refreplay verify V2 OLD AUDIT [counts-only]";
     exit 2
 ;;

@@ -570,20 +570,46 @@ let () =
        (`Assoc [ "corpus_sha256", `String (sha256_string corpus_text) ]));
   let markets_dir = path tmp "markets" in
   let refreplay = env "REFREPLAY" in
+  let _, items = corpus audit in
+  (* Stage 6's stored glibc reference, in the layout of data/stage6/c64-reference. *)
+  let stage6 = path tmp "stage6" in
+  replay
+    ~exe:glibc
+    ~command:"run"
+    ~markets_dir
+    ~out:stage6
+    (jobs items [ "S1" ] ~shard:0 ~count:1);
+  write_sums stage6 (List.map (path "out") (files (path stage6 "out")));
   let one = path tmp "v2-one" in
-  run refreplay [ "run"; mpfr_dir; audit; markets_dir; one ];
+  (match
+     run
+       refreplay
+       [ "run"; mpfr_dir; audit; markets_dir; path tmp "no-stage6"; path tmp "x" ]
+   with
+   | () -> fail "run sealed without stage 6's SHA256SUMS"
+   | exception Failure _ -> ());
+  run refreplay [ "run"; mpfr_dir; audit; markets_dir; stage6; one ];
+  let pinned =
+    to_string
+      (member "old_reference_sha256" (Yojson.Safe.from_file (path one "manifest.json")))
+  in
+  check
+    "manifest pins stage 6's SHA256SUMS"
+    (pinned = sha256_file (path stage6 "SHA256SUMS"));
+  ok
+    "manifest.json records old_reference_sha256, stage 6's SHA256SUMS; run refuses \
+     without it";
   let sums = read (path one "SHA256SUMS") in
   check "every item stored" (List.length (lines sums) = (List.length programs * 2) - 1 + 2);
   (* Two shards into one directory, then sealed: the same bytes. *)
   let two = path tmp "v2-two" in
-  run refreplay [ "run"; mpfr_dir; audit; markets_dir; two; "1"; "2" ];
-  run refreplay [ "run"; mpfr_dir; audit; markets_dir; two; "0"; "2" ];
-  run refreplay [ "seal"; mpfr_dir; audit; markets_dir; two ];
+  run refreplay [ "run"; mpfr_dir; audit; markets_dir; stage6; two; "1"; "2" ];
+  run refreplay [ "run"; mpfr_dir; audit; markets_dir; stage6; two; "0"; "2" ];
+  run refreplay [ "seal"; mpfr_dir; audit; markets_dir; stage6; two ];
   check "sharded = single run" (read (path two "SHA256SUMS") = sums);
   ok "refreplay run, and two shards sealed, give the same SHA256SUMS";
   (* A stage 6 + MPFR reference in the same layout, as x4_reference_local stores it. *)
   let old = path tmp "v1-mpfr" in
-  let _, items = corpus audit in
   replay
     ~exe:mpfr
     ~command:"run"

@@ -321,7 +321,14 @@ let seal ~out ~manifest ~items ~markets =
   sha256_file (path out "SHA256SUMS")
 ;;
 
-let manifest ~refmm ~corpus_sha256 ~markets ~markets_dir =
+(* [stage6] is stage 6's stored glibc reference (data/stage6/c64-reference): the hash of its
+   SHA256SUMS is recorded as old_reference_sha256, the old evidence B4's diff counts are against,
+   so kernel2's b4_local need not assume it. *)
+let manifest ~refmm ~corpus_sha256 ~markets ~markets_dir ~stage6 =
+  let stage6_sums = path stage6 "SHA256SUMS" in
+  check
+    ("stage 6's reference has SHA256SUMS: " ^ stage6_sums)
+    (Sys.file_exists stage6_sums);
   `Assoc
     [ "numeric_policy", `String refmm.numeric_policy
     ; "machine", `String "v2"
@@ -330,6 +337,7 @@ let manifest ~refmm ~corpus_sha256 ~markets ~markets_dir =
     ; "reference_source_sha256", `String (sha256_file refmm.source_sums)
     ; "reference_source", `String (read refmm.source_sums)
     ; "corpus_sha256", `String corpus_sha256
+    ; "old_reference_sha256", `String (sha256_file stage6_sums)
     ; ( "market_exports_sha256"
       , `Assoc
           (List.map
