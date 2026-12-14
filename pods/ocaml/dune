@@ -132,6 +132,11 @@
  (modules exact_subset))
 
 (executable
+ (name exact_subset_ext)
+ (public_name exact-subset-ext)
+ (modules exact_subset_ext))
+
+(executable
  (name payroll_probe)
  (public_name payroll-probe)
  (modules payroll_probe))
@@ -151,6 +156,7 @@
  (action
   (progn
    (run %{exe:exact_subset.exe} --test)
+   (run %{exe:exact_subset_ext.exe} --test)
    (run %{exe:payroll_probe.exe} --test)
    (run %{exe:panama_probe.exe} --test)
    (run %{exe:gefs_probe.exe} --test))))
