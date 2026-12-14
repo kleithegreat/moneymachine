@@ -86,7 +86,7 @@ A Nix flake sees only tracked files, so `git add -N` new ones first. `nix build 
 - **Root flake checks** (`flake.nix`, `checks.x86_64-linux`):
   - **Python & data fabric:** `style` (Ruff + `ty`), `fabric`, `ingest`, `ops`.
   - **OCaml & wiki:** `mmfabric-tests`, `fabric-ocaml-style`, `ledger-transitions`, `pod-experiments`, `operations`, `mmrec-tests`, `recorder-style`, `mmwiki-tests`, `wiki-style`.
-  - **Lean proofs:** `fabric-proofs` (`fabric/lean`), `lean-proofs` (`subprojects/confirmation-wall/reference`).
+  - **Lean proofs:** `fabric-proofs` (`fabric/lean`), `ledger-model-replay` (OCaml ledger traces through the Lean model), `lean-proofs` (`subprojects/confirmation-wall/reference`).
   - **Manifests, papers, & repo hygiene:** `workload-boundaries`, `volume-table`, `feed-plan`, `deployer`, `archive-fixture`, `progress-cap`, `whitepapers`, `whitepaper-copies`.
 - **The `local` pytest marker** (`pyproject.toml`): tests that need this PC (reading real `data/`, killing forked processes, or reading git history). `nix flake check` skips them; `nix run .#test` runs them here.
 - **Builders:** the three nodes (`prodesk5`, `gmktec`, `prodesk7`) are Nix remote builders for this PC. `prodesk7` holds every live recording, so its builds run inside `mmtest.slice` (5 GiB memory with no swap, CPUs 0–9, idle CPU weight, I/O caps) with `ProtectHome` and PVCs/k3s inaccessible; Nix's sandbox isolates everything else. Nothing of the project is kept on a node outside the Nix store.

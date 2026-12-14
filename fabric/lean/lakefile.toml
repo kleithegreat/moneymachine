@@ -1,6 +1,11 @@
 name = "fabric"
-defaultTargets = ["Fabric"]
+defaultTargets = ["Fabric", "ledger-spec"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
 name = "Fabric"
+
+# Replays `ledger-trace` output through the Fabric.Ledger model (wiki/systems/ledger.md).
+[[lean_exe]]
+name = "ledger-spec"
+root = "Fabric.LedgerReplay"
