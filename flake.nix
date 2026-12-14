@@ -165,6 +165,11 @@
             installPhase = "touch $out";
           };
         };
+      # B4's version-2 reference with MPFR, and its replay harness.
+      refV2For = pkgs: import ./subprojects/confirmation-wall/reference {
+        inherit pkgs;
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) lean refmm;
+      };
       # OCaml markdown wiki and repository docs server (`wiki/server/`).
       mmwikiFor = pkgs:
         let
@@ -372,6 +377,7 @@
           buildPhase = "export HOME=$TMPDIR; lake build";
           installPhase = "install -D .lake/build/bin/refmm $out/bin/refmm";
         };
+        inherit (refV2For pkgs) refmm-mpfr refreplay;
         mmrec = (mmrecFor pkgs).package;
         mmfabric = (mmfabricFor pkgs).package;
         mmwiki = (mmwikiFor pkgs).package;
@@ -492,6 +498,7 @@
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };
           ops = pytestCheck { name = "ops"; paths = "ops"; };
           lean-proofs = self.packages.${system}.refmm;
+          refreplay-tests = (refV2For pkgs).tests;
           mmrec-tests = (mmrecFor pkgs).tests;
           recorder-style = (mmrecFor pkgs).style;
         };

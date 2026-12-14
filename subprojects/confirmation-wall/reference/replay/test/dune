@@ -1,0 +1,14 @@
+(test
+ (name replay_test)
+ (libraries replay yojson unix)
+ (deps
+  %{exe:../bin/refreplay.exe}
+  (env_var REFMM_GLIBC)
+  (env_var REFMM_MPFR)
+  (env_var REF_SIM)
+  (env_var REF_SIMV2))
+ (action
+  (setenv
+   REFREPLAY
+   %{dep:../bin/refreplay.exe}
+   (run %{test}))))
