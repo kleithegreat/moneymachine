@@ -34,6 +34,8 @@ structure NumOps (α : Type) where
   toExact : α → Option Rat
   ofExact : Rat → α
   toBits : α → UInt64
+  /-- Opt in to compact window storage only with a lossless round trip. -/
+  packable : Option (PLift (∀ x, ofBits (toBits x) = x)) := none
 
 namespace NumOps
 variable {α : Type} (N : NumOps α)
@@ -93,6 +95,7 @@ def bitsOps : NumOps UInt64 where
   toExact := Engine.Exact.decode
   ofExact := Engine.Exact.nearestBits
   toBits a := a
+  packable := some ⟨fun _ => rfl⟩
 
 /-- A type's numbers: the one `NumOps` the machine runs on. -/
 class Numbers (α : Type) where

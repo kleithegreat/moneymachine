@@ -66,15 +66,15 @@ theorem timeInv_listing (s : State) (e : Event) (rules : Rules) (h : TimeInv s.c
   obtain ⟨_, ⟨o', _, rfl⟩⟩ := hx
   simp
 
-theorem timeInv_arrive (s : State) (w : Wish) (rest : List Wish) (hS : SInv ({ s with wishes := w :: rest } : State).core)
-    (h : TimeInv ({ s with wishes := w :: rest } : State).core) :
-    TimeInv ({ (arriveWish s w).1 with wishes := rest } : State).core := by
+theorem timeInv_arrive (s : State) (w : Wish) (rest : List Wish) (hS : SInv ({ s with wishQ := .ofList (w :: rest) } : State).core)
+    (h : TimeInv ({ s with wishQ := .ofList (w :: rest) } : State).core) :
+    TimeInv ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core := by
   have fr := arriveWish_frame s w
   have hcy : (arriveWish s w).1.acct.cycles = s.acct.cycles := arrival_cycles s w
   have hacc : ∀ k, (arriveWish s w).1.acct.cycle k = s.acct.cycle k := by
     intro k; unfold Acct.cycle; rw [hcy]
-  have hlog : ∀ l', ({ (arriveWish s w).1 with wishes := rest } : State).core.log = some l' →
-      ∃ l : Log, ({ s with wishes := w :: rest } : State).core.log = some l.core ∧ s.log = some l ∧
+  have hlog : ∀ l', ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.log = some l' →
+      ∃ l : Log, ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core ∧ s.log = some l ∧
         l'.steps = l.steps ++ arrivalSteps s w ∧ l'.placed = l.placed ++ arrivalPlaced s w ∧ l'.ticks = l.ticks := by
     intro l' hl'
     obtain ⟨l, hs, rfl⟩ := arrive_decomp s w rest l' hl'

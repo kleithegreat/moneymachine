@@ -15,26 +15,28 @@ open Engine.Orders (Wish)
 def keysOf (inView : List Bool) (slots : Nat) : List (Nat × Nat) :=
   (List.range inView.length).flatMap fun c => if inView.getD c false then (List.range slots).map (c, ·) else []
 
-theorem keysOf_nodup (inView : List Bool) (slots : Nat) : (keysOf inView slots).Nodup := by
-  unfold keysOf List.Nodup
+theorem keysOf_sorted (inView : List Bool) (slots : Nat) : (keysOf inView slots).Pairwise slotBefore := by
+  unfold keysOf
   rw [List.pairwise_flatMap]
   refine ⟨?_, ?_⟩
   · intro c _
     split
     · rw [List.pairwise_map]
-      exact List.nodup_range.imp fun hab h => hab (by simpa using congrArg Prod.snd h)
+      exact List.pairwise_lt_range.imp fun hab => Or.inr ⟨rfl, hab⟩
     · exact List.Pairwise.nil
-  · refine (List.nodup_range).imp ?_
+  · refine List.pairwise_lt_range.imp ?_
     intro a b hab x hx y hy
     split at hx
     · split at hy
       · simp only [List.mem_map] at hx hy
         obtain ⟨_, _, rfl⟩ := hx
         obtain ⟨_, _, rfl⟩ := hy
-        intro h
-        exact hab (by simpa using congrArg Prod.fst h)
+        exact Or.inl hab
       · simp at hy
     · simp at hx
+
+theorem keysOf_nodup (inView : List Bool) (slots : Nat) : (keysOf inView slots).Nodup :=
+  (keysOf_sorted inView slots).imp (by intro a b h eq; subst b; simp [slotBefore] at h)
 
 theorem getD_map_range {β : Type} (f : Nat → β) (d : β) (n c : Nat) (h : c < n) :
     ((List.range n).map f).getD c d = f c := by
@@ -98,7 +100,7 @@ theorem tickBody_batch (u : State) (time : Int) :
               u.mach)).wishes.map (fun x => wishFor p u.vacct time u.cfg.lambda x.1 x.2.1 x.2.2)
         else []
       | none => []) := by
-    unfold tickBody decidesAt
+    unfold tickBody tickBodyFrom decidesAt
     cases u.prog <;> simp only [viewMarkArr_eq] <;> rfl
   rw [hrec]
   cases hp : u.prog with
@@ -130,9 +132,9 @@ theorem tickAt_log (s : State) (time : Int) :
     (tickAt s time).1.log.map Log.core = s.log.map fun l =>
       { l.core with wishes := l.wishes ++ (tickAt s time).2.2.wishes, ticks := l.ticks ++ [(time, tickView s time)] } := by
   cases hl : s.log with
-  | none => simp [tickAt_eq, tickBody, withLog, tickPre, aged, releaseEffects, release, hl]
+  | none => simp [tickAt_eq, tickBody, tickBodyFrom, withLog, tickPre, aged, releaseEffects, release, hl]
   | some l =>
-    simp [tickAt_eq, tickBody, withLog, tickPre, aged, releaseEffects, release, hl, Log.core, tickView, inViewOf]
+    simp [tickAt_eq, tickBody, tickBodyFrom, withLog, tickPre, aged, releaseEffects, release, hl, Log.core, tickView, inViewOf]
     intros
     rfl
 

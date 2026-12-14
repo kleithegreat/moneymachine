@@ -85,9 +85,10 @@ theorem foldl_drainOne_rel (l : List Wish) (a b : StateOf α × String) (h : Rel
 theorem drain_nolog (s t : StateOf α) (h : Nolog s t) (b : Int) :
     (drain t b).2 = (drain s b).2 ∧ Nolog (drain s b).1 (drain t b).1 := by
   obtain ⟨x, rfl⟩ := h
+  rw [drain_eq, drain_eq]
   have := foldl_drainOne_rel (s.wishes.takeWhile fun w => decide (w.arrives < b))
-    ({ s with wishes := s.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
-    ({ { s with log := x } with wishes := { s with log := x }.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
+    ({ s with wishQ := .ofList (s.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
+    ({ { s with log := x } with wishQ := .ofList (s.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
     ⟨⟨x, rfl⟩, rfl⟩
   exact ⟨this.2.symm, this.1⟩
 
@@ -195,7 +196,7 @@ theorem advanceRec_nolog (s t : State) (h : Nolog s t) (e : Event) (r : Reading)
   have hs := settle_nolog e.time Rows.empty s t h
   have ha := applyPayload_nolog _ _ hs.2 e r
   refine ⟨?_, ?_⟩
-  · unfold advanceRec
+  · unfold advanceRec applyAfter
     simp only [hs.1, ha.1]
   · rw [advanceRec_state, advanceRec_state]
     exact after_nolog _ _ (settleR_nolog s t h e.time) e r
@@ -312,9 +313,9 @@ theorem finishFull_nolog (s t : State) (h : Nolog s t) :
     have ht : t.rejected = none := by rw [hr, hs]
     have hset := settle_nolog s.cfg.stop Rows.empty s t h
     have e1 : finishFull s = ((settle s s.cfg.stop Rows.empty).1, (settle s s.cfg.stop Rows.empty).2.1,
-        "{\"ok\":" ++ okText (settle s s.cfg.stop Rows.empty).1) := by simp [finishFull, hs]
+        "{\"ok\":" ++ okText (settle s s.cfg.stop Rows.empty).1) := by simp [finishFull, settleRows, hs]
     have e2 : finishFull t = ((settle t s.cfg.stop Rows.empty).1, (settle t s.cfg.stop Rows.empty).2.1,
-        "{\"ok\":" ++ okText (settle t s.cfg.stop Rows.empty).1) := by simp [finishFull, ht, hst]
+        "{\"ok\":" ++ okText (settle t s.cfg.stop Rows.empty).1) := by simp [finishFull, settleRows, ht, hst]
     rw [e1, e2]
     obtain ⟨y, hy⟩ := hset.2
     refine ⟨?_, hset.2⟩

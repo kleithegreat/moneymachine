@@ -70,7 +70,7 @@ theorem emit_veffects (s : State) (t : Int) (es : List Engine.World.Effect) :
     intro l
     induction l with
     | nil => intro acc; simp
-    | cons e l ih => intro acc; simp only [List.foldl_cons, List.map_cons]; rw [ih]; simp [emitOne, logged]
+    | cons e l ih => intro acc; simp only [List.foldl_cons, List.map_cons]; rw [ih]; simp [emitOne, logged, StateOf.veffects]
   exact this es (s, "")
 
 theorem arriveWish_acct (s : State) (w : Wish) :
@@ -121,10 +121,10 @@ theorem drain_worldEq (s u : State) (hw : WorldEq s u) (hc : s.cfg = u.cfg) (hp 
     (hq : s.wishes = u.wishes) (b : Int) :
     WorldEq (drain s b).1 (drain u b).1 ∧
       ∃ L, (drain s b).1.veffects = s.veffects ++ L ∧ (drain u b).1.veffects = u.veffects ++ L := by
-  unfold drain
+  simp only [drain_eq]
   have := foldl_drainOne_worldEq (s.wishes.takeWhile fun w => decide (w.arrives < b))
-    ({ s with wishes := s.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
-    ({ u with wishes := u.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
+    ({ s with wishQ := .ofList (s.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
+    ({ u with wishQ := .ofList (u.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
     ⟨hw.acct, hw.rules, hw.ended, hw.coins⟩ hc hp
   rw [hq] at this ⊢
   exact this
@@ -154,8 +154,8 @@ theorem foldl_drainOne_known (P : Int → Prop) (l : List Wish) : ∀ (acc : Sta
 
 theorem drain_known (P : Int → Prop) (s : State) (b : Int) (hP : ∀ w ∈ s.wishes, P w.arrives) :
     ∃ L, (drain s b).1.veffects = s.veffects ++ L ∧ ∀ x ∈ L, ∃ a, P a ∧ x.known = a + s.cfg.delta := by
-  unfold drain
-  exact foldl_drainOne_known P _ ({ s with wishes := s.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
+  simp only [drain_eq]
+  exact foldl_drainOne_known P _ ({ s with wishQ := .ofList (s.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
     (fun w hw => hP w ((List.takeWhile_sublist _).subset hw))
 
 end Engine.Machine

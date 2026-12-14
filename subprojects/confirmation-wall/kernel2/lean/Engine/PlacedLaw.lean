@@ -125,14 +125,14 @@ theorem foldl_drainOne_ext (l : List Wish) : ∀ acc : StateOf α × String, PlE
   | cons w l ih => intro acc; exact (drainOne_ext acc w).trans (ih _)
 
 theorem drain_ext (s : StateOf α) (b : Int) : PlExt s (drain s b).1 := by
-  unfold drain
+  simp only [drain_eq]
   have h := foldl_drainOne_ext (s.wishes.takeWhile fun w => decide (w.arrives < b))
-    ({ s with wishes := s.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
+    ({ s with wishQ := .ofList (s.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
   exact PlExt.trans (PlExt.of_log rfl) h
 
 theorem tickAt_ext [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : PlExt s (tickAt s time).1 := by
   apply PlExt.of_placed
-  cases hl : s.log <;> simp [loggedPlaced, tickAt, tickBody, withLog, aged, releaseEffects, release, hl]
+  cases hl : s.log <;> simp [loggedPlaced, tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release, hl]
 
 theorem fireRec_ext [Engine.Lang.Numbers α] (n : Nat) :
     ∀ (s : StateOf α) (acc : Rows) (recs : List TickRecord), PlExt s (fireRec n s acc recs).1 := by
@@ -140,7 +140,7 @@ theorem fireRec_ext [Engine.Lang.Numbers α] (n : Nat) :
   | zero => intro s acc recs; exact PlExt.refl _
   | succ n ih =>
     intro s acc recs
-    simp only [fireRec]
+    simp only [fireRec_step]
     cases hn : s.nextTick with
     | none => exact PlExt.refl _
     | some time =>

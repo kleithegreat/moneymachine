@@ -33,10 +33,10 @@ theorem r1_base {program header : String} {initial : State} (h : start program h
   refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
   all_goals first
     | (intro l hl; simp [StateOf.core, StateOf.recast, initialState, Log.empty, Log.core] at hl; subst hl; simp)
-    | (intro w hw; simp [StateOf.core, StateOf.recast, initialState] at hw)
-    | simp [StateOf.core, StateOf.recast, initialState]
+    | (intro w hw; simp [StateOf.core, StateOf.recast, initialState, StateOf.wishes] at hw)
+    | simp [StateOf.core, StateOf.recast, initialState, StateOf.wishes]
   · intro coin slot a ha
-    simp [StateOf.core, StateOf.recast, initialState] at ha
+    simp [StateOf.core, StateOf.recast, initialState, StateOf.wishes] at ha
   · intro ms hms
     simp [StateOf.core, StateOf.recast, initialState] at hms
     subst hms

@@ -45,7 +45,7 @@ theorem drain_cfg (s : State) (b : Int) : (drain s b).1.cfg = s.cfg := by
   exact foldl_cfg drainOne (fun acc w => by simp [drainOne, arriveWish_cfg]) _ _
 
 theorem tickBody_cfg (s : State) (t : Int) : (tickBody s t).1.cfg = s.cfg := by
-  simp [tickBody, withLog_cfg]
+  simp [tickBody, tickBodyFrom, withLog_cfg]
 
 theorem aged_cfg (s : State) : (aged s).cfg = s.cfg := rfl
 
@@ -55,9 +55,9 @@ theorem tickAt_cfg (s : State) (t : Int) : (tickAt s t).1.cfg = s.cfg := by
 theorem fireRec_cfg (n : Nat) (s : State) (acc : Rows) (recs : List TickRecord) :
     (fireRec n s acc recs).1.cfg = s.cfg := by
   induction n generalizing s acc recs with
-  | zero => simp [fireRec]
+  | zero => simp [fireRec_zero]
   | succ n ih =>
-    simp only [fireRec]
+    simp only [fireRec_step]
     split
     · rename_i time ms _
       rw [ih]
@@ -78,7 +78,7 @@ theorem applyPayload_cfg (s : State) (e : Event) (r : Reading) : (applyPayload s
   all_goals simp [withPending_cfg]
 
 theorem advance_cfg (s : State) (e : Event) (r : Reading) : (advance s e r).1.cfg = s.cfg := by
-  unfold advance advanceRec
+  unfold advance settleRows applyAfter
   simp [settle_cfg, applyPayload_cfg, pushHistory_cfg]
 
 theorem reject_cfg (s : State) (c : String) (t : Int) (d : String) : (s.reject c t d).cfg = s.cfg := rfl

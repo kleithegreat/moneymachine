@@ -142,6 +142,13 @@
  (lint
   (pps ppx_js_style)))
 
+(test
+ (name step5a_test)
+ (modules step5a_test)
+ (libraries events_support mm2_lean digestif str)
+ (lint
+  (pps ppx_js_style)))
+
 (library
  (name local_support)
  (modules local_support)

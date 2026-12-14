@@ -15,7 +15,7 @@ open Engine.Orders (Wish Order Book Placement CycleStep OrderFill Trigger)
 
 theorem tickBody_sent_cycle (s : State) (t : Int) : ∀ w ∈ (tickBody s t).2.2.wishes, w.cycle = s.vacct.cycle w.coin := by
   intro w hw
-  simp only [tickBody] at hw
+  simp only [tickBody, tickBodyFrom] at hw
   split at hw
   · have hw' := mem_of_ite_nil hw
     simp only [List.mem_map] at hw'
@@ -24,18 +24,18 @@ theorem tickBody_sent_cycle (s : State) (t : Int) : ∀ w ∈ (tickBody s t).2.2
   · simp at hw
 
 theorem tickAt_vacct (s : State) (time : Int) : (tickAt s time).1.vacct =
-    (s.veffects.filter fun l => decide (l.known ≤ time)).foldl (fun a l => a.apply s.cfg.fees l.time l.effect) s.vacct := by
-  simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+    (s.veffects.takeWhile fun l => decide (l.known ≤ time)).foldl (fun a l => a.apply s.cfg.fees l.time l.effect) s.vacct := by
+  simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release, Fifo.span_eq, StateOf.veffects]
 
 theorem tickAt_veffects (s : State) (time : Int) :
-    (tickAt s time).1.veffects = s.veffects.filter fun l => !decide (l.known ≤ time) := by
-  simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+    (tickAt s time).1.veffects = s.veffects.dropWhile fun l => decide (l.known ≤ time) := by
+  simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release, Fifo.span_eq, StateOf.veffects, Fifo.items_ofList]
 
 theorem tickAt_sent_cycle (s : State) (time : Int) :
     ∀ w ∈ (tickAt s time).2.2.wishes, w.cycle = (tickAt s time).1.vacct.cycle w.coin := by
   intro w hw
   have h := tickBody_sent_cycle (tickPre s time) time w hw
-  rw [tickAt_vacct]
+  simp only [tickAt, tickBody, tickBodyFrom, withLog]
   exact h
 
 theorem timeInv_tick (s : State) (time ms : Int) (hn : s.nextTick = some time) (hB : BInv s.core) (hS : SInv s.core)
@@ -60,9 +60,9 @@ theorem timeInv_tick (s : State) (time ms : Int) (hn : s.nextTick = some time) (
     refine release_fold hS hc s.cfg.fees time s.cfg.delta s.acct hsh.2.1 (hS.mono l.core hc) _ ?_ ?_ s.vacct hshv.2.1
       (h.va l.core hc) ?_
     · intro x hx
-      simpa using (List.mem_filter.1 hx).2
+      simpa using List.all_eq_true.mp List.all_takeWhile x hx
     · intro x hx
-      exact h.ve l.core hc x (List.mem_filter.1 hx).1
+      exact h.ve l.core hc x ((List.takeWhile_sublist _).subset hx)
     · intro st hst k hk hlt
       obtain ⟨tk, htk, hle⟩ := h.vt l.core hc st hst k hk hlt
       have hle' : st.time + s.cfg.delta ≤ tk.1 := hle
@@ -80,7 +80,7 @@ theorem timeInv_tick (s : State) (time ms : Int) (hn : s.nextTick = some time) (
     show VE l'.steps (tickAt s time).1.cfg.delta (tickAt s time).1.veffects
     rw [hcfg, tickAt_veffects, e1]
     intro x hx
-    exact hv x (List.mem_filter.1 hx).1
+    exact hv x ((List.dropWhile_sublist _).subset hx)
   · intro l' hl' st hst k hk hlt
     obtain ⟨l, hc, e1, _, e3⟩ := hlog l' hl'
     rw [e1] at hst

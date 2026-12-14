@@ -104,19 +104,19 @@ theorem stepCount_of_log {α : Type} (s : StateOf α) (l : Log) (hs : s.log = so
 theorem getElem?_append_lt {α : Type} (l m : List α) (j : Nat) (h : j < l.length) : (l ++ m)[j]? = l[j]? :=
   List.getElem?_append_left h
 
-theorem sinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : SInv ({ s with wishes := w :: rest } : State).core) :
-    SInv ({ (arriveWish s w).1 with wishes := rest } : State).core := by
+theorem sinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : SInv ({ s with wishQ := .ofList (w :: rest) } : State).core) :
+    SInv ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core := by
   have fr := arriveWish_frame s w
   have hcy : (arriveWish s w).1.acct.cycles = s.acct.cycles := arrival_cycles s w
-  have hlog : ∀ l', ({ (arriveWish s w).1 with wishes := rest } : State).core.log = some l' →
-      ∃ l : Log, ({ s with wishes := w :: rest } : State).core.log = some l.core ∧ s.log = some l ∧
+  have hlog : ∀ l', ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.log = some l' →
+      ∃ l : Log, ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core ∧ s.log = some l ∧
         l'.steps = l.steps ++ arrivalSteps s w ∧ l'.placed = l.placed ++ arrivalPlaced s w ∧ l'.fills = l.fills := by
     intro l' hl'
     obtain ⟨l, hs, rfl⟩ := arrive_decomp s w rest l' hl'
     exact ⟨l, by simp [StateOf.core, hs], hs, rfl, rfl, rfl⟩
-  have hacct : ({ (arriveWish s w).1 with wishes := rest } : State).core.acct.cycles = s.acct.cycles := hcy
-  have hprev : ({ (arriveWish s w).1 with wishes := rest } : State).core.previous = s.previous := fr.previous
-  have hnames : ({ (arriveWish s w).1 with wishes := rest } : State).core.cfg.names.length = s.cfg.names.length := by
+  have hacct : ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.acct.cycles = s.acct.cycles := hcy
+  have hprev : ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.previous = s.previous := fr.previous
+  have hnames : ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.cfg.names.length = s.cfg.names.length := by
     show (arriveWish s w).1.cfg.names.length = _
     rw [fr.cfg]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩

@@ -23,10 +23,148 @@ structure Tick (α : Type) where
   time : Int
   exactInput : Nat → String → Option Nat → Option Rat := fun _ _ _ => none
 
+/-- Slots grow on first use. Popping either end only changes indices. -/
+structure Ring (β : Type) where
+  cap : Nat
+  data : Array β := #[]
+  head : Nat := 0
+  len : Nat := 0
+  deriving DecidableEq, Repr
+
+def Ring.pop {β} (r : Ring β) : Ring β :=
+  { r with head := (r.head + 1) % r.cap, len := r.len - 1 }
+
+def Ring.push {β} (r : Ring β) (x : β) : Ring β :=
+  let i := (r.head + r.len) % r.cap
+  { r with len := r.len + 1, data := if i == r.data.size then r.data.push x else r.data.set! i x }
+
+def Ring.trim {β} (r : Ring β) (drop : β → Bool) : Nat → Nat
+  | 0 => 0
+  | k + 1 =>
+    if r.data[(r.head + k) % r.cap]?.any drop then r.trim drop k else k + 1
+
+inductive Agg (α : Type) where
+  | empty
+  | bad (k : Nat)
+  | good (k : Nat) (sum mean m2 : α)
+  deriving DecidableEq, Repr
+
+def Agg.len : Agg α → Nat
+  | .empty => 0
+  | .good k .. | .bad k => k
+
+variable (N : NumOps α)
+
+def Agg.ofOpt : Option α → Agg α
+  | none => .bad 1
+  | some x => .good 1 x x N.zero
+
+/-- A17: operands are chronological; neither the rounding order nor the empty identity is interchangeable. -/
+def Agg.combine : Agg α → Agg α → Agg α
+  | .empty, b => b
+  | a, .empty => a
+  | .good i s a x, .good j t b y =>
+    let k := i + j
+    let d := N.sub b a
+    let w := N.div (N.ofNat j) (N.ofNat k)
+    let mean := if N.finite d then N.add a (N.mul d w)
+      else N.add (N.mul (N.div (N.ofNat i) (N.ofNat k)) a) (N.mul w b)
+    .good k (N.add s t) mean (N.add (N.add x y) (N.mul (N.mul d d) (N.mul (N.ofNat i) w)))
+  | a, b => .bad (a.len + b.len)
+
+/-- Unboxed words for binary64; arbitrary number systems need not have a bit encoding. -/
+inductive Words (α : Type) where
+  | boxed (xs : Array α)
+  | bits (xs : ByteArray)
+  deriving DecidableEq
+
+instance [Repr α] : Repr (Words α) where
+  reprPrec w p := match w with
+    | .boxed a => reprPrec a p
+    | .bits a => reprPrec a.data p
+
+def Words.new (capacity : Nat) : Words α :=
+  if N.packable.isSome then .bits (.emptyWithCapacity (8 * capacity)) else .boxed #[]
+
+def Words.push : Words α → α → Words α
+  | .boxed a, x => .boxed (a.push x)
+  | .bits a, x =>
+    let b := N.toBits x
+    .bits ((((((((a.push b.toUInt8).push (b >>> 8).toUInt8).push (b >>> 16).toUInt8).push
+      (b >>> 24).toUInt8).push (b >>> 32).toUInt8).push (b >>> 40).toUInt8).push
+      (b >>> 48).toUInt8).push (b >>> 56).toUInt8)
+
+def Words.read : Words α → Nat → α
+  | .boxed a, i => a[i]?.getD N.zero
+  | .bits a, i =>
+    let byte := fun j => (a.get! (8 * i + j)).toUInt64
+    N.ofBits (byte 0 ||| byte 1 <<< 8 ||| byte 2 <<< 16 ||| byte 3 <<< 24 |||
+      byte 4 <<< 32 ||| byte 5 <<< 40 ||| byte 6 <<< 48 ||| byte 7 <<< 56)
+
+structure Swag (α : Type) where
+  front : Words α
+  frontLen : Nat
+  frontGoodLen : Nat
+  back : Words α
+  valid : ByteArray
+  backAgg : Agg α
+  deriving DecidableEq
+
+instance [Repr α] : Repr (Swag α) where
+  reprPrec q := reprPrec (q.front, q.frontLen, q.frontGoodLen, q.back, q.valid.data, q.backAgg)
+
+def Swag.new : Swag α := ⟨Words.new N 0, 0, 0, Words.new N 0, .empty, .empty⟩
+
+/-- Only store fields needed by the eventual query: `std` needs mean and m2, others one word.
+After the first missing value all longer suffixes are bad, represented by length alone. -/
+def Swag.flip (kind : Window) (back : Words α) (valid : ByteArray) :
+    Nat → Agg α → Words α → Words α × Nat
+  | _, .bad k, front => (front, k - 1)
+  | _, .empty, front => (front, 0)
+  | i, acc@(.good k s m v), front =>
+    let front := match kind with
+      | .sum => Words.push N front s
+      | .mean => Words.push N front m
+      | _ => Words.push N (Words.push N front m) v
+    match i with
+    | 0 => (front, k)
+    | j + 1 =>
+      if valid[i]! == 0 then (front, k)
+      else flip kind back valid j (Agg.combine N (.ofOpt N (some (Words.read N back i))) acc) front
+
+def Swag.push (kind : Window) (n : Nat) (q : Swag α) (x : Option α) : Swag α :=
+  let one := Agg.ofOpt N x
+  let k := q.backAgg.len
+  if q.frontLen == 0 && k == n then
+    -- The incoming tick is the virtual last slot; never allocate n+1 or combine index zero.
+    let (front, good) := flip N kind q.back q.valid (k - 1) one
+      (Words.new N (if kind == .std then 2 * n else n))
+    ⟨front, n, good, Words.new N n, .emptyWithCapacity n, .empty⟩
+  else
+    { q with frontLen := if q.frontLen + k ≥ n then q.frontLen - 1 else q.frontLen,
+             back := Words.push N q.back (x.getD N.zero), valid := q.valid.push (if x.isSome then 1 else 0),
+             backAgg := Agg.combine N q.backAgg one }
+
+def Swag.query (kind : Window) (n : Nat) (q : Swag α) : Option α :=
+  let k := q.frontLen
+  if k + q.backAgg.len < n then none else
+  let a := if k == 0 then Agg.empty else if k > q.frontGoodLen then .bad k else
+    let get := Words.read N q.front
+    match kind with
+    | .sum => .good k (get (k - 1)) N.zero N.zero
+    | .mean => .good k N.zero (get (k - 1)) N.zero
+    | _ => .good k N.zero (get (2 * k - 2)) (get (2 * k - 1))
+  match Agg.combine N a q.backAgg with
+  | .good _ s m v => N.keep (match kind with
+    | .sum => s
+    | .mean => m
+    | _ => N.sqrt (N.div v (N.ofNat n)))
+  | _ => none
+
 inductive Win (α : Type) where
-  | lag (k : Nat) (buf : List (Option α))
-  | sums (kind : Window) (n : Nat) (buf : List (Option α)) (sum sumsq : α) (nones sinceExact : Nat)
-  | extreme (isMax : Bool) (n seq : Nat) (lastNone : Option Nat) (dq : List (Nat × α))
+  | lag (buf : Ring (Option α))
+  | sums (kind : Window) (n : Nat) (q : Swag α)
+  | extreme (isMax : Bool) (seq lastNone : Nat) (dq : Ring (Nat × α))
   | ema (n : Nat) (alpha s : α) (seen : Nat)
   deriving DecidableEq, Repr
 
@@ -39,57 +177,36 @@ inductive NS (α : Type) where
 
 instance : Inhabited (NS α) := ⟨.stateless⟩
 
-variable (N : NumOps α)
-
 def Win.new : Window → Nat → Win α
-  | .lag, n => .lag n []
-  | .minOver, n => .extreme false n 0 none []
-  | .maxOver, n => .extreme true n 0 none []
+  | .lag, n => .lag { cap := n + 1 }
+  | .minOver, n => .extreme false 0 0 { cap := n }
+  | .maxOver, n => .extreme true 0 0 { cap := n }
   | .ema, n => .ema n (N.div (N.ofNat 2) (N.add (N.ofNat n) N.one)) N.zero 0
-  | w, n => .sums w n [] N.zero N.zero 0 0
+  | w, n => .sums w n (Swag.new N)
 
 /-- Σ as the left fold from −0.0 (SEMANTICS.md §1). -/
 def total (xs : List α) : α := xs.foldl N.add (N.neg N.zero)
 
 /-- One push: the window's new state and its output (SEMANTICS.md §6). -/
 def Win.push : Win α → Option α → Win α × Option α
-  | .lag k buf, x =>
-    let b := buf ++ [x]
-    let b := if b.length > k + 1 then b.drop 1 else b
-    (.lag k b, if b.length == k + 1 then b.head! else none)
-  | .sums kind n buf sum sumsq nones since, x =>
-    let (sum, sumsq, nones) := match x with
-      | some v => (N.add sum v, N.add sumsq (N.mul v v), nones)
-      | none => (sum, sumsq, nones + 1)
-    let b := buf ++ [x]
-    let (b, sum, sumsq, nones) := if b.length > n then
-        match b.head! with
-        | some v => (b.drop 1, N.sub sum v, N.sub sumsq (N.mul v v), nones)
-        | none => (b.drop 1, sum, sumsq, nones - 1)
-      else (b, sum, sumsq, nones)
-    let since := since + 1
-    let defined := b.filterMap id
-    let (since, sum, sumsq) := if since ≥ n then (0, total N defined, total N (defined.map fun v => N.mul v v))
-      else (since, sum, sumsq)
-    let out := if b.length < n || nones > 0 then none else
-      let m := N.div sum (N.ofNat n)
-      match kind with
-      | .sum => some sum
-      | .mean => some m
-      | _ => some (N.sqrt (N.max (N.sub (N.div sumsq (N.ofNat n)) (N.mul m m)) N.zero))
-    (.sums kind n b sum sumsq nones since, out)
-  | .extreme isMax n seq lastNone dq, x =>
+  | .lag buf, x =>
+    let b := (if buf.len == buf.cap then buf.pop else buf).push x
+    (.lag b, if b.len == b.cap then b.data[b.head]! else none)
+  | .sums kind n q, x =>
+    let q := Swag.push N kind n q x
+    (.sums kind n q, Swag.query N kind n q)
+  | .extreme isMax seq lastNone dq, x =>
     let seq := seq + 1
+    let expired := seq - dq.cap
+    let dq := if dq.len > 0 && dq.data[dq.head]?.any (·.1 ≤ expired) then dq.pop else dq
     let (lastNone, dq) := match x with
-      | none => (some seq, dq)
+      | none => (seq, dq)
       | some v =>
+        -- Non-strict dominance gives equal values (including opposite zeros) to the newest tick.
         let dominated := fun (e : Nat × α) => if isMax then N.le e.2 v else N.le v e.2
-        (lastNone, (dq.reverse.dropWhile dominated).reverse ++ [(seq, v)])
-    let start : Int := (seq : Int) - n + 1
-    let dq := dq.dropWhile fun (e : Nat × α) => (e.1 : Int) < start
-    let out := if start < 1 || (match lastNone with | some s => (s : Int) ≥ start | none => false) then none
-      else dq.head?.map (·.2)
-    (.extreme isMax n seq lastNone dq, out)
+        (lastNone, { dq with len := dq.trim dominated dq.len }.push (seq, v))
+    let out := if seq < dq.cap || lastNone > expired then none else dq.data[dq.head]?.map (·.2)
+    (.extreme isMax seq lastNone dq, out)
   | .ema n alpha s seen, x =>
     match x with
     | none => (.ema n alpha s seen, none)
@@ -187,6 +304,19 @@ def pointExact (t : Tick α) (n : Node) (R : Nat → Array (Option α)) (E : Nat
     Option Rat :=
   if t.inView c then evalExactNode N t c n (fun k => (R k)[c]!) (fun k => (E k)[c]!) else none
 
+/-- Clear the old cell before pushing, so the window arrays have one owner. -/
+def windowCells (inView : Nat → Bool) (value : Nat → Option α) :
+    Nat → Nat → Array (NS α) → Array (Option α) → Array (NS α) → Array (Option α) × Array (NS α)
+  | 0, _, _, vals, states => (vals, states)
+  | left + 1, c, old, vals, states =>
+    let s := old[c]!
+    let old := old.setIfInBounds c .stateless
+    let v := value c
+    let (s, out) := match s with
+      | .win w => if inView c then (let r := Win.push N w v; (NS.win r.1, r.2)) else (s, none)
+      | _ => (s, v)
+    windowCells inView value left (c + 1) old (vals.push out) (states.push s)
+
 /-- One node's raw row of a tick, before the finiteness filter, and its memory, from its arguments' rows. -/
 def nodeCore (t : Tick α) (n : Node) (count coins : Nat) (argRows : Nat → Array (Option α))
     (argExact : Nat → Array (Option Rat)) (ns : Array (NS α)) : Array (Option α) × Array (NS α) :=
@@ -213,12 +343,7 @@ def nodeCore (t : Tick α) (n : Node) (count coins : Nat) (argRows : Nat → Arr
         | _ => some (rank N values v)
     ((if xs.isEmpty then coinList.map fun _ => none else out).toArray, ns)
   | .op (.window _ _) _ =>
-    let cells := coinList.map fun c =>
-      let v := pointVal N t n argRows argExact c
-      match ns[c]! with
-      | .win w => if t.inView c then (let r := Win.push N w v; (r.2, NS.win r.1)) else (none, NS.win w)
-      | s => (v, s)
-    ((cells.map (·.1)).toArray, (cells.map (·.2)).toArray)
+    windowCells N t.inView (fun c => pointVal N t n argRows argExact c) coins 0 ns #[] #[]
   | _ => ((coinList.map fun c => pointVal N t n argRows argExact c).toArray, ns)
 
 /-- Every stored value passes the finiteness filter, and no coin out of view has one (SEMANTICS.md §1, §4). -/
@@ -274,6 +399,38 @@ def build (p : Program) (t : Tick α) (m : Mach α) : Nat → Mach α
     let b := build p t m k
     let r := nodeStep N t p.nodes[k]! m.count m.coins b.vals b.exacts m.ns[k]!
     { b with vals := b.vals.push r.1.1, exacts := b.exacts.push r.2, ns := b.ns.push r.1.2 }
+
+/-- The executable loop consumes each memory row before evaluating it. -/
+def buildLoop (p : Program) (t : Tick α) (count coins : Nat) :
+    Nat → Nat → Array (Array (NS α)) → Mach α → Mach α
+  | 0, _, _, b => b
+  | left + 1, k, old, b =>
+    let row := old[k]!
+    let old := old.setIfInBounds k #[]
+    let r := nodeStep N t p.nodes[k]! count coins b.vals b.exacts row
+    buildLoop p t count coins left (k + 1) old
+      { b with vals := b.vals.push r.1.1, exacts := b.exacts.push r.2, ns := b.ns.push r.1.2 }
+
+def buildLinear (p : Program) (t : Tick α) (m : Mach α) (n : Nat) : Mach α :=
+  buildLoop N p t m.count m.coins n 0 m.ns ⟨m.count, m.coins, #[], #[], #[]⟩
+
+/-- Keep the prefix equations for the row proofs. The compiler uses the proved equal tail loop. -/
+@[csimp] theorem build_eq_linear : @build = @buildLinear := by
+  funext α N p t m n
+  have loop : ∀ left k old, (∀ i, k ≤ i → old[i]! = m.ns[i]!) →
+      buildLoop N p t m.count m.coins left k old (build N p t m k) = build N p t m (k + left) := by
+    intro left
+    induction left with
+    | zero => intros; rfl
+    | succ left ih =>
+      intro k old h
+      rw [buildLoop, h k (Nat.le_refl k), show k + (left + 1) = k + 1 + left by omega]
+      apply ih (k + 1) (old.setIfInBounds k #[])
+      intro i hi
+      rw [← h i (by omega)]
+      simp only [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?,
+        Array.getElem?_setIfInBounds_ne (show k ≠ i by omega)]
+  simpa only [Nat.zero_add, buildLinear, build] using (loop n 0 m.ns (by intros; rfl)).symm
 
 def Mach.step (p : Program) (t : Tick α) (m : Mach α) : Mach α :=
   { build N p t m p.nodes.size with count := m.count + 1 }

@@ -255,11 +255,11 @@ def initialState (cfg : Config) (prog : Option Engine.Lang.Program) (tick : Opti
   let first := tick.map fun ms => (cfg.start + ms - 1) / ms * ms
   { cfg := { cfg with tickMs := tick }, count := 0, previous := none, ids := [], ended := [],
     rules := cfg.initialRules, coins := cfg.names.map fun _ => CoinState.fresh, nextTick := first,
-    traceLines := 0, rejected := none, prog := prog, pending := [],
+    traceLines := 0, rejected := none, prog := prog, pending := {},
     view := cfg.names.map fun _ => ViewCoin.fresh cfg.observations.length,
     mach := Engine.Lang.Mach.init Engine.Lang.bitsOps (prog.getD default) cfg.names.length,
     acct := Engine.World.Acct.initial cfg.cash cfg.names.length, vacct := Engine.World.Acct.initial cfg.cash cfg.names.length,
-    veffects := [], wishes := [], vage := cfg.names.map fun _ => none, log := none }
+    effectQ := .ofList [], wishQ := .ofList [], vage := cfg.names.map fun _ => none, log := none }
 
 /-- A run's first state: every coin listed with its header's rules, no event admitted, the clock at its first tick. -/
 def start (program header : String) : Except String State := do

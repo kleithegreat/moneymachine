@@ -5,6 +5,8 @@ import Engine.Policy
 import Engine.Lang.Eval
 import Engine.Rules
 import Engine.World
+import Engine.Fifo
+import Engine.StableHeap
 
 /-!
 # The machine of step 3 (KERNEL.md A18, A19; kernel-v2.md A3, A13)
@@ -84,14 +86,14 @@ structure Config where
 
 structure CoinState where
   lastQuote : Option Int
-  quotes : List Int
+  quotes : Option Int × Fifo Int
   price : Option Rat
   fundingHour : Option Int
   bid : Option Rat
   ask : Option Rat
   deriving Repr, DecidableEq
 
-def CoinState.fresh : CoinState := ⟨none, [], none, none, none, none⟩
+def CoinState.fresh : CoinState := ⟨none, (none, .ofList []), none, none, none, none⟩
 
 structure Fault where
   code : String
@@ -181,18 +183,22 @@ structure StateOf (α : Type) where
   traceLines : Nat
   rejected : Option Fault
   prog : Option Engine.Lang.Program
-  pending : List Pending
+  pending : StableHeap Pending
   view : List ViewCoin
   mach : Engine.Lang.Mach α
   acct : Engine.World.Acct
   vacct : Engine.World.Acct
-  veffects : List Logged
-  wishes : List Engine.Orders.Wish
+  effectQ : Fifo Logged
+  wishQ : Fifo Engine.Orders.Wish
   vage : List (Option Nat)
   log : Option Log
   deriving Repr, DecidableEq
 
 abbrev State := StateOf UInt64
+
+/-- List projections for the clock and order laws. -/
+def StateOf.wishes (s : StateOf α) := s.wishQ.items
+def StateOf.veffects (s : StateOf α) := s.effectQ.items
 
 def StateOf.reject {α : Type} (s : StateOf α) (code : String) (time : Int) (detail : String) : StateOf α :=
   { s with rejected := some ⟨code, time, detail⟩ }
@@ -462,20 +468,20 @@ def staleAt (gap : Int) (last : Option Int) (t : Int) : Bool :=
   | none => true
   | some q => decide (q + gap ≤ t)
 
-/-- The quote times a view may still need: every one after `t` and the newest one at or before it. -/
-def keepThrough (t : Int) : List Int → List Int
-  | [] => []
-  | x :: rest => if x ≤ t then [x] else x :: keepThrough t rest
+/-- Keep the most recently released time separately, so even a quiet tick
+does not have to look past it into a reversed rear. -/
+def quoteThrough (seen : Int) (q : Option Int × Fifo Int) : Option Int × Fifo Int :=
+  let (due, later) := q.2.span (· ≤ seen)
+  (due.getLast?.or q.1, later)
+
+def addQuote (clock : Bool) (time : Int) (c : CoinState) : Option Int × Fifo Int :=
+  if clock then (c.quotes.1, c.quotes.2.append [time]) else (none, .ofList [])
 
 /-- Replace the `n`th element. -/
 def modifyAt {α : Type} (f : α → α) : List α → Nat → List α
   | [], _ => []
   | x :: rest, 0 => f x :: rest
   | x :: rest, n + 1 => x :: modifyAt f rest n
-
-def insertPending (p : Pending) : List Pending → List Pending
-  | [] => [p]
-  | q :: rest => if p.known < q.known then p :: q :: rest else q :: insertPending p rest
 
 def lessRat (a b : Rat) : Bool := decide (a < b)
 
@@ -498,20 +504,19 @@ def takeView (cfg : Config) (v : ViewCoin) : PView → ViewCoin
   | .observation j bits =>
     let flow := match cfg.observations[j]? with | some o => o.flow | none => false
     let update (cell : SrcCell) : SrcCell :=
-      if flow then { cell with queue := cell.queue ++ [bits] } else { cell with held := some bits }
+      if flow then { cell with queue := bits :: cell.queue } else { cell with held := some bits }
     { v with srcs := modifyAt update v.srcs j }
 
 /-- Every event known by `time` that the view has not taken, in the order of `known` and then of the world (A18). -/
 def release (s : StateOf α) (time : Int) : StateOf α :=
-  let (ready, later) := s.pending.span (fun p => decide (p.known ≤ time))
+  let (ready, later) := s.pending.drain Pending.known time
   { s with pending := later,
            view := ready.foldl (fun view p => modifyAt (fun v => takeView s.cfg v p.what) view p.coin) s.view }
 
 /-- Every effect known by `time` that the view's account has not taken: the world's own function, applied again (A1). -/
 def releaseEffects (s : StateOf α) (time : Int) : StateOf α :=
-  let ready := s.veffects.filter fun l => decide (l.known ≤ time)
-  let later := s.veffects.filter fun l => !decide (l.known ≤ time)
-  { s with veffects := later, vacct := ready.foldl (fun a l => a.apply s.cfg.fees l.time l.effect) s.vacct }
+  let (ready, later) := s.effectQ.span (fun l => decide (l.known ≤ time))
+  { s with effectQ := later, vacct := ready.foldl (fun a l => a.apply s.cfg.fees l.time l.effect) s.vacct }
 
 /-! ### The account's numbers (A5, A6, A10) -/
 
@@ -626,7 +631,7 @@ def sourceValue [Engine.Lang.Numbers α] (s : StateOf α) (c : Nat) (name : Stri
   | some j, some v =>
     match s.cfg.observations[j]?, v.srcs[j]? with
     | some o, some cell =>
-      if o.flow then (if cell.queue.isEmpty then none else some (Engine.Lang.total N (cell.queue.map N.ofBits)))
+      if o.flow then (if cell.queue.isEmpty then none else some (Engine.Lang.total N (cell.queue.reverse.map N.ofBits)))
       else cell.held.map N.ofBits
     | _, _ => none
   | _, _ => none
@@ -663,8 +668,8 @@ def probeText [Engine.Lang.Numbers α] (p : Engine.Lang.Program) (m : Engine.Lan
 def tickCoin (cfg : Config) (time : Int) (c : CoinState) : CoinState × String × Bool × Bool :=
   let world := staleAt cfg.gap c.lastQuote time
   let seen := time - cfg.delta
-  let view := staleAt cfg.gap (c.quotes.find? (· ≤ seen)) seen
-  ({ c with quotes := keepThrough seen c.quotes }, fmtOpt c.price, world, view)
+  let q := quoteThrough seen c.quotes
+  ({ c with quotes := q }, fmtOpt c.price, world, staleAt cfg.gap q.1 seen)
 
 /-- Whether the view holds a coin stale at a tick: the quote it has taken, by the coin's quotes. -/
 def viewMarkAt (cfg : Config) (time : Int) (coins : List CoinState) (c : Nat) : Bool :=
@@ -751,7 +756,7 @@ def effectRow (s : StateOf α) (time : Int) : Effect → String
 def emitOne (time : Int) (acc : StateOf α × String) (effect : Effect) : StateOf α × String :=
   let row := effectRow acc.1 time effect
   let s' := { acc.1 with acct := acc.1.acct.apply acc.1.cfg.fees time effect,
-                         veffects := acc.1.veffects ++ [⟨time + acc.1.cfg.delta, time, effect⟩],
+                         effectQ := acc.1.effectQ.append [⟨time + acc.1.cfg.delta, time, effect⟩],
                          traceLines := acc.1.traceLines + 1 }
   (s', acc.2 ++ row)
 
@@ -809,18 +814,21 @@ def drainOne (acc : StateOf α × String) (w : Wish) : StateOf α × String :=
   let r := arriveWish acc.1 w
   (r.1, acc.2 ++ r.2)
 
-/-- A tick's wishes in A18's order, which they keep in the queue. -/
-def insertWish (w : Wish) : List Wish → List Wish
-  | [] => [w]
-  | v :: rest => if wishLe w v then w :: v :: rest else v :: insertWish w rest
-
-def orderWishes (sent : List Wish) : List Wish := sent.foldr insertWish []
+/-- A tick already sends in coin/slot order. Both halves preserve it. -/
+def orderWishes (sent : List Wish) : List Wish :=
+  let (first, rest) := sent.partition (·.reduceOnly)
+  first ++ rest
 
 /-- Every wish that arrives before `bound`, in the queue's order: by arrival, and within one tick's by A18's. -/
 def drain (s : StateOf α) (bound : Int) : StateOf α × String :=
-  let due := s.wishes.takeWhile fun w => decide (w.arrives < bound)
-  let later := s.wishes.dropWhile fun w => decide (w.arrives < bound)
-  due.foldl drainOne ({ s with wishes := later }, "")
+  let (due, later) := s.wishQ.span fun w => decide (w.arrives < bound)
+  due.foldl drainOne ({ s with wishQ := later }, "")
+
+theorem drain_eq (s : StateOf α) (b : Int) :
+    drain s b = (s.wishes.takeWhile (fun w => decide (w.arrives < b))).foldl drainOne
+      ({ s with wishQ := .ofList (s.wishes.dropWhile (fun w => decide (w.arrives < b))) }, "") := by
+  unfold drain
+  rw [Fifo.span_eq]; rfl
 
 /-! ### The clock -/
 
@@ -839,8 +847,10 @@ def aged (s : StateOf α) : StateOf α :=
     | some _, some k => some k
     | none, _ => none }
 
-/-- A tick from the state that has taken what is known by `time`. -/
-def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α × String × TickRecord :=
+/-- `old` owns the windows. The state captured by the input functions only
+needs its tick count. Only an instrumented consumer forces the record. -/
+def tickBodyFrom [Engine.Lang.Numbers α] (s : StateOf α) (old : Engine.Lang.Mach α) (time : Int) :
+    StateOf α × String × (Unit → TickRecord) :=
   let N : Engine.Lang.NumOps α := Engine.Lang.Numbers.ops
   let coinIdx := List.range s.coins.length
   let marks := s.coins.map (tickCoin s.cfg time)
@@ -851,8 +861,8 @@ def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α
     { inView := inView, input := sourceValue s, time := time,
       exactInput := fun c name slot => exactIn s time c (viewMark c) name slot }
   let mach := match s.prog with
-    | some p => Engine.Lang.Mach.step N p tick s.mach
-    | none => s.mach
+    | some p => Engine.Lang.Mach.step N p tick old
+    | none => old
   let eval := match s.prog with
     | some p => some (Engine.Lang.slotEvalAt N p s.coins.length tick mach)
     | none => none
@@ -875,12 +885,12 @@ def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α
       "tick\t" ++ toString time ++ "\t" ++ coinName s c ++ "\t" ++ m.2.1 ++ "\t" ++ fmtBool m.2.2.1 ++ "\t" ++
         "\t".intercalate ((fields c).drop 2)  ++ "\n"
     | none => ""
-  let record : TickRecord :=
+  let record : Unit → TickRecord := fun _ =>
     { time := time, view := coinIdx.map fun c => (inView c, viewMark c),
       vals := mach.vals.map fun row => row.map fun x => x.map N.toBits, exacts := mach.exacts, wishes := sent,
       row := (coinIdx.filter inView).flatMap fields }
   let s' := { s with coins := marks.map (·.1), view := s.view.map clearInterval, mach := mach,
-                     wishes := s.wishes ++ orderWishes sent,
+                     wishQ := s.wishQ.append (orderWishes sent),
                      traceLines := s.traceLines + (coinIdx.filter inView).length }
   let s'' := withLog s' fun l =>
     { l with
@@ -892,19 +902,55 @@ def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α
         (time, c, sampleAt l.history (time - s.cfg.delta) c) }
   (s'', "".intercalate rows, record)
 
+def tickBody [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α × String × TickRecord :=
+  let r := tickBodyFrom s s.mach time
+  (r.1, r.2.1, r.2.2 ())
+
 def tickAt [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) : StateOf α × String × TickRecord :=
   tickBody (aged (releaseEffects (release s time) time)) time
 
-/-- Fire up to `n` ticks, each after the wishes that arrive before it, keeping each tick's record. -/
-def fireRec [Engine.Lang.Numbers α] : Nat → StateOf α → Rows → List TickRecord → StateOf α × Rows × List TickRecord
-  | 0, s, acc, recs => (s, acc, recs)
+private theorem detach_ns [Engine.Lang.Numbers α] (s : StateOf α) (time : Int) :
+    tickBodyFrom { s with mach := { s.mach with ns := #[] } } s.mach time =
+      tickBodyFrom s s.mach time := by
+  have src : sourceValue { s with mach := { s.mach with ns := #[] } } = sourceValue s := rfl
+  have ex : exactIn { s with mach := { s.mach with ns := #[] } } = exactIn s := rfl
+  simp only [tickBodyFrom, src, ex, coinName]
+
+/-- One clock fold. The production accumulator is `none`; snapshots cons in reverse. -/
+def fireLoop [Engine.Lang.Numbers α] :
+    Nat → StateOf α → Rows → Option (List TickRecord) → StateOf α × Rows × List TickRecord
+  | 0, s, acc, recs => (s, acc, (recs.getD []).reverse)
   | n + 1, s, acc, recs =>
     match s.nextTick, s.cfg.tickMs with
     | some time, some ms =>
       let (s0, arrived) := drain s time
-      let (s', rows, record) := tickAt s0 time
-      fireRec n { s' with nextTick := some (time + ms) } (acc ++ ⟨"", arrived ++ rows⟩) (recs ++ [record])
-    | _, _ => (s, acc, recs)
+      let pre := aged (releaseEffects (release s0 time) time)
+      let old := pre.mach
+      let (s', rows, record) := tickBodyFrom { pre with mach := { old with ns := #[] } } old time
+      fireLoop n { s' with nextTick := some (time + ms) } (acc ++ ⟨"", arrived ++ rows⟩)
+        (recs.map (record () :: ·))
+    | _, _ => (s, acc, (recs.getD []).reverse)
+
+def fireRec [Engine.Lang.Numbers α] (n : Nat) (s : StateOf α) (acc : Rows) (recs : List TickRecord) :=
+  fireLoop n s acc (some recs.reverse)
+
+theorem fireRec_zero [Engine.Lang.Numbers α] (s : StateOf α) (acc : Rows) (recs : List TickRecord) :
+    fireRec 0 s acc recs = (s, acc, recs) := by simp [fireRec, fireLoop]
+
+theorem fireRec_step [Engine.Lang.Numbers α] (n : Nat) (s : StateOf α) (acc : Rows) (recs : List TickRecord) :
+    fireRec (n + 1) s acc recs =
+      match s.nextTick, s.cfg.tickMs with
+      | some time, some ms =>
+        let (s0, arrived) := drain s time
+        let (s', rows, record) := tickAt s0 time
+        fireRec n { s' with nextTick := some (time + ms) } (acc ++ ⟨"", arrived ++ rows⟩) (recs ++ [record])
+      | _, _ => (s, acc, recs) := by
+  unfold fireRec
+  rw [fireLoop]
+  cases s.nextTick <;> cases s.cfg.tickMs <;> simp only [Option.getD_some, List.reverse_reverse,
+    List.reverse_append, List.reverse_singleton, List.singleton_append, Option.map_some]
+  rw [detach_ns]
+  rfl
 
 /-- How many ticks lie strictly before `bound` (and inside the horizon). -/
 def ticksBefore (s : StateOf α) (bound : Int) : Nat :=
@@ -921,13 +967,37 @@ def settle [Engine.Lang.Numbers α] (s : StateOf α) (bound : Int) (acc : Rows) 
   let d := drain r.1 bound
   (d.1, r.2.1 ++ ⟨"", d.2⟩, r.2.2)
 
+def settleRows [Engine.Lang.Numbers α] (s : StateOf α) (bound : Int) : StateOf α × Rows :=
+  let r := settle s bound Rows.empty
+  (r.1, r.2.1)
+
+def settleExec [Engine.Lang.Numbers α] (s : StateOf α) (bound : Int) : StateOf α × Rows :=
+  let r := fireLoop (ticksBefore s bound) s Rows.empty none
+  let d := drain r.1 bound
+  (d.1, r.2.1 ++ ⟨"", d.2⟩)
+
+@[csimp] theorem settleRows_eq : @settleRows = @settleExec := by
+  funext α num s bound
+  have erase : ∀ n (a : StateOf α) rows recs,
+      (fireLoop n a rows recs).1 = (fireLoop n a rows none).1 ∧
+      (fireLoop n a rows recs).2.1 = (fireLoop n a rows none).2.1 := by
+    intro n
+    induction n with
+    | zero => intros; exact ⟨rfl, rfl⟩
+    | succ n ih =>
+      intro a rows recs
+      simp only [fireLoop]
+      cases a.nextTick <;> cases a.cfg.tickMs <;> first | exact ⟨rfl, rfl⟩ | exact ih _ _ _
+  have h := erase (ticksBefore s bound) s Rows.empty (some [])
+  simp only [settleRows, settle, fireRec, List.reverse_nil, h.1, h.2, settleExec]
+
 /-! ### One event -/
 
 def sideWord (seller : Bool) : String := if seller then "sell" else "buy"
 
 /-- The view's copy of an event, to be taken at its `known`; a run with no program has no view and makes none. -/
 def withPending (s : StateOf α) (e : Event) (what : Unit → PView) : StateOf α :=
-  if s.prog.isSome then { s with pending := insertPending ⟨e.coin, e.known, what ()⟩ s.pending } else s
+  if s.prog.isSome then { s with pending := s.pending.push Pending.known ⟨e.coin, e.known, what ()⟩ } else s
 
 /-- The effect of an admitted event on a coin and the trace rows it writes, from what admission read of it. -/
 def applyPayload (s : StateOf α) (e : Event) (reading : Reading) : StateOf α × String :=
@@ -964,7 +1034,7 @@ def applyPayload (s : StateOf α) (e : Event) (reading : Reading) : StateOf α �
         fmtRat p ++ "\t" ++ fmtRat z ++ "\t" ++ fmtBool stale ++ "\n")
   | .quote bid bidSize ask askSize sizeScale =>
     let c' : CoinState :=
-      { c with lastQuote := some e.time, quotes := if clock then e.time :: c.quotes else [],
+      { c with lastQuote := some e.time, quotes := addQuote clock e.time c,
                price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }
     (withPending { s with coins := setAt s.coins e.coin c' } e
         (fun _ => .quote (ofUnits 8 bid) (ofUnits sizeScale bidSize) (ofUnits 8 ask) (ofUnits sizeScale askSize)),
@@ -979,21 +1049,26 @@ def newIds (s : StateOf α) (e : Event) : List (Nat × Int) :=
   | .trade id _ _ _ => (e.coin, id) :: kept
   | _ => kept
 
-/-- An admitted event: the clock to its time, then its own effect and rows. -/
-def advanceRec [Engine.Lang.Numbers α] (s : StateOf α) (e : Event) (reading : Reading) :
-    StateOf α × Rows × List TickRecord :=
-  let (s1, ticks, records) := settle s e.time Rows.empty
+def applyAfter (s1 : StateOf α) (ticks : Rows) (e : Event) (reading : Reading) : StateOf α × Rows :=
+  let ids := newIds s1 e
   let (s2, row) := applyPayload s1 e reading
   let s3 := pushHistory s2 e.time
   let own := match reading with
     | .listing _ => 0
     | _ => if row.isEmpty then 0 else 1
-  ({ s3 with count := s3.count + 1, previous := some e, ids := newIds s1 e, traceLines := s3.traceLines + own },
-    ticks ++ ⟨"", row⟩, records)
+  ({ s3 with count := s3.count + 1, previous := some e, ids := ids, traceLines := s3.traceLines + own },
+    ticks ++ ⟨"", row⟩)
+
+/-- An admitted event: the clock to its time, then its own effect and rows. -/
+def advanceRec [Engine.Lang.Numbers α] (s : StateOf α) (e : Event) (reading : Reading) :
+    StateOf α × Rows × List TickRecord :=
+  let (s1, ticks, records) := settle s e.time Rows.empty
+  let r := applyAfter s1 ticks e reading
+  (r.1, r.2, records)
 
 def advance [Engine.Lang.Numbers α] (s : StateOf α) (e : Event) (reading : Reading) : StateOf α × Rows :=
-  let r := advanceRec s e reading
-  (r.1, r.2.1)
+  let (s1, ticks) := settleRows s e.time
+  applyAfter s1 ticks e reading
 
 def step [Engine.Lang.Numbers α] (s : StateOf α) (e : Event) : StateOf α × Rows :=
   match s.rejected with
@@ -1170,7 +1245,7 @@ def finishFull [Engine.Lang.Numbers α] (s : StateOf α) : StateOf α × Rows ×
   match s.rejected with
   | some fault => (s, Rows.empty, "{\"error\":" ++ errorText fault)
   | none =>
-    let (last, rows, _) := settle s s.cfg.stop Rows.empty
+    let (last, rows) := settleRows s s.cfg.stop
     (last, rows, "{\"ok\":" ++ okText last)
 
 def finish [Engine.Lang.Numbers α] (s : StateOf α) : Rows × String :=

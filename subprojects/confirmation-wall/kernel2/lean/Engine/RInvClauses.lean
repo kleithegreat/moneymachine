@@ -15,6 +15,11 @@ theorem rinv_tick (s : State) (time ms : Int) (hS : Setup s) (h : RInv s.core)
   obtain ⟨B, hB⟩ : ∃ B, B = (tickAt s time).2.2.wishes := ⟨_, rfl⟩
   rw [← hB] at hB1 hB2 hwq
   have hperm := orderWishes_perm B
+  have hkeys : (B.map (fun w => (w.coin, w.slot))).Pairwise slotBefore := by
+    rw [hB, tickAt_eq, (tickBody_batch _ _).2]
+    split
+    · exact keysOf_sorted _ _
+    · exact .nil
   have hBpair : B.Pairwise (fun a b => (a.coin, a.slot) ≠ (b.coin, b.slot)) := by
     have := List.pairwise_map.1 hB2
     exact this
@@ -61,7 +66,7 @@ theorem rinv_tick (s : State) (time ms : Int) (hS : Setup s) (h : RInv s.core)
   · intro w hw' t ht'
     simp only [StateOf.core, Option.some.injEq] at ht'
     subst ht'
-    have hw'' : w ∈ s.wishes ++ orderWishes B := by simpa [StateOf.core, hwq] using hw'
+    have hw'' : w ∈ s.wishes ++ orderWishes B := by rw [← hwq]; exact hw'
     simp only [StateOf.core, hcfg]
     rcases List.mem_append.1 hw'' with hw'' | hw''
     · have := h.queueBefore w hw'' time hnt
@@ -73,7 +78,8 @@ theorem rinv_tick (s : State) (time ms : Int) (hS : Setup s) (h : RInv s.core)
     show ((tickAt s time).1.wishes).Pairwise _
     rw [hwq]
     refine List.pairwise_append.2 ⟨h.queueSorted, ?_, ?_⟩
-    · exact ((orderWishes_sorted B).and hOpair).imp fun {a b} hab => ⟨hab.1, fun _ => hab.2⟩
+    · have sorted := orderWishes_sorted B _ (fun w hw => (hB1 w hw).2) hkeys
+      exact (sorted.and hOpair).imp fun {a b} hab => ⟨hab.1, fun _ => hab.2⟩
     · intro a ha b hb
       have h1 := h.queueBefore a ha time hnt
       simp only [StateOf.core] at h1
@@ -93,27 +99,27 @@ theorem rinv_tick (s : State) (time ms : Int) (hS : Setup s) (h : RInv s.core)
     rw [hwq, List.filter_append, List.filter_append, filter_orderWishes B hB2, ← List.append_assoc]
     exact congrArg (· ++ B.filter (SameSlot coin slot)) hf
 
-theorem rinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : RInv ({ s with wishes := w :: rest } : State).core) :
-    RInv ({ (arriveWish s w).1 with wishes := rest } : State).core := by
+theorem rinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : RInv ({ s with wishQ := .ofList (w :: rest) } : State).core) :
+    RInv ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core := by
   have fr := arriveWish_frame s w
   have hcfg : (arriveWish s w).1.cfg = s.cfg := fr.cfg
   have hnx : (arriveWish s w).1.nextTick = s.nextTick := fr.nextTick
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l' hl'
     obtain ⟨l, hlc, rfl⟩ := arrive_decomp s w rest l' hl'
-    have hlc' : ({ s with wishes := w :: rest } : State).core.log = some l.core := by simp [StateOf.core, hlc]
+    have hlc' : ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core := by simp [StateOf.core, hlc]
     intro w' hw'
     simp only [StateOf.core, hcfg] at *
     exact h.sentArrives l.core hlc' w' hw'
   · intro l' hl'
     obtain ⟨l, hlc, rfl⟩ := arrive_decomp s w rest l' hl'
-    have hlc' : ({ s with wishes := w :: rest } : State).core.log = some l.core := by simp [StateOf.core, hlc]
+    have hlc' : ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core := by simp [StateOf.core, hlc]
     intro w' hw' t ht
     simp only [StateOf.core, hnx] at ht
     exact h.sentBefore l.core hlc' w' hw' t ht
   · intro l' hl'
     obtain ⟨l, hlc, rfl⟩ := arrive_decomp s w rest l' hl'
-    have hlc' : ({ s with wishes := w :: rest } : State).core.log = some l.core := by simp [StateOf.core, hlc]
+    have hlc' : ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core := by simp [StateOf.core, hlc]
     exact h.sentPairs l.core hlc'
   · intro w' hw' t ht
     simp only [StateOf.core, hnx, hcfg] at ht ⊢
@@ -121,7 +127,7 @@ theorem rinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : RInv ({ s wit
   · exact (List.pairwise_cons.1 h.queueSorted).2
   · intro l' hl' coin slot
     obtain ⟨l, hlc, rfl⟩ := arrive_decomp s w rest l' hl'
-    have hlc' : ({ s with wishes := w :: rest } : State).core.log = some l.core := by simp [StateOf.core, hlc]
+    have hlc' : ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core := by simp [StateOf.core, hlc]
     have hf : l.wishes.filter (SameSlot coin slot) = (l.arrivals.map (·.wish)).filter (SameSlot coin slot) ++
         (w :: rest).filter (SameSlot coin slot) := h.fifo l.core hlc' coin slot
     show l.wishes.filter (SameSlot coin slot) = ((l.arrivals ++ [arrivalRecord s w]).map (·.wish)).filter (SameSlot coin slot) ++

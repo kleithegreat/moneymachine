@@ -37,8 +37,8 @@ theorem s1_base {program header : String} {initial : State} (h : start program h
   refine ⟨hr, ⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
   all_goals first
     | (intro l hl; simp [StateOf.core, StateOf.recast, initialState, Log.empty, Log.core] at hl; subst hl; simp)
-    | (intro w hw; simp [StateOf.core, StateOf.recast, initialState] at hw)
-    | simp [StateOf.core, StateOf.recast, initialState]
+    | (intro w hw; simp [StateOf.core, StateOf.recast, initialState, StateOf.wishes] at hw)
+    | simp [StateOf.core, StateOf.recast, initialState, StateOf.wishes]
   · simp [Shape, World.Acct.initial, Engine.Ledger.initial]
   · simp [Shape, World.Acct.initial, Engine.Ledger.initial]
   · simp [World.Acct.initial] at hw
@@ -48,8 +48,8 @@ theorem s1_base {program header : String} {initial : State} (h : start program h
   · intro k
     exact Nat.le_refl _
   · intro x hx
-    simp [StateOf.core, StateOf.recast, initialState] at hx
+    simp [StateOf.core, StateOf.recast, initialState, StateOf.veffects] at hx
   · intro w hw
-    simp [StateOf.core, StateOf.recast, initialState] at hw
+    simp [StateOf.core, StateOf.recast, initialState, StateOf.wishes] at hw
 
 end Engine.Machine

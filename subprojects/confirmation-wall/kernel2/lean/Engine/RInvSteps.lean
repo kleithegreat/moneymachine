@@ -24,7 +24,7 @@ theorem tick_decomp (s : State) (time ms : Int) (l' : LogCore)
     exact ⟨l, rfl, (Option.some.inj e)⟩
 
 theorem arrive_decomp (s : State) (w : Wish) (rest : List Wish) (l' : LogCore)
-    (h : ({ (arriveWish s w).1 with wishes := rest } : State).core.log = some l') :
+    (h : ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.log = some l') :
     ∃ l : Log, s.log = some l ∧
       l' = { l.core with placed := l.placed ++ arrivalPlaced s w, arrivals := l.arrivals ++ [arrivalRecord s w],
                          admissions := l.admissions ++ arrivalAdmissions s w, steps := l.steps ++ arrivalSteps s w } := by

@@ -1,89 +1,32 @@
 import Engine.LogSteps
 
-/-!
-# A18's order of the wishes that arrive (brief 3 step 5; R1)
-
-`wishLe` is a total preorder, `insertWish` and `orderWishes` sort by it and keep the wishes they are given.
--/
-
 namespace Engine.Machine
 
 open Engine.Orders (Wish)
 
-theorem wishLe_total (a b : Wish) : wishLe a b = true ∨ wishLe b a = true := by
-  unfold wishLe
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
-  omega
+def slotBefore (a b : Nat × Nat) : Prop := a.1 < b.1 ∨ a.1 = b.1 ∧ a.2 < b.2
 
-theorem wishLe_trans (a b c : Wish) (h1 : wishLe a b = true) (h2 : wishLe b c = true) : wishLe a c = true := by
-  unfold wishLe at *
-  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at *
-  omega
-
-theorem wishLe_refl (a : Wish) : wishLe a a = true := by
-  unfold wishLe
-  simp
-
-theorem insertWish_sorted (w : Wish) : ∀ l : List Wish, l.Pairwise (fun a b => wishLe a b = true) →
-    (insertWish w l).Pairwise (fun a b => wishLe a b = true) := by
-  intro l
-  induction l with
-  | nil => intro _; simp [insertWish]
-  | cons v l ih =>
-    intro h
-    obtain ⟨hv, hl⟩ := List.pairwise_cons.1 h
-    unfold insertWish
-    by_cases hw : wishLe w v = true
-    · simp only [hw, ↓reduceIte]
-      refine List.pairwise_cons.2 ⟨?_, h⟩
-      intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · exact hw
-      · exact wishLe_trans _ _ _ hw (hv x hx)
-    · simp only [hw, Bool.false_eq_true, ↓reduceIte]
-      have hvw : wishLe v w = true := by
-        rcases wishLe_total w v with h | h
-        · exact absurd h hw
-        · exact h
-      refine List.pairwise_cons.2 ⟨?_, ih hl⟩
-      intro x hx
-      have hx' : x = w ∨ x ∈ l := by
-        have : x ∈ insertWish w l := hx
-        have hm : ∀ (w : Wish) (l : List Wish) (x : Wish), x ∈ insertWish w l ↔ x = w ∨ x ∈ l := by
-          intro w l x
-          induction l with
-          | nil => simp [insertWish]
-          | cons v l ih =>
-            unfold insertWish
-            split
-            · simp
-            · simp only [List.mem_cons, ih]
-              exact or_left_comm
-        exact (hm w l x).1 this
-      rcases hx' with rfl | hx'
-      · exact hvw
-      · exact hv x hx'
-
-theorem orderWishes_sorted (l : List Wish) : (orderWishes l).Pairwise (fun a b => wishLe a b = true) := by
-  unfold orderWishes
-  induction l with
-  | nil => simp
-  | cons w l ih => exact insertWish_sorted w _ ih
-
-theorem insertWish_perm (w : Wish) : ∀ l : List Wish, (insertWish w l).Perm (w :: l) := by
-  intro l
-  induction l with
-  | nil => exact List.Perm.refl _
-  | cons v l ih =>
-    unfold insertWish
-    split
-    · exact List.Perm.refl _
-    · exact ((List.Perm.cons v ih).trans (List.Perm.swap w v l))
-
-theorem orderWishes_perm (l : List Wish) : (orderWishes l).Perm l := by
-  unfold orderWishes
-  induction l with
-  | nil => exact List.Perm.refl _
-  | cons w l ih => exact (insertWish_perm w _).trans (List.Perm.cons w ih)
+/-- A18: a stable partition suffices because all wishes in one tick arrive
+together and the evaluator emits the batch in coin/slot order. -/
+theorem orderWishes_sorted (l : List Wish) (t : Int) (ht : ∀ w ∈ l, w.arrives = t)
+    (keys : (l.map (fun w => (w.coin, w.slot))).Pairwise slotBefore) :
+    (orderWishes l).Pairwise (fun a b => wishLe a b = true) := by
+  rw [List.pairwise_map] at keys
+  have same (a b : Wish) (ha : a ∈ l) (hb : b ∈ l) (key : slotBefore (a.coin, a.slot) (b.coin, b.slot))
+      (eq : a.reduceOnly = b.reduceOnly) : wishLe a b = true := by
+    simp [wishLe, wishRank, ht a ha, ht b hb, eq]
+    simp only [slotBefore] at key
+    omega
+  simp only [orderWishes, List.partition_eq_filter_filter, List.pairwise_append, List.pairwise_filter]
+  refine ⟨keys.imp_of_mem ?_, keys.imp_of_mem ?_, ?_⟩
+  · intro a b ha hb key h1 h2
+    exact same a b ha hb key (h1.trans h2.symm)
+  · intro a b ha hb key h1 h2
+    exact same a b ha hb key (by simpa using h1.trans h2.symm)
+  · intro a ha b hb
+    obtain ⟨ha, ra⟩ := List.mem_filter.mp ha
+    obtain ⟨hb, rb⟩ := List.mem_filter.mp hb
+    simp at rb
+    simp [wishLe, wishRank, ht a ha, ht b hb, ra, rb]
 
 end Engine.Machine

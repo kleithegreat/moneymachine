@@ -47,9 +47,9 @@ def Frontier (c : Core) : Prop :=
 /-- The moves that change a core, and what an invariant must show of each. -/
 structure Closed (P : Core → Prop) : Prop where
   arrive : ∀ (s : State) (w : Wish) (rest : List Wish) (b : Int), Setup s →
-    WishInv ({ s with wishes := w :: rest } : State) → Frontier ({ s with wishes := w :: rest } : State).core →
-    P ({ s with wishes := w :: rest } : State).core → w.arrives < b → (∀ t, s.nextTick = some t → b ≤ t) →
-    b ≤ s.cfg.stop → P ({ (arriveWish s w).1 with wishes := rest } : State).core
+    WishInv ({ s with wishQ := .ofList (w :: rest) } : State) → Frontier ({ s with wishQ := .ofList (w :: rest) } : State).core →
+    P ({ s with wishQ := .ofList (w :: rest) } : State).core → w.arrives < b → (∀ t, s.nextTick = some t → b ≤ t) →
+    b ≤ s.cfg.stop → P ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core
   tick : ∀ (s : State) (time ms : Int), Setup s → WishInv s → Frontier s.core → P s.core →
     s.nextTick = some time → s.cfg.tickMs = some ms → time < s.cfg.stop →
     P ({ (tickAt s time).1 with nextTick := some (time + ms) } : State).core
@@ -65,15 +65,15 @@ structure Closed (P : Core → Prop) : Prop where
 /-! ### What the moves leave -/
 
 theorem tickAt_previous (s : State) (time : Int) : (tickAt s time).1.previous = s.previous := by
-  simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+  simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release]
 
 theorem tickAt_nextTick (s : State) (time : Int) : (tickAt s time).1.nextTick = s.nextTick := by
-  simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+  simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release]
 
 theorem tickAt_wishes (s : State) (time : Int) :
     (tickAt s time).1.wishes = s.wishes ++ orderWishes (tickAt s time).2.2.wishes := by
   have h := tickBody_wishes (aged (releaseEffects (release s time) time)) time
-  simpa only [tickAt, aged, releaseEffects, release] using h
+  exact h
 
 theorem tickAt_sent (s : State) (time : Int) : ∀ w ∈ (tickAt s time).2.2.wishes, w.arrives = time + s.cfg.lambda := by
   intro w hw
@@ -106,7 +106,7 @@ theorem frontier_tick (s : State) (time ms : Int) (hS : Setup s) (hF : Frontier 
   refine ⟨fun t' ht' => ?_, fun w hw => ?_⟩
   · simp only [StateOf.core, Option.some.injEq] at ht'
     omega
-  · have hw' : w ∈ (tickAt s time).1.wishes := by simpa [StateOf.core] using hw
+  · have hw' : w ∈ (tickAt s time).1.wishes := hw
     rw [tickAt_wishes] at hw'
     rcases List.mem_append.1 hw' with hw' | hw'
     · exact h2 w hw'
@@ -125,7 +125,7 @@ theorem frontier_prev (s : State) (e : Event) (h1 : ∀ t, s.nextTick = some t �
   intro e' he'
   simp only [StateOf.core, Option.some.injEq] at he'
   subst he'
-  exact ⟨fun t ht => h1 t (by simpa [StateOf.core] using ht), fun w hw => h2 w (by simpa [StateOf.core] using hw)⟩
+  exact ⟨h1, h2⟩
 
 /-! ### The package a run keeps -/
 
@@ -158,22 +158,25 @@ theorem frontier_sublist (s u : State) (hp : u.previous = s.previous) (hn : u.ne
 
 theorem pack_arrivals_aux {P : Core → Prop} (hC : Closed P) (b : Int) (later : List Wish) :
     ∀ (L : List Wish) (u : State), u.wishes = L ++ later → (∀ x ∈ L, x.arrives < b) → Pack P u →
-      (∀ t, u.nextTick = some t → b ≤ t) → b ≤ u.cfg.stop → Pack P ({ arrivals u L with wishes := later } : State) := by
+      (∀ t, u.nextTick = some t → b ≤ t) → b ≤ u.cfg.stop → Pack P ({ arrivals u L with wishQ := .ofList later } : State) := by
   intro L
   induction L with
   | nil =>
     intro u hu _ h _ _
-    exact pack_core h (by simp [arrivals, StateOf.core, hu])
+    simp only [StateOf.wishes, List.nil_append] at hu
+    exact pack_core h (by simp [arrivals, StateOf.core, StateOf.wishes, StateOf.veffects, hu])
   | cons w L ih =>
     intro u hu hlt h hnext hstop
     have hw : u.wishes = w :: (L ++ later) := by simpa using hu
-    have hcore : ({ u with wishes := w :: (L ++ later) } : State).core = u.core := by simp [StateOf.core, hw]
-    have hpk : Pack P ({ u with wishes := w :: (L ++ later) } : State) := pack_core h hcore
+    have hcore : ({ u with wishQ := .ofList (w :: (L ++ later)) } : State).core = u.core := by
+      unfold StateOf.wishes at hw
+      simp [StateOf.core, StateOf.wishes, StateOf.veffects, hw]
+    have hpk : Pack P ({ u with wishQ := .ofList (w :: (L ++ later)) } : State) := pack_core h hcore
     obtain ⟨hS, hK, hI, hF, hP⟩ := h
     have hP' := hC.arrive u w (L ++ later) b hS hpk.2.2.1 hpk.2.2.2.1 hpk.2.2.2.2
       (hlt w (List.mem_cons_self ..)) hnext hstop
     have fr := arriveWish_frame u w
-    have hI' : WishInv ({ (arriveWish u w).1 with wishes := L ++ later } : State) := by
+    have hI' : WishInv ({ (arriveWish u w).1 with wishQ := .ofList (L ++ later) } : State) := by
       refine ⟨?_, ?_⟩
       · have : (L ++ later).Sublist u.wishes := by rw [hw]; exact (List.sublist_cons_self w _)
         exact hI.1.sublist this
@@ -181,17 +184,17 @@ theorem pack_arrivals_aux {P : Core → Prop} (hC : Closed P) (b : Int) (later :
         have ht' : u.nextTick = some t := by rw [← fr.nextTick]; exact ht
         have hx' : x ∈ u.wishes := by
           rw [hw]
-          exact List.mem_cons_of_mem _ (by simpa using hx)
+          exact List.mem_cons_of_mem _ hx
         have := hI.2 t ht' x hx'
         rw [fr.cfg]
         exact this
-    have hF' : Frontier ({ (arriveWish u w).1 with wishes := L ++ later } : State).core := by
-      refine frontier_sublist ({ u with wishes := w :: (L ++ later) } : State) _ fr.previous fr.nextTick ?_ hpk.2.2.2.1
+    have hF' : Frontier ({ (arriveWish u w).1 with wishQ := .ofList (L ++ later) } : State).core := by
+      refine frontier_sublist ({ u with wishQ := .ofList (w :: (L ++ later)) } : State) _ fr.previous fr.nextTick ?_ hpk.2.2.2.1
       intro x hx
-      exact List.mem_cons_of_mem _ (by simpa using hx)
-    have hpk' : Pack P ({ (arriveWish u w).1 with wishes := L ++ later } : State) :=
+      exact List.mem_cons_of_mem _ hx
+    have hpk' : Pack P ({ (arriveWish u w).1 with wishQ := .ofList (L ++ later) } : State) :=
       ⟨Setup.of_cfg hS fr.cfg, hK.of_cfg fr.cfg, hI', hF', hP'⟩
-    have := ih _ (by simp) (fun x hx => hlt x (List.mem_cons_of_mem _ hx)) hpk'
+    have := ih _ (by rfl) (fun x hx => hlt x (List.mem_cons_of_mem _ hx)) hpk'
       (fun t ht => hnext t (by rw [← fr.nextTick]; exact ht)) (by rw [fr.cfg]; exact hstop)
     rw [arrivals_set] at this
     exact this
@@ -327,7 +330,7 @@ theorem applyPayload_core_other (s : State) (e : Event) (r : Reading) (h : ∀ r
   | observation source bits => simp only [applyPayload, withPending]; split <;> rfl
 
 theorem pushHistory_core (s : State) (t : Int) : (pushHistory s t).core = s.core := by
-  cases hl : s.log <;> simp [pushHistory, withLog, StateOf.core, hl, Log.core]
+  cases hl : s.log <;> simp [pushHistory, withLog, StateOf.core, hl, Log.core, StateOf.wishes, StateOf.veffects]
 
 theorem pack_after {P : Core → Prop} (hC : Closed P) (u : State) (e : Event) (r : Reading) (h : Pack P u)
     (h1 : ∀ t, u.nextTick = some t → e.time ≤ t) (h2 : ∀ w ∈ u.wishes, e.time ≤ w.arrives)
@@ -361,7 +364,8 @@ theorem pack_after {P : Core → Prop} (hC : Closed P) (u : State) (e : Event) (
     intro w hw
     apply h2 w
     have := hk.wishes
-    simpa [pushHistory, withLog, this] using hw
+    rw [pushHistory_wishes, this] at hw
+    exact hw
   have h3' : ∀ q, (pushHistory (applyPayload u e r).1 e.time).previous = some q → q.time ≤ e.time := by
     intro q hq
     apply h3 q
@@ -454,7 +458,7 @@ theorem offer_fields (s : State) (coin slot : Nat) (parts : List (Nat × Rat)) (
       ((if p.ends = true then ((emit s p.time [Engine.World.Effect.fill p.order p.units p.price role]).1.acct.orders.filter
         (·.coin == coin)).map fun o => Engine.World.Effect.cancelled o "cycle_end" else []) ++
         if p.ends = true then [Engine.World.Effect.cycleEnd coin (s.acct.cycle coin)] else [])
-    exact ⟨by rw [h2.cfg, h1.cfg], by rw [h2.nextTick, h1.nextTick], by rw [h2.wishes, h1.wishes],
+    exact ⟨by rw [h2.cfg, h1.cfg], by rw [h2.nextTick, h1.nextTick], h2.wishes.trans h1.wishes,
       by rw [h2.previous, h1.previous]⟩
 
 theorem pack_offer {P : Core → Prop} (hC : Closed P) (s : State) (coin slot : Nat) (parts : List (Nat × Rat))
@@ -475,7 +479,7 @@ theorem pack_finishFull {P : Core → Prop} (hC : Closed P) (s : State) (h : Pac
     have : finishFull s = (s, Rows.empty, "{\"error\":" ++ errorText f) := by simp [finishFull, hr]
     rw [this]; exact h
   | none =>
-    have : (finishFull s).1 = (settle s s.cfg.stop Rows.empty).1 := by simp [finishFull, hr]
+    have : (finishFull s).1 = (settle s s.cfg.stop Rows.empty).1 := by simp [finishFull, settleRows, hr]
     rw [this, (settle_eq s s.cfg.stop Rows.empty).1]
     exact (pack_settleR hC s s.cfg.stop h (Int.le_refl _)).1
 
@@ -551,7 +555,7 @@ theorem orderRun_pack {P : Core → Prop} (hC : Closed P) {program header : Stri
         exact Bool.false_ne_true hsum
       | none =>
         have hfin : (finishFull fed1) = ((settle fed1 fed1.cfg.stop Rows.empty).1, (settle fed1 fed1.cfg.stop Rows.empty).2.1,
-            "{\"ok\":" ++ okText (settle fed1 fed1.cfg.stop Rows.empty).1) := by simp [finishFull, hrej]
+            "{\"ok\":" ++ okText (settle fed1 fed1.cfg.stop Rows.empty).1) := by simp [finishFull, settleRows, hrej]
         rw [hff] at hfin
         have hfinal : final1 = (settleR fed1 fed1.cfg.stop).1 := by
           have := congrArg (fun x => x.1) hfin

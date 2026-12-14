@@ -63,15 +63,15 @@ theorem tickCount_add (time ms top₁ top₂ : Int) (hms : 0 < ms) (h : top₁ �
 /-! ### Wishes' arrival leaves the queue alone -/
 
 theorem emitOne_set (t : Int) (acc : State × String) (e : Engine.World.Effect) (x : List Wish) :
-    emitOne t ({ acc.1 with wishes := x }, acc.2) e = ({ (emitOne t acc e).1 with wishes := x }, (emitOne t acc e).2) := by
+    emitOne t ({ acc.1 with wishQ := .ofList x }, acc.2) e = ({ (emitOne t acc e).1 with wishQ := .ofList x }, (emitOne t acc e).2) := by
   rfl
 
 theorem emit_set (s : State) (t : Int) (es : List Engine.World.Effect) (x : List Wish) :
-    emit { s with wishes := x } t es = ({ (emit s t es).1 with wishes := x }, (emit s t es).2) := by
+    emit { s with wishQ := .ofList x } t es = ({ (emit s t es).1 with wishQ := .ofList x }, (emit s t es).2) := by
   unfold emit
   have : ∀ (l : List Engine.World.Effect) (acc : State × String),
-      l.foldl (emitOne t) ({ acc.1 with wishes := x }, acc.2) =
-        ({ (l.foldl (emitOne t) acc).1 with wishes := x }, (l.foldl (emitOne t) acc).2) := by
+      l.foldl (emitOne t) ({ acc.1 with wishQ := .ofList x }, acc.2) =
+        ({ (l.foldl (emitOne t) acc).1 with wishQ := .ofList x }, (l.foldl (emitOne t) acc).2) := by
     intro l
     induction l with
     | nil => intro acc; rfl
@@ -88,7 +88,7 @@ theorem emit_wishes (s : State) (t : Int) (es : List Engine.World.Effect) : (emi
   exact this es (s, "")
 
 theorem arriveWish_set (s : State) (w : Wish) (x : List Wish) :
-    arriveWish { s with wishes := x } w = ({ (arriveWish s w).1 with wishes := x }, (arriveWish s w).2) := by
+    arriveWish { s with wishQ := .ofList x } w = ({ (arriveWish s w).1 with wishQ := .ofList x }, (arriveWish s w).2) := by
   unfold arriveWish
   simp only [emit_set]
   rfl
@@ -102,13 +102,13 @@ theorem arriveWish_wishes (s : State) (w : Wish) : (arriveWish s w).1.wishes = s
   simp only [pushHistory_wishes, withLog_wishes, emit_wishes]
 
 theorem drainOne_set (acc : State × String) (w : Wish) (x : List Wish) :
-    drainOne ({ acc.1 with wishes := x }, acc.2) w = ({ (drainOne acc w).1 with wishes := x }, (drainOne acc w).2) := by
+    drainOne ({ acc.1 with wishQ := .ofList x }, acc.2) w = ({ (drainOne acc w).1 with wishQ := .ofList x }, (drainOne acc w).2) := by
   unfold drainOne
   simp only [arriveWish_set]
 
 theorem foldl_drainOne_set (l : List Wish) (acc : State × String) (x : List Wish) :
-    l.foldl drainOne ({ acc.1 with wishes := x }, acc.2) =
-      ({ (l.foldl drainOne acc).1 with wishes := x }, (l.foldl drainOne acc).2) := by
+    l.foldl drainOne ({ acc.1 with wishQ := .ofList x }, acc.2) =
+      ({ (l.foldl drainOne acc).1 with wishQ := .ofList x }, (l.foldl drainOne acc).2) := by
   induction l generalizing acc with
   | nil => rfl
   | cons w l ih => simp only [List.foldl_cons]; rw [drainOne_set, ← ih (drainOne acc w)]
@@ -120,8 +120,9 @@ theorem foldl_drainOne_wishes (l : List Wish) (acc : State × String) : (l.foldl
 
 theorem drain_wishes (s : State) (b : Int) :
     (drain s b).1.wishes = s.wishes.dropWhile (fun w => decide (w.arrives < b)) := by
-  unfold drain
+  simp only [drain_eq]
   rw [foldl_drainOne_wishes]
+  rfl
 
 /-- What an arrival, an effect and the log leave alone: the view's side, the clock, the coins and the world's rules. -/
 structure Frame (s t : State) : Prop where
@@ -180,10 +181,10 @@ theorem foldl_drainOne_frame (l : List Wish) (acc : State × String) : Frame acc
     simp only [List.foldl_cons]
     exact Frame.trans (arriveWish_frame acc.1 w) (ih (drainOne acc w))
 
-theorem drain_frame_wishes (s : State) (b : Int) : Frame { s with wishes := s.wishes.dropWhile (fun w => decide (w.arrives < b)) } (drain s b).1 := by
-  unfold drain
+theorem drain_frame_wishes (s : State) (b : Int) : Frame { s with wishQ := .ofList (s.wishes.dropWhile (fun w => decide (w.arrives < b))) } (drain s b).1 := by
+  simp only [drain_eq]
   exact foldl_drainOne_frame (s.wishes.takeWhile fun w => decide (w.arrives < b))
-    ({ s with wishes := s.wishes.dropWhile fun w => decide (w.arrives < b) }, "")
+    ({ s with wishQ := .ofList (s.wishes.dropWhile fun w => decide (w.arrives < b)) }, "")
 
 theorem drain_nextTick (s : State) (b : Int) : (drain s b).1.nextTick = s.nextTick := (drain_frame_wishes s b).nextTick
 
@@ -211,7 +212,7 @@ theorem arrivals_append (s : State) (l l' : List Wish) : arrivals s (l ++ l') = 
   simp [arrivals, List.foldl_append]
 
 theorem arrivals_set (s : State) (l : List Wish) (x : List Wish) :
-    arrivals { s with wishes := x } l = { arrivals s l with wishes := x } := by
+    arrivals { s with wishQ := .ofList x } l = { arrivals s l with wishQ := .ofList x } := by
   induction l generalizing s with
   | nil => rfl
   | cons w l ih =>
@@ -225,14 +226,14 @@ theorem arrivals_wishes (s : State) (l : List Wish) : (arrivals s l).wishes = s.
   | cons w l ih => simp only [arrivals, List.foldl_cons] at ih ⊢; rw [ih, arriveWish_wishes]
 
 theorem drain_fst (s : State) (b : Int) :
-    (drain s b).1 = arrivals { s with wishes := s.wishes.dropWhile (fun w => decide (w.arrives < b)) }
+    (drain s b).1 = arrivals { s with wishQ := .ofList (s.wishes.dropWhile (fun w => decide (w.arrives < b))) }
       (s.wishes.takeWhile (fun w => decide (w.arrives < b))) := by
-  unfold drain
+  simp only [drain_eq]
   rw [foldl_drainOne_fst]
 
 theorem drain_form (s : State) (b : Int) :
     (drain s b).1 = { arrivals s (s.wishes.takeWhile (fun w => decide (w.arrives < b))) with
-      wishes := s.wishes.dropWhile (fun w => decide (w.arrives < b)) } := by
+      wishQ := .ofList (s.wishes.dropWhile (fun w => decide (w.arrives < b))) } := by
   rw [drain_fst, arrivals_set]
 
 /-- Draining to a bound and then to a later one is draining to the later. -/
@@ -241,8 +242,8 @@ theorem drain_drain (s : State) (b₁ b₂ : Int) (h : b₁ ≤ b₂) : (drain (
     (fun a ha => by simp only [decide_eq_true_eq] at ha ⊢; omega) s.wishes
   rw [drain_form s b₂, drain_form (drain s b₁).1 b₂]
   have hw : (drain s b₁).1.wishes = s.wishes.dropWhile (fun w => decide (w.arrives < b₁)) := by
-    rw [drain_form]
-  have hwx : ∀ (A : State) (L : List Wish), ({ A with wishes := L } : State).wishes = L := fun _ _ => rfl
+    exact drain_wishes s b₁
+  have hwx : ∀ (A : State) (L : List Wish), ({ A with wishQ := .ofList L } : State).wishes = L := fun _ _ => rfl
   rw [hw, hd, hl, drain_form s b₁, arrivals_append, arrivals_set]
 
 
@@ -265,7 +266,7 @@ theorem fireRec_succ (n : Nat) (s : State) (acc : Rows) (recs : List TickRecord)
         fireRec n (stepTick s time ms).1
           (acc ++ ⟨"", (drain s time).2 ++ (tickAt (drain s time).1 time).2.1⟩) (recs ++ [(stepTick s time ms).2])
       | _, _ => (s, acc, recs) := by
-  rw [fireRec.eq_2]
+  rw [fireRec_step]
   rcases hn : s.nextTick with _ | time
   · rfl
   · rcases ht : s.cfg.tickMs with _ | ms
@@ -275,7 +276,7 @@ theorem fireRec_succ (n : Nat) (s : State) (acc : Rows) (recs : List TickRecord)
 theorem fireRec_gen (n : Nat) : ∀ (s : State) (acc : Rows) (recs : List TickRecord),
     (fireRec n s acc recs).1 = (fireR n s).1 ∧ (fireRec n s acc recs).2.2 = recs ++ (fireR n s).2 := by
   induction n with
-  | zero => intro s acc recs; simp [fireRec, fireR]
+  | zero => intro s acc recs; simp [fireRec_zero, fireR]
   | succ n ih =>
     intro s acc recs
     simp only [fireR]
@@ -291,7 +292,7 @@ theorem fireRec_gen (n : Nat) : ∀ (s : State) (acc : Rows) (recs : List TickRe
       rw [h2, h4]; simp
     · simp
 
-theorem fireR_zero (s : State) : fireR 0 s = (s, []) := by simp [fireR, fireRec]
+theorem fireR_zero (s : State) : fireR 0 s = (s, []) := by simp [fireR, fireRec_zero]
 
 theorem fireR_succ_some (n : Nat) (s : State) (time ms : Int) (hn : s.nextTick = some time)
     (ht : s.cfg.tickMs = some ms) :

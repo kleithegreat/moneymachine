@@ -1,6 +1,7 @@
 import Engine.DeliveryWorld
 import Engine.Start
 import Engine.StartProofs
+import Engine.StableHeapProofs
 
 /-!
 # L1a: delivery (kernel-v2.md B3; briefs/3-kernel-v2.md step 7)
@@ -109,13 +110,14 @@ theorem recsPairs_settle (s : State) (hms : ∀ ms, s.cfg.tickMs = some ms → 0
 
 /-! ### What two markets share at `τ` -/
 
-def PendSorted (s : State) : Prop := s.pending.Pairwise (fun p q => p.known ≤ q.known)
+def PendSorted (s : State) : Prop := s.pending.Valid Pending.known
 
 def knownBy (τ : Int) (p : Pending) : Bool := decide (p.known ≤ τ)
 
 def effKnownBy (τ : Int) (l : Logged) : Bool := decide (l.known ≤ τ)
 
-def quotesBy (m : Int) (c : CoinState) : List Int := c.quotes.filter (fun q => decide (q ≤ m))
+def quotesBy (m : Int) (c : CoinState) :=
+  (c.quotes.1, c.quotes.2.items.takeWhile (fun q => decide (q ≤ m)))
 
 /-- The wishes wait in the order they arrive, none later than the next tick's by more than the order's delay. -/
 def WishInv (s : State) : Prop :=
@@ -139,10 +141,10 @@ structure Agree (τ : Int) (s u : State) : Prop where
   sortedL : PendSorted s
   sortedR : PendSorted u
   inv : WishInv s
-  pending : s.pending.filter (knownBy τ) = u.pending.filter (knownBy τ)
-  effects : s.veffects.filter (effKnownBy τ) = u.veffects.filter (effKnownBy τ)
+  pending : (s.pending.view Pending.known).filter (knownBy τ) = (u.pending.view Pending.known).filter (knownBy τ)
+  effects : s.veffects.takeWhile (effKnownBy τ) = u.veffects.takeWhile (effKnownBy τ)
   quotes : s.coins.map (quotesBy (τ - s.cfg.delta)) = u.coins.map (quotesBy (τ - s.cfg.delta))
-  world : WorldEq s u ∨ Late τ s
+  world : (WorldEq s u ∧ s.veffects = u.veffects) ∨ Late τ s
 
 def Dead (τ : Int) (s : State) : Prop := ∀ t, s.nextTick = some t → τ < t
 
@@ -154,70 +156,6 @@ def Setup (s : State) : Prop := (∀ ms, s.cfg.tickMs = some ms → 0 < ms) ∧ 
 theorem Setup.of_cfg {s u : State} (h : Setup s) (hc : u.cfg = s.cfg) : Setup u := by
   unfold Setup at h ⊢
   rw [hc]; exact h
-
-theorem find_filter (m seen : Int) (h : seen ≤ m) (l : List Int) :
-    l.find? (fun q => decide (q ≤ seen)) = (l.filter (fun q => decide (q ≤ m))).find? (fun q => decide (q ≤ seen)) := by
-  induction l with
-  | nil => rfl
-  | cons x rest ih =>
-    by_cases hx : x ≤ m
-    · simp only [List.filter_cons, hx, decide_true, ite_true, List.find?_cons]
-      by_cases hs : x ≤ seen
-      · simp [hs]
-      · simp [hs, ih]
-    · have : ¬ x ≤ seen := by omega
-      simp only [List.filter_cons, hx, decide_false, List.find?_cons]
-      simp [this, ih]
-
-theorem keepThrough_filter (m t : Int) (h : t ≤ m) (l : List Int) :
-    (keepThrough t l).filter (fun q => decide (q ≤ m)) = keepThrough t (l.filter (fun q => decide (q ≤ m))) := by
-  induction l with
-  | nil => rfl
-  | cons x rest ih =>
-    by_cases hx : x ≤ m
-    · by_cases ht : x ≤ t
-      · simp [keepThrough, hx, ht]
-      · simp [keepThrough, hx, ht, ih]
-    · have ht : ¬ x ≤ t := by omega
-      simp [keepThrough, hx, ht, ih]
-
-
-theorem span_loop {α : Type} (p : α → Bool) (l : List α) : ∀ acc : List α,
-    List.span.loop p l acc = (acc.reverse ++ l.takeWhile p, l.dropWhile p) := by
-  induction l with
-  | nil => intro acc; simp [List.span.loop]
-  | cons a as ih =>
-    intro acc
-    cases hp : p a
-    · simp [List.span.loop, hp]
-    · simp [List.span.loop, hp, ih]
-
-theorem span_eq {α : Type} (p : α → Bool) (l : List α) : l.span p = (l.takeWhile p, l.dropWhile p) := by
-  unfold List.span
-  rw [span_loop]; simp
-
-theorem span_sorted (c : Int) : ∀ (l : List Pending), l.Pairwise (fun p q => p.known ≤ q.known) →
-    l.span (fun p => decide (p.known ≤ c)) =
-      (l.filter (fun p => decide (p.known ≤ c)), l.filter (fun p => !decide (p.known ≤ c))) := by
-  intro l
-  rw [span_eq]
-  induction l with
-  | nil => intro _; rfl
-  | cons x rest ih =>
-    intro h
-    rw [List.pairwise_cons] at h
-    by_cases hx : x.known ≤ c
-    · simp only [List.takeWhile_cons, List.dropWhile_cons, List.filter_cons, hx, decide_true, ite_true, Bool.not_true]
-      have := ih h.2
-      simp only [Prod.mk.injEq] at this ⊢
-      simp [this.1, this.2]
-    · have hx' : ¬ x.known ≤ c := hx
-      have hall : ∀ y ∈ rest, ¬ y.known ≤ c := fun y hy => by have := h.1 y hy; omega
-      have e1 : rest.filter (fun p => decide (p.known ≤ c)) = [] := by
-        rw [List.filter_eq_nil_iff]; intro y hy; simpa using hall y hy
-      have e2 : rest.filter (fun p => !decide (p.known ≤ c)) = rest := by
-        rw [List.filter_eq_self]; intro y hy; simpa using hall y hy
-      simp [hx', e1, e2]
 
 theorem filter_via {α : Type} (P Q : α → Bool) (hP : ∀ a, P a = true → Q a = true) (l l' : List α)
     (h : l.filter Q = l'.filter Q) : l.filter P = l'.filter P := by
@@ -233,31 +171,55 @@ theorem filter_via {α : Type} (P Q : α → Bool) (hP : ∀ a, P a = true → Q
 
 theorem release_agree (τ t : Int) {s u : State} (h : Agree τ s u) (ht : t ≤ τ) :
     Agree τ (release s t) (release u t) := by
-  have hs := span_sorted t s.pending h.sortedL
-  have hu := span_sorted t u.pending h.sortedR
-  have hready : s.pending.filter (fun p => decide (p.known ≤ t)) = u.pending.filter (fun p => decide (p.known ≤ t)) :=
+  have hs := StableHeap.drain_view h.sortedL t
+  have hu := StableHeap.drain_view h.sortedR t
+  have hready : (s.pending.view Pending.known).filter (fun p => decide (p.known ≤ t)) = (u.pending.view Pending.known).filter (fun p => decide (p.known ≤ t)) :=
     filter_via _ (knownBy τ) (fun p hp => by simp only [knownBy, decide_eq_true_eq] at hp ⊢; omega) _ _ h.pending
   unfold release
-  simp only [hs, hu]
   refine ⟨h.cfg, h.prog, h.next, ?_, h.mach, h.vacct, h.vage, h.wishes, ?_, ?_, h.inv, ?_, h.effects, h.quotes, h.world⟩
-  · simp only [hready, h.view, h.cfg]
-  · exact h.sortedL.filter _
-  · exact h.sortedR.filter _
-  · simp only [List.filter_filter]
+  · simp only [hs.1, hu.1, hready, h.view, h.cfg]
+  · exact hs.2.1
+  · exact hu.2.1
+  · simp only [hs.2.2, hu.2.2, List.filter_filter]
     exact filter_via _ (knownBy τ) (fun p hp => by simp only [Bool.and_eq_true] at hp; exact hp.1) _ _ h.pending
+
+private theorem prefix_split {α : Type} (p q : α → Bool) (pq : ∀ a, p a → q a)
+    {xs ys : List α} (e : xs.takeWhile q = ys.takeWhile q) :
+    xs.takeWhile p = ys.takeWhile p ∧ (xs.dropWhile p).takeWhile q = (ys.dropWhile p).takeWhile q := by
+  have take (l : List α) : (l.takeWhile q).takeWhile p = l.takeWhile p := by
+    induction l with
+    | nil => rfl
+    | cons a l ih =>
+      cases h : p a
+      · cases hq : q a <;> simp [h, hq]
+      · simp [pq a h, h, ih]
+  have he : xs.takeWhile p = ys.takeWhile p := by rw [← take xs, ← take ys, e]
+  rw [(takeWhile_split p q pq xs).1, (takeWhile_split p q pq ys).1, he] at e
+  exact ⟨he, List.append_cancel_left e⟩
+
+private theorem append_late {α : Type} {p : α → Bool} (xs : List α) {ys : List α}
+    (h : ys.filter p = []) : (xs ++ ys).takeWhile p = xs.takeWhile p := by
+  induction xs with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons y ys =>
+      have := List.filter_eq_nil_iff.mp h y (.head _)
+      simp [this]
+  | cons x xs ih => cases hx : p x <;> simp [hx, ih]
 
 theorem releaseEffects_agree (τ t : Int) {s u : State} (h : Agree τ s u) (ht : t ≤ τ) :
     Agree τ (releaseEffects s t) (releaseEffects u t) := by
-  have hready : s.veffects.filter (fun l => decide (l.known ≤ t)) = u.veffects.filter (fun l => decide (l.known ≤ t)) :=
-    filter_via _ (effKnownBy τ) (fun p hp => by simp only [effKnownBy, decide_eq_true_eq] at hp ⊢; omega) _ _ h.effects
-  have hlater : (s.veffects.filter (fun l => !decide (l.known ≤ t))).filter (effKnownBy τ) =
-      (u.veffects.filter (fun l => !decide (l.known ≤ t))).filter (effKnownBy τ) := by
-    simp only [List.filter_filter]
-    exact filter_via _ (effKnownBy τ) (fun p hp => by simp only [Bool.and_eq_true] at hp; exact hp.1) _ _ h.effects
-  unfold releaseEffects
+  obtain ⟨hready, hlater⟩ := prefix_split (effKnownBy t) (effKnownBy τ)
+    (fun p hp => by simp only [effKnownBy, decide_eq_true_eq] at hp ⊢; omega) h.effects
+  simp only [releaseEffects, Fifo.span_eq]
   refine ⟨h.cfg, h.prog, h.next, h.view, h.mach, ?_, h.vage, h.wishes, h.sortedL, h.sortedR, h.inv, h.pending, hlater,
-    h.quotes, h.world⟩
-  · simp only [hready, h.vacct, h.cfg]
+    h.quotes, ?_⟩
+  · unfold StateOf.veffects effKnownBy at hready
+    simp only [hready, h.vacct, h.cfg]
+  · rcases h.world with ⟨hw, he⟩ | hl
+    · exact Or.inl ⟨hw, congrArg (List.dropWhile (effKnownBy t)) he⟩
+    · exact Or.inr hl
 
 theorem aged_agree (τ : Int) {s u : State} (h : Agree τ s u) : Agree τ (aged s) (aged u) := by
   have hlen : s.coins.length = u.coins.length := by
@@ -284,19 +246,16 @@ theorem map_eq_of_map_eq {α β γ : Type} (f : α → β) (g : α → γ) (hfg 
       simp only [List.map_cons, List.cons.injEq] at h ⊢
       exact ⟨hfg a b h.1, ih rest' h.2⟩
 
-theorem tickCoin_view (cfg : Config) (time m : Int) (hm : time - cfg.delta ≤ m) (c c' : CoinState)
-    (h : quotesBy m c = quotesBy m c') : (tickCoin cfg time c).2.2.2 = (tickCoin cfg time c').2.2.2 := by
-  unfold tickCoin
-  simp only []
-  unfold quotesBy at h
-  rw [find_filter m _ hm c.quotes, find_filter m _ hm c'.quotes, h]
-
 theorem tickCoin_quotes (cfg : Config) (time m : Int) (hm : time - cfg.delta ≤ m) (c c' : CoinState)
     (h : quotesBy m c = quotesBy m c') : quotesBy m (tickCoin cfg time c).1 = quotesBy m (tickCoin cfg time c').1 := by
-  unfold tickCoin quotesBy
-  simp only []
-  unfold quotesBy at h
-  rw [keepThrough_filter m _ hm, keepThrough_filter m _ hm, h]
+  obtain ⟨prev, rest⟩ := Prod.mk.inj h
+  obtain ⟨ready, later⟩ := prefix_split (fun q => decide (q ≤ time - cfg.delta)) (fun q => decide (q ≤ m))
+    (fun q hq => by simp only [decide_eq_true_eq] at *; omega) rest
+  simp only [tickCoin, quotesBy, quoteThrough, Fifo.span_eq, Fifo.items_ofList, prev, ready, later]
+
+theorem tickCoin_view (cfg : Config) (time m : Int) (hm : time - cfg.delta ≤ m) (c c' : CoinState)
+    (h : quotesBy m c = quotesBy m c') : (tickCoin cfg time c).2.2.2 = (tickCoin cfg time c').2.2.2 :=
+  congrArg (fun x : Option Int × List Int => staleAt cfg.gap x.1 (time - cfg.delta)) (tickCoin_quotes cfg time m hm c c' h)
 
 theorem tickCoin_worldCoin (cfg : Config) (time : Int) (c : CoinState) :
     worldCoin (tickCoin cfg time c).1 = worldCoin c := rfl
@@ -321,21 +280,22 @@ theorem sourceValue_congr (s u : State) (hc : s.cfg = u.cfg) (hv : s.view = u.vi
 theorem coinName_congr (s u : State) (hc : s.cfg = u.cfg) (c : Nat) : coinName s c = coinName u c := by
   unfold coinName; rw [hc]
 
-theorem tickBody_acct (s : State) (t : Int) : (tickBody s t).1.acct = s.acct := by simp only [tickBody, withLog]
-theorem tickBody_rules (s : State) (t : Int) : (tickBody s t).1.rules = s.rules := by simp only [tickBody, withLog]
-theorem tickBody_ended (s : State) (t : Int) : (tickBody s t).1.ended = s.ended := by simp only [tickBody, withLog]
-theorem tickBody_prog (s : State) (t : Int) : (tickBody s t).1.prog = s.prog := by simp only [tickBody, withLog]
-theorem tickBody_nextTick (s : State) (t : Int) : (tickBody s t).1.nextTick = s.nextTick := by simp only [tickBody, withLog]
-theorem tickBody_vacct (s : State) (t : Int) : (tickBody s t).1.vacct = s.vacct := by simp only [tickBody, withLog]
-theorem tickBody_veffects (s : State) (t : Int) : (tickBody s t).1.veffects = s.veffects := by simp only [tickBody, withLog]
-theorem tickBody_pending (s : State) (t : Int) : (tickBody s t).1.pending = s.pending := by simp only [tickBody, withLog]
-theorem tickBody_vage (s : State) (t : Int) : (tickBody s t).1.vage = s.vage := by simp only [tickBody, withLog]
+theorem tickBody_acct (s : State) (t : Int) : (tickBody s t).1.acct = s.acct := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_rules (s : State) (t : Int) : (tickBody s t).1.rules = s.rules := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_ended (s : State) (t : Int) : (tickBody s t).1.ended = s.ended := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_prog (s : State) (t : Int) : (tickBody s t).1.prog = s.prog := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_nextTick (s : State) (t : Int) : (tickBody s t).1.nextTick = s.nextTick := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_vacct (s : State) (t : Int) : (tickBody s t).1.vacct = s.vacct := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_veffects (s : State) (t : Int) : (tickBody s t).1.veffects = s.veffects := rfl
+theorem tickBody_pending (s : State) (t : Int) : (tickBody s t).1.pending = s.pending := by simp only [tickBody, tickBodyFrom, withLog]
+theorem tickBody_vage (s : State) (t : Int) : (tickBody s t).1.vage = s.vage := by simp only [tickBody, tickBodyFrom, withLog]
 theorem tickBody_view (s : State) (t : Int) : (tickBody s t).1.view = s.view.map clearInterval := by
-  simp only [tickBody, withLog]
+  simp only [tickBody, tickBodyFrom, withLog]
 theorem tickBody_wishes (s : State) (t : Int) :
-    (tickBody s t).1.wishes = s.wishes ++ orderWishes (tickBody s t).2.2.wishes := by simp only [tickBody, withLog]
+    (tickBody s t).1.wishes = s.wishes ++ orderWishes (tickBody s t).2.2.wishes := by
+  simp only [tickBody, tickBodyFrom, withLog, StateOf.wishes, Fifo.items_append]
 theorem tickBody_coins (s : State) (t : Int) :
-    (tickBody s t).1.coins = (s.coins.map (tickCoin s.cfg t)).map (·.1) := by simp only [tickBody, withLog]
+    (tickBody s t).1.coins = (s.coins.map (tickCoin s.cfg t)).map (·.1) := by simp only [tickBody, tickBodyFrom, withLog]
 
 theorem mem_of_ite_nil {α : Type} {c : Prop} [Decidable c] {l : List α} {x : α} (h : x ∈ (if c then l else [])) :
     x ∈ l := by
@@ -343,7 +303,7 @@ theorem mem_of_ite_nil {α : Type} {c : Prop} [Decidable c] {l : List α} {x : �
 
 theorem tickBody_sent_arrives (s : State) (t : Int) : ∀ w ∈ (tickBody s t).2.2.wishes, w.arrives = t + s.cfg.lambda := by
   intro w hw
-  simp only [tickBody] at hw
+  simp only [tickBody, tickBodyFrom] at hw
   split at hw
   · have hw' := mem_of_ite_nil hw
     simp only [List.mem_map] at hw'
@@ -371,27 +331,18 @@ theorem tickBody_inputs (τ time : Int) {s u : State} (h : Agree τ s u) (ht : t
       | (exfalso; simp at hq; done)
       | (simp at hq; exact tickCoin_view s.cfg time (τ - s.cfg.delta) hm _ _ hq)
   constructor
-  · simp only [tickBody, withLog, viewMarkArr_eq]
+  · simp only [tickBody, tickBodyFrom, withLog, viewMarkArr_eq]
     simp only [hsv, hex, hmark, ← h.cfg, ← h.prog, ← h.view, ← h.mach]
-  · simp only [tickBody, viewMarkArr_eq]
+  · simp only [tickBody, tickBodyFrom, viewMarkArr_eq]
     simp only [hsv, hex, hcn, hmark, ← h.cfg, ← h.prog, ← h.view, ← h.mach, ← h.vacct, hlen]
 
-theorem mem_insertWish (w : Wish) : ∀ (l : List Wish) (x : Wish), x ∈ insertWish w l ↔ x = w ∨ x ∈ l := by
-  intro l x
-  induction l with
-  | nil => simp [insertWish]
-  | cons v l ih =>
-    unfold insertWish
-    split
-    · simp
-    · simp only [List.mem_cons, ih]
-      exact or_left_comm
 
-theorem mem_orderWishes (l : List Wish) (x : Wish) : x ∈ orderWishes l ↔ x ∈ l := by
-  unfold orderWishes
-  induction l with
-  | nil => simp
-  | cons w l ih => simp only [List.foldr_cons, mem_insertWish, List.mem_cons, ih]
+theorem orderWishes_perm (l : List Wish) : (orderWishes l).Perm l := by
+  simp only [orderWishes, List.partition_eq_filter_filter]
+  exact List.filter_append_perm _ _
+
+theorem mem_orderWishes (l : List Wish) (x : Wish) : x ∈ orderWishes l ↔ x ∈ l :=
+  (orderWishes_perm l).mem_iff
 
 theorem pairwise_arrives (l : List Wish) (a : Int) (h : ∀ w ∈ l, w.arrives = a) :
     l.Pairwise (fun x y => x.arrives ≤ y.arrives) := by
@@ -442,9 +393,9 @@ theorem tickBody_agree (τ time ms : Int) {s u : State} (h : Agree τ s u) (ht :
     simp only [List.map_map, Function.comp_def]
     exact map_eq_of_map_eq (quotesBy (τ - s.cfg.delta)) _
       (fun a b hab => tickCoin_quotes s.cfg time _ hm a b hab) _ _ h.quotes
-  · rcases h.world with hw | hl
+  · rcases h.world with ⟨hw, he⟩ | hl
     · left
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨⟨?_, ?_, ?_, ?_⟩, he⟩
       · rw [tickBody_acct, tickBody_acct]; exact hw.acct
       · rw [tickBody_rules, tickBody_rules]; exact hw.rules
       · rw [tickBody_ended, tickBody_ended]; exact hw.ended
@@ -506,9 +457,9 @@ theorem drain_agree (τ b : Int) {s u : State} (h : Agree τ s u) : Agree τ (dr
   have hq : (drain s b).1.coins.map (quotesBy (τ - (drain s b).1.cfg.delta)) =
       (drain u b).1.coins.map (quotesBy (τ - (drain s b).1.cfg.delta)) := by
     rw [fs.coins, fu.coins, hcfg]; exact h.quotes
-  rcases h.world with hw | hl
+  rcases h.world with ⟨hw, he⟩ | hl
   · obtain ⟨hw', L, e1, e2⟩ := drain_worldEq s u hw h.cfg h.prog h.wishes b
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hinv, ?_, ?_, hq, Or.inl hw'⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hinv, ?_, ?_, hq, Or.inl ⟨hw', by rw [e1, e2, he]⟩⟩
     · rw [fs.cfg, fu.cfg]; exact h.cfg
     · rw [fs.prog, fu.prog]; exact h.prog
     · rw [fs.nextTick, fu.nextTick]; exact h.next
@@ -520,7 +471,7 @@ theorem drain_agree (τ b : Int) {s u : State} (h : Agree τ s u) : Agree τ (dr
     · unfold PendSorted; rw [fs.pending]; exact h.sortedL
     · unfold PendSorted; rw [fu.pending]; exact h.sortedR
     · rw [fs.pending, fu.pending]; exact h.pending
-    · rw [e1, e2, List.filter_append, List.filter_append, h.effects]
+    · rw [e1, e2, he]
   · have hP : ∀ w ∈ s.wishes, τ - s.cfg.delta < w.arrives := hl.1
     obtain ⟨Ls, e1, k1⟩ := drain_known (fun a => τ - s.cfg.delta < a) s b hP
     obtain ⟨Lu, e2, k2⟩ := drain_known (fun a => τ - s.cfg.delta < a) u b (fun w hw => hP w (by rw [h.wishes]; exact hw))
@@ -547,7 +498,7 @@ theorem drain_agree (τ b : Int) {s u : State} (h : Agree τ s u) : Agree τ (dr
     · unfold PendSorted; rw [fs.pending]; exact h.sortedL
     · unfold PendSorted; rw [fu.pending]; exact h.sortedR
     · rw [fs.pending, fu.pending]; exact h.pending
-    · rw [e1, e2, List.filter_append, List.filter_append, hLs, hLu]; simpa using h.effects
+    · rw [e1, e2, append_late _ hLs, append_late _ hLu, h.effects]
     · refine ⟨?_, ?_⟩
       · intro w hw
         rw [hws] at hw
@@ -688,45 +639,18 @@ theorem fireR_agree (τ : Int) (n : Nat) : ∀ s u : State, Setup s → Agree τ
 
 /-! ### The pending list -/
 
-theorem mem_insertPending (p : Pending) : ∀ (l : List Pending) (x : Pending), x ∈ insertPending p l ↔ x = p ∨ x ∈ l := by
+theorem mem_insertPending (p : Pending) : ∀ (l : List Pending) (x : Pending), x ∈ StableHeap.insert Pending.known p l ↔ x = p ∨ x ∈ l := by
   intro l x
   induction l with
-  | nil => simp [insertPending]
+  | nil => simp [StableHeap.insert]
   | cons q rest ih =>
-    unfold insertPending
+    unfold StableHeap.insert
     by_cases h : p.known < q.known
     · simp [h]
     · simp only [h, ite_false, List.mem_cons, ih]
       constructor
       · rintro (h | h | h) <;> simp [h]
       · rintro (h | h | h) <;> simp [h]
-
-theorem insertPending_sorted (p : Pending) : ∀ l : List Pending, l.Pairwise (fun a b => a.known ≤ b.known) →
-    (insertPending p l).Pairwise (fun a b => a.known ≤ b.known) := by
-  intro l
-  induction l with
-  | nil => intro _; simp [insertPending]
-  | cons q rest ih =>
-    intro h
-    have hs := h
-    rw [List.pairwise_cons] at h
-    unfold insertPending
-    by_cases hp : p.known < q.known
-    · simp only [hp, ite_true, List.pairwise_cons, List.mem_cons]
-      refine ⟨?_, ?_⟩
-      · intro x hx
-        rcases hx with rfl | hx
-        · omega
-        · have := h.1 x hx; omega
-      · exact h
-    · simp only [hp, ite_false]
-      rw [List.pairwise_cons]
-      refine ⟨?_, ih h.2⟩
-      intro x hx
-      rw [mem_insertPending] at hx
-      rcases hx with rfl | hx
-      · omega
-      · exact h.1 x hx
 
 theorem filter_known_eq_nil (τ : Int) (l : List Pending) (h : ∀ x ∈ l, τ < x.known) : l.filter (knownBy τ) = [] := by
   rw [List.filter_eq_nil_iff]
@@ -736,15 +660,15 @@ theorem filter_known_eq_nil (τ : Int) (l : List Pending) (h : ∀ x ∈ l, τ <
 
 theorem filter_insert_le (τ : Int) (p : Pending) (hp : p.known ≤ τ) : ∀ l : List Pending,
     l.Pairwise (fun a b => a.known ≤ b.known) →
-    (insertPending p l).filter (knownBy τ) = insertPending p (l.filter (knownBy τ)) := by
+    (StableHeap.insert Pending.known p l).filter (knownBy τ) = StableHeap.insert Pending.known p (l.filter (knownBy τ)) := by
   intro l
   induction l with
-  | nil => intro _; simp [insertPending, knownBy, hp]
+  | nil => intro _; simp [StableHeap.insert, knownBy, hp]
   | cons q rest ih =>
     intro h
     have h' := h
     rw [List.pairwise_cons] at h'
-    unfold insertPending
+    unfold StableHeap.insert
     by_cases hpq : p.known < q.known
     · simp only [hpq, ite_true, List.filter_cons]
       by_cases hq : q.known ≤ τ
@@ -760,15 +684,15 @@ theorem filter_insert_le (τ : Int) (p : Pending) (hp : p.known ≤ τ) : ∀ l 
 
 theorem filter_insert_gt (τ : Int) (p : Pending) (hp : τ < p.known) : ∀ l : List Pending,
     l.Pairwise (fun a b => a.known ≤ b.known) →
-    (insertPending p l).filter (knownBy τ) = l.filter (knownBy τ) := by
+    (StableHeap.insert Pending.known p l).filter (knownBy τ) = l.filter (knownBy τ) := by
   intro l
   induction l with
-  | nil => intro _; simp [insertPending, List.filter_cons, knownBy]; omega
+  | nil => intro _; simp [StableHeap.insert, List.filter_cons, knownBy]; omega
   | cons q rest ih =>
     intro h
     have h' := h
     rw [List.pairwise_cons] at h'
-    unfold insertPending
+    unfold StableHeap.insert
     by_cases hpq : p.known < q.known
     · simp only [hpq, ite_true, List.filter_cons]
       have : ¬ p.known ≤ τ := by omega
@@ -777,7 +701,7 @@ theorem filter_insert_gt (τ : Int) (p : Pending) (hp : τ < p.known) : ∀ l : 
       by_cases hq : q.known ≤ τ
       · simp [knownBy, hq, ih h'.2]
       · have e1 : rest.filter (knownBy τ) = [] := filter_known_eq_nil τ rest (fun x hx => by have := h'.1 x hx; omega)
-        have e2 : (insertPending p rest).filter (knownBy τ) = [] :=
+        have e2 : (StableHeap.insert Pending.known p rest).filter (knownBy τ) = [] :=
           filter_known_eq_nil τ _ (fun x hx => by
             rw [mem_insertPending] at hx
             rcases hx with rfl | hx
@@ -855,7 +779,7 @@ theorem withPending_coins (s : State) (e : Event) (w : Unit → PView) : (withPe
 theorem after_pending (e : Event) (r : Reading) :
     ∃ o : Option PView, ∀ s : State, (after s e r).pending =
       (match o with
-       | some w => if s.prog.isSome then insertPending ⟨e.coin, e.known, w⟩ s.pending else s.pending
+       | some w => if s.prog.isSome then s.pending.push Pending.known ⟨e.coin, e.known, w⟩ else s.pending
        | none => s.pending) := by
   cases r with
   | listing rules =>
@@ -903,11 +827,11 @@ theorem after_coins (s : State) (e : Event) (r : Reading) (m : Int) (hc : ∃ ms
     simp only [after, applyPayload, withPending_coins, pushHistory, withLog]
     exact key (fun c => { c with price := some (ofUnits 8 price) }) (fun c => rfl)
   | quote bid bidSize ask askSize sizeScale =>
-    simp only [after, applyPayload, withPending_coins, hms, Option.isSome_some, ite_true, pushHistory, withLog]
-    refine key (fun c => { c with lastQuote := some e.time, quotes := e.time :: c.quotes, price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }) ?_
+    simp only [after, applyPayload, withPending_coins, hms, Option.isSome_some, pushHistory, withLog]
+    refine key (fun c => { c with lastQuote := some e.time, quotes := addQuote true e.time c, price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }) ?_
     intro c
-    simp [quotesBy, List.filter_cons]
-    omega
+    simp only [quotesBy, addQuote, ↓reduceIte, Fifo.items_append]
+    rw [append_late _ (by simp [show ¬e.time ≤ m by omega])]
   | observation source bits => simp [after, applyPayload, withPending_coins, pushHistory, withLog]
 
 theorem emit_veffects_known (s : State) (t : Int) (es : List Engine.World.Effect) :
@@ -923,12 +847,12 @@ theorem after_veffects (s : State) (e : Event) (r : Reading) :
     obtain ⟨L, h1, h2⟩ := emit_veffects_known { s with rules := setAt s.rules e.coin rules } e.time
       (if (s.rules[e.coin]? != some rules) = true then
         (s.acct.orders.filter (·.coin == e.coin)).map fun o => World.Effect.cancelled o "rules" else [])
-    exact ⟨L, by simpa only [after, applyPayload, pushHistory, withLog] using h1, h2⟩
-  | ending price => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog]; split <;> simp, by simp⟩
-  | funding hour rate oracle => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog]; split <;> simp, by simp⟩
-  | trade id price size sizeScale seller => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog]; split <;> simp, by simp⟩
-  | quote bid bidSize ask askSize sizeScale => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog]; split <;> simp, by simp⟩
-  | observation source bits => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog]; split <;> simp, by simp⟩
+    exact ⟨L, by simpa only [after, applyPayload, pushHistory, withLog, StateOf.veffects] using h1, h2⟩
+  | ending price => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog, StateOf.veffects]; split <;> simp, by simp⟩
+  | funding hour rate oracle => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog, StateOf.veffects]; split <;> simp, by simp⟩
+  | trade id price size sizeScale seller => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog, StateOf.veffects]; split <;> simp, by simp⟩
+  | quote bid bidSize ask askSize sizeScale => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog, StateOf.veffects]; split <;> simp, by simp⟩
+  | observation source bits => exact ⟨[], by simp only [after, applyPayload, withPending, pushHistory, withLog, StateOf.veffects]; split <;> simp, by simp⟩
 
 theorem withPending_acct (s : State) (e : Event) (w : Unit → PView) : (withPending s e w).acct = s.acct := by
   unfold withPending; split <;> rfl
@@ -996,7 +920,7 @@ theorem after_trade_fields (s : State) (e : Event) (id price size : Int) (sizeSc
     withPending_coins _ _ _⟩
 
 def quoteCoin (s : State) (e : Event) (bid ask : Int) : CoinState :=
-  { getCoin s e.coin with lastQuote := some e.time, quotes := if s.cfg.tickMs.isSome then e.time :: (getCoin s e.coin).quotes else [], price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }
+  { getCoin s e.coin with lastQuote := some e.time, quotes := addQuote s.cfg.tickMs.isSome e.time (getCoin s e.coin), price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }
 
 theorem after_quote_fields (s : State) (e : Event) (bid bidSize ask askSize : Int) (sizeScale : Nat) :
     (after s e (.quote bid bidSize ask askSize sizeScale)).acct = s.acct ∧
@@ -1070,7 +994,7 @@ theorem after_worldEq (s u : State) (e : Event) (r : Reading) (hw : WorldEq s u)
     · rw [a2, b2]; exact hw.rules
     · rw [a4, b4]; exact hw.ended
     · rw [a5, b5]
-      exact coins_setAt_eq s u hw.coins e.coin (fun c => { c with lastQuote := some e.time, quotes := if s.cfg.tickMs.isSome then e.time :: c.quotes else [], price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }) (fun c => { c with lastQuote := some e.time, quotes := if u.cfg.tickMs.isSome then e.time :: c.quotes else [], price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }) (fun _ => (some (ofUnits 8 bid), some (ofUnits 8 ask), some (midPrice bid ask))) (fun c => rfl) (fun c => rfl)
+      exact coins_setAt_eq s u hw.coins e.coin (fun c => { c with lastQuote := some e.time, quotes := addQuote s.cfg.tickMs.isSome e.time c, price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }) (fun c => { c with lastQuote := some e.time, quotes := addQuote u.cfg.tickMs.isSome e.time c, price := some (midPrice bid ask), bid := some (ofUnits 8 bid), ask := some (ofUnits 8 ask) }) (fun _ => (some (ofUnits 8 bid), some (ofUnits 8 ask), some (midPrice bid ask))) (fun c => rfl) (fun c => rfl)
     · rw [a3]; simp
     · rw [b3]; simp
   | observation source bits =>
@@ -1095,11 +1019,11 @@ theorem after_sorted (s : State) (e : Event) (r : Reading) (h : PendSorted s) : 
   | some w =>
     simp only []
     split
-    · exact insertPending_sorted _ _ h
+    · exact (StableHeap.push_view h _).1
     · exact h
 
 theorem after_pending_agree (τ : Int) (s u : State) (e : Event) (r : Reading) (h : Agree τ s u) :
-    (after s e r).pending.filter (knownBy τ) = (after u e r).pending.filter (knownBy τ) := by
+    ((after s e r).pending.view Pending.known).filter (knownBy τ) = ((after u e r).pending.view Pending.known).filter (knownBy τ) := by
   obtain ⟨o, ho⟩ := after_pending e r
   rw [ho s, ho u]
   cases o with
@@ -1107,10 +1031,13 @@ theorem after_pending_agree (τ : Int) (s u : State) (e : Event) (r : Reading) (
   | some w =>
     simp only [h.prog]
     split
-    · by_cases hk : e.known ≤ τ
-      · rw [filter_insert_le τ _ hk _ h.sortedL, filter_insert_le τ _ hk _ h.sortedR, h.pending]
+    · rw [(StableHeap.push_view h.sortedL _).2, (StableHeap.push_view h.sortedR _).2]
+      by_cases hk : e.known ≤ τ
+      · rw [filter_insert_le τ _ hk _ (StableHeap.Valid.sorted h.sortedL),
+          filter_insert_le τ _ hk _ (StableHeap.Valid.sorted h.sortedR), h.pending]
       · have : τ < e.known := by omega
-        rw [filter_insert_gt τ _ this _ h.sortedL, filter_insert_gt τ _ this _ h.sortedR, h.pending]
+        rw [filter_insert_gt τ _ this _ (StableHeap.Valid.sorted h.sortedL),
+          filter_insert_gt τ _ this _ (StableHeap.Valid.sorted h.sortedR), h.pending]
     · exact h.pending
 
 theorem after_inv {s : State} (e : Event) (r : Reading) (h : WishInv s) : WishInv (after s e r) := by
@@ -1126,15 +1053,15 @@ theorem after_late {τ : Int} {s : State} (e : Event) (r : Reading) (h : Late τ
   exact h
 
 theorem after_effects (τ : Int) (s : State) (e : Event) (r : Reading) (ht : τ - s.cfg.delta < e.time) :
-    (after s e r).veffects.filter (effKnownBy τ) = s.veffects.filter (effKnownBy τ) := by
+    (after s e r).veffects.takeWhile (effKnownBy τ) = s.veffects.takeWhile (effKnownBy τ) := by
   obtain ⟨L, h1, h2⟩ := after_veffects s e r
-  rw [h1, List.filter_append]
+  rw [h1]
   have : L.filter (effKnownBy τ) = [] := by
     rw [List.filter_eq_nil_iff]
     intro x hx
     have := h2 x hx
     simp only [effKnownBy, decide_eq_true_eq]; omega
-  rw [this]; simp
+  exact append_late _ this
 
 theorem after_agree (τ : Int) (s u : State) (e : Event) (r : Reading) (h : Agree τ s u) (hc : Clocked s)
     (ht : τ - s.cfg.delta < e.time) : Agree τ (after s e r) (after u e r) := by
@@ -1148,8 +1075,9 @@ theorem after_agree (τ : Int) (s u : State) (e : Event) (r : Reading) (h : Agre
     after_sorted u e r h.sortedR, after_inv e r h.inv, after_pending_agree τ s u e r h, ?_, ?_, ?_⟩
   · rw [after_effects τ s e r ht, after_effects τ u e r (by rw [hdelta]; exact ht), h.effects]
   · rw [ks.cfg, after_coins s e r (τ - s.cfg.delta) hc ht, after_coins u e r (τ - s.cfg.delta) hcu ht, h.quotes]
-  · rcases h.world with hw | hl
-    · exact Or.inl (after_worldEq s u e r hw h.cfg).1
+  · rcases h.world with ⟨hw, he⟩ | hl
+    · obtain ⟨hw', _, e1, e2⟩ := after_worldEq s u e r hw h.cfg
+      exact Or.inl ⟨hw', by rw [e1, e2, he]⟩
     · exact Or.inr (after_late e r hl)
 
 theorem after_self (τ : Int) (s : State) (e : Event) (r : Reading) (hs : PendSorted s) (hc : Clocked s)
@@ -1165,7 +1093,7 @@ theorem after_self (τ : Int) (s : State) (e : Event) (r : Reading) (hs : PendSo
     | some w =>
       simp only []
       split
-      · rw [filter_insert_gt τ _ hk _ hs]
+      · rw [(StableHeap.push_view hs _).2, filter_insert_gt τ _ hk _ (StableHeap.Valid.sorted hs)]
       · rfl
   · rw [after_coins s e r (τ - s.cfg.delta) hc ht]
 
@@ -1239,10 +1167,7 @@ theorem settleR_inv (s : State) (b : Int) (hS : Setup s) (hi : WishInv s) : Wish
   drain_inv _ _ (fireR_inv _ s hS hi)
 
 theorem release_sorted (s : State) (t : Int) (h : PendSorted s) : PendSorted (release s t) := by
-  have hs := span_sorted t s.pending h
-  unfold PendSorted release
-  simp only [hs]
-  exact h.filter _
+  exact (StableHeap.drain_view h t).2.1
 
 theorem tickAt_pending_sorted (s : State) (t : Int) (h : PendSorted s) :
     PendSorted (tickAt s t).1 := by
@@ -1884,10 +1809,10 @@ theorem start_facts {program header : String} {initial : State} (h : start progr
     simp only [initialState, Option.some.injEq] at hms
     subst hms
     omega
-  · simp [PendSorted, initialState]
-  · simp [initialState]
+  · exact StableHeap.valid_empty _
+  · simp [initialState, StateOf.wishes]
   · intro t ht w hw
-    simp [initialState] at hw
+    simp [initialState, StateOf.wishes] at hw
 
 
 /-! ### L1a -/

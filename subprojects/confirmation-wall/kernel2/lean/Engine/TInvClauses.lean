@@ -5,7 +5,7 @@ namespace Engine.Machine
 open Engine.Orders (Wish)
 
 theorem tickAt_prog (s : State) (time : Int) : (tickAt s time).1.prog = s.prog := by
-  simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+  simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release]
 
 theorem tinv_tick (s : State) (time ms : Int) (hS : Setup s) (hR : RInv s.core) (h : TInv s.core)
     (hn : s.nextTick = some time) (ht : s.cfg.tickMs = some ms) (hstop : time < s.cfg.stop) :
@@ -132,8 +132,8 @@ theorem offer_prog (s : State) (coin slot : Nat) (parts : List (Nat × Rat)) (ro
         if p.ends = true then [Engine.World.Effect.cycleEnd coin (s.acct.cycle coin)] else [])
     exact by rw [h2.prog, h1.prog]
 
-theorem tinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : TInv ({ s with wishes := w :: rest } : State).core) :
-    TInv ({ (arriveWish s w).1 with wishes := rest } : State).core := by
+theorem tinv_arrive (s : State) (w : Wish) (rest : List Wish) (h : TInv ({ s with wishQ := .ofList (w :: rest) } : State).core) :
+    TInv ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core := by
   have fr := arriveWish_frame s w
   refine tInv_congr h fr.cfg fr.prog fr.nextTick ?_
   show ((arriveWish s w).1.log.map Log.core).map _ = (s.log.map Log.core).map _

@@ -22,12 +22,12 @@ theorem shape_foldl_logged {n : Nat} (fees : List Engine.Ledger.Tier) :
   | cons e es ih => intro a h; exact ih _ (shape_apply h fees e.time e.effect)
 
 theorem tickAt_acct (s : State) (time : Int) : (tickAt s time).1.acct = s.acct := by
-  simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+  simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release]
 
 theorem tickAt_vacct_shape {n : Nat} (s : State) (time : Int) (h : Shape n s.vacct) : Shape n (tickAt s time).1.vacct := by
-  have : (tickAt s time).1.vacct = (s.veffects.filter fun l => decide (l.known ≤ time)).foldl
+  have : (tickAt s time).1.vacct = (s.veffects.takeWhile fun l => decide (l.known ≤ time)).foldl
       (fun a l => a.apply s.cfg.fees l.time l.effect) s.vacct := by
-    simp only [tickAt, tickBody, withLog, aged, releaseEffects, release]
+    simp only [tickAt, tickBody, tickBodyFrom, withLog, aged, releaseEffects, release, StateOf.veffects, Fifo.span_eq]
   rw [this]
   exact shape_foldl_logged _ _ _ h
 
@@ -40,8 +40,8 @@ theorem binv_tick (s : State) (time ms : Int) (h : BInv s.core) :
   · simp only [StateOf.core, hc]; exact tickAt_vacct_shape s time h.shapeV
   · simp only [StateOf.core, ha]; exact h.live
 
-theorem binv_arrive (s : State) (w : Wish) (rest : List Wish) (h : BInv ({ s with wishes := w :: rest } : State).core) :
-    BInv ({ (arriveWish s w).1 with wishes := rest } : State).core := by
+theorem binv_arrive (s : State) (w : Wish) (rest : List Wish) (h : BInv ({ s with wishQ := .ofList (w :: rest) } : State).core) :
+    BInv ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core := by
   have fr := arriveWish_frame s w
   have hacct : (arriveWish s w).1.acct = (arrivalEffects (worldBook s w.arrives) w).foldl
       (fun a e => a.apply s.cfg.fees w.arrives e) s.acct := by

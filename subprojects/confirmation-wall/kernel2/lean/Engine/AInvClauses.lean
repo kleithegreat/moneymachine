@@ -24,7 +24,7 @@ theorem ainv_tick (s : State) (time ms : Int) (hS : Setup s) (h : AInv s.core)
   · intro l' hl' a ha w hw'
     obtain ⟨l, hs, e1, _⟩ := hlog l' hl'
     rw [e1] at ha
-    have hw'' : w ∈ s.wishes ++ orderWishes (tickAt s time).2.2.wishes := by simpa [StateOf.core, hwq] using hw'
+    have hw'' : w ∈ s.wishes ++ orderWishes (tickAt s time).2.2.wishes := by rw [← hwq]; exact hw'
     rcases List.mem_append.1 hw'' with hw'' | hw''
     · exact h.queue l.core hs a ha w hw''
     · have := hB1 w ((mem_orderWishes _ w).1 hw'')
@@ -47,7 +47,7 @@ theorem ainv_tick (s : State) (time ms : Int) (hS : Setup s) (h : AInv s.core)
   · intro l' hl' x hx w hw'
     obtain ⟨l, hs, _, e2, _⟩ := hlog l' hl'
     rw [e2] at hx
-    have hw'' : w ∈ s.wishes ++ orderWishes (tickAt s time).2.2.wishes := by simpa [StateOf.core, hwq] using hw'
+    have hw'' : w ∈ s.wishes ++ orderWishes (tickAt s time).2.2.wishes := by rw [← hwq]; exact hw'
     rcases List.mem_append.1 hw'' with hw'' | hw''
     · exact h.admQueue l.core hs x hx w hw''
     · intro heq
@@ -64,14 +64,14 @@ theorem ainv_tick (s : State) (time ms : Int) (hS : Setup s) (h : AInv s.core)
   · intro l' hl'; obtain ⟨l, hs, _, e2, e3⟩ := hlog l' hl'; rw [e2, e3]; exact h.placedAdm l.core hs
 
 theorem ainv_arrive (s : State) (w : Wish) (rest : List Wish) (b : Int)
-    (hR : RInv ({ s with wishes := w :: rest } : State).core) (h : AInv ({ s with wishes := w :: rest } : State).core)
+    (hR : RInv ({ s with wishQ := .ofList (w :: rest) } : State).core) (h : AInv ({ s with wishQ := .ofList (w :: rest) } : State).core)
     (hb : w.arrives < b) (hnext : ∀ t, s.nextTick = some t → b ≤ t) (hstop : b ≤ s.cfg.stop) :
-    AInv ({ (arriveWish s w).1 with wishes := rest } : State).core := by
+    AInv ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core := by
   have fr := arriveWish_frame s w
   have hcfg : (arriveWish s w).1.cfg = s.cfg := fr.cfg
   have hnx : (arriveWish s w).1.nextTick = s.nextTick := fr.nextTick
-  have hlog : ∀ l', ({ (arriveWish s w).1 with wishes := rest } : State).core.log = some l' →
-      ∃ l : Log, ({ s with wishes := w :: rest } : State).core.log = some l.core ∧
+  have hlog : ∀ l', ({ (arriveWish s w).1 with wishQ := .ofList rest } : State).core.log = some l' →
+      ∃ l : Log, ({ s with wishQ := .ofList (w :: rest) } : State).core.log = some l.core ∧
         l'.arrivals = l.arrivals ++ [arrivalRecord s w] ∧ l'.admissions = l.admissions ++ arrivalAdmissions s w ∧
         l'.placed = l.placed ++ arrivalPlaced s w := by
     intro l' hl'
@@ -79,7 +79,7 @@ theorem ainv_arrive (s : State) (w : Wish) (rest : List Wish) (b : Int)
     exact ⟨l, by simp [StateOf.core, hs], rfl, rfl, rfl⟩
   have hhead : ∀ w' ∈ rest, wishLe w w' = true ∧ (w.arrives = w'.arrives → (w.coin, w.slot) ≠ (w'.coin, w'.slot)) :=
     fun w' hw' => (List.pairwise_cons.1 hR.queueSorted).1 w' hw'
-  have hwq : w ∈ ({ s with wishes := w :: rest } : State).core.wishes := List.mem_cons_self ..
+  have hwq : w ∈ ({ s with wishQ := .ofList (w :: rest) } : State).core.wishes := List.mem_cons_self ..
   have hlogged := arrival_logged s w
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l' hl' a ha
