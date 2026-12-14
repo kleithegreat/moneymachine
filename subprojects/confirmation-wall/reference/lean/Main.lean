@@ -8,6 +8,8 @@ refmm: the Lean reference kernel's executable, on binary64.
                                       OUT_DIR/i.bin
   refmm bench PROGRAM MARKET REPS     evaluator-only milliseconds of REPS runs (`null` if not completed)
                                       written in mmdump's format (every float as its bits)
+  refmm swag-v2-check                B4 v2 SWAG + Chan windows: the brief's 64-bit vectors and the exact-rational
+                                      oracle (Ref/SwagV2Test.lean); exit 0 iff all pass
 -/
 
 open Ref Json
@@ -95,6 +97,26 @@ def writeStreams (h : IO.FS.Handle) (p : Program) (m : Market Float) (v : Venue 
     n := n + d
   return .ok n
 
+open SwagV2Test in
+/-- `refmm swag-v2-check`: every vector with its verdict, the random exact-oracle count, and (diagnostic,
+not a gate) binary64 against the exact oracle rounded once. -/
+def swagV2Check : IO UInt32 := do
+  let hex (b : UInt64) : String := s!"0x{String.ofList ((Nat.toDigits 16 b.toNat).leftpad 16 '0')}"
+  let word : Option UInt64 → String := fun w => (w.map hex).getD "none"
+  IO.println s!"constants (1e20, 1e200, 1e308, 1e9, 1.0, -0.0 as literals): {if constantsOk then "ok" else "FAIL"}"
+  for v in vectors do
+    let miss := v.misses
+    let verdict := if miss.isEmpty then "ok" else s!"FAIL at {miss.map fun (t, g) => (t, (g.map word).getD "missing")}"
+    IO.println s!"{v.name}: {word v.want} at {v.ticks.length} tick(s): {verdict}"
+  let bad := ratRandomFailures 400
+  IO.println s!"exact oracle, 400 random dyadic sequences per n in {windowLengths}: {bad} disagreeing"
+  IO.println "kernel-checked (lake build): fixed_cases_agree, flip_schedule_4, n1_drops_evicted, push_len_le, push_len"
+  for (k, c, d) in floatOracleReport 400 do
+    IO.println s!"diagnostic, binary64 vs exact oracle rounded once, {repr k}: {d} of {c} ticks differ"
+  let ok := constantsOk && vectorsOk && bad == 0
+  IO.println (if ok then "swag-v2-check: PASS" else "swag-v2-check: FAIL")
+  return (if ok then 0 else 1)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["check", path] =>
@@ -133,4 +155,5 @@ def main (args : List String) : IO UInt32 := do
       ms := ms.push (toString (((← IO.monoNanosNow) - t0).toFloat / 1e6))
     IO.println (list ms)
     return 0
-  | _ => IO.eprintln "usage: refmm check PROGRAM | refmm run PROGRAMS MARKET OUT_DIR | refmm bench PROGRAM MARKET REPS"; return 2
+  | ["swag-v2-check"] => swagV2Check
+  | _ => IO.eprintln "usage: refmm check PROGRAM | refmm run PROGRAMS MARKET OUT_DIR | refmm bench PROGRAM MARKET REPS | refmm swag-v2-check"; return 2
