@@ -27,4 +27,4 @@ Constructed and evaluated in [`pods/ocaml/exact_subset.ml`](../../../pods/ocaml/
 
 - `Greedy + 1-swap` failed optimality on `2` exhaustive `m=1..5` cases and `4/220,000` cases in an `m=16` stream (max regret `0.00010245`).
 - `Screen Top-2` and `Posterior Top-2` were suboptimal on `35.14%` of `2,200` `m=16` draws (max regret `0.020468`).
-- No full-grammar ceiling has been certified.
+- No full-grammar ceiling has been certified. The [general solver](solver.md) certifies exact ceilings up to 6 signs (41 additions, `k ≤ 4`, 4 selection rows). Local search stays inexact there. The proposal's 12-sign, 96-row task remains beyond exact enumeration.

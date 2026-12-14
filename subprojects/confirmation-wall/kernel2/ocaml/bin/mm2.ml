@@ -229,7 +229,7 @@ let finish state_path out_dir =
                emit rows;
                stream next
            in
-           let last, summary = M.finish (stream state) in
+           let last, summary = M.finish_last (stream state) in
            emit last;
            print_endline summary;
            if

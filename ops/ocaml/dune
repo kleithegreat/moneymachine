@@ -20,17 +20,29 @@
  (modules capacity_test)
  (libraries capacity yojson))
 
-(executable
+(library
  (name mirror)
- (public_name mirror)
  (modules mirror)
  (libraries capacity unix yojson sqlite3 digestif.c)
  (foreign_archives statvfs))
 
+(executable
+ (name mirror_main)
+ (public_name mirror)
+ (modules mirror_main)
+ (libraries mirror))
+
+; Test-only: the mirror with one injected fault (no public_name: never installed).
+
+(executable
+ (name mirror_faults)
+ (modules mirror_faults)
+ (libraries mirror unix))
+
 (test
  (name mirror_test)
  (modules mirror_test)
- (deps mirror.exe)
+ (deps mirror_main.exe mirror_faults.exe)
  (libraries capacity unix yojson sqlite3 digestif.c))
 
 (executable

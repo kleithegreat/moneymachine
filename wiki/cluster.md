@@ -17,7 +17,7 @@ Section 1 describes what the Homelab repository (Flux) provisions; sections 2, 5
 
 ## 2. Workloads (`ops/workloads.nix`, applied via `nix run .#apply`)
 
-Workloads are defined declaratively in [`ops/workloads.nix`](../ops/workloads.nix), boundary-checked by [`ops/validate-workloads.nix`](../ops/validate-workloads.nix), and deployed with `nix run .#push` and `nix run .#apply` ([OCaml deployer](../ops/deploy/apply.ml)). In-pod `mirror` and `verify` currently run via [`ops/live.py`](../ops/live.py), with an OCaml parity port in [`ops/ocaml/mirror.ml`](../ops/ocaml/mirror.ml) ready for image cutover.
+Workloads are defined declaratively in [`ops/workloads.nix`](../ops/workloads.nix), boundary-checked by [`ops/validate-workloads.nix`](../ops/validate-workloads.nix), and deployed with `nix run .#push` and `nix run .#apply` ([OCaml deployer](../ops/deploy/apply.ml)). In-pod `mirror` and `verify` run [`ops/ocaml/mirror.ml`](../ops/ocaml/mirror.ml) (the image's `mirror` program), which replaced the Python `ops/live.py`.
 
 | Name | Kind | Command | Volumes | Secret | Grace |
 |---|---|---|---|---|---|
@@ -25,8 +25,8 @@ Workloads are defined declaratively in [`ops/workloads.nix`](../ops/workloads.ni
 | `datalayer` | StatefulSet | `python -m ingest datalayer-record data/datalayer` | `datalayer` (rw) | `datalayer-keys` | 300 s |
 | `ws` | StatefulSet | `mmrec run data/ws` ([recorder spec](systems/recorder.md)) | `ws` (rw) | none | 30 s |
 | `vault` | CronJob, hourly at `:07` | `mmvault run data/ws --user 0x53375ca9…2a06` ([vault spec](systems/vault.md)) | `ws` (rw) | none | 30 s |
-| `mirror` | CronJob, every 10 min | `python ops/live.py mirror` (section 5) | `hl`, `sources`, `datalayer` (ro); `thesis`, `agent`, `mirror` (rw) | none | 600 s |
-| `mirror-verify` | CronJob, daily (`03:41 UTC`) | `python ops/live.py verify` (section 5) | all five source volumes + `mirror` (ro) | none | 600 s |
+| `mirror` | CronJob, every 10 min | `mirror mirror` (section 5) | `hl`, `sources`, `datalayer` (ro); `thesis`, `agent`, `mirror` (rw) | none | 600 s |
+| `mirror-verify` | CronJob, daily (`03:41 UTC`) | `mirror verify` (section 5) | all five source volumes + `mirror` (ro) | none | 600 s |
 
 - Each volume mounts at its repository path (`hl` at `data/live`, `sources` at `data/sources_live`, `datalayer` at `data/datalayer`, `ws` at `data/ws`, `thesis` at `data/thesis`, `agent` at `data/agent`), so commands match local paths.
 - All workloads run on `prodesk7` (`kubernetes.io/hostname` selector) with `moneymachine-live` priority, as uid `1000`, gid `100`, read-only root filesystem, and exec-form commands (no shell wrapper). All are restricted pods with `RuntimeDefault` seccomp and AppArmor profiles.
@@ -34,13 +34,13 @@ Workloads are defined declaratively in [`ops/workloads.nix`](../ops/workloads.ni
 - **Stopping.** On `SIGTERM`, recorders stop between polls; waits wake on `SIGTERM`.
 - **Retries.** A rollback never reruns a consumed date.
 - **Clocks.** `sources` logs the node kernel's NTP error bound (`adjtimex`: `maxerror_ms`, `esterror_ms`, `unsynced`) every cycle as source `"clock"`, key `"kernel"`. This is a bound reported by the kernel's NTP daemon, not an offset against an external clock or a proof of freshness. Clock-health checks require `unsynced` false and `maxerror_ms` under 1000.
-- **Image** `moneymachine`, built by `nix build .#image`, pushed and pinned by digest: the tracked repository at `/app/repo`, a lean Python 3.13 environment, `coreutils`, `util-linux`, `sqlite`, `cacert`, `mmrec`, `mmvault`, and writable `emptyDir` mounts at `/tmp` and `/scratch` (2 GiB cap each). `/bin/sh` and `/usr/bin/env` are included.
+- **Image** `moneymachine`, built by `nix build .#image`, pushed and pinned by digest: the tracked repository at `/app/repo`, a lean Python 3.13 environment, `coreutils`, `util-linux`, `sqlite`, `cacert`, `mmrec`, `mmvault`, `mirror` (only that program of `mmops`), and writable `emptyDir` mounts at `/tmp` and `/scratch` (2 GiB cap each). `/bin/sh` and `/usr/bin/env` are included.
 - **Requests and limits**: `ws` requests `250m` CPU and `512Mi` memory (`1Gi` limit); other recorders request `100m` and `256Mi` (`512Mi` limit); mirror jobs request `200m` and `256Mi` (`512Mi` limit). Capacity alarms: section 5.
 - **Availability.** One node (`prodesk7`) holds every volume, so an outage stops all recording and its local disk holds the only copy of anything not yet mirrored. No second host records.
 
 ## 5. The mirror on this PC: the live data's only copy
 
-The `mirror` CronJob (`concurrencyPolicy: Forbid`) runs every 10 minutes (`ops/live.py`, `mirror`). Any failed check stops the run:
+The `mirror` CronJob (`concurrencyPolicy: Forbid`) runs every 10 minutes (`mirror mirror`, [`ops/ocaml/mirror.ml`](../ops/ocaml/mirror.ml)). Any failed check stops the run:
 
 - Outside sandbox workspaces (`work/`), day files (`*.jsonl`) only grow: one that shrank, changed below its mirrored length, or vanished from the source is refused.
 - The mirror captures day-file sizes before listing other files (including `raw/`) and copies only those prefixes. The datalayer writes each body before its row, so every row in a copied prefix has its body listed. Later rows and new day files wait for the next run. No history is parsed; malformed lines are copied as bytes, not refused.
@@ -51,7 +51,7 @@ The `mirror` CronJob (`concurrencyPolicy: Forbid`) runs every 10 minutes (`ops/l
 
 Pull-only copies, append-only prefixes, a manifest published last, and checked SQLite snapshots are preservation choices: they keep prior bytes and separate a live writer from its verifier. They bound no throughput, backlog, or recovery point, and a valid old mirror is no proof of freshness.
 
-Each volume's `MANIFEST.json` lists every file's size, `mtime`, and SHA-256, plus the source filesystem's capacity. It is written last, so readers trust only what it lists. The `mirror-verify` CronJob re-hashes daily every mirrored file—and every day file's source over its mirrored length—against the manifest. It refuses a missing manifest for any of the five expected volumes, including an entirely empty mirror.
+Each volume's `MANIFEST.json` lists every file's size, `mtime` (exact nanoseconds from `stat`), and SHA-256, plus the source filesystem's capacity. It is written last, so readers trust only what it lists. The `mirror-verify` CronJob re-hashes daily every mirrored file—and every day file's source over its mirrored length—against the manifest, and runs `PRAGMA integrity_check` on each mirrored SQLite snapshot (read-only). It refuses a missing manifest for any of the five expected volumes, including an entirely empty mirror.
 
 When this PC is off, mirror runs fail and the next run catches up. Until then, `prodesk7`'s volumes hold the only copy of anything newer.
 
@@ -63,7 +63,7 @@ The guard measures this PC's `data/` and `/srv/moneymachine/mirror` directly and
 
 Each unhealthy check exits nonzero, logs its reasons to the user service's journal, and sends a **critical, non-expiring desktop notification** with `notify-send`; it repeats hourly until healthy rather than suppressing an acknowledged alarm. The timer runs only while the human is logged in: **there is no off-PC alarm**. Missing reports alarm after login. Thirty minutes is a tolerance of three ten-minute mirror periods; with the hourly checker, nominal stale-alarm delay while logged in is up to $30 + 60 = 90$ minutes plus scheduling delays. Notification delivery failure fails the service. Deployment must verify that the human actually sees the alarm.
 
-Rolling `mirror` and `mirror-verify` back means re-applying their previous digest to those two workloads. Changing the guard requires updating the flake input and reactivating Home Manager. Keep `ops/diskguard.py` until older Home Manager generations retire, and remember that `ops/live.py` still imports `capacity` and `VOLUMES` from it. A manifest-format change needs a new image for both CronJobs before activation, since old manifests alarm.
+Rolling `mirror` and `mirror-verify` back means re-applying their previous manifests and digest to those two workloads: `nix run .#apply` from the commit that built that image, since this commit's manifests run a `mirror` program older images lack. The Python and OCaml mirrors read and write the same `MANIFEST.json` (one-off cross-check, both directions, before the switch), so either can continue the other's mirror. The guard is OCaml only; a Home Manager rollback to a generation that ran `python ops/diskguard.py` from the checkout now fails, because the file is gone. Changing the guard requires updating the flake input and reactivating Home Manager. The mirror's `volumes` and the workloads' `mirrored` table must agree (flake check `volume-table`); the guard takes its names from the latter. A manifest-format change needs a new image for both CronJobs before activation, since old manifests alarm.
 
 Check the visible alarm (injects an in-memory test result; expected exit 1):
 ```sh
@@ -86,7 +86,7 @@ A Nix flake sees only tracked files, so `git add -N` new ones first. `nix build 
 - **Root flake checks** (`flake.nix`, `checks.x86_64-linux`):
   - **Python & data fabric:** `style` (Ruff + `ty`), `fabric`, `ingest`, `ops`.
   - **OCaml & wiki:** `mmfabric-tests`, `fabric-ocaml-style`, `ledger-transitions`, `pod-experiments`, `operations`, `mmrec-tests`, `recorder-style`, `mmwiki-tests`, `wiki-style`.
-  - **Lean proofs:** `fabric-proofs` (`fabric/lean`), `lean-proofs` (`subprojects/confirmation-wall/reference`).
+  - **Lean proofs:** `fabric-proofs` (`fabric/lean`), `ledger-model-replay` (OCaml ledger traces through the Lean model), `lean-proofs` (`subprojects/confirmation-wall/reference`).
   - **Manifests, papers, & repo hygiene:** `workload-boundaries`, `volume-table`, `feed-plan`, `deployer`, `archive-fixture`, `progress-cap`, `whitepapers`, `whitepaper-copies`.
 - **The `local` pytest marker** (`pyproject.toml`): tests that need this PC (reading real `data/`, killing forked processes, or reading git history). `nix flake check` skips them; `nix run .#test` runs them here.
 - **Builders:** the three nodes (`prodesk5`, `gmktec`, `prodesk7`) are Nix remote builders for this PC. `prodesk7` holds every live recording, so its builds run inside `mmtest.slice` (5 GiB memory with no swap, CPUs 0–9, idle CPU weight, I/O caps) with `ProtectHome` and PVCs/k3s inaccessible; Nix's sandbox isolates everything else. Nothing of the project is kept on a node outside the Nix store.

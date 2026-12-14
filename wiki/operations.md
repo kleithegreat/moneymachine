@@ -37,7 +37,12 @@ nix run .#wiki
 # CLI JSON queries for agents
 nix run .#mmwiki -- index --root .
 nix run .#mmwiki -- search --root . "retraction"
+
+# Broken relative links and #anchors in wiki/ (the `wiki-links` flake check runs this on the tracked tree)
+nix run .#mmwiki -- links --root . wiki AGENTS.md
 ```
+
+When a port deletes or moves a file, `wiki-links` names each wiki page that still links to it. Fragments are checked against the heading ids `mmwiki` renders and against GitHub `#L<n>` line anchors. `audit/` is not checked because it is append-only and keeps historical machine-local paths.
 
 ## 3. Data Fabric CLI (`python -m fabric` & `mmfabric`)
 
@@ -57,7 +62,7 @@ python -m fabric --root data/fabric status
 # Run all causal, provenance, retraction, and hash-chain invariants
 python -m fabric --root data/fabric audit
 
-# Read-only OCaml ForecastLedger verification (exits 0 iff safe to cut over from Python)
+# Read-only OCaml ForecastLedger verification (exits 0 iff the native writer supports every row)
 nix run .#ledger-audit -- data/fabric/ledger.sqlite
 
 # Bridge synthetic or explicitly released poll logs or Hyperliquid captures into the fabric
@@ -90,6 +95,8 @@ The static [feed plan](../ops/feed-plan.nix) evaluates with the cluster image. I
 ### Synthetic retrieval
 
 `nix run .#fabric-bench` writes 512 deterministic 8 KiB objects in a temporary store and checks returned bytes, revisions, and retraction fallback. Point-in-time (PIT) and as-of (ASOF) queries filter quality and withdrawals **after** ranking so a bad winner cannot resurrect an earlier version (see [`pit_test.ml`](../fabric/ocaml/test/pit_test.ml)). Reusing an immutable index at a fixed cutoff accelerates warm queries (measured at 8,798/s ASOF and 34,556/s PIT on 4,096 rows vs. 1,963/s and 10,051/s unindexed), excluding construction cost; rebuild on any cutoff or input change.
+
+The bench's `ledger-*` phases time Study B ingest against a ledger already holding 1k, 10k and 100k rows. Each `capture_b` ingest keeps a per-ledger index and reads only bytes appended since its last ingest, so warm ingest stayed near 6,000/s at all three sizes (2026-12-14, cloud container), while one full `read_ledger`, the old per-ingest cost, took 0.63 s at 100k rows. The index is rebuilt by one full read per process, refreshes under the ledger's lock, and refuses to append if the file was replaced, shrank, had its last indexed row changed or ends in a torn row. It does not reread older bytes; `read_ledger` (`capture-b check-eligibility --ledger`) remains the full validation.
 
 ## 4. Live Homelab Cluster (`moneymachine-live`)
 

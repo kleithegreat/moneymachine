@@ -408,3 +408,17 @@ A copy taken at intervals cannot show a rule that changed and changed back betwe
 | Disk for two years | the recorder's volume, 300 Gi, one copy | full about 2027-05-20 at about 1.6 GB a day. Two years' size is to be measured on the volume, every stream and what is already there included, and a second copy belongs to the choice. **Deferred by the human** (2026-11-14, architecture 6.8): nothing is bought or built for it under this brief |
 
 It lacks, for studies not yet designed: spot, and 20-level books off the main dex (both wait for a second IP).
+
+## Corrections (appended; the text above stands as frozen)
+
+### 2026-12-14: step 5a, test 2, first bullet, narrowed to what A17 can meet
+
+Appended by a Claude Opus 5.5 thread working for the human's 2026-12-14 request to run the repository's open work in parallel; the project's coordinator assigned this narrowing as part of finishing step 5a. The Wave 11 B4 v2 reference author found the problem first (`wiki/progress.md`, Kernel2). Reverse by appending a further correction here.
+
+**What was wrong.** The bullet asks `mean` and `std` to be bit-identical to an exact two-pass oracle on *random* small integers and exact dyadics at power-of-two `n`. A17's `combine` cannot promise that: the weight `w = k_b / k` is not a dyadic when a block holds a number of ticks that is not a power of two, and the flips of A17's queue form such blocks (a suffix of 3 at `n = 4`). So `μ_a + δ · w` rounds even though every input and the true mean are exact. Smallest case found: `n = 4`, inputs `0, 0, 0, 2, 5`. At the fifth tick the window `[0, 0, 2, 5]` has `sum = 7` exactly, but A17 gives `mean = 0x3ffbffffffffffff` (`1.7499999999999998`), not `0x3ffc000000000000` (`1.75`). On 24,800 random windows of integers in `[-15, 15]` at `n ∈ {2, 4, 8, 16}`, a direct transcription of A17 matched the exact oracle on every `sum`. It missed on 10,957 `mean`s and on 24 of the `std`s whose variance is an exact square. The defect is in the test's wording, not in A17 or the engine. A17's own "honest limits" already say the window depends on the split phase.
+
+**The bullet now reads:**
+
+- *Exact queue-mechanics oracle (bit-identical where binary64 is exact):* `sum` is bit-identical to an independent exact-rational oracle on random sequences of small integers and exact dyadics (`|Σ| < 2⁵³`, power-of-two `n ∈ {1, 2, 4, 8, 16}`, with `none` entering and exiting and queue flips). `mean` and `std` are bit-identical to the same oracle (the exact two-pass mean and the correctly rounded square root of the exact centered variance) on sequences built so that every block A17's flips can form has a dyadic mean, a dyadic `k_a · w` and a dyadic centered sum. For example, integers scaled to clear the odd denominators of every sub-block size, with balanced blocks whose variance is an exact square. Both kinds of sequence check eviction, `none` propagation, `n = 1` and the flips independently of rounding. Unconstrained random integers are not an oracle for `mean` or `std`. The 64-bit vectors of the next three bullets pin A17's rounding there.
+
+`step5a_test.ml`'s `exact` already builds the second kind of sequence (`scale` = 1, 3, 105 or 45045 by `n`) and passes. The `sum` half on unconstrained input is added beside it as `random_sums` (eighths in `[-15, 15]` with gaps, `n ∈ {1, 2, 4, 8, 16}`). The narrowing changes no engine code and no law.

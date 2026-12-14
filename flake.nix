@@ -165,6 +165,11 @@
             installPhase = "touch $out";
           };
         };
+      # B4's version-2 reference with MPFR, and its replay harness.
+      refV2For = pkgs: import ./subprojects/confirmation-wall/reference {
+        inherit pkgs;
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) lean refmm;
+      };
       # OCaml markdown wiki and repository docs server (`wiki/server/`).
       mmwikiFor = pkgs:
         let
@@ -268,7 +273,7 @@
       in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml {
-          buildInputs = with pkgs.ocamlPackages; [ yojson digestif ];
+          buildInputs = with pkgs.ocamlPackages; [ yojson digestif zarith ];
           meta.mainProgram = "selection";
         };
         mmledger = researchTool pkgs "mmledger" ./fabric/transition {
@@ -320,7 +325,9 @@
         '';
         # The cluster's one image: kept lean via `pythonFor` + `mmrec`.
         image = assert feedPlan.total > 0; let
-          tools = with pkgs; [ (pythonFor pkgs) coreutils util-linux sqlite self.packages.${system}.mmrec cacert ];
+          # Only mmops' `mirror`: the package's diskguard would pull libnotify into the image.
+          mirror = pkgs.runCommand "mirror" { } "install -Dm555 ${self.packages.${system}.mmops}/bin/mirror $out/bin/mirror";
+          tools = with pkgs; [ (pythonFor pkgs) coreutils util-linux sqlite self.packages.${system}.mmrec mirror cacert ];
         in pkgs.dockerTools.buildLayeredImage {
           name = "moneymachine";
           tag = self.shortRev or "dirty";
@@ -371,7 +378,7 @@
             export HOME=$TMPDIR
             lake build
           '';
-          installPhase = "mkdir -p $out && touch $out/ok";
+          installPhase = "install -D .lake/build/bin/ledger-spec $out/bin/ledger-spec && touch $out/ok";
         };
         # The Lean reference kernel (Stage 6 subproject), built offline by Lake.
         refmm = pkgs.stdenv.mkDerivation {
@@ -384,6 +391,7 @@
           buildPhase = "export HOME=$TMPDIR; lake build";
           installPhase = "install -D .lake/build/bin/refmm $out/bin/refmm";
         };
+        inherit (refV2For pkgs) refmm-mpfr refreplay;
         mmrec = (mmrecFor pkgs).package;
         mmfabric = (mmfabricFor pkgs).package;
         mmwiki = (mmwikiFor pkgs).package;
@@ -457,9 +465,9 @@
             test "$(stat -c %s ${./wiki/progress.md})" -le 12288 || { echo "wiki/progress.md is over 12 KiB"; exit 1; }
             touch $out
           '';
-          # The mirror copies diskguard.VOLUMES, and the workloads' table must say the same until the mirror leaves Python.
+          # The mirror copies mirror.ml's `volumes`, and the workloads' table (and so diskguard) must say the same.
           volume-table = pkgs.runCommand "volume-table" { } ''
-            sed -n '/^VOLUMES = {/,/^}/p' ${./ops/diskguard.py} | sed -n 's/^ *"\([a-z]*\)": "\([^"]*\)",$/\1 \2/p' | LC_ALL=C sort > guard
+            sed -n '/^let volumes =$/,/^;;$/p' ${./ops/ocaml/mirror.ml} | sed -n 's/^  [[;] "\([a-z]*\)", "\([^"]*\)"$/\1 \2/p' | LC_ALL=C sort > guard
             printf '%s\n' ${lib.escapeShellArgs (map (v: "${v.name} ${v.path}") workloads.mirrored)} | LC_ALL=C sort > table
             test -s guard
             diff table guard
@@ -494,18 +502,29 @@
             '';
             installPhase = "touch $out";
           };
-          fabric = pytestCheck { name = "fabric"; paths = "fabric/tests pods"; py = fabricPython; };
+          fabric = pytestCheck { name = "fabric"; paths = "fabric/tests"; py = fabricPython; };
           pod-experiments = self.packages.${system}.mmpods;
           ledger-transitions = self.packages.${system}.mmledger;
           fabric-proofs = self.packages.${system}.fabric-proofs;
+          # OCaml ledger traces replayed through the Lean model (wiki/systems/ledger.md).
+          ledger-model-replay = pkgs.runCommand "ledger-model-replay" { } ''
+            ${self.packages.${system}.mmledger}/bin/ledger-trace --seed 1 --scripts 400 > trace.tsv
+            ${self.packages.${system}.fabric-proofs}/bin/ledger-spec trace.tsv > $out
+            cat $out
+          '';
           mmfabric-tests = (mmfabricFor pkgs).tests;
           fabric-ocaml-style = (mmfabricFor pkgs).style;
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
+          # Relative links and #anchors in the wiki and AGENTS.md resolve in the tracked tree (`mmwiki links`).
+          wiki-links = pkgs.runCommand "wiki-links" { nativeBuildInputs = [ self.packages.${system}.mmwiki ]; } ''
+            mmwiki links --root ${self} wiki AGENTS.md
+            touch $out
+          '';
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };
           ingest-ocaml = self.packages.${system}.mmingest;
-          ops = pytestCheck { name = "ops"; paths = "ops"; };
           lean-proofs = self.packages.${system}.refmm;
+          refreplay-tests = (refV2For pkgs).tests;
           mmrec-tests = (mmrecFor pkgs).tests;
           recorder-style = (mmrecFor pkgs).style;
         };
@@ -594,6 +613,14 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset-ext";
           };
+          exact-subset-gen = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset-gen";
+          };
+          discovery-gen = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/discovery-gen";
+          };
           s4b-agy = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/s4b-agy";
@@ -613,6 +640,10 @@
           book-probe = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/book-probe";
+          };
+          selector-trial = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/selector-trial";
           };
           guard = {
             type = "app";

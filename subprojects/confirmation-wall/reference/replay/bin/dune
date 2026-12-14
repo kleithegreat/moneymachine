@@ -1,0 +1,4 @@
+(executable
+ (name refreplay)
+ (public_name refreplay)
+ (libraries replay))
