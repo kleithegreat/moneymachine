@@ -143,6 +143,13 @@
   (pps ppx_js_style)))
 
 (test
+ (name machine_move_test)
+ (modules machine_move_test)
+ (libraries events_support)
+ (lint
+  (pps ppx_js_style)))
+
+(test
  (name step5a_test)
  (modules step5a_test)
  (libraries events_support mm2_lean digestif str)
