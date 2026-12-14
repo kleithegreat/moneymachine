@@ -171,3 +171,14 @@
  (alias runtest)
  (action
   (run %{exe:s4b_agy.exe} --test)))
+
+(executable
+ (name selector_trial)
+ (public_name selector-trial)
+ (modules selector_trial)
+ (libraries digestif zarith))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:selector_trial.exe} --test)))

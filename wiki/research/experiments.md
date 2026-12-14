@@ -11,7 +11,7 @@ All commands below run from the repository root with no API keys, network access
 | `nix run .#registration` | Synthetic document-reading vs. baseline forecast registration in a disposable OCaml ledger (must abstain on late-only packets). |
 | `nix run .#ledger-audit -- <db>` | Read-only SQLite forecast ledger verification (timestamps, `-0.0` check, UTF-16 surrogates, ordering, hash chains). |
 | `nix run .#capture-b -- --help` | Study B (ClinicalTrials.gov v2 + SEC EDGAR) offline CAS, JSONL ledger, and Reg S-T Rule 13 eligibility CLI. |
-| `nix develop -c pytest -n 2 -q fabric/tests pods` | Python data fabric unit/differential tests and selector v1 parity test. |
+| `nix develop -c pytest -n 2 -q fabric/tests` | Python data fabric unit/differential tests. |
 
 ## Agent selection & formula discovery
 
@@ -27,7 +27,7 @@ All commands below run from the repository root with no API keys, network access
 | `nix run .#readiness` | 5,000-packet S4b development calibration; `--test` checks packet generation, reply parsing, and the [offline proposal lock](agent-selection/index.md#offline-proposal-lock); `--diversity` runs the non-redundant screening control. |
 | `nix run .#discovery-probe` | Replays 5,000 F0 development tasks comparing screening, driver-support filtering, and prior weighting (`--test` verifies the rank-92 majority identity). |
 | `nix run .#exact-subset` | Enumerates all 65,536 selection draws across 29 subsets on a tiny 3-sign grammar to test whether `Greedy + 1-swap` is globally exact (`--test` runs unit checks). |
-| `nix develop -c python -m pods.selector_trial --calibrate` | Retained Python v1 RNG/formatting replay matching published selector packet hashes. |
+| `nix run .#selector-trial -- --calibrate` / `1 --grade D D` | Selector packet v1 replay ([`selector_trial.ml`](../../pods/ocaml/selector_trial.ml)): mirrors CPython 3.13 `random`, `fsum`, `pstdev` and float formatting to reproduce the frozen packet hashes and grades ([`2026-12-11-selector.md`](../../audit/context/2026-12-11-selector.md)); `--test` checks them. |
 
 ## Empirical study synthetic probes
 
