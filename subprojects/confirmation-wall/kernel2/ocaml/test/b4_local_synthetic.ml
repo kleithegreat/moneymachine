@@ -258,6 +258,10 @@ let test () =
   rejected
     "unpinned"
     (List.remove_assoc "old_reference_sha256" v2_fields)
+    "missing provenance: old_reference_sha256";
+  rejected
+    "mispinned"
+    (with_field "old_reference_sha256" (`String (String.make 64 'e')))
     "stage-6 evidence is pinned";
   expect_failure
     (args (reference ~seal_manifest:false "unsealed" v2_fields))

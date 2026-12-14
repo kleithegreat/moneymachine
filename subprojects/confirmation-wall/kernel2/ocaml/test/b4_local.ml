@@ -13,8 +13,8 @@
    - "v2": B4's v2 reference, stage 6 + MPFR + SWAG/Chan (reference/replay, `refreplay seal`), with its
      own MPFR binding, refmm_sha256, corpus_sha256 equal to AUDIT_DIR's, and market_exports_sha256 equal to
      each market's mk-*.json in REF_DIR and OLD_DIR. Every item, windows included, must be bit-identical.
-   The manifest's old_reference_sha256 pins OLD_DIR/SHA256SUMS, so old evidence cannot move; a v2
-   manifest without one is pinned to stage 6's stored hash (decisions, 2026-11-16).
+   Both manifests carry old_reference_sha256, which pins OLD_DIR/SHA256SUMS so old evidence cannot move
+   (refreplay seal records stage 6's stored hash there).
    AUDIT_DIR holds c64-corpus.jsonl and c64-manifest.json (default
    audit/stage6). LIMIT bounds the items taken from each market before sharding (default all). Exit 0 and one summary line when every
    stream compared is bit-identical; exit 1 and the first divergence otherwise. Separately
@@ -597,11 +597,6 @@ type machine =
   | Stage6_mpfr
   | V2
 
-(* stage 6's stored glibc reference, data/stage6/c64-reference/SHA256SUMS (decisions, 2026-11-16). *)
-let stage6_sums_sha256 =
-  "1d5456ed24b78ba99c13f935c69b1b99fada0211d356a2ec54e75681881229d3"
-;;
-
 let markets = [ "N1"; "N2"; "N3" ]
 
 let is_hash text =
@@ -658,11 +653,7 @@ let provenance ~dir ~old_dir ~corpus_sha256 =
     "B4 requires the MPFR reference, not the old glibc streams"
     (member "numeric_policy" provenance = `String "mpfr-binary64");
   let source = hash_field provenance "reference_source_sha256" in
-  let old_pin =
-    match machine, member "old_reference_sha256" provenance with
-    | V2, `Null -> stage6_sums_sha256
-    | _ -> hash_field provenance "old_reference_sha256"
-  in
+  let old_pin = hash_field provenance "old_reference_sha256" in
   check
     "stage-6 evidence is pinned"
     (old_pin = sha256_of (Filename.concat old_dir "SHA256SUMS"));
