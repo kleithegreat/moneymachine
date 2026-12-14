@@ -35,7 +35,7 @@ class S3Client(Protocol):
 
 
 def _refuse_window(first: dt.date, last: dt.date) -> None:
-    """Refuse a range of days [first, last) that touches the forward window (CLAUDE.md, Holdout)."""
+    """Refuse a range of days [first, last) that touches the forward window (AGENTS.md)."""
     window_start, window_end = FORWARD_WINDOW
     if first < window_end and last > window_start:
         raise Refused(f"range {first}..{last} touches the forward window [{window_start}, {window_end})")

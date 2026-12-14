@@ -1,6 +1,6 @@
 # Forecast ledger compatibility
 
-The [OCaml implementation](../../fabric/transition/ledger.ml) shares SQLite
+Forecasts are stored separately from outcomes in an append-only, SHA-256 hash-chained SQLite database so claims are locked before evaluation. The [OCaml implementation](../../fabric/transition/ledger.ml) shares SQLite
 storage with the [Python writer](../../fabric/ledger.py). Writes acquire an
 immediate transaction before reading the clock. Roll back on failure. Enforce
 `submitted_at < horizon_end <= resolved_at`, reject clock rollback, and

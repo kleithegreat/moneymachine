@@ -1129,7 +1129,7 @@ let () =
         member "tag" j = Some (`String rev)
         && member "digest" j = Some (`String "sha256:feedfeedfeed")
         && member "image" j = Some (`String "/nix/store/fake-image")
-      | exception _ -> false
+      | exception Yojson.Json_error _ -> false
     in
     check
       ~fail_as:

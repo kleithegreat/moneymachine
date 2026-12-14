@@ -1,22 +1,8 @@
 # Research library
 
-**Current:** [agenda](agenda.md) · [experiments](experiments.md)
-· [source acquisition](sources.md) · [architecture](../architecture.md).
+Start here to navigate active research plans, working papers, runnable benchmarks, and archived background surveys:
 
-**[Subproject papers and proposals](papers.md)**
-
-- [Confirmation Wall](../../subprojects/confirmation-wall/whitepaper.pdf) ·
-  [study-by-study record](findings.md) · [Study 1](../../audit/control-1/report.md).
-- [Agent Selection](../../subprojects/agent-selection/whitepaper.pdf) ·
-  [experiments and replay](agent-selection/index.md).
-
-**Prior proposals:** [earlier-cutoff arm](../../audit/program/briefs/5-earlier-cutoff.md)
-· [unhinted search](../../audit/program/briefs/6-unhinted-search-dsl.md).
-These are historical designs. Verify exposure and feasibility before use.
-
-**Background, not instructions:** [research archive](library/),
-including [data sources](library/2026-11-11-argon-free-data-sources-audit.md),
-[multi-agent research](library/2026-11-13-argon-multiagent-strategy-research.md)
-and [harness effects](library/2026-11-18-gemini-harness-vs-model.md).
-The archived survey exports retain their original `start_span` and
-`end_span` citation markers. These are export artifacts, not sources.
+- **Active roadmap & gates:** [Research agenda](agenda.md) · [Empirical source readiness](sources.md) · [Runnable offline experiments](experiments.md) · [Data fabric architecture](../architecture.md).
+- **Papers & proposals:** [Working papers and proposed studies](papers.md) · [Confirmation Wall findings index](findings.md) · [Study 1 report](../../audit/control-1/report.md) · [Agent Selection](agent-selection/index.md) · [Learned Discovery](learned-discovery/index.md).
+- **Historical designs (verify feasibility before use):** [earlier-cutoff arm](../../audit/program/briefs/5-earlier-cutoff.md) · [unhinted search DSL](../../audit/program/briefs/6-unhinted-search-dsl.md).
+- **Background survey archive (not instructions):** [`wiki/research/library/`](library/), including [free data sources](library/2026-11-11-argon-free-data-sources-audit.md), [multi-agent strategy research](library/2026-11-13-argon-multiagent-strategy-research.md), and [harness vs. model effects](library/2026-11-18-gemini-harness-vs-model.md). Archived survey exports retain their original `start_span`/`end_span` citation markers as export artifacts.

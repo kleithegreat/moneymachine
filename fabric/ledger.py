@@ -1,4 +1,4 @@
-"""Plane 5: Append-only, hash-chained SQLite Prospective Forecast Ledger."""
+"""Append-only, hash-chained SQLite forecast ledger."""
 
 from __future__ import annotations
 

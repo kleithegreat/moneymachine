@@ -1,4 +1,4 @@
-"""Unified multi-modal bitemporal quantitative data fabric (Planes 0-5)."""
+"""Unified multi-modal bitemporal quantitative data fabric."""
 
 from fabric.cas import CASRecord, CASStore
 from fabric.catalog import FabricCatalog, canonical_uuid, ensure_utc

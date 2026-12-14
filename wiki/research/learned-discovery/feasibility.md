@@ -4,51 +4,27 @@
 
 ## What survives review
 
-The strongest part of the Gemini report is the separation of **knowing
-the answer**, **inferring it from finite data** and **deciding which
-formulas to submit**. The three need different baselines. A raw-table
-test also removes the shortcut of handing every method an already scored
-list of all possible formulas.
+The strongest contribution of the underlying Deep Research report is separating **knowing the planted driver**, **inferring it from finite discovery data**, and **choosing which subset of formulas to submit**. Those three tasks require separate baselines, and a raw-table evaluation prevents methods from shortcutting on pre-scored candidate tables.
 
-- **Rank 92** (report pp. 3–4). For signs, twice a majority equals the
-  sum of its inputs minus their product. The [probe](../../../pods/ocaml/discovery_probe.ml)
-  checks every positive majority in all 256 states. The 8 singles, 28 pairs
-  and 56 triples are mutually orthogonal. Sign reversal adds no dimension.
-- **Likelihood.** If an expression has `w` matches in 64 discovery rows,
-  its likelihood relative to pure noise is `1.3^w × 0.7^(64−w)`. This is
-  sufficient for the specified single-driver binary experiment. It does
-  not license the same likelihood for heavy-tailed continuous targets.
-- **Relevant precedents.** [Boolformer](https://arxiv.org/abs/2309.12207v2)
-  works on noisy Boolean tables. [AlphaFormer](https://proceedings.mlr.press/v328/huang26a.html)
-  already uses synthetic pretraining to generate complementary financial
-  factors. The most useful contribution here is a matched test under
-  changing priors and independent selection.
+- **Rank 92 (`discovery_probe.ml`):** Over 256 sign states, twice a majority equals the sum of its inputs minus their product; the 8 singles, 28 pairs, and 56 triples are mutually orthogonal, and sign reversal adds no dimension.
+- **Likelihood:** For `w` matches in 64 binary discovery rows, the likelihood ratio vs. pure noise is $1.3^w \times 0.7^{64-w}$. This fits the binary synthetic generator only and does not carry over to heavy-tailed continuous financial targets.
+- **Relevant precedents:** [Boolformer](https://arxiv.org/abs/2309.12207v2) (noisy Boolean truth tables) and [AlphaFormer](https://proceedings.mlr.press/v328/huang26a.html) (synthetic pretraining for complementary financial factors). Our incremental contribution is a matched test under shifting priors and independent selection.
 
 ## What needs evidence
 
 | Report claim | Lab assessment |
 |---|---|
-| Screen captures 99.39% of Bayes gain; 99.22% of the remaining oracle gap is irreducible (p. 5 chart and p. 6). | The chart describes 2,500 tasks with 100 selection repeats. Works cited item 9 is `unknown_url`. No executable, seeds or optimality certificate accompanied it. Treat these as unverified simulation claims. |
-| Uniform-expression and uniform-family priors represent the lab benchmark. | Prior A spreads signal over all 296 expressions. Prior B includes both signs for pairs and singles. S4b permits only negative pairs and positive singles as drivers. Its diversity cutoff is also different. Never transfer a gain fraction between these populations. |
-| Exact posterior plus greedy search and one swap gives the exact ceiling (§10.1). | The action includes the empty set and 284,701,992 nonempty subsets. Correct weights do not establish that a local solution is globally best. A feasible policy demonstrates attainable performance. |
-| A 0.005 advantage is measurable with the proposed batch budget (§11, p. 48). | The chart's own pooled example gives a cross-family SE of 0.0072. Even a task-only paired SD of 0.08 needs roughly 2,690 independent pairs to detect 0.005 against zero at two-sided 5% and 90% power. Re-estimate on actual paired pilot differences. |
-| Hardware, API totals and proof coverage (§§11–13). | Estimates and proposed invariants. Model weights alone cannot predict peak memory. The existing S4b lock checks consistency, not independent custody or Lean verification of F. |
-| Transfer through ALFRED (§18). | [Wave 9 source review](../../../audit/context/2026-12-13-wave9-sources.md) rejects this route. A later application needs its own eligible source and decision clock. |
+| Screen captures 99.39% of Bayes gain; 99.22% of remaining oracle gap is irreducible (pp. 5–6). | Based on 2,500 tasks with 100 repeats; citation 9 is `unknown_url`, with no executable, seeds, or optimality certificate. Treat as unverified simulation claims. |
+| Uniform-expression and uniform-family priors match the lab benchmark. | Prior A spreads mass over 296 expressions and Prior B allows both signs for pairs/singles, whereas S4b uses only negative pairs and positive singles with a different diversity cutoff. Do not transfer gain fractions across distributions. |
+| Exact posterior plus greedy search + 1-swap gives the exact ceiling (§10.1). | With 284,701,992 nonempty subsets, posterior weights alone do not prove a local heuristic is globally optimal. Disproved even on a 29-subset grammar (below). |
+| A `0.005` advantage is detectable within the proposed batch budget (§11, p. 48). | The report's own pooled example has cross-family SE `0.0072`. Even a paired SD of `0.08` needs ~`2,690` independent pairs for 90% power at two-sided 5% to detect `0.005`. Re-size on actual pilot paired differences. |
+| Hardware, API totals, and proof coverage (§§11–13). | Unmeasured estimates; model parameter counts do not predict peak memory, and S4b's consistency lock does not verify F in Lean or provide independent custody. |
+| Transfer through ALFRED (§18). | [Wave 9 source review](../../../audit/context/2026-12-13-wave9-sources.md) rejects ALFRED; any real-data transfer needs its own eligible source and decision clock. |
 
-## Next check
+## Tiny-grammar exact check (completed)
 
-Construct a tiny independent reference: three fair signs, the three
-positive singles as incumbents, seven additions (three negative singles,
-three negative pairs and one majority), at most two slots and four
-selection rows. Use uniform driver mass over the ten functions plus
-noise. Retain the copy probability, threshold and cost. Enumerate the
-29 subsets and the `16^4` joint sign/response sequences, weighting each
-by its probability conditional on the driver. Compute each set's value
-per driver once. For each discovery table, average these values with
-the posterior weights and take the best set including pass.
+Constructed and evaluated in [`pods/ocaml/exact_subset.ml`](../../../pods/ocaml/exact_subset.ml): three fair signs, three positive-single incumbents, seven candidate additions (three negative singles, three negative pairs, one majority), at most two submission slots, uniform driver prior over the 10 drivers plus noise, enumerating all 29 subsets and all `16^4 = 65,536` selection draws per driver.
 
-Compare greedy addition and one swap with this optimum. Include ties,
-noise, an incumbent driver and correlated substitutes. Report regret and
-the first counterexample; agreement on the tiny grammar would validate
-the implementation on that fixture only. No full-grammar ceiling has
-been certified.
+- `Greedy + 1-swap` failed optimality on `2` exhaustive `m=1..5` cases and `4/220,000` cases in an `m=16` stream (max regret `0.00010245`).
+- `Screen Top-2` and `Posterior Top-2` were suboptimal on `35.14%` of `2,200` `m=16` draws (max regret `0.020468`).
+- No full-grammar ceiling has been certified.

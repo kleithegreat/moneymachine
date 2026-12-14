@@ -1,4 +1,4 @@
-"""Plane 4: Composable Pod Views and salted entity blinding for agentic experiments."""
+"""Composable Pod Views and salted entity blinding for agentic experiments."""
 
 from __future__ import annotations
 

@@ -2,90 +2,32 @@
 
 [Working paper](../../../subprojects/agent-selection/whitepaper.pdf) · [LaTeX](../../../subprojects/agent-selection/whitepaper.tex) · [Experiment commands](../experiments.md)
 
-When the candidate list is fixed, does an agent improve the choice or the
-decision to abstain? All markets here are synthetic. The original
-[Confirmation Wall](../confirmation-wall/index.md) studied a different
-question involving both search and selection.
+Given a fixed list of candidate formulas, does an AI agent select a better candidate—or abstain more wisely—than a deterministic statistical rule? All markets here are synthetic. The earlier [Confirmation Wall](../confirmation-wall/index.md) studied combined search and selection; these experiments isolate selection and candidate proposal.
 
-| Experiment | Evidence | Decision |
+| Study | Evidence | Decision |
 |---|---|---|
-| S1 · separate ranking and entry | [Factorial experiment](../agenda.md), `a641060` | Penalizing complexity reduces entry on noise but hurts ranking on majority signals. |
-| S2 · compare selectors | [Protocol, four locked vectors and replay hashes](../../../audit/context/2026-12-12-selector.md) | Both main vectors matched the posterior exactly. The Gemini CLI requested Neon high; the text response did not attest the backend. |
-| S3a · shift the prior | [Design and results](../../../audit/context/2026-12-12-shift.md), `05e3ea4` | Fitted mixture weights recovered most of the benefit. The known mix missed the spending threshold. Stop here. |
-| S4a · add missing candidates | [Freeze](../../../audit/context/2026-12-12-proposer.md), [results](../../../audit/context/2026-12-12-proposer-results.md), `5cf8b88` | A cheap four-slot screen recovered 97.8% of the expansion gain on pairs. All gates passed for designing S4b. |
-| S4b · development | [Freeze](../../../audit/context/2026-12-12-s4b-readiness.md), [results](../../../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83` | Screen beat Fixed by .12513 and trailed Oracle by .09900 on missing drivers. All four gates passed; no judged calls. |
+| Separate ranking vs. entry (`S1`) | [Factorial experiment](../agenda.md), `a641060` | Complexity penalties save money on noise by abstaining, but hurt ranking on majority signals. |
+| Compare selectors (`S2`) | [Protocol, four locked vectors, and hashes](../../../audit/context/2026-12-12-selector.md) | Both main vectors matched the Bayesian posterior exactly; CLI requested Neon high without backend attestation. |
+| Prior-shift value (`S3a`) | [Design and results](../../../audit/context/2026-12-12-shift.md), `05e3ea4` | Fitted mixture weights captured most of the gain; even the oracle mix fell below the `0.005` spending bar. Stop here. |
+| Candidate expansion (`S4a`) | [Freeze](../../../audit/context/2026-12-12-proposer.md), [results](../../../audit/context/2026-12-12-proposer-results.md), `5cf8b88` | A cheap 4-slot screen recovered `97.8%` of the gain from adding missing pairs; all design gates passed. |
+| Proposal development gate (`S4b`) | [Freeze](../../../audit/context/2026-12-12-s4b-readiness.md), [results](../../../audit/context/2026-12-12-wave8-results.md#s4b), `05b7a83` | Screening beat a fixed 4-formula baseline by `0.12513` per round and trailed an oracle by `0.09900`. All 4 gates passed; no judged model calls yet. |
 
-Replay `nix run .#factorial`, the [locked pilot grade](../experiments.md)
-at `a554b87`, and `nix run .#shift` at `05e3ea4`. The table values are
-rounded; use the protocols above for grade hashes and the uncertainty units.
-Build from the repository root with `nix build .#whitepaper-agent-selection`.
-Claude Code (Opus 5.5 high) reformatted the paper to match Confirmation
-Wall in Wave 7 and integrated the [literature review](../literature-receipts.md).
-Replay the non-agent S4a comparison with `nix run .#proposer`. Hold
-selection fixed and match search effort in the next, separately frozen test.
+Replay locally with `nix run .#factorial`, `nix run .#pilot`, `nix run .#shift`, and `nix run .#proposer` (see [experiments](../experiments.md)). Build the paper PDF with `nix build .#whitepaper-agent-selection`.
 
-## S4b · proposed feasibility pilot
+## Proposed S4b feasibility pilot
 
-`nix run .#readiness` repeats the 5,000-packet development run.
-`nix run .#readiness -- --test` checks the [packet generator](../../../pods/ocaml/blind.ml),
-[reply parser](../../../pods/ocaml/slots.ml) and custody-separated CLI
-([`s4b_cli.ml`](../../../pods/ocaml/s4b_cli.ml)) with public dummy keys.
-Use `--prepare`, `--lock`, `--grade` and `--power` for separate seed custody,
-optional `attestation` binding and balanced-stratum MDE sizing (`N=40..200`;
-[Wave 9 power & Claude JSON attestation probe](../../../audit/context/2026-12-13-wave9-sources.md)).
-Proposed: 40 common packets per model, eight per stratum. Show all 296
-discovery sums, allow four slots and zero extra evaluator calls. Compare
-with screening, including a deterministic diversity rule to distinguish
-overlap avoidance from structural inference. Failed and duplicate slots
-count. With only 24 missing-driver packets a paired SD of 0.13736 (`screen-fixed`)
-gives SE 0.02804 and 80% MDE 0.07855; 120 missing-driver (200 total) packets
-give SE 0.01254 and MDE 0.03513. Do not interpret a small gap as equivalence.
+`nix run .#readiness` replays the 5,000-packet development calibration; `nix run .#readiness -- --test` checks packet generation ([`blind.ml`](../../../pods/ocaml/blind.ml)), reply parsing ([`slots.ml`](../../../pods/ocaml/slots.ml)), and the custody-separated CLI ([`s4b_cli.ml`](../../../pods/ocaml/s4b_cli.ml) with `--prepare`, `--lock`, `--grade`, `--power`) using public dummy keys.
 
-The libraries are not a trial runner. Before calls freeze a new seed
-commitment, matched baselines, budget, power and stop rules. Keep selection
-inaccessible until every proposal locks. The earlier `agy` JSON probe returned
-token usage without attesting served model or cost; `agy 1.5.21 --help` exposes
-`--output-format json` and `--json-schema` (no `--no-session-persistence`),
-leaving JSON attestation fields unverified until a budgeted dry run. Resolve
-accounting and identity before spending.
+The pilot gives each model 40 common packets (8 per stratum), showing all 296 discovery sums, and allows four candidate slots with zero extra evaluator calls, comparing against screening and a deterministic diversity rule. Power sizing on missing-driver packets (paired standard deviation `0.13736` for `screen - fixed`): 24 missing-driver packets yield standard error (`SE`) `0.02804` and 80%-power minimum detectable effect (`MDE`) `0.07855`; 120 missing-driver packets (`200` total) yield `SE = 0.01254` and `MDE = 0.03513`.
+
+**Before any judged model spend:**
+1. Run a budgeted dry run of `agy 1.5.21` (`--output-format json --json-schema`) to verify exact JSON attestation fields (served model, token usage, cost) and session-persistence behavior.
+2. Establish independent custody for the seed and timestamped digests, and freeze packet count, spending cap, and stopping rule.
 
 ### Offline proposal lock
 
-`nix run .#readiness -- --test` runs the
-[handoff](../../../pods/ocaml/proposal_lock.ml) with an all-zero dummy seed,
-two mock models and no network access. The first digest binds the protocol
-identifier, ordered model names, seed commitment and 40 prompt hashes.
-The registrar takes no seed. It requires one attempt per model and packet,
-unique request IDs, matching prompt hashes, nonnegative token counts and
-costs, and zero external evaluator calls. It locks all 320 slots in packet
-and model order, including timeouts, errors, duplicates and invalid replies.
-The second digest includes the reply hashes and accounting fields.
+`nix run .#readiness -- --test` runs [`proposal_lock.ml`](../../../pods/ocaml/proposal_lock.ml) offline with an all-zero dummy seed and two mock models. The plan digest binds the protocol ID, ordered model names, seed commitment, and 40 prompt hashes. The registrar takes no seed, requires one attempt per model and packet (unique IDs, matching prompt hashes, nonnegative tokens/cost, zero extra evaluator calls), and locks all 320 slots including timeouts, errors, duplicates, and invalid replies into a second digest. The evaluator verifies both digests and regenerates prompts before drawing selection rows and replaying `Base`, `Fixed`, `Random`, `Screen`, and `Diverse`. This checks internal consistency only; it cannot independently attest provider charges or prevent a seed holder from drawing selection early.
 
-The evaluator checks both digests and regenerates the prompts before
-drawing selection rows. It replays Base, Fixed, Random, Screen and Diverse
-on the same packets. Mock replies reproducing Fixed must earn exactly its
-net; failed packets get Base. Reordered receipts replay identically.
-Missing, retried, altered or misattributed attempts fail the controls.
+### Exploratory diversity control
 
-This tests consistency only. A judged run needs independent custody of
-the seed and timestamped digests, provider evidence for the served model
-and charges, and a frozen protocol covering code, spending and stopping.
-The library cannot attest its inputs or prevent someone with the seed
-from drawing selection early.
-
-### Development control: avoid redundant additions
-
-Exploratory, after observing the calibration. Sort eligible additions
-by discovery score as in Screen. Take the first four whose absolute
-pairwise correlation with earlier **additions** is below ½ over the
-256 sign states. This avoids a formula and its negative or two highly
-overlapping majorities. Do not compare to Base here: doing so would
-exclude every majority. Use only the same discovery sums and public
-grammar. Report changes to the four-slot set and paired net versus
-Screen by stratum on the original development packets. No new gate.
-
-`nix run .#readiness -- --diversity` changed 365/1,000 negative-pair
-sets and gained .00724 ± .00156 per fresh round, but changed 720/1,000
-majority sets and lost .02245 ± .00255. On the three missing families
-equally weighted it lost .00489. Overlap can provide useful substitutes.
-Keep both comparators. [All strata and replay hash](../../../audit/context/2026-12-12-wave8-results.md#exploratory-diversity-control).
+Sorted eligible additions are filtered so the first four chosen have absolute pairwise correlation `< 0.5` with earlier **additions** (not against `Base`, which would exclude every majority rule) across the 256 sign states. On the development packets (`nix run .#readiness -- --diversity`), this changed `365/1,000` negative-pair sets (`+0.00724 ± 0.00156` per round), changed `720/1,000` majority sets (`−0.02245 ± 0.00255`), and lost `0.00489` equally weighted across the three missing families ([full strata](../../../audit/context/2026-12-12-wave8-results.md#exploratory-diversity-control)). Overlap can supply useful substitutes, so keep both `Screen` and `Diverse` as comparators.

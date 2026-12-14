@@ -1,4 +1,4 @@
-"""Plane 0: Declarative YAML source manifests for the multi-modal data fabric."""
+"""Declarative YAML source manifests for the multi-modal data fabric."""
 
 from __future__ import annotations
 

@@ -1,34 +1,16 @@
 # D · Weather markets
 
-[Paper](../../../subprojects/weather-markets/whitepaper.pdf) · [LaTeX](../../../subprojects/weather-markets/whitepaper.tex) · [Proposal](proposal.md) ·
-[Weather probe](../../../pods/ocaml/weather.ml) · [Survey record](../literature-receipts.md)
+[Paper](../../../subprojects/weather-markets/whitepaper.pdf) · [LaTeX](../../../subprojects/weather-markets/whitepaper.tex) · [Proposal](proposal.md) · [Weather probe](../../../pods/ocaml/weather.ml) · [Survey record](../literature-receipts.md)
 
-Does a forecaster's discussion improve next-day high-temperature bracket
-probabilities beyond blended guidance and a mechanical text rule?
+Does reading a National Weather Service forecaster's Area Forecast Discussion (`AFD`) improve next-day high-temperature bracket probabilities beyond numerical guidance and a mechanical text baseline?
 
-`nix run .#weather` tests one invented station-day. The first eligible
-correction arrives before its original. A newer blend arrives during the
-60-second response window, too late for the snapshot. A later retraction
-and edit cannot rewrite the lock or citations. Seven of ten constructed
-responses fall back to the mechanical forecast. Scorer controls use the
-outcome only after forecasts lock. No reader skill or market result follows.
+`nix run .#weather` tests synthetic clock and lock controls on one invented station-day: an eligible correction arriving before its original, a newer blend arriving inside the 60-second response window too late for the snapshot, and later retractions that cannot rewrite locked citations (seven of ten constructed responses fall back to the mechanical forecast). Scorer controls read the outcome only after forecasts lock. No reading skill or market return follows.
 
-## KORD · stopped at the metadata gate
+## Chicago O'Hare (`KORD`) · stopped at the metadata gate
 
-The [frozen inventory](../../../audit/context/2026-12-12-weather-coverage.md)
-requires the first current LOT discussion in [17:00, 23:00) fixed CST,
-a prior discussion and observation, compatible guidance and a separately
-verifiable midnight-to-midnight high. In all [four probes](../../../audit/context/2026-12-12-wave8-results.md#d0)
-the sampled NBM maximum covered only 06:00–18:00 and lacked daily
-quantiles. [Wave 9 source checks](../../../audit/context/2026-12-13-wave9-sources.md)
-confirmed NWSI 10-1004 (`CLI`) and NCEI LCD both use fixed CST (`06Z–06Z`)
-year-round, NBM/MOS `TMAX` covers daytime `12Z–00Z` only, and HRRR is
-deterministic; only raw uncalibrated 31-member GEFS (`12Z` `f024–f042`)
-spans `06Z–06Z` before `17:00` CST. [Wave 10 `.idx` probes](../../../audit/context/2026-12-13-wave10-probes.md#1-study-d--aws-noaa-gefs-pds-idx--license-probe-pre-2026-11-01-dates)
-confirmed HTTP 200 on `148/148` pre-2026-11-01 `.idx`/`.grb2` checks (`gec00`+`gep01..30`
-on `20261015`, plus sample `20260715`/`20260115`), `TMAX` 6h records at ~`09:54–10:09 CST`
-S3 `Last-Modified`, and open NOAA NODD reuse. Keep NBM-based D0 stopped; GEFS
-is uncalibrated NWP and S3 `Last-Modified` does not replace client receipt logging.
-No market data or outcomes used.
+The [frozen coverage protocol](../../../audit/context/2026-12-12-weather-coverage.md) requires the first current Chicago forecast office (`LOT`) discussion in `[17:00, 23:00)` fixed Central Standard Time (`CST`), a prior discussion and observation, compatible numerical guidance, and a verifiable midnight-to-midnight daily high.
 
-Build from the root: `nix build .#whitepaper-weather-markets`.
+- **Why the NBM design stopped:** National Weather Service Daily Climate Reports (`CLI`) and National Centers for Environmental Information Local Climatological Data (`LCD`) both settle on fixed CST (`06:00–06:00 UTC`) year-round, whereas National Blend of Models (`NBM`) and Model Output Statistics (`MOS`) `TMAX` fields cover daytime hours (`12:00–00:00 UTC`) only ([four probes](../../../audit/context/2026-12-12-wave8-results.md#d0); [Wave 9 review](../../../audit/context/2026-12-13-wave9-sources.md)), and the High-Resolution Rapid Refresh (`HRRR`) model is deterministic (no ensemble spread).
+- **Candidate alternative (`GEFS`):** Only raw uncalibrated 31-member Global Ensemble Forecast System (`GEFS`, `12Z` cycle `f024–f042`) spans `06:00–06:00 UTC` before `17:00 CST`. [Wave 10 `.idx` probes](../../../audit/context/2026-12-13-wave10-probes.md#1-study-d--aws-noaa-gefs-pds-idx--license-probe-pre-2026-11-01-dates) confirmed HTTP 200 on `148/148` pre-`2026-11-01` `.idx`/`.grb2` files on AWS `noaa-gefs-pds` (`gec00` + `gep01..30` on `20261015`, plus `20260715`/`20260115`), 6-hour `TMAX` records with S3 `Last-Modified` around `09:54–10:09 CST`, and open reuse under NOAA Open Data Dissemination (`NODD`). Keep the NBM-based study stopped; reopening requires a calibration plan for raw GEFS output and client receipt logging (S3 `Last-Modified` is server write time, not client receipt). No market data or outcomes were accessed.
+
+Build the paper PDF from the repository root with `nix build .#whitepaper-weather-markets`.

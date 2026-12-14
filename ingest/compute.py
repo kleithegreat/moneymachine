@@ -1,4 +1,4 @@
-"""Thread-safe process pools, using every core as memory allows (CLAUDE.md, Performance)."""
+"""Thread-safe process pools bounded by host and cgroup available memory."""
 
 import os
 from multiprocessing import get_context

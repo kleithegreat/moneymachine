@@ -67,7 +67,7 @@
         apply = self.packages.x86_64-linux.mmdeploy // { meta.mainProgram = "apply"; };
         push = self.packages.x86_64-linux.mmdeploy // { meta.mainProgram = "push"; };
         workload-tests = self.packages.x86_64-linux.mmops // { meta.mainProgram = "workload-tests"; };
-        # Heavy work on this PC (CLAUDE.md): `nix run .#heavy -- 8G pytest ...`.
+        # Memory-bounded heavy work on this PC: `nix run .#heavy -- 8G pytest ...`.
         heavy = linux.writeShellApplication {
           name = "heavy";
           runtimeInputs = [ linux.coreutils ];

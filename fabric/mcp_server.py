@@ -1,4 +1,4 @@
-"""Plane 4: Point-in-time MCP service & server exposing the 6 causal fabric tools."""
+"""Point-in-time MCP service and server exposing the 6 causal fabric tools."""
 
 from __future__ import annotations
 

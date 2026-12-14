@@ -1,26 +1,11 @@
 # E · Funding dispersion
 
-[Paper](../../../subprojects/funding-dispersion/whitepaper.pdf) · [LaTeX](../../../subprojects/funding-dispersion/whitepaper.tex) · [Proposal](proposal.md) ·
-[Field and timing checks](feasibility.md) · [Survey record](../literature-receipts.md)
+[Paper](../../../subprojects/funding-dispersion/whitepaper.pdf) · [LaTeX](../../../subprojects/funding-dispersion/whitepaper.tex) · [Proposal](proposal.md) · [Field and timing checks](feasibility.md) · [Survey record](../literature-receipts.md)
 
-Does the change in predicted funding relative to peers forecast next
-quarter-hour relative returns? This proposal requires three venues,
-continuous warm-up and a roster fixed before observing returns. The
-earlier single-venue book probe cannot establish coverage.
+Does a change in predicted perpetual funding relative to peer venues forecast the next 15-minute relative return? Testing this requires three comparable venues, continuous warm-up history, and a monthly symbol roster fixed before observing returns.
 
-[Documentation check](../../../audit/context/2026-12-13-funding-fields.md):
-OKX marks `nextFundingRate` unsupported. A Bybit delta can update the
-ticker without refreshing funding. The Binance documentation request
-returned an empty body. Cross-venue equivalence remains open. [Wave 10 REST probes](../../../audit/context/2026-12-13-wave10-probes.md#2-study-e--binance--okx--bybit-public-rest-metadataschema-probe)
-confirmed OKX HTTP 200 across `549` live linear USDT SWAPs (`nextFundingRate=""`,
-`ts` ~63–64s behind `Date`), while Binance (`451`) and Bybit (`403`) blocked
-direct US-host REST access under the no-VPN/no-proxy rule, leaving 3-venue
-symbol overlap and Tardis mappings unresolved before any Tardis spend.
+**Current status (pre-spend feasibility only; no scored return claims):**
+- **Synthetic counterexamples pass:** `nix run .#funding-probe` ([`funding.ml`](../../../pods/ocaml/funding.ml)) runs 23 gate checks demonstrating how stale peer feeds or forward-filled CSVs create spurious 15-minute funding dispersion (`+1.0 bp/h` when true dispersion change is zero), and enforces decoupled quote/funding stress tests and zero-lookahead outage recovery.
+- **3-venue equivalence and overlap remain unresolved:** See [field and timing qualification](feasibility.md) for exchange-specific field definitions, Wave 9 documentation checks, and Wave 10 live REST probe results (OKX HTTP 200 across `549` live linear USDT perpetuals vs. Binance `451` and Bybit `403` US-host geo-blocks). Resolve 3-venue symbol overlap and Tardis vendor mappings before any paid data purchase.
 
-Verify field meaning, interval changes and the age of the original funding
-message before fitting models. Delaying the whole feed by two seconds
-under a strict two-second quote cap would erase the sample. Stress funding
-separately and measure quote attrition. The supplied field mappings are
-leads; there is no scored return claim.
-
-Build from the root: `nix build .#whitepaper-funding-dispersion`.
+Build the paper PDF from the repository root with `nix build .#whitepaper-funding-dispersion`.

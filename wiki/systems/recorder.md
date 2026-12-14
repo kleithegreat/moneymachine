@@ -5,7 +5,7 @@ market Hyperliquid lists: crypto perps on the main dex, and the builder-deployed
 commodities, indices, currencies and rates. It feeds kernel version 2 and study 2's forward test
 (`audit/program/kernel-v2.md` and `architecture.md` section 6 on `rearchitecture`), and anything later: the human asked
 for "recorders for anything we could possibly need" (`audit/decisions.md`, 2026-11-14). Nothing here is judged, but a
-lost recording can't be refetched, so it is held to this spec (`CLAUDE.md`, Correctness).
+lost recording can't be refetched, so it is held to this spec (`AGENTS.md`).
 
 The cluster's `hl` book-polling recorder (`ingest/record.py`) was retired on 2026-11-22.
 
@@ -162,7 +162,7 @@ stepping back never reopens a closed file.
 ## The forward window
 
 The recorder only writes. Recordings in [2026-11-01, 2027-01-31) are read for integrity only, never for prices or
-returns: status, sizes, hashes, file and line counts, gaps (`CLAUDE.md`, Holdout). The integrity tool reports exactly
+returns: status, sizes, hashes, file and line counts, gaps (`AGENTS.md`). The integrity tool reports exactly
 those, per channel and hour, and parses only the `channel` and `event` fields.
 
 ## Interface
@@ -201,9 +201,9 @@ those, per channel and hour, and parses only the `channel` and `event` fields.
   `caml_alloc_custom_mem` (`ZSTD_sizeof_CCtx` / `ZSTD_sizeof_DCtx`) and raising typed `Zstd.Error`.
 - **Style and handlers:** `ocamlformat` (`janestreet` profile) and `ppx_js_style`, every warning an error (`recorder-style`
   flake check). No wildcard exception handlers (`with _ ->` or `exception _ ->`) exist in `recorder/src/`.
-- **Deployment:** StatefulSet `ws` in `moneymachine-live` (`ops/live.py`, `wiki/cluster.md` section 2):
+- **Deployment:** StatefulSet `ws` in `moneymachine-live` (`ops/workloads.nix`, `wiki/cluster.md` section 2):
   - its own local-path PVC `ws` on prodesk7;
-  - requests 250m and 512Mi;
+  - requests `250m` CPU and `512Mi` memory (`1Gi` limit);
   - the cluster image, with `mmrec` added.
 - **No mirror, for now:** the PVC `ws` is the recordings' only copy, by the human's choice (2026-11-14). A second copy
   waits for a disk with room.

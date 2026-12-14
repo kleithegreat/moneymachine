@@ -82,7 +82,7 @@ let parse s =
     match Yojson.Safe.from_string s with
     | `List [ `String a; `String b; `String c; `String d ] -> classify [ a; b; c; d ]
     | _ -> invalid
-    | exception _ -> invalid)
+    | exception Yojson.Json_error _ -> invalid)
 ;;
 
 let additions =

@@ -1,5 +1,7 @@
 # Derived event inputs
 
+> **Historical Confirmation Wall v1 specification.** The `ingest/events.py` module and the `discourse_map.json` / `snapshot_map.json` files referenced below were retired after Stage 5/6 and are no longer in the repository. Kept for audit traceability.
+
 `events_forum` (Discourse, input `forum_posts`) and `events_governance` (Snapshot, input
 `gov_proposals`) are hourly counts per coin, derived by `ingest/events.py` from two kinds of
 record, both cut at the dataset version V:

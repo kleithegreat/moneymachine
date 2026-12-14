@@ -1,4 +1,4 @@
-"""Plane 3: Point-in-time Tantivy lexical search index for fabric documents."""
+"""Point-in-time Tantivy lexical search index for fabric documents."""
 
 from __future__ import annotations
 

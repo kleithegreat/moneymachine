@@ -90,8 +90,8 @@ above, and any other failure fails the pull.
 
 ## The forward window
 
-The collector only writes. What it stores in [2026-11-01, 2027-01-31) is read for integrity only (`CLAUDE.md`,
-Holdout): status, sizes, hashes, counts and gaps, which its own events carry. No price, size, fee or rate is printed by
+The collector only writes. What it stores in [2026-11-01, 2027-01-31) is read for integrity only (`AGENTS.md`):
+status, sizes, hashes, counts and gaps, which its own events carry. No price, size, fee or rate is printed by
 the collector, its tests' output, or any integrity check.
 
 ## Tests

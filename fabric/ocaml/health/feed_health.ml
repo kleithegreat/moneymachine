@@ -182,7 +182,7 @@ let ingest tbl from to_ t line =
           add_row tbl from to_ t f code bytes (get "sent") (get "recv")
         | _ -> t.malformed <- t.malformed + 1)
      | _ -> t.malformed <- t.malformed + 1
-     | exception _ -> t.malformed <- t.malformed + 1)
+     | exception Yojson.Json_error _ -> t.malformed <- t.malformed + 1)
 ;;
 
 let feed_json from to_ fd st =

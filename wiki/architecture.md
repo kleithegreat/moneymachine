@@ -1,110 +1,40 @@
 # Following one piece of evidence
 
-1. [HTTP polls](../ingest/datalayer.py) and [WebSocket frames](systems/recorder.md)
-   record received bytes and time. [Archives](systems/archive.md) are a
-   different source: availability assumptions must be stated.
-2. [Adapters](../fabric/adapters/) put bytes into the [OCaml CAS](../fabric/ocaml/src/cas.ml)
-   and associate derived facts with hashes in the [catalog](../fabric/catalog.py).
-   A generic JSON number is not yet a correctly dated economic release.
-3. A [pod view](../fabric/views.py) scopes a [service](../fabric/mcp_server.py).
-   Select versions at the decision clock. A join on event time in a final
-   snapshot answers a different question from replaying historical decisions.
-4. [Forecasts](../fabric/ledger.py) are scored against later outcomes.
-   For executable strategies see the [confirmation-wall subproject](research/confirmation-wall/index.md).
+How raw data enters the repository, becomes point-in-time facts, and feeds forecasts or strategy tests:
 
-The [blueprint](research/library/fabric-blueprint.md)
-and [source playbook](research/library/fabric-sources.pdf)
-are proposals. A manifest is not a deployed feed, a theorem about a model
-does not certify an adapter, and a hash does not establish when a fact was known.
+1. [HTTP polls](../ingest/datalayer.py) and [WebSocket frames](systems/recorder.md) record raw received bytes and receipt timestamps. [Book archives](systems/archive.md) are an offline historical source whose availability lag must be stated explicitly.
+2. [Adapters](../fabric/adapters/) store raw bytes in the [OCaml Content-Addressed Store (CAS)](../fabric/ocaml/src/cas.ml) under their SHA-256 digest and record derived facts against those hashes in the [DuckDB catalog](../fabric/catalog.py). A raw JSON number is not a dated economic release until its knowledge time is recorded.
+3. A [pod view](../fabric/views.py) scopes an [MCP service](../fabric/mcp_server.py) to a decision clock (`known_at <= as_of`). Selecting only versions available at the decision time (point-in-time, PIT) differs from joining on event time in a final snapshot.
+4. [Forecasts](../fabric/ledger.py) are logged in an append-only SQLite ledger and scored against later outcomes. For executable trading strategies see the [Confirmation Wall subproject](research/confirmation-wall/index.md).
+
+The [architecture blueprint](research/library/fabric-blueprint.md) and [source playbook](research/library/fabric-sources.pdf) are historical proposals. A manifest is not a deployed feed, a model theorem does not certify an adapter, and a content hash alone does not establish when a fact was known.
 
 ## Replaying one decision
 
-- Start with a fresh catalog for each history. Reimport eligible originals
-  for legacy catalogs: a merged alias list or a single attribution per digest
-  cannot reconstruct earlier states. Keep the original catalogs for audit.
-- `core.raw_artifacts` identifies stored bytes. `core.artifact_receipts`
-  records each distinct digest, source, license and ingest time. Audit
-  requires matching attribution by the fact's `known_at`; container lineage
-  is checked for attribution only. The timestamps are adapter inputs, which
-  can be modeled for archives. A passing audit does not certify real receipt.
-- The service replays `core.entity_updates` by availability for resolution,
-  redaction and spatial coordinates. Supply `updated_at` as knowledge time
-  and tag the source and license. Updates add aliases and replace supplied
-  fields; alias revocation is not modeled. Missing coordinates exclude a point.
-- Service search rebuilds a Tantivy corpus for that cutoff and pod so future
-  documents cannot affect scores or snippets. A standalone index with only
-  hit filters is unsuitable for causal ranking. Search and diffs apply
-  withdrawals by source, entity, type, event time and polarity; do not
-  assign unrelated documents the same event key.
-- Observations, forecasts and schedules have independent revision chains.
-  Within scope, rank by receipt, revision and ID, then check withdrawal
-  and quality. An unusable winner leaves a gap. See the [Lean model](../fabric/lean/Fabric/Causal.lean)
-  and [service regressions](../fabric/tests/test_mcp_server.py).
+- Start with a fresh catalog for each history, and re-import eligible originals for legacy catalogs (a merged alias list or single attribution per digest cannot reconstruct earlier states; keep original catalogs for audit).
+- `core.raw_artifacts` identifies stored bytes; `core.artifact_receipts` records each distinct digest, source, license class, and ingest time. Audit checks matching attribution by each fact's `known_at`; container lineage is checked for attribution only. Passing an audit checks metadata consistency and does not certify real-world receipt on modeled archives.
+- The service replays `core.entity_updates` by availability for entity resolution, redaction, and spatial coordinates. Supply `updated_at` as knowledge time with source and license tags. Updates append aliases and replace supplied fields; missing coordinates exclude a spatial point.
+- Lexical search rebuilds a Tantivy corpus per cutoff and pod so future documents cannot influence scores or snippets. Search and diffs apply withdrawals by `(source, entity, type, event_time, polarity)`; never assign unrelated documents the same event key.
+- Observations (`OBS`), forecasts (`FCST`), and schedules (`SCHED`) have independent revision chains. Within scope, point-in-time and as-of (ASOF) queries rank by receipt, revision, and ID, then filter quality and withdrawals **after** ranking so an unusable winner leaves a gap instead of resurrecting an older version. See the [Lean causal model](../fabric/lean/Fabric/Causal.lean) and [service tests](../fabric/tests/test_mcp_server.py).
 
-Book imports use `mmfabric cas-put --framed` for batches of up to 128
-objects (8 MiB of payload, otherwise individual puts). Each object has a
-four-byte big-endian length followed by its exact bytes. Match each JSONL
-reply by position, digest and size. Retry the batch on failure: a complete
-prefix can already be stored. Each object retains its own verification,
-sync and citation. Benchmark catalog and filesystem cost before scaling.
+Batch CAS imports use `mmfabric cas-put --framed` for up to 128 objects (at most 8 MiB of payload per batch; larger objects go individually). Each framed object has a 4-byte big-endian length prefix followed by exact bytes. Match each JSONL reply by position, digest, and size, and retry on failure (a complete prefix may already be persisted).
 
 ## Daily central-bank snapshots
 
-Two 12-hour [polls](../venue/sources/datalayer.json) use
-[`mmfabric daily`](../fabric/ocaml/src/daily.ml). `datalayer.boc-fx` is
-Bank of Canada's indicative daily `FXUSDCAD` and `FXEURCAD`, CAD per unit
-of foreign currency. `datalayer.bcb-selic` is Banco Central do Brasil's
-`selic_effective` (SGS 11), **percent per business day**, not an annual
-rate. Both are [internal research only](../venue/sources.toml).
+Two 12-hour [polls](../venue/sources/datalayer.json) use [`mmfabric daily`](../fabric/ocaml/src/daily.ml):
+- `datalayer.boc-fx`: Bank of Canada indicative daily `FXUSDCAD` and `FXEURCAD` (CAD per unit of foreign currency).
+- `datalayer.bcb-selic`: Banco Central do Brasil `selic_effective` (SGS 11), **percent per business day**, not an annual rate.
 
-Each date is a label stored at midnight UTC; `known_at` is the poll receipt,
-even for older observations. Each receipt is a new original snapshot, not a
-publisher revision number. Query PIT at each decision to select the last
-eligible version per day. A missing date in the next five-point window
-does not retract it. This detects changes seen between polls, not intermediate
-versions or historical first publications. Compare the most recent event
-date and receipt to your own freshness limits before using a quote.
+Both are tagged [internal research only](../venue/sources.toml). Each date is stored at midnight UTC with `known_at` set to poll receipt. Query PIT at each decision for the latest eligible version per day; a missing date in the next five-point window does not retract it. Compare the latest event date and receipt against your own freshness bounds before using a quote.
 
-The [bridge](../fabric/adapters/datalayer_bridge.py) keeps failed HTTP polls
-out of research results. Daily snapshots additionally require the configured
-URL, recorder millisecond timestamps, valid finite decimal strings, unique
-dates no later than receipt and all expected series. Invalid snapshots stay
-in the recorder, counted as skips. Tests exercise reverse import order and
-license filtering. To check a new deployment, compare logged status, body
-schema, lag and PIT coverage on **released inputs only**; configuration and
-historical endpoint checks do not prove capture.
+The [datalayer bridge](../fabric/adapters/datalayer_bridge.py) excludes failed HTTP polls from research results and requires configured URLs, millisecond recorder timestamps, finite decimal strings, unique dates no later than receipt, and all expected series. Invalid snapshots stay in the recorder as skips.
 
-**Wave 5 checks.** Dated queries for 2024-05-01 through 2024-05-07
-returned HTTP 200. Each FX series decoded five dates; Selic decoded four.
-Response SHA-256s (identities of these samples, not guarantees across revisions):
+Dated Wave 5 endpoint checks (2024-05-01 through 2024-05-07) returned HTTP 200 with 5 FX dates and 4 Selic dates ([BoC sample](https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json?start_date=2024-05-01&end_date=2024-05-07) SHA-256 `41c7f2e20cbe98cbbc543f6d39075679c15cd501fa6d5b50821f7aa0153ee63a`, [BCB sample](https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados?formato=json&dataInicial=01/05/2024&dataFinal=07/05/2024) SHA-256 `dfd13ed545349d6aecacd806a15f98e3d763a4550890cafa5f5a4c7266b593ea`). Configuration and historical endpoint checks do not prove live capture.
 
-- [BoC](https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json?start_date=2024-05-01&end_date=2024-05-07)
-  `41c7f2e20cbe98cbbc543f6d39075679c15cd501fa6d5b50821f7aa0153ee63a`
-- [BCB](https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados?formato=json&dataInicial=01/05/2024&dataFinal=07/05/2024)
-  `dfd13ed545349d6aecacd806a15f98e3d763a4550890cafa5f5a4c7266b593ea`
+## Current runtime boundaries
 
-The [mock polls](../fabric/tests/test_adapters.py) use the configured
-rolling endpoints. They cross midnight between send and receipt and check
-CAS, point-in-time selection, scoped search and exclusion of HTTP 503.
+Per [ADR-0002](adrs/0002-polyglot-language-hierarchy.md), programs default to OCaml, builds/config to Nix, and critical invariants to Lean 4. Use `git ls-files '*.py' '*.sh' ':!audit/**'` to list remaining scripts.
 
-## Functional migration: independent work packets
-
-Use [ADR 0002](adrs/0002-polyglot-language-hierarchy.md) for language choices.
-`git ls-files '*.py' '*.sh' ':!audit/**'` locates remaining
-scripts; also inspect embedded launch commands in the flakes. The coordinator
-owns common Nix wiring and the final switch. Workers can proceed concurrently:
-
-| Owner / boundary | Deliverable | Cutover evidence |
-|---|---|---|
-| Research · `pods/ocaml` | [Factorial and order-book controls](research/agenda.md) | Freeze the next comparison before new evidence |
-| Operations · `ops/ocaml` | Retire the old capacity alarm after [activation](cluster.md#capacity-guard) | Check the installed service and visible alarm; the mirror still imports Python counters |
-| Deployment · `ops/` | [OCaml deployers](../ops/deploy/) consume [Nix-validated manifests](../ops/validate-workloads.nix) | `nix run .#workload-tests` exercises all 74 mutations, stubbed apply/push and dirty revision refusal |
-| Data · `fabric/ocaml` | [Compatibility binding](../fabric/cas.py) batches per-frame writes; `nix develop` supplies `mmfabric` | Measure end-to-end ingest and per-query index rebuild cost on a representative eligible workload |
-| Forecasting · `fabric/transition` | [Cross-runtime replay](../fabric/tests/test_views_and_ledger.py) compares rows, hashes and scores, including signed-zero citations | Keep Python callers pending [timestamp and migration checks](systems/ledger.md) |
-
-Leave the deployed recorder, CLI and mirror together until a crash-recovery
-and image transition is ready. [Kernel2's drivers](research/confirmation-wall/index.md#local-checks)
-now use OCaml, Lean and the independent Nix subflake. Keep Python at real
-boundaries while needed: the v1 RNG replay, Python library adapters and tests
-exercising those interfaces. Delete obsolete helpers rather than translating
-them line for line. Git needs a bootstrap before Nix can read the staged tree.
+- **OCaml (`recorder/`, `fabric/ocaml/`, `fabric/transition/`, `ops/`, `pods/ocaml/`, `wiki/server/`):** WebSocket recorder and vault collector (`mmrec`, `mmvault`), CAS/PIT/daily/Study-B capture/feed-health (`mmfabric`, `capture-b`, `feed-health`), forecast ledger transitions & read-only verifier (`ledger-audit`), offline research probes (`mmpods`), capacity guard (`diskguard`), repo guard (`guard`), cluster deployers (`apply`, `push`), and the wiki server (`mmwiki`). `ops/ocaml/mirror.ml` passes 63/63 parity checks against `ops/live.py` and awaits cluster image cutover.
+- **Lean 4 (`fabric/lean/`, `subprojects/confirmation-wall/`):** causal & `PodView` monotonicity proofs, Stage 6 reference kernel (`refmm`), and Kernel2 verification.
+- **Retained Python (`fabric/`, `ingest/`, `ops/`, `pods/`):** DuckDB catalog, Tantivy search, FastMCP server, `fabric.cas` compatibility wrapper, legacy HTTP pollers (`ingest/` — frozen while running on the cluster), in-pod `ops/live.py` mirror/verify (until image cutover), and v1 RNG parity (`pods/selector_trial.py`). All non-frozen Python is checked with Ruff and Astral `ty`.
