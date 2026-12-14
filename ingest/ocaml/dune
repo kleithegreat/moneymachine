@@ -1,0 +1,35 @@
+; The OCaml port of ingest/: terms.py, live.py, datalayer.py, archive.py and compute.py (wiki/systems/ingest-ocaml.md).
+
+(library
+ (name ingest)
+ (modules pyjson live terms httpq datalayer compute lz4 sigv4 s3 archive)
+ (libraries unix threads.posix yojson digestif.c zip curl re otoml xmlm)
+ (foreign_stubs
+  (language c)
+  (names ingest_stubs))
+ (c_library_flags (-llz4)))
+
+(executable
+ (name mmingest)
+ (public_name mmingest)
+ (modules mmingest)
+ (libraries ingest unix))
+
+(library
+ (name support)
+ (modules support)
+ (libraries unix))
+
+(tests
+ (names terms_test live_test httpq_test datalayer_test archive_test s3_test)
+ (modules
+  terms_test
+  live_test
+  httpq_test
+  datalayer_test
+  archive_test
+  s3_test)
+ (deps
+  (env_var INGEST_REPO)
+  (env_var MM_DUCKDB))
+ (libraries ingest support unix threads.posix yojson digestif.c zip re))

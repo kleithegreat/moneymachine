@@ -299,6 +299,18 @@
               --replace-fail '@volumes@' '${pkgs.lib.concatMapStringsSep "," (v: v.name) workloads.mirrored}'
           '';
         };
+        # OCaml port of ingest/ (wiki/systems/ingest-ocaml.md); the Python stays live until image cutover.
+        mmingest = researchTool pkgs "mmingest" ./ingest/ocaml {
+          buildInputs = (with pkgs.ocamlPackages; [ yojson digestif camlzip curl re otoml xmlm ])
+            ++ [ pkgs.lz4.dev pkgs.lz4 pkgs.curl.dev ];
+          nativeCheckInputs = [ pkgs.ocamlPackages.ocamlformat ];
+          INGEST_REPO = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./venue/sources.toml ./venue/sources/datalayer.json ];
+          };
+          postPatch = "substituteInPlace archive.ml --replace-fail '@duckdb@' '${pkgs.lib.getExe pkgs.duckdb}'";
+          meta.mainProgram = "mmingest";
+        };
         # The live workloads' manifests, one `<name>.json` each, at a placeholder digest (ops/workloads.nix); `apply` sets the image.
         manifests = assert validateWorkloads (builtins.mapAttrs (_: builtins.fromJSON) manifestJSON);
           pkgs.runCommand "manifests" { } ''
@@ -414,6 +426,7 @@
             ./fabric/lean
             ./fabric/ocaml
             ./fabric/transition
+            ./ingest/ocaml
           ];
           # The tracked tree minus prose and non-Python subtrees so non-Python edits leave Python checks cached.
           srcAll = fs.toSource { root = ./.; fileset = fs.difference ./. (fs.unions prose); };
@@ -490,6 +503,7 @@
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };
+          ingest-ocaml = self.packages.${system}.mmingest;
           ops = pytestCheck { name = "ops"; paths = "ops"; };
           lean-proofs = self.packages.${system}.refmm;
           mmrec-tests = (mmrecFor pkgs).tests;
@@ -612,6 +626,7 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/probe";
           };
+          mmingest = app self.packages.x86_64-linux.mmingest;
           mmwiki = app (mmwikiFor pkgs).package;
           wiki = app (pkgs.writeShellApplication {
             name = "wiki";
