@@ -585,6 +585,14 @@
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset-ext";
           };
+          exact-subset-gen = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/exact-subset-gen";
+          };
+          discovery-gen = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmpods}/bin/discovery-gen";
+          };
           s4b-agy = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmpods}/bin/s4b-agy";
