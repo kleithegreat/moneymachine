@@ -9,6 +9,7 @@
   core
   core_unix
   digestif
+  curl
   yojson
   ppx_jane
   ppx_expect

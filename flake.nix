@@ -126,7 +126,7 @@
       mmfabricFor = pkgs:
         let
           o = pkgs.ocamlPackages;
-          libs = [ o.core o.core_unix o.digestif o.yojson o.ppx_jane ];
+          libs = [ o.core o.core_unix o.digestif o.yojson o.ppx_jane o.curl ];
           testLibs = libs ++ [ o.ppx_expect o.base_quickcheck ];
           src = pkgs.lib.fileset.toSource {
             root = ./fabric/ocaml;
@@ -146,7 +146,7 @@
             name = "mmfabric-tests";
             inherit src;
             nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib pkgs.zstd ];
-            buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.zstd ];
+            buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
             buildPhase = ''
               export HOME=$TMPDIR DUNE_CACHE=disabled
               dune build --root . --display short @runtest
@@ -157,7 +157,7 @@
             name = "fabric-ocaml-style";
             inherit src;
             nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib o.ocamlformat o.ppx_js_style pkgs.zstd ];
-            buildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.zstd ];
+            buildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
             buildPhase = ''
               export HOME=$TMPDIR DUNE_CACHE=disabled
               dune build --root . @fmt @check @lint
@@ -466,6 +466,15 @@
           );
           feed-plan = assert import ./ops/feed-plan-test.nix { inherit lib; };
             pkgs.writeText "feed-plan.json" (builtins.toJSON feedPlan);
+          # ops/capture-b.nix: its specs parse in capture-b-poll unchanged, and its workload is gated on source certificates.
+          capture-b-plan = let cb = import ./ops/capture-b.nix { inherit lib; }; in
+            assert (builtins.tryEval cb.workload).success == (cb.uncertified == [ ]);
+            pkgs.runCommand "capture-b-plan" { nativeBuildInputs = [ self.packages.${system}.mmfabric ]; } ''
+              capture-b-poll plan ${lib.concatMapStringsSep " " (s: "--target " + lib.escapeShellArg s) cb.specs} > got
+              printf '%s\n' ${lib.escapeShellArgs cb.specs} > want
+              diff want got
+              printf '%s\n' ${lib.escapeShellArgs cb.uncertified} > $out
+            '';
           deployer = self.packages.${system}.mmdeploy;
           operations = self.packages.${system}.mmops;
           style = pkgs.stdenv.mkDerivation {
@@ -514,6 +523,10 @@
           capture-b = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmfabric}/bin/capture-b";
+          };
+          capture-b-poll = {
+            type = "app";
+            program = "${self.packages.x86_64-linux.mmfabric}/bin/capture-b-poll";
           };
           fabric-bench = {
             type = "app";
