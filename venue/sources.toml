@@ -730,6 +730,22 @@ notes = '''
 The release calendar `bls.ics`, which the page itself invites users to load into a calendar program. Requests carry the
 human's contact identity as User-Agent (CLAUDE.md).'''
 
+[[bls.terms]]
+host = "www.bls.gov/news.release/"
+url = "https://www.bls.gov/bls/linksite.htm"
+retrieved = 2026-12-14
+basis = "permitting clause"
+retrieval = false
+quote = '''The Bureau of Labor Statistics (BLS) is a Federal government agency and everything that we publish, both in hard copy and electronically, is in the public domain, except for previously copyrighted photographs and illustrations. You are free to use our public domain material without specific permission, although we do ask that you cite the Bureau of Labor Statistics as the source.'''
+notes = '''
+Verified 2026-12-14 against `www.bls.gov/robots.txt` (`/news.release/` is not disallowed under `User-agent:*`) and
+`www.bls.gov/bls/pss.htm` ("Automated retrieval program (robot) activity"): excessive or multi-request-per-second
+polling is prohibited and robots must include owner contact information in `User-Agent` and use official BLS URLs
+(never raw IPs). Also subject to `www.bls.gov/developers/termsOfService.htm` (cite retrieval date; include
+"BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from
+BLS.gov."; do not modify/misrepresent content). Kept `retrieval = false` until scheduled prospective capture is
+explicitly enabled.'''
+
 [bea]
 description = '''
 # U.S. Bureau of Economic Analysis API (keyed data layer)

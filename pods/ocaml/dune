@@ -141,13 +141,19 @@
  (public_name panama-probe)
  (modules panama_probe))
 
+(executable
+ (name gefs_probe)
+ (public_name gefs-probe)
+ (modules gefs_probe))
+
 (rule
  (alias runtest)
  (action
   (progn
    (run %{exe:exact_subset.exe} --test)
    (run %{exe:payroll_probe.exe} --test)
-   (run %{exe:panama_probe.exe} --test))))
+   (run %{exe:panama_probe.exe} --test)
+   (run %{exe:gefs_probe.exe} --test))))
 
 (executable
  (name s4b_agy)
