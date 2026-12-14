@@ -37,7 +37,12 @@ nix run .#wiki
 # CLI JSON queries for agents
 nix run .#mmwiki -- index --root .
 nix run .#mmwiki -- search --root . "retraction"
+
+# Broken relative links and #anchors in wiki/ (the `wiki-links` flake check runs this on the tracked tree)
+nix run .#mmwiki -- links --root . wiki AGENTS.md
 ```
+
+When a port deletes or moves a file, `wiki-links` names each wiki page that still links to it. Fragments are checked against the heading ids `mmwiki` renders and against GitHub `#L<n>` line anchors. `audit/` is not checked because it is append-only and keeps historical machine-local paths.
 
 ## 3. Data Fabric CLI (`python -m fabric` & `mmfabric`)
 
