@@ -276,3 +276,22 @@
  (libraries local_support unix)
  (lint
   (pps ppx_js_style)))
+
+; Step 5a test 7's one-core benchmarks; run by hand, never by @runtest.
+
+(executable
+ (name step5a_bench)
+ (modules step5a_bench)
+ (foreign_stubs
+  (language c)
+  (names step5a_bench_stubs))
+ (libraries
+  events_support
+  scale_test_support
+  mm2_lean
+  digestif
+  str
+  unix
+  yojson)
+ (lint
+  (pps ppx_js_style)))
