@@ -4,7 +4,7 @@
 
    OUTPUT_DB must not exist yet. It receives the frozen fixture database (one forecast
    and one resolution, plus failed transitions that must leave no trace) so it can be
-   compared externally with fabric/ledger.py run on the same inputs:
+   compared externally with the retired Python writer (5256d1b:fabric/ledger.py):
      ForecastLedger(path, clock=fixed) with clock 2020-01-01T00:00:00Z
      submit_forecast(forecast_id="fixture-0001", pod_id="pod_fixture",
        entity_id="ent_fixture", target_event="EVENT_FIXTURE",

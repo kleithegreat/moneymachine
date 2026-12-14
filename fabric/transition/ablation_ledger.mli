@@ -3,7 +3,7 @@
 
     Links reading and conditional-ablation forecasts via structured objects in
     [rationale_citations] without changing the [Ledger] SQLite schema, keeping
-    100% parity with [fabric/ledger.py]. All database access opens the file
+    the schema of the retired Python writer. All database access opens the file
     [READONLY] with [PRAGMA query_only = ON]. *)
 
 type arm_record =

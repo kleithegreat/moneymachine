@@ -290,6 +290,11 @@ module Impl : sig
     -> forecast
 
   val open_ledger : mode -> string -> (t, error) result
+
+  (** Rebinds a cutoff that [open_ledger] returned, without writing. Every access
+      re-checks it against [ledger_origin]. *)
+  val attach : mode -> string -> legacy_seq:int -> t
+
   val path : t -> string
   val is_simulation : t -> bool
   val legacy_seq : t -> int
@@ -651,7 +656,8 @@ end = struct
       | Unix.Unix_error (Unix.EEXIST, _, _) -> ())
   ;;
 
-  (* Byte-identical to the executescript text in fabric/ledger.py (sqlite_master.sql). *)
+  (* Byte-identical to the retired Python writer's script (5256d1b:fabric/ledger.py),
+     which existing databases hold in sqlite_master.sql. *)
   let schema_sql =
     {|
                 CREATE TABLE IF NOT EXISTS forecasts (
@@ -703,6 +709,7 @@ end = struct
                 |}
   ;;
 
+  let attach mode path ~legacy_seq = { path; mode; legacy_seq }
   let path t = t.path
   let legacy_seq t = t.legacy_seq
 

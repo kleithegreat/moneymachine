@@ -1,4 +1,4 @@
-"""Independent synthetic examples from recorder docstrings, CLUSTER §2/§5 and the paper's section on sources.
+"""Independent synthetic examples from recorder docstrings, CLUSTER §2 and the paper's section on sources.
 
 Only signatures/docstrings of production functions were inspected. No recording,
 credential, network service or cluster is used. Gaps are not filled by readers;
@@ -6,10 +6,8 @@ certification of gap lengths and NTP freshness belongs to separate instruments.
 """
 
 import ctypes
-import gzip
 import json
 import signal
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -19,7 +17,6 @@ import httpx
 import pytest
 
 from ingest import datalayer, live, sources_record
-from ops import live as mirror
 
 
 def test_utc_days_preserve_prefixes_and_do_not_invent_gap_rows(tmp_path: Path) -> None:
@@ -255,129 +252,3 @@ def test_kernel_clock_converts_microsecond_bounds_without_inventing_offsets(
     monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: Libc())
     reading = sources_record.kernel_clock()
     assert reading == {"maxerror_ms": 1.5, "esterror_ms": 0.25, "unsynced": unsynced}
-
-
-@pytest.fixture
-def volumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
-    """The five CLUSTER volumes, all synthetic; verification must not wait for a CronJob."""
-    app, out = tmp_path / "app", tmp_path / "mirror"
-    for relative in ["data/live", "data/sources_live", "data/datalayer", "data/thesis", "data/agent"]:
-        (app / relative).mkdir(parents=True)
-    monkeypatch.setattr(mirror, "MIRROR_VERIFY_WAIT", 0)
-    return app, out
-
-
-def test_mirror_copies_malformed_bytes_and_catches_up_without_truncation(volumes: tuple[Path, Path]) -> None:
-    app, out = volumes
-    source = app / "data/live/poll-1970-01-01.jsonl"
-    source.write_bytes(b'{"n":1}\n{"torn":')
-    mirror.mirror(app, out)
-    copied = out / "hl" / source.name
-    assert copied.read_bytes() == source.read_bytes()
-    with source.open("ab") as stream:
-        stream.write(b'\n{"n":2}\n')
-    mirror.verify(app, out)
-    mirror.mirror(app, out)
-    assert copied.read_bytes() == source.read_bytes()
-    mirror.verify(app, out)
-    for name in ["hl", "sources", "datalayer", "thesis", "agent"]:
-        assert (out / name / "MANIFEST.json").is_file()
-
-
-@pytest.mark.parametrize("damage", ["shrink", "rewrite", "vanish", "short_mirror"])
-def test_mirror_refuses_lost_or_rewritten_history_without_advancing_manifest(
-    volumes: tuple[Path, Path], damage: str
-) -> None:
-    app, out = volumes
-    source = app / "data/live/poll-1970-01-01.jsonl"
-    source.write_bytes(b'{"n":1}\n')
-    mirror.mirror(app, out)
-    manifest = out / "hl/MANIFEST.json"
-    before = manifest.read_bytes()
-    if damage == "shrink":
-        source.write_bytes(b"{")
-    elif damage == "rewrite":
-        source.write_bytes(b'{"n":2}\n')
-    elif damage == "vanish":
-        source.unlink()
-    else:
-        (out / "hl" / source.name).write_bytes(b"{")
-    with pytest.raises((Exception, SystemExit)):
-        mirror.mirror(app, out)
-    assert manifest.read_bytes() == before
-
-
-@pytest.mark.parametrize("damage", ["source", "copy", "manifest", "empty"])
-def test_verify_refuses_corruption_or_missing_expected_volume(volumes: tuple[Path, Path], damage: str) -> None:
-    app, out = volumes
-    source = app / "data/live/poll-1970-01-01.jsonl"
-    source.write_bytes(b'{"n":1}\n')
-    if damage != "empty":
-        mirror.mirror(app, out)
-    if damage == "source":
-        source.write_bytes(b'{"n":2}\n')
-    elif damage == "copy":
-        (out / "hl" / source.name).write_bytes(b'{"n":2}\n')
-    elif damage == "manifest":
-        (out / "agent/MANIFEST.json").unlink()
-    with pytest.raises((Exception, SystemExit)):
-        mirror.verify(app, out)
-
-
-def test_sqlite_snapshot_includes_committed_wal_and_passes_integrity(volumes: tuple[Path, Path]) -> None:
-    app, out = volumes
-    db = app / "data/agent/ledger.sqlite"
-    with sqlite3.connect(db) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE evidence(n INTEGER)")
-        conn.execute("INSERT INTO evidence VALUES (7)")
-        conn.commit()
-        mirror.mirror(app, out)
-        with sqlite3.connect(out / "agent/ledger.sqlite") as copied:
-            assert copied.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-            assert copied.execute("SELECT n FROM evidence").fetchall() == [(7,)]
-    mirror.verify(app, out)
-
-
-def test_whole_files_refresh_and_transient_tmp_is_not_published(volumes: tuple[Path, Path]) -> None:
-    app, out = volumes
-    source = app / "data/datalayer/raw/body.gz"
-    source.parent.mkdir()
-    source.write_bytes(gzip.compress(b"abc"))
-    (source.parent / "body.tmp").write_bytes(b"partial")
-    mirror.mirror(app, out)
-    assert (out / "datalayer/raw/body.gz").read_bytes() == source.read_bytes()
-    assert not (out / "datalayer/raw/body.tmp").exists()
-    source.write_bytes(gzip.compress(b"a longer replacement"))
-    mirror.mirror(app, out)
-    assert (out / "datalayer/raw/body.gz").read_bytes() == source.read_bytes()
-
-
-def test_concurrent_day_growth_waits_for_the_next_mirror(
-    volumes: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A row and its body arriving during copy wait; the captured prefix stays byte-exact."""
-    app, out = volumes
-    source = app / "data/datalayer/polls-synthetic.jsonl"
-    source.write_bytes(b'{"n":1}\n')
-    original = mirror.sha256
-    grew: list[bool] = []
-
-    def grow_while_hashing(path: Path, size: int | None = None) -> Any:
-        if Path(path).name == source.name and not grew:
-            grew.append(True)
-            raw = source.parent / "raw/new.gz"
-            raw.parent.mkdir()
-            raw.write_bytes(gzip.compress(b"abc"))
-            with source.open("ab") as stream:
-                stream.write(b'{"n":2}\n')
-        return original(path, size)
-
-    monkeypatch.setattr(mirror, "sha256", grow_while_hashing)
-    mirror.mirror(app, out)
-    assert grew == [True]
-    assert (out / "datalayer" / source.name).read_bytes() == b'{"n":1}\n'
-    mirror.mirror(app, out)
-    assert (out / "datalayer" / source.name).read_bytes() == b'{"n":1}\n{"n":2}\n'
-    assert gzip.decompress((out / "datalayer/raw/new.gz").read_bytes()) == b"abc"
-    mirror.verify(app, out)

@@ -101,7 +101,25 @@ lean_object *mm2_windows_json(lean_object *unit);
 lean_object *mm2_compile_windows(lean_object *text);
 lean_object *mm2_machine_inspect(lean_object *header, lean_object *records, lean_object *integers, lean_object *doubles);
 
-static void machine_finalize(value v) { lean_dec(State_val(v)); }
+/* A machine block owns one reference to its Lean state, or none once feed or
+   finish_last has moved it into Lean (slot NULL). Moving keeps the state's
+   count at 1, so Lean updates it in place; a shared count would make every
+   feed copy each window it touches. A moved block raises on any later use. */
+static void machine_finalize(value v) {
+  if (State_val(v) != NULL) lean_dec(State_val(v));
+}
+
+static lean_object *machine_peek(value v) {
+  lean_object *s = State_val(v);
+  if (s == NULL) caml_invalid_argument("Machine: state already consumed by feed or finish_last");
+  return s;
+}
+
+static lean_object *machine_take(value v) {
+  lean_object *s = machine_peek(v);
+  State_val(v) = NULL;
+  return s;
+}
 
 static struct custom_operations machine_ops = {
   "mm2.machine_state", machine_finalize, custom_compare_default, custom_hash_default,
@@ -159,6 +177,7 @@ CAMLprim value mm2_stub_machine_start(value program, value header) {
 CAMLprim value mm2_stub_machine_feed(value state, value records, value integers, value doubles) {
   CAMLparam4(state, records, integers, doubles);
   CAMLlocal4(block, report, trace, out);
+  lean_object *s0 = machine_take(state);
   size_t n = Wosize_val(integers);
   int64_t *ints = malloc(n * 8 + 1);
   for (size_t i = 0; i < n; i++) ints[i] = Int64_val(Field(integers, i));
@@ -167,8 +186,7 @@ CAMLprim value mm2_stub_machine_feed(value state, value records, value integers,
   lean_object *ii = lean_bytes(ints, n * 8);
   lean_object *di = lean_bytes((const double *)doubles, m * 8);
   free(ints);
-  lean_inc(State_val(state));
-  lean_object *r = mm2_machine_feed(State_val(state), ri, ii, di);
+  lean_object *r = mm2_machine_feed(s0, ri, ii, di);
   lean_object *s = lean_ctor_get(r, 0);
   lean_inc(s);
   block = wrap_state(s);
@@ -182,11 +200,10 @@ CAMLprim value mm2_stub_machine_feed(value state, value records, value integers,
   CAMLreturn(out);
 }
 
-CAMLprim value mm2_stub_machine_finish(value state) {
-  CAMLparam1(state);
+static value finish_rows(lean_object *s) {
+  CAMLparam0();
   CAMLlocal4(report, trace, summary, out);
-  lean_inc(State_val(state));
-  lean_object *r = mm2_machine_finish(State_val(state));
+  lean_object *r = mm2_machine_finish(s);
   report = ml_string_of_lean(lean_ctor_get(r, 0));
   trace = ml_string_of_lean(lean_ctor_get(r, 1));
   summary = ml_string_of_lean(lean_ctor_get(r, 2));
@@ -198,11 +215,25 @@ CAMLprim value mm2_stub_machine_finish(value state) {
   CAMLreturn(out);
 }
 
+/* Leaves the block usable: callers may still read a state they finished. */
+CAMLprim value mm2_stub_machine_finish(value state) {
+  CAMLparam1(state);
+  lean_object *s = machine_peek(state);
+  lean_inc(s);
+  CAMLreturn(finish_rows(s));
+}
+
+CAMLprim value mm2_stub_machine_finish_last(value state) {
+  CAMLparam1(state);
+  CAMLreturn(finish_rows(machine_take(state)));
+}
+
 CAMLprim value mm2_stub_machine_snapshot(value state) {
   CAMLparam1(state);
   CAMLlocal1(text);
-  lean_inc(State_val(state));
-  lean_object *r = mm2_machine_snapshot(State_val(state));
+  lean_object *s = machine_peek(state);
+  lean_inc(s);
+  lean_object *r = mm2_machine_snapshot(s);
   text = ml_string_of_lean(r);
   lean_dec(r);
   CAMLreturn(text);
@@ -210,8 +241,9 @@ CAMLprim value mm2_stub_machine_snapshot(value state) {
 
 CAMLprim value mm2_stub_machine_count(value state) {
   CAMLparam1(state);
-  lean_inc(State_val(state));
-  CAMLreturn(caml_copy_int64((int64_t)mm2_machine_count(State_val(state))));
+  lean_object *s = machine_peek(state);
+  lean_inc(s);
+  CAMLreturn(caml_copy_int64((int64_t)mm2_machine_count(s)));
 }
 
 typedef struct { lean_object **items; size_t size, cap; } stack_t;
@@ -255,7 +287,7 @@ CAMLprim value mm2_stub_machine_retained(value state) {
   stack_t stack = {0, 0, 0};
   seen_t seen = {0, 0, 0};
   uint64_t total = 0;
-  push(&stack, State_val(state));
+  push(&stack, machine_peek(state));
   while (stack.size > 0) {
     lean_object *o = stack.items[--stack.size];
     if (lean_is_scalar(o) || o->m_rc == 0) continue;
