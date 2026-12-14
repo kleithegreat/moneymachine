@@ -489,6 +489,11 @@
           fabric-ocaml-style = (mmfabricFor pkgs).style;
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
+          # Relative links and #anchors in the wiki and AGENTS.md resolve in the tracked tree (`mmwiki links`).
+          wiki-links = pkgs.runCommand "wiki-links" { nativeBuildInputs = [ self.packages.${system}.mmwiki ]; } ''
+            mmwiki links --root ${self} wiki AGENTS.md
+            touch $out
+          '';
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };
           ops = pytestCheck { name = "ops"; paths = "ops"; };
           lean-proofs = self.packages.${system}.refmm;
