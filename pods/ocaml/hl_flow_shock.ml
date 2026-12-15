@@ -641,6 +641,7 @@ type dtally =
   ; mutable not_aligned : int
   ; mutable no_check_book : int
   ; mutable shocks : int
+  ; mutable groups : int
   }
 
 type summary =
@@ -721,13 +722,19 @@ type pending =
   ; p_opp_prior : float
   }
 
+(* Records arrive one at a time but are evaluated per known-time group: every record with
+   the same known time [k] (typically one fills block) is buffered until a record known
+   later, or [flush], shows the group is complete. [sealed] is the latest completed group's
+   known time; nothing known at or before it may be added. *)
 type detector =
   { cfg : config
   ; t : dtally
   ; flow : (int * float) Fifo.t
   ; mutable flow_sum : float
   ; hist : summary Fifo.t
-  ; mutable last_known : int
+  ; mutable group_k : int option
+  ; mutable group : record list (* newest first *)
+  ; mutable sealed : int
   ; mutable first_known : int option
   ; mutable pending : pending option
   ; mutable cooldown_until : int
@@ -747,11 +754,14 @@ let detector cfg =
       ; not_aligned = 0
       ; no_check_book = 0
       ; shocks = 0
+      ; groups = 0
       }
   ; flow = Fifo.create ()
   ; flow_sum = 0.
   ; hist = Fifo.create ()
-  ; last_known = min_int
+  ; group_k = None
+  ; group = []
+  ; sealed = min_int
   ; first_known = None
   ; pending = None
   ; cooldown_until = min_int
@@ -856,54 +866,117 @@ let resolve d k s =
   | _ -> None
 ;;
 
+let signed_usd tr =
+  let sgn =
+    match tr.aggressor with
+    | Buy -> 1.
+    | Sell -> -1.
+  in
+  sgn *. tr.px *. tr.sz
+;;
+
+(* Canonical order inside a group, so input order cannot change the result: books by
+   event time then content, trades by tid then content (also fixes the float sum order). *)
+let order_books bs =
+  List.stable_sort (fun a b -> compare (a.bevent_ms, a) (b.bevent_ms, b)) bs
+;;
+
+let order_trades ts = List.stable_sort (fun a b -> compare (a.tid, a) (b.tid, b)) ts
+
+(* One complete known-time group. Books first: a confirmation answers a trigger from an
+   earlier group (it needs [k >= trigger + refill_ms]), never one raised at [k]. Then the
+   group's trades enter the flow as one entry and the trigger is evaluated once, on the
+   net flow of everything known by [k]. *)
+let process_group d k rs =
+  d.t.groups <- d.t.groups + 1;
+  if d.first_known = None then d.first_known <- Some k;
+  (match d.pending with
+   | Some p when k > p.p_trigger + d.cfg.refill_ms + d.cfg.stale_ms ->
+     d.pending <- None;
+     d.t.no_check_book <- d.t.no_check_book + 1
+   | _ -> ());
+  evict_hist d (k - d.cfg.window_ms);
+  evict_flow d k;
+  let books, trades =
+    List.partition_map
+      (function
+        | Book b -> Left b
+        | Trade t -> Right t)
+      rs
+  in
+  let shock =
+    List.fold_left
+      (fun acc b ->
+         d.t.books <- d.t.books + 1;
+         match summarize b ~known:k with
+         | None ->
+           d.t.bad_book <- d.t.bad_book + 1;
+           acc
+         | Some s ->
+           Fifo.push d.hist s;
+           let r = resolve d k s in
+           if acc = None then r else acc)
+      None
+      (order_books books)
+  in
+  (match order_trades trades with
+   | [] -> ()
+   | ts ->
+     d.t.trades <- d.t.trades + List.length ts;
+     let v = List.fold_left (fun a tr -> a +. signed_usd tr) 0. ts in
+     Fifo.push d.flow (k, v);
+     d.flow_sum <- d.flow_sum +. v;
+     maybe_trigger d k);
+  shock
+;;
+
+let close_group d =
+  match d.group_k with
+  | None -> None
+  | Some k ->
+    let rs = List.rev d.group in
+    d.group_k <- None;
+    d.group <- [];
+    d.sealed <- k;
+    process_group d k rs
+;;
+
 let step d r =
   match known_ms ~lag_ms:d.cfg.lag_ms r with
   | None ->
     d.t.never_known <- d.t.never_known + 1;
     None
-  | Some k when k < d.last_known ->
-    d.t.out_of_order <- d.t.out_of_order + 1;
-    None
   | Some k ->
-    d.last_known <- k;
-    if d.first_known = None then d.first_known <- Some k;
-    (match d.pending with
-     | Some p when k > p.p_trigger + d.cfg.refill_ms + d.cfg.stale_ms ->
-       d.pending <- None;
-       d.t.no_check_book <- d.t.no_check_book + 1
-     | _ -> ());
-    evict_hist d (k - d.cfg.window_ms);
-    evict_flow d k;
-    (match r with
-     | Book b ->
-       d.t.books <- d.t.books + 1;
-       (match summarize b ~known:k with
-        | None ->
-          d.t.bad_book <- d.t.bad_book + 1;
-          None
-        | Some s ->
-          Fifo.push d.hist s;
-          resolve d k s)
-     | Trade tr ->
-       d.t.trades <- d.t.trades + 1;
-       let sgn =
-         match tr.aggressor with
-         | Buy -> 1.
-         | Sell -> -1.
-       in
-       let v = sgn *. tr.px *. tr.sz in
-       Fifo.push d.flow (k, v);
-       d.flow_sum <- d.flow_sum +. v;
-       maybe_trigger d k;
+    (match d.group_k with
+     | _ when k <= d.sealed ->
+       d.t.out_of_order <- d.t.out_of_order + 1;
+       None
+     | Some g when k < g ->
+       d.t.out_of_order <- d.t.out_of_order + 1;
+       None
+     | Some g when k = g ->
+       d.group <- r :: d.group;
+       None
+     | Some _ ->
+       let shock = close_group d in
+       d.group_k <- Some k;
+       d.group <- [ r ];
+       shock
+     | None ->
+       d.group_k <- Some k;
+       d.group <- [ r ];
        None)
 ;;
+
+let flush d = close_group d
 
 let detect cfg rs =
   let d = detector cfg in
   let n_never = List.length (List.filter (fun r -> known_ms ~lag_ms:0 r = None) rs) in
   d.t.never_known <- n_never;
   let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
-  shocks, d.t
+  let last = Option.to_list (flush d) in
+  shocks @ last, d.t
 ;;
 
 (* ---- Sessions and cadence ---- *)

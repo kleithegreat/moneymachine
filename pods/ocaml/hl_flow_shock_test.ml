@@ -565,6 +565,7 @@ let () =
           ; asks = [| { lpx = 101.; lsz = 1. } |]
           ; bsource = Mmrec
           }));
+  ignore (flush d);
   let t = dtally d in
   check
     "step counts out-of-order, never-known and crossed books"
@@ -590,6 +591,169 @@ let () =
      with
      | [ Book a; Book b ] -> a.bevent_ms = t0 + 1_000 && b.bevent_ms = t0
      | _ -> false)
+;;
+
+(* ---- Known-time groups (W18 regression) ----
+   Phase 2 spec §2.1-2.3 (audit/context/2026-12-15-astra-p2-hl-ibit-bip.md): flow F(u) sums
+   every trade known by u, so a block of fills sharing one known time is one observation.
+   Thresholds below copy the frozen primary configuration (§2.2) as fixture values only. *)
+
+let p2 =
+  { default_config with
+    ratio_min = 16.
+  ; min_usd = 3_000_000.
+  ; refill_ms = 10_000
+  ; stale_ms = 6_000
+  }
+;;
+
+let u = t0 + 120_000
+
+(* $100k per side known at u - 60 s; one fills block (event u - 20 ms, node receipt u);
+   at u + 10 s $100k bids and $50k asks. *)
+let block_case usds =
+  [ mk_book ~rcv:0 (u - 60_000) ~bid_usd:1e5 ~ask_usd:1e5 ]
+  @ List.map
+      (fun usd ->
+         mk_trade ~rcv:20 (u - 20) (if usd > 0. then Buy else Sell) (Float.abs usd))
+      usds
+  @ [ mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4 ]
+;;
+
+let () =
+  let shocks, _ = detect p2 (block_case [ 3.1e6 ]) in
+  check
+    "group control: lone +$3.1M block still gives a buy"
+    (match shocks with
+     | [ s ] ->
+       s.sign = 1
+       && close s.signed_usd 3.1e6
+       && s.trigger_ms = u
+       && s.decision_ms = u + 10_000
+       && close s.opp_prior_usd 1e5
+       && close s.opp_now_usd 5e4
+     | _ -> false);
+  let shocks, _ = detect p2 (block_case [ 3.1e6; -3.1e6 ]) in
+  check "group: +$3.1M then -$3.1M in one block nets to no buy" (shocks = []);
+  let shocks, _ = detect p2 (block_case [ 3.1e6; -6.5e6 ]) in
+  check "group: +$3.1M then -$6.5M in one block gives no buy" (shocks = []);
+  let shocks, _ = detect p2 (block_case [ -6.5e6; 3.1e6 ]) in
+  check "group: the same block in the other order gives no buy" (shocks = [])
+;;
+
+(* Deterministic shuffle (LCG), so a failure reproduces exactly. *)
+let shuffle seed xs =
+  let a = Array.of_list xs in
+  let st = ref seed in
+  for i = Array.length a - 1 downto 1 do
+    st := ((!st * 1_103_515_245) + 12_345) land 0x3fff_ffff;
+    let j = !st mod (i + 1) in
+    let x = a.(i) in
+    a.(i) <- a.(j);
+    a.(j) <- x
+  done;
+  Array.to_list a
+;;
+
+(* Stream records one at a time in known order, flushing at the end. *)
+let stream cfg rs =
+  let d = detector cfg in
+  let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
+  shocks @ Option.to_list (flush d), dtally d
+;;
+
+let () =
+  let control = block_case [ 1.0e6; 1.1e6; 1.0e6 ] in
+  let netted = block_case [ 3.1e6; -3.1e6 ] in
+  let base_c = detect p2 control
+  and base_n = detect p2 netted in
+  check
+    "group control split across three fills still gives one buy"
+    (match fst base_c with
+     | [ s ] -> s.sign = 1 && close s.signed_usd 3.1e6 && (snd base_c).groups = 3
+     | _ -> false);
+  check
+    "permuting input never changes shocks or counters"
+    (List.for_all
+       (fun seed ->
+          detect p2 (shuffle seed control) = base_c
+          && detect p2 (shuffle seed netted) = base_n
+          && detect cfg (shuffle seed (scenario depleted))
+             = detect cfg (scenario depleted))
+       [ 1; 2; 3; 17; 99; 2026 ]);
+  check
+    "streaming step and flush equal detect"
+    (stream p2 control = base_c && stream p2 netted = base_n);
+  (* The confirming book is the last record: its group completes only at flush. *)
+  let d = detector p2 in
+  let mid = List.filter_map (step d) (order_by_known ~lag_ms:0 control) in
+  check
+    "a group's shock waits for the group to be complete"
+    (mid = []
+     &&
+     match flush d with
+     | Some s -> s.decision_ms = u + 10_000
+     | None -> false);
+  (* Chunked feed: flush at a group boundary (after the block), then continue. *)
+  let ordered = order_by_known ~lag_ms:0 control in
+  let first, rest = List.partition (fun r -> known_ms ~lag_ms:0 r <= Some u) ordered in
+  let d = detector p2 in
+  let a = List.filter_map (step d) first in
+  let b = Option.to_list (flush d) in
+  let c = List.filter_map (step d) rest in
+  let e = Option.to_list (flush d) in
+  check "flush at a group boundary splits a stream exactly" (a @ b @ c @ e = fst base_c);
+  (* A record joining an already flushed group is refused, not evaluated twice. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (block_case [ 3.1e6 ]));
+  ignore (flush d);
+  ignore (step d (mk_trade ~rcv:20 (u + 9_980) Sell 3.1e6));
+  ignore (flush d);
+  check
+    "a late member of a flushed group is out of order"
+    ((dtally d).out_of_order = 1 && (dtally d).trades = 1);
+  (* Same-time book: a book known at u cannot be the prior for a trigger at u. *)
+  (* The only earlier book is 7 s old at the reference instant u - 60 s. *)
+  let shocks, t =
+    detect
+      p2
+      [ mk_book ~rcv:0 (u - 67_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_book ~rcv:20 (u - 20) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  check
+    "a book in the trigger's own group is not prior depth"
+    (shocks = [] && t.stale_prior = 1 && t.candidates = 0);
+  (* Same-time book and trades at u + 10 s: the book first resolves the buy raised at u
+     (refilled), then the group's -$6.5M is evaluated as a fresh sell, whatever the input
+     order of book and trades. *)
+  let books5 =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let same_time book_first =
+    let bk = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:1e5
+    and tr = mk_trade ~rcv:20 (u + 9_980) Sell 6.5e6 in
+    books5
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6 ]
+    @ (if book_first then [ bk; tr ] else [ tr; bk ])
+    @ [ mk_book ~rcv:0 (u + 20_000) ~bid_usd:5e4 ~ask_usd:1e5 ]
+  in
+  let r1 = detect p2 (same_time true)
+  and r2 = detect p2 (same_time false) in
+  check
+    "same-time book and trades: book resolves first, trades trigger after"
+    (match fst r1 with
+     | [ s ] ->
+       s.sign = -1
+       && s.trigger_ms = u + 10_000
+       && s.decision_ms = u + 20_000
+       && close s.signed_usd (-3.4e6)
+       && (snd r1).refilled = 1
+     | _ -> false);
+  check "same-time book and trades: input order does not matter" (r1 = r2)
 ;;
 
 (* ---- Sessions and cadence ---- *)

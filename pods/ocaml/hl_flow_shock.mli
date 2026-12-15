@@ -187,18 +187,37 @@ type dtally =
   ; mutable not_aligned : int
   ; mutable no_check_book : int
   ; mutable shocks : int
+  ; mutable groups : int (** complete known-time groups evaluated *)
   }
 
+(** A streaming detector. Records are evaluated per {e known-time group}: all records with
+    the same known time [k] (typically one fills block, whose fills share the node's
+    receipt) form one observation. Within a group, books are applied first (a confirmation
+    answers a trigger raised at least [refill_ms] earlier), then the group's trades enter
+    the flow window together and the trigger is evaluated once, on the net flow of every
+    trade known by [k]. Records inside a group are put in a canonical order (books by event
+    time then content, trades by [tid] then content), so input order within a group cannot
+    change any result, and a group is evaluated only once it is complete. Counters cover
+    completed groups only. Phase 2 spec §2.1-2.3. *)
 type detector
 
 val detector : config -> detector
 
-(** Feed one record, in known order. Returns a shock when this record confirms one. *)
+(** Feed one record, in nondecreasing known order. A record known later than the open group
+    completes it; the result is the shock that group confirmed, if any (its [decision_ms]
+    is the group's known time, not the new record's). A record known before the open
+    group, or at or before an already completed group, is counted [out_of_order] and
+    dropped. *)
 val step : detector -> record -> shock option
+
+(** End of stream: evaluate the open group, if any, and return its shock. Afterwards
+    records known at or before that group's time are [out_of_order]; later ones continue
+    normally. *)
+val flush : detector -> shock option
 
 val dtally : detector -> dtally
 
-(** [order_by_known] then [step] over all records. *)
+(** [order_by_known], [step] over all records, then [flush]. *)
 val detect : config -> record list -> shock list * dtally
 
 (** {1 Sessions and cadence} *)
