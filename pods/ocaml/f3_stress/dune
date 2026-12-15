@@ -1,0 +1,11 @@
+; Independent AP-flow stress certificate over F3 selections; see f3_stress.mli.
+
+(library
+ (name f3_stress)
+ (modules f3_stress)
+ (libraries f3_input f3_reset))
+
+(test
+ (name f3_stress_test)
+ (modules f3_stress_test)
+ (libraries f3_stress f3_input f3_reset))

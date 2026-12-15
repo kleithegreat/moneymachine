@@ -1,0 +1,546 @@
+(* Synthetic tests for the F3 stress certificate. Dates are 2025 placeholders,
+   outside the protected forward window; no fixture is real data. *)
+
+open F3_stress
+
+let expect name ok =
+  if not ok then failwith ("FAIL " ^ name);
+  Printf.printf "  ok %s\n" name
+;;
+
+let expect_eq name show got want =
+  if got <> want
+  then failwith (Printf.sprintf "FAIL %s: got %s want %s" name (show got) (show want));
+  Printf.printf "  ok %s\n" name
+;;
+
+let close a b = Float.abs (a -. b) <= 1e-15
+let bp = 1e-4
+let fund t lev a0 = { F3_reset.ticker = t; lev; a0; beta0 = lev }
+
+(* The brief's synthetic pair: one +2 fund per underlying, $100M AUM, $1B ADV,
+   beta0 = L, R_a = 0; X late -10 bp with +flow, Y late +10 bp with -flow. *)
+let pair ?(rx = -10. *. bp) ?(ry = 10. *. bp) flow =
+  let leg u t r f =
+    synthetic
+      ~underlying:u
+      ~adv:1e9
+      ~r_a:0.
+      ~r_late:r
+      ~innov:[ t, { F3_reset.dm = 0.; df = f; dk = 0. } ]
+      [ fund t 2. 1e8 ]
+  in
+  leg "X" "XU" rx flow, leg "Y" "YU" ry (-.flow)
+;;
+
+let x_over_y = { selector = "fixture"; comparisons = [ { above = "X"; below = "Y" } ] }
+
+let only_outcome c =
+  match c.status with
+  | Evaluated [ o ] -> o
+  | _ -> failwith "expected exactly one evaluated comparison"
+;;
+
+(* All 2^n corners of the independent +/-1% AUM box, applied fund by fund. *)
+let corner_minimum ~adv ~ds_hat_x ~funds_x ~ds_hat_y ~funds_y =
+  let corners funds =
+    List.fold_left
+      (fun acc (f : F3_reset.fund) ->
+         List.concat_map (fun e -> [ e @ [ 0.01 *. f.a0 ]; e @ [ -0.01 *. f.a0 ] ]) acc)
+      [ [] ]
+      funds
+  in
+  List.fold_left
+    (fun acc ex ->
+       List.fold_left
+         (fun acc ey ->
+            Float.min
+              acc
+              (F3_reset.stressed ~adv ~ds_hat:ds_hat_x funds_x ex
+               -. F3_reset.stressed ~adv ~ds_hat:ds_hat_y funds_y ey))
+         acc
+         (corners funds_y))
+    infinity
+    (corners funds_x)
+;;
+
+(* Counterexamples reproduced on the raw arithmetic before the certificate. *)
+let test_raw_hazards () =
+  (* 1. Rank change is not executable disagreement: at +/-$1.1M the naive and
+     structural orders differ, so q_rank counts full disagreement, but the
+     worst-case gap is exactly zero. *)
+  let x, y = pair 1.1e6 in
+  expect "raw: naive ranks Y above X" (Option.get (naive y) > Option.get (naive x));
+  expect "raw: structural ranks X above Y" (delta_s x > delta_s y);
+  expect
+    "raw: q_rank counts the pair as full disagreement"
+    (F3_reset.q_rank
+       [ Option.get (naive x); Option.get (naive y) ]
+       [ delta_s x; delta_s y ]
+     = 1.);
+  expect
+    "raw: worst-case gap at +/-$1.1M is exactly zero"
+    (delta_s x -. delta_s y -. (stress_radius x +. stress_radius y) = 0.);
+  (* 2. A raw float [>] certifies an exact tie. Same shape at $3B ADV: late
+     -1 bp / +2 bp, flows +/-$1.015M. In exact arithmetic dS_X - dS_Y =
+     4e6/3e9 = J_X + J_Y; in floats the residue is about +2e-19. *)
+  let leg3 u t r f =
+    synthetic
+      ~underlying:u
+      ~adv:3e9
+      ~r_a:0.
+      ~r_late:r
+      ~innov:[ t, { F3_reset.dm = 0.; df = f; dk = 0. } ]
+      [ fund t 2. 1e8 ]
+  in
+  let x = leg3 "X" "XU" (-1. *. bp) 1.015e6
+  and y = leg3 "Y" "YU" (2. *. bp) (-1.015e6) in
+  let residue = delta_s x -. delta_s y -. (stress_radius x +. stress_radius y) in
+  expect
+    "raw: exact tie leaves a positive rounding residue"
+    (residue > 0. && residue < 1e-18);
+  expect
+    "raw: F3_reset.rank_survives certifies the exact tie (hazard reproduced)"
+    (F3_reset.rank_survives
+       ~ds_x:(delta_s x)
+       ~j_x:(stress_radius x)
+       ~ds_y:(delta_s y)
+       ~j_y:(stress_radius y));
+  let o = only_outcome (certify (Some x_over_y) [ x; y ]) in
+  expect_eq "certificate: exact tie is within guard" verdict_code o.verdict Within_guard;
+  expect "certificate: guard covers the residue" (Float.abs o.worst_gap <= o.guard)
+;;
+
+let test_brief_pair () =
+  let x, y = pair 1.5e6 in
+  expect "1.5M: dS_X = +28 bp ADV" (close (delta_s x) (28. *. bp));
+  expect "1.5M: dS_Y = -28 bp ADV" (close (delta_s y) (-28. *. bp));
+  expect "1.5M: J = 20 bp ADV per leg" (close (stress_radius x) (20. *. bp));
+  expect
+    "1.5M: naive X = -2 bp, Y = +2 bp"
+    (close (Option.get (naive x)) (-2. *. bp) && close (Option.get (naive y)) (2. *. bp));
+  let c = certify (Some x_over_y) [ x; y ] in
+  let o = only_outcome c in
+  expect "1.5M: worst-case gap = 16 bp ADV" (close o.worst_gap (16. *. bp));
+  (* The closed form equals brute force over every independent corner. *)
+  let brute =
+    corner_minimum
+      ~adv:1e9
+      ~ds_hat_x:(delta_s x)
+      ~funds_x:[ fund "XU" 2. 1e8 ]
+      ~ds_hat_y:(delta_s y)
+      ~funds_y:[ fund "YU" 2. 1e8 ]
+  in
+  expect "1.5M: closed form matches corner enumeration" (close brute o.worst_gap);
+  expect_eq "1.5M: survives" verdict_code o.verdict Survives;
+  expect_eq "1.5M: naive disagrees" rank_change_code o.rank_change Rank_change;
+  expect "1.5M: executable disagreement" o.executable_disagreement;
+  expect "1.5M: count = 1" (executable_disagreements c = 1);
+  expect "1.5M: all selected comparisons survive" (all_survive c);
+  expect "1.5M: guard is negligible against the gap" (o.guard < 1e-12 *. o.worst_gap);
+  expect "1.5M: certificate is labelled synthetic" (c.provenance = Synthetic);
+  expect
+    "1.5M: synthetic note is carried"
+    (List.mem "synthetic legs: not evidence of a real pass" c.notes);
+  (* At +/-$1.1M the rank change persists but the worst-case gap is zero. *)
+  let x, y = pair 1.1e6 in
+  let c = certify (Some x_over_y) [ x; y ] in
+  let o = only_outcome c in
+  expect "1.1M: worst-case gap is zero" (o.worst_gap = 0.);
+  expect_eq
+    "1.1M: equality is within guard, not a pass"
+    verdict_code
+    o.verdict
+    Within_guard;
+  expect_eq "1.1M: rank change still present" rank_change_code o.rank_change Rank_change;
+  expect "1.1M: rank change alone is not executable" (not o.executable_disagreement);
+  expect "1.1M: no executable disagreement" (executable_disagreements c = 0);
+  expect "1.1M: certificate does not pass" (not (all_survive c));
+  (* Selecting the naive direction instead fails outright. *)
+  let x, y = pair 1.5e6 in
+  let o =
+    only_outcome
+      (certify
+         (Some { selector = "fixture"; comparisons = [ { above = "Y"; below = "X" } ] })
+         [ x; y ])
+  in
+  expect_eq "1.5M: naive direction Y over X fails" verdict_code o.verdict Fails;
+  expect_eq
+    "1.5M: naive direction agrees with naive"
+    rank_change_code
+    o.rank_change
+    No_rank_change;
+  expect "1.5M: Y over X worst gap = -96 bp" (close o.worst_gap (-96. *. bp))
+;;
+
+(* Flow sweep around the boundary: monotone and strict at the tie. *)
+let test_flow_sweep () =
+  let verdict f =
+    (only_outcome
+       (certify
+          (Some x_over_y)
+          (let x, y = pair f in
+           [ x; y ])))
+      .verdict
+  in
+  expect_eq "1.0M fails" verdict_code (verdict 1.0e6) Fails;
+  expect_eq "1.1M within guard" verdict_code (verdict 1.1e6) Within_guard;
+  expect_eq "1.2M survives" verdict_code (verdict 1.2e6) Survives;
+  (* A one-dollar margin is far outside the guard. *)
+  expect_eq "1.1M + $1 survives" verdict_code (verdict (1.1e6 +. 1.)) Survives;
+  expect_eq "1.1M - $1 fails" verdict_code (verdict (1.1e6 -. 1.)) Fails
+;;
+
+let test_selector () =
+  let x, y = pair 1.5e6 in
+  let c = certify None [ x; y ] in
+  expect "no selector is unresolved" (c.status = Unresolved Missing_selector);
+  expect "no selector never passes" (not (all_survive c));
+  expect "no selector has no executable disagreement" (executable_disagreements c = 0);
+  expect_eq
+    "missing selector renders"
+    Fun.id
+    (match c.status with
+     | Unresolved u -> unresolved_to_tsv u
+     | _ -> "")
+    "missing_selector";
+  let c = certify (Some { selector = "s1"; comparisons = [] }) [ x; y ] in
+  expect "empty selection is unresolved" (c.status = Unresolved (Empty_selection "s1"));
+  expect "empty selection never passes" (not (all_survive c));
+  (* Only the contract's comparisons are evaluated, in contract order. *)
+  let z =
+    synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:(50. *. bp) [ fund "ZU" 2. 1e8 ]
+  in
+  let sel =
+    { selector = "s2"
+    ; comparisons = [ { above = "Z"; below = "Y" }; { above = "X"; below = "Y" } ]
+    }
+  in
+  (match (certify (Some sel) [ z; y; x ]).status with
+   | Evaluated [ a; b ] ->
+     expect "contract order kept" (a.comparison.above = "Z" && b.comparison.above = "X");
+     expect_eq "Z over Y fails" verdict_code a.verdict Fails
+   | _ -> failwith "FAIL expected two outcomes");
+  expect
+    "one failing comparison fails the selection"
+    (not (all_survive (certify (Some sel) [ x; y; z ])));
+  let issues sel legs =
+    match (certify (Some sel) legs).status with
+    | Invalid is -> List.map issue_to_tsv is
+    | _ -> []
+  in
+  expect_eq
+    "unknown leg"
+    (String.concat "; ")
+    (issues { selector = "s"; comparisons = [ { above = "X"; below = "Q" } ] } [ x; y ])
+    [ "unknown_leg\tQ" ];
+  expect_eq
+    "self comparison"
+    (String.concat "; ")
+    (issues { selector = "s"; comparisons = [ { above = "X"; below = "X" } ] } [ x; y ])
+    [ "self_comparison\tX" ];
+  expect_eq
+    "duplicate comparison"
+    (String.concat "; ")
+    (issues
+       { selector = "s"
+       ; comparisons = [ { above = "X"; below = "Y" }; { above = "X"; below = "Y" } ]
+       }
+       [ x; y ])
+    [ "duplicate_comparison\tX\tY" ];
+  expect_eq
+    "contradictory comparison"
+    (String.concat "; ")
+    (issues
+       { selector = "s"
+       ; comparisons = [ { above = "X"; below = "Y" }; { above = "Y"; below = "X" } ]
+       }
+       [ x; y ])
+    [ "contradictory_comparison\tY\tX" ];
+  expect_eq
+    "duplicate leg and blank selector, sorted"
+    (String.concat "; ")
+    (issues
+       { selector = " "; comparisons = [ { above = "X"; below = "Y" } ] }
+       [ x; y; x ])
+    [ "blank_selector"; "duplicate_leg\tX" ];
+  (* Issue order does not depend on leg or comparison order. *)
+  let bad =
+    { selector = "s"
+    ; comparisons = [ { above = "Q"; below = "X" }; { above = "Y"; below = "R" } ]
+    }
+  in
+  expect "issues independent of leg order" (issues bad [ x; y ] = issues bad [ y; x ]);
+  expect
+    "issues independent of comparison order"
+    (issues bad [ x; y ]
+     = issues { bad with comparisons = List.rev bad.comparisons } [ x; y ])
+;;
+
+let test_synthetic_validation () =
+  let rejects name f =
+    expect
+      name
+      (match f () with
+       | _ -> false
+       | exception Invalid_argument _ -> true)
+  in
+  let mk ?(adv = 1e9) ?(r_late = bp) ?(innov = []) funds () =
+    synthetic ~underlying:"X" ~adv ~r_a:0. ~r_late ~innov funds
+  in
+  rejects "empty fund list" (mk []);
+  rejects "zero ADV" (mk ~adv:0. [ fund "A" 2. 1e8 ]);
+  rejects "NaN ADV" (mk ~adv:Float.nan [ fund "A" 2. 1e8 ]);
+  rejects "non-finite return" (mk ~r_late:Float.infinity [ fund "A" 2. 1e8 ]);
+  rejects "non-positive AUM" (mk [ fund "A" 2. 0. ]);
+  rejects "duplicate ticker" (mk [ fund "A" 2. 1e8; fund "A" (-1.) 1e8 ]);
+  rejects
+    "innovation for unknown ticker"
+    (mk ~innov:[ "B", F3_reset.no_innovation ] [ fund "A" 2. 1e8 ]);
+  rejects
+    "duplicate innovation"
+    (mk
+       ~innov:[ "A", F3_reset.no_innovation; "A", F3_reset.no_innovation ]
+       [ fund "A" 2. 1e8 ]);
+  rejects
+    "non-finite innovation"
+    (mk ~innov:[ "A", { F3_reset.dm = Float.nan; df = 0.; dk = 0. } ] [ fund "A" 2. 1e8 ])
+;;
+
+(* Multi-fund legs: independence means every fund takes its own adverse sign. *)
+let test_independent_funds () =
+  let fx = [ fund "XU" 2. 1e8; fund "XD" (-1.) 6e7 ]
+  and fy = [ fund "YU" 2. 4e7; fund "YD" (-1.) 2e7; fund "YZ" (-2.) 1e7 ] in
+  let innov =
+    [ "XU", { F3_reset.dm = 0.; df = 9e5; dk = 0. }
+    ; "YD", { F3_reset.dm = 1e4; df = -3e5; dk = 2e4 }
+    ]
+  in
+  let x =
+    synthetic
+      ~underlying:"X"
+      ~adv:2e9
+      ~r_a:(-0.003)
+      ~r_late:(-7. *. bp)
+      ~innov:(List.filter (fun (t, _) -> t.[0] = 'X') innov)
+      fx
+  and y =
+    synthetic
+      ~underlying:"Y"
+      ~adv:2e9
+      ~r_a:0.004
+      ~r_late:(13. *. bp)
+      ~innov:(List.filter (fun (t, _) -> t.[0] = 'Y') innov)
+      fy
+  in
+  let o = only_outcome (certify (Some x_over_y) [ x; y ]) in
+  let brute =
+    corner_minimum
+      ~adv:2e9
+      ~ds_hat_x:(delta_s x)
+      ~funds_x:fx
+      ~ds_hat_y:(delta_s y)
+      ~funds_y:fy
+  in
+  expect "multi-fund: closed form matches all 32 corners" (close brute o.worst_gap);
+  expect
+    "multi-fund: J sums |L| A0 per fund"
+    (close (stress_radius y) (0.01 *. (8e7 +. 2e7 +. 2e7) /. 2e9))
+;;
+
+(* Checked path: PR 18's boundary feeds the certificate. *)
+let session = { F3_input.year = 2025; month = 7; day = 23 }
+let prior_close = { F3_input.year = 2025; month = 7; day = 22 }
+let at = 1753298700 (* 2025-07-23 15:25 EDT *)
+
+let checked ~a0 ~adv =
+  let open F3_input in
+  let row (e : roster_entry) =
+    let field =
+      match e.issuer with
+      | Graniteshares -> Gs_daily_market_notional
+      | Direxion -> Nport_notional_amt
+    in
+    { f_ticker = e.ticker
+    ; f_issuer = e.issuer
+    ; f_underlying = e.underlying
+    ; f_lev = e.lev
+    ; net_assets = a0
+    ; direct_equity = 0.
+    ; swaps = [ { field; amount = e.lev *. a0 } ]
+    ; dating = Dated { as_of = prior_close; effective = session }
+    ; received = Some (at - 3600)
+    }
+  in
+  let advs =
+    List.map
+      (fun u ->
+         { adv_underlying = u
+         ; adv
+         ; adv_window_end = prior_close
+         ; adv_received = Some (at - 3600)
+         })
+      roster_underlyings
+  in
+  match check { session; prior_close; at } (List.map row frozen_roster) advs with
+  | Ok c -> c
+  | Error _ -> failwith "FAIL fixture should check"
+;;
+
+let test_checked_path () =
+  let c = checked ~a0:1e8 ~adv:1e9 in
+  (* AAPL (+2 and -1 fund) late +40 bp versus COIN (+2) late -170 bp: in exact
+     arithmetic 16 bp + 34 bp = 30 bp + 20 bp, a tie. *)
+  let aapl = { F3_input.leg_underlying = "AAPL"; r_a = 0.; r_late = 40. *. bp }
+  and coin = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = -170. *. bp } in
+  expect
+    "checked: F3_input.rank_survives certifies the exact tie (hazard reproduced)"
+    (F3_input.rank_survives c ~x:aapl ~y:coin);
+  let legs = [ of_checked c aapl; of_checked c coin ] in
+  let sel =
+    { selector = "fixture"; comparisons = [ { above = "AAPL"; below = "COIN" } ] }
+  in
+  let cert = certify (Some sel) legs in
+  let o = only_outcome cert in
+  expect_eq "checked: tie is within guard" verdict_code o.verdict Within_guard;
+  expect "checked: tie does not pass" (not (all_survive cert));
+  expect_eq "checked: naive unavailable" rank_change_code o.rank_change Naive_unavailable;
+  expect "checked: provenance is checked" (cert.provenance = Checked);
+  expect
+    "checked: no-innovation gap is noted"
+    (List.mem
+       "checked legs carry no AP-flow innovations (F3_input.delta_s contract)"
+       cert.notes);
+  expect
+    "checked: missing selector unresolved"
+    ((certify None legs).status = Unresolved Missing_selector);
+  (* A clear margin survives but is never an executable disagreement without
+     a naive score. *)
+  let coin' = { coin with r_late = -190. *. bp } in
+  let o = only_outcome (certify (Some sel) [ of_checked c aapl; of_checked c coin' ]) in
+  expect_eq "checked: 4 bp margin survives" verdict_code o.verdict Survives;
+  expect
+    "checked: survivor is not executable without naive"
+    (not o.executable_disagreement);
+  (* Mixed legs fall back to synthetic provenance. *)
+  let z = synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:bp [ fund "ZU" 2. 1e8 ] in
+  expect
+    "mixed legs are synthetic"
+    ((certify (Some sel) [ of_checked c aapl; of_checked c coin; z ]).provenance
+     = Synthetic);
+  expect "empty legs are synthetic" ((certify None []).provenance = Synthetic);
+  expect
+    "checked: unknown underlying rejected"
+    (match of_checked c { aapl with leg_underlying = "SPY" } with
+     | _ -> false
+     | exception Invalid_argument _ -> true)
+;;
+
+(* Every exact tie on a decimal grid lands within the guard: none survives
+   (equality fails) and none is pushed to a fail by rounding. *)
+let test_tie_grid () =
+  let survives = ref 0
+  and fails = ref 0
+  and total = ref 0 in
+  List.iter
+    (fun lev ->
+       List.iter
+         (fun (a0, adv) ->
+            for i = 1 to 30 do
+              for k = 1 to 30 do
+                let rx = -.float_of_int i *. bp
+                and ry = float_of_int k *. bp in
+                (* lev (fx - fy) = 0.02 |lev| a0 - a0 lev (lev - 1) (rx - ry), fy = -fx *)
+                let exact =
+                  ((0.02 *. Float.abs lev) -. (lev *. (lev -. 1.) *. (rx -. ry)))
+                  *. a0
+                  /. (2. *. lev)
+                in
+                let fx = Float.round (exact *. 100.) /. 100. in
+                if Float.abs (fx -. exact) < 1e-6
+                then (
+                  incr total;
+                  let leg u t r f =
+                    synthetic
+                      ~underlying:u
+                      ~adv
+                      ~r_a:0.
+                      ~r_late:r
+                      ~innov:[ t, { F3_reset.dm = 0.; df = f; dk = 0. } ]
+                      [ fund t lev a0 ]
+                  in
+                  let o =
+                    only_outcome
+                      (certify
+                         (Some x_over_y)
+                         [ leg "X" "XU" rx fx; leg "Y" "YU" ry (-.fx) ])
+                  in
+                  match o.verdict with
+                  | Survives -> incr survives
+                  | Fails -> incr fails
+                  | Within_guard -> ())
+              done
+            done)
+         [ 1e8, 1e9; 1e8, 3e9; 3e8, 1e9; 5.5e7, 7e8 ])
+    [ 2.; -1.; -2. ];
+  expect (Printf.sprintf "tie grid: %d synthetic ties tested" !total) (!total > 1000);
+  expect "tie grid: no tie survives" (!survives = 0);
+  expect "tie grid: no tie fails by rounding" (!fails = 0);
+  (* Same on the checked path: AAPL late r versus COIN late 2r - 250 bp. *)
+  let survives = ref 0
+  and fails = ref 0
+  and raw_passes = ref 0 in
+  List.iter
+    (fun (a0, adv) ->
+       let c = checked ~a0 ~adv in
+       for i = 1 to 200 do
+         let ra = float_of_int i *. bp in
+         let rc = float_of_string (Printf.sprintf "%.6f" ((2. *. ra) -. 0.025)) in
+         let x = { F3_input.leg_underlying = "AAPL"; r_a = 0.; r_late = ra }
+         and y = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = rc } in
+         if F3_input.rank_survives c ~x ~y then incr raw_passes;
+         let sel =
+           { selector = "grid"; comparisons = [ { above = "AAPL"; below = "COIN" } ] }
+         in
+         match
+           (only_outcome (certify (Some sel) [ of_checked c x; of_checked c y ])).verdict
+         with
+         | Survives -> incr survives
+         | Fails -> incr fails
+         | Within_guard -> ()
+       done)
+    [ 1e8, 1e9; 1e8, 3e9; 3e8, 1e9 ];
+  expect
+    (Printf.sprintf "checked tie grid: raw comparison passes %d of 600 ties" !raw_passes)
+    (!raw_passes > 0);
+  expect "checked tie grid: no tie survives" (!survives = 0);
+  expect "checked tie grid: no tie fails by rounding" (!fails = 0)
+;;
+
+let test_render () =
+  let x, y = pair 1.5e6 in
+  let o = only_outcome (certify (Some x_over_y) [ x; y ]) in
+  let fields = String.split_on_char '\t' (outcome_to_tsv o) in
+  expect_eq
+    "outcome tsv prefix"
+    (String.concat "|")
+    (List.filteri (fun i _ -> i < 5) fields)
+    [ "X"; "Y"; "survives"; "rank_change"; "true" ];
+  expect "outcome tsv has 7 fields" (List.length fields = 7);
+  expect
+    "tsv strips tabs from names"
+    (issue_to_tsv (Unknown_leg "A\tB") = "unknown_leg\tA B")
+;;
+
+let () =
+  test_raw_hazards ();
+  test_brief_pair ();
+  test_flow_sweep ();
+  test_selector ();
+  test_synthetic_validation ();
+  test_independent_funds ();
+  test_checked_path ();
+  test_tie_grid ();
+  test_render ();
+  print_endline "f3_stress tests passed"
+;;

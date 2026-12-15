@@ -1,0 +1,160 @@
+(** Independent AP-flow stress certificate for selected F3 comparisons.
+
+    Astra Run 1 Phase 2, section 2.1 (audit/context/2026-12-15-astra-run1-phase2-f3.md):
+    a structural ordering of X above Y survives every independent adverse
+    +/-1%-of-AUM creation/redemption shock only if
+    dS_X - dS_Y > J_X + J_Y, and section 3.1 asks that, for selected trades,
+    every comparison necessary to preserve their selection be checked.
+
+    This module evaluates exactly the comparisons an explicit {!selection}
+    contract supplies. It never invents comparisons: with no selector the
+    certificate is {!Unresolved}, not a pass and not a fail. Three points the
+    raw arithmetic in [F3_reset] does not enforce:
+
+    - Equality fails, and so does any worst-case gap within the numerical
+      guard of zero. A raw float [>] can certify an exact tie (a rounding
+      residue of about 2e-19 passes; see f3_stress_test.ml).
+    - A rank change between the naive and structural scores is not by itself
+      an executable disagreement. A disagreement counts only when the
+      structural ordering also survives the stress.
+    - Synthetic legs are labelled synthetic, so a synthetic certificate can
+      never be read as a real pass.
+
+    No thresholds are chosen here: the only tolerance is a floating-point
+    error bound on the computation itself ({!outcome.guard}). Synthetic
+    fixtures only; this module reads no files and no market data. *)
+
+(** Where a scored leg came from. *)
+type provenance =
+  | Checked (** built through [F3_input.check] *)
+  | Synthetic (** built from raw synthetic funds; never a real pass *)
+
+(** One underlying's structural score, stress radius and naive score, with
+    what the numerical guard needs. Abstract: build it with {!of_checked} or
+    {!synthetic}. *)
+type scored
+
+val underlying : scored -> string
+val provenance : scored -> provenance
+
+(** dS_hat for the leg, in units of underlying dollar ADV. *)
+val delta_s : scored -> float
+
+(** J for the leg, in units of underlying dollar ADV. *)
+val stress_radius : scored -> float
+
+(** Naive L(L-1) score, when the source can compute it. *)
+val naive : scored -> float option
+
+(** A leg from a checked roster. Scores come from [F3_input.delta_s] and
+    [F3_input.stress_radius], so they inherit that contract: no AP-flow
+    innovations (dM = dF = dK = 0). The naive score is not available on this
+    path because [F3_input] does not expose net assets; the outcome reports
+    {!Naive_unavailable} rather than guessing. Raises [Invalid_argument] for
+    an underlying outside the roster or a non-finite return. *)
+val of_checked : F3_input.checked -> F3_input.leg -> scored
+
+(** A synthetic leg: the funds of one underlying, its dollar ADV, the 15:25
+    return [r_a], the late return [r_late] and each fund's innovations
+    (looked up by ticker; missing tickers get none). Raises
+    [Invalid_argument] on an empty fund list, duplicate tickers, a
+    non-positive or non-finite ADV or net assets, or any non-finite input. *)
+val synthetic
+  :  underlying:string
+  -> adv:float
+  -> r_a:float
+  -> r_late:float
+  -> ?innov:(string * F3_reset.innovation) list
+  -> F3_reset.fund list
+  -> scored
+
+(** One selected ordering: the selector claims [above] ranks above [below]
+    structurally and trades on that claim. *)
+type comparison =
+  { above : string
+  ; below : string
+  }
+
+(** The explicit selection contract: who selected and every comparison
+    needed to preserve the selection. *)
+type selection =
+  { selector : string
+  ; comparisons : comparison list
+  }
+
+(** Why no verdict can be given yet. *)
+type unresolved =
+  | Missing_selector (** no selection contract was supplied *)
+  | Empty_selection of string (** the named selector supplied no comparison *)
+
+(** Malformed contract or legs. *)
+type issue =
+  | Duplicate_leg of string
+  | Unknown_leg of string (** a comparison names an underlying with no leg *)
+  | Self_comparison of string
+  | Duplicate_comparison of comparison
+  | Contradictory_comparison of comparison
+  (** both [a above b] and [b above a] were selected *)
+  | Blank_selector
+
+type verdict =
+  | Survives (** worst-case gap > guard *)
+  | Within_guard (** |worst-case gap| <= guard: a tie, which fails *)
+  | Fails (** worst-case gap < -guard *)
+
+(** Naive versus structural order, for the selected direction. *)
+type rank_change =
+  | Rank_change (** naive strictly ranks [below] above [above] *)
+  | No_rank_change (** naive strictly agrees with the selection *)
+  | Naive_tie (** naive gap within its numerical guard *)
+  | Naive_unavailable (** a leg came from {!of_checked} *)
+
+type outcome =
+  { comparison : comparison
+  ; separation : float (** dS_above - dS_below *)
+  ; radius : float (** J_above + J_below *)
+  ; worst_gap : float
+    (** separation - radius: the minimum structural gap over every
+      independent adverse +/-1% AUM flow, attained at a corner of the box *)
+  ; guard : float (** floating-point error bound on [worst_gap] *)
+  ; verdict : verdict
+  ; rank_change : rank_change
+  ; executable_disagreement : bool
+    (** [verdict = Survives] and [rank_change = Rank_change] *)
+  }
+
+type status =
+  | Unresolved of unresolved
+  | Invalid of issue list (** sorted, so independent of input order *)
+  | Evaluated of outcome list (** in contract order *)
+
+type certificate =
+  { status : status
+  ; provenance : provenance
+    (** [Checked] only when legs were supplied and every one is checked *)
+  ; notes : string list
+    (** known gaps carried for review, e.g. no innovations on checked legs *)
+  }
+
+(** Evaluate every comparison the contract supplies, against these legs. A
+    missing contract is [Unresolved Missing_selector] even when legs are
+    supplied. *)
+val certify : selection option -> scored list -> certificate
+
+(** True only for [Evaluated] with every comparison [Survives]. Read
+    [provenance] before treating it as more than a synthetic exercise. *)
+val all_survive : certificate -> bool
+
+(** Number of selected comparisons that are executable disagreements. *)
+val executable_disagreements : certificate -> int
+
+(** Stable machine-readable codes and one-line TSV renderings. *)
+val verdict_code : verdict -> string
+
+val rank_change_code : rank_change -> string
+val issue_to_tsv : issue -> string
+val unresolved_to_tsv : unresolved -> string
+
+(** [above \t below \t verdict \t rank_change \t executable \t worst_gap \t
+    guard], floats with %.17g. *)
+val outcome_to_tsv : outcome -> string
