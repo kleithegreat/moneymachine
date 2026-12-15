@@ -218,6 +218,16 @@
   (run %{exe:s4b_agy.exe} --test)))
 
 (executable
+ (name f3_reset)
+ (public_name f3-reset)
+ (modules f3_reset))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:f3_reset.exe} --test)))
+
+(executable
  (name selector_trial)
  (public_name selector-trial)
  (modules selector_trial)
