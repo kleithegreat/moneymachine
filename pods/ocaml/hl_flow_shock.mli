@@ -1,0 +1,348 @@
+(** Astra Run 4 lead #1: Hyperliquid BTC order-flow toxicity (aggressive sweep against
+    thin opposing depth that fails to refill) as a lead for US-executable [IBIT] (RTH) and
+    Coinbase Derivatives [BIP].
+
+    Pure library: no file, network or clock access. Parsers read one JSONL line at a time
+    from either the recorder's [mmrec] channels or the pre-window Hyperliquid archive
+    ([raw/<day>/<hour>/BTC.lz4] books and [fills_by_block/<day>/<hour>.jsonl.zst]). Every
+    record, in every schema, passes the embargo guard first. Nothing here is judged: the
+    evaluator is machinery for a frozen Phase 2 spec, exercised only on synthetic targets.
+    Feasibility audit: audit/context/2026-12-15-hl-ibit-bip-feasibility.md. *)
+
+(** {1 Embargo} *)
+
+(** [2026-11-01T00:00:00Z] in ms since the epoch. *)
+val embargo_ms : int
+
+(** [Error] for any timestamp (ms) at or after {!embargo_ms}. *)
+val embargo_check : int -> (unit, string) result
+
+(** Whether a ["YYYYMMDD"] or ["YYYY-MM-DD"] day lies wholly before the embargo. False for
+    anything unparsable, so callers can filter paths before opening a file. *)
+val date_allowed : string -> bool
+
+(** {1 Calendar} *)
+
+(** Days since 1970-01-01 of a proleptic Gregorian date. *)
+val days_of_civil : int -> int -> int -> int
+
+val civil_of_days : int -> int * int * int
+
+(** 0 = Sunday. *)
+val weekday : int -> int
+
+(** ["YYYYMMDD"] or ["YYYY-MM-DD"] to days. *)
+val days_of_date : string -> int option
+
+(** ["YYYY-MM-DDTHH:MM:SS[.fraction][Z]"], read as UTC. Sub-millisecond fractions round
+    up, so a receipt is never moved earlier. *)
+val ms_of_iso : string -> int option
+
+(** UTC offset of US Eastern time at a UTC instant (US rules since 2007): [-4h] from the
+    second Sunday of March 07:00 UTC to the first Sunday of November 06:00 UTC, else
+    [-5h]. *)
+val et_offset_ms : int -> int
+
+(** ET calendar day (days since epoch) of a UTC instant. *)
+val et_day : int -> int
+
+(** ET minutes after local midnight. *)
+val et_minute : int -> int
+
+(** NYSE full closes dated before the embargo in 2026 (Good Friday, Memorial Day,
+    Juneteenth, Independence Day observed, Labor Day), as ET days. Taken from the
+    exchange's published calendar; re-verify before any judged use. *)
+val nyse_2026_closed : int list
+
+(** {1 Records} *)
+
+type side =
+  | Buy
+  | Sell
+
+type source =
+  | Mmrec (** recorder line [{"recv","conn","msg"}]; receipt = our [recv] *)
+  | Archive_book (** archive book line; receipt = the archiver's local [time] *)
+  | Archive_fills (** [node_fills_by_block] line; receipt = the node's [local_time] *)
+
+type trade =
+  { coin : string
+  ; px : float
+  ; sz : float
+  ; aggressor : side
+  ; event_ms : int (** exchange time *)
+  ; receipt_ms : int option (** [None] = never known *)
+  ; tid : int
+  ; tsource : source
+  }
+
+type level =
+  { lpx : float
+  ; lsz : float
+  }
+
+type book =
+  { bcoin : string
+  ; bevent_ms : int
+  ; breceipt_ms : int option
+  ; bids : level array (** best first, at most {!keep_levels} *)
+  ; asks : level array
+  ; bsource : source
+  }
+
+type record =
+  | Trade of trade
+  | Book of book
+
+(** Levels kept per side: 5, the fast channel's depth and the feature's depth. *)
+val keep_levels : int
+
+type reject =
+  | Embargoed of int (** the first offending timestamp; the whole line is dropped *)
+  | Malformed of string
+  | Ignored of string (** a valid line of no interest: other channel, event, ack *)
+
+(** Recorder line. [trades] frames: [side] is read as the aggressor ([B] = buyer lifted
+    the ask), which the audit cross-checks against the archive's [crossed] flag. Lines
+    with only other coins give [Ok []]. *)
+val parse_mmrec : coin:string -> string -> (record list, reject) result
+
+(** Archive book line [{"time","ver_num","raw":{"channel":"l2Book","data":...}}]. *)
+val parse_archive_book : coin:string -> string -> (record list, reject) result
+
+(** Fills-by-block line. Only the taker fill ([crossed = true]) of each match is kept, so
+    its [side] is the aggressor and each [tid] appears once per line. Every fill's time,
+    of any coin, is embargo-checked. *)
+val parse_fills_block : coin:string -> string -> (record list, reject) result
+
+(** Dispatch on the line's top-level keys to one of the three parsers. *)
+val parse_line : coin:string -> string -> (record list, reject) result
+
+(** [max(event, receipt) + lag]; [None] when the receipt is missing. *)
+val known_ms : lag_ms:int -> record -> int option
+
+(** Stable sort by known time, then event time; records never known are dropped. *)
+val order_by_known : lag_ms:int -> record list -> record list
+
+(** {1 Ingest tally} *)
+
+type tally =
+  { mutable lines : int
+  ; mutable records : int
+  ; mutable embargoed : int
+  ; mutable malformed : int
+  ; mutable ignored : int
+  ; mutable dup_tid : int (** taker fills of an already-seen [tid], dropped *)
+  }
+
+val new_tally : unit -> tally
+
+(** Parse one line of any schema, count it, and drop trades whose [tid] the given table
+    has already seen. *)
+val ingest : coin:string -> tally -> seen:(int, unit) Hashtbl.t -> string -> record list
+
+(** {1 Shock detector} *)
+
+type config =
+  { window_ms : int (** aggressive-flow window *)
+  ; ratio_min : float (** |signed USD| / prior opposing top-5 USD depth *)
+  ; min_usd : float (** minimum |signed aggressive USD| in the window *)
+  ; imbalance_min : float
+    (** aligned imbalance: (same - opposing)/(same + opposing) top-5 USD at the check *)
+  ; refill_ms : int (** replenishment wait after the trigger *)
+  ; refill_frac : float (** failed refill: opposing depth < frac x prior opposing depth *)
+  ; stale_ms : int (** max age (known - event) of any book used *)
+  ; cooldown_ms : int (** min spacing between emitted shocks *)
+  ; lag_ms : int (** injected receipt lag *)
+  }
+
+(** 60 s window, ratio >= 1, >= $250k, imbalance >= 0.2, 5 s refill wait, refill < 0.8,
+    stale 2 s, 15 min cooldown, no lag. Planning values, not calibrated on outcomes. *)
+val default_config : config
+
+val validate : config -> (unit, string) result
+
+type shock =
+  { decision_ms : int (** known time of the book that confirmed failed refill *)
+  ; trigger_ms : int (** known time of the trade that crossed the thresholds *)
+  ; sign : int (** +1 aggressive buying, -1 selling *)
+  ; signed_usd : float
+  ; ratio : float
+  ; opp_prior_usd : float
+  ; opp_now_usd : float
+  ; imbalance_now : float
+  ; mid : float (** source mid at the decision *)
+  ; spread_bps : float
+  }
+
+type dtally =
+  { mutable trades : int
+  ; mutable books : int
+  ; mutable never_known : int
+  ; mutable out_of_order : int (** known earlier than an already-fed record: dropped *)
+  ; mutable bad_book : int (** empty side, crossed or nonpositive depth: dropped *)
+  ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
+  ; mutable candidates : int
+  ; mutable refilled : int
+  ; mutable not_aligned : int
+  ; mutable no_check_book : int
+  ; mutable shocks : int
+  }
+
+type detector
+
+val detector : config -> detector
+
+(** Feed one record, in known order. Returns a shock when this record confirms one. *)
+val step : detector -> record -> shock option
+
+val dtally : detector -> dtally
+
+(** [order_by_known] then [step] over all records. *)
+val detect : config -> record list -> shock list * dtally
+
+(** {1 Sessions and cadence} *)
+
+type session =
+  | Rth_equity of int list
+  (** 09:30-16:00 ET on weekdays not in the given closed ET days; id = ET day *)
+  | Weekly_24_5
+  (** Sunday 18:00 ET to Friday 17:00 ET, daily break 17:00-18:00 ET; id = ET trade date
+      (rolls at 18:00 ET) *)
+  | Always (** 24x7; id = UTC day *)
+
+(** The session containing an instant, as its id. *)
+val session_id : session -> int -> int option
+
+type cadence =
+  { sessions_observed : int (** observed ids that are trading sessions *)
+  ; n_shocks : int (** shocks inside an observed session *)
+  ; outside : int (** shocks outside any observed session *)
+  ; per_session : (int * int) list (** every observed session, zero counts included *)
+  ; mean : float
+  ; variance : float
+  ; max : int
+  ; sessions_with_shock : int
+  ; n_eff_independent : float (** = n_shocks: upper bound *)
+  ; n_eff_astra : float (** n_shocks / 1.5, Astra Run 4's inflation *)
+  ; n_eff_session : float (** = sessions_with_shock: one draw per session *)
+  }
+
+(** [observed] are candidate ids (e.g. days with complete source coverage); ids that are not
+    sessions (weekends, closures) are dropped. *)
+val cadence : session -> observed:int list -> shock list -> cadence
+
+(** {1 Paired point-in-time evaluator} *)
+
+type quote =
+  { q_event_ms : int
+  ; q_receipt_ms : int option
+  ; bid : float
+  ; ask : float
+  }
+
+(** A public bar as a quote: known at [close_ms + delay_ms], at [close] widened by
+    [half_spread_bps] each side, since bars carry no spread. *)
+val quote_of_bar
+  :  close_ms:int
+  -> delay_ms:int
+  -> half_spread_bps:float
+  -> close:float
+  -> quote
+
+type direction =
+  | Long_only (** IBIT long/flat *)
+  | Long_short (** BIP both signs *)
+
+type costs =
+  { fee_bps_per_side : float
+  ; fixed_usd_per_side : float
+  ; notional_usd : float
+  ; slippage_bps_per_side : float
+  }
+
+type eval_config =
+  { session : session
+  ; direction : direction
+  ; latency_ms : int (** decision to order *)
+  ; horizon_ms : int
+  ; quote_stale_ms : int
+  ; settle_ms : int (** exit quote must be known by exit + settle *)
+  ; costs : costs
+  ; min_coverage : float (** traded / in scope *)
+  ; min_n_eff : float
+  ; z_survive : float
+  }
+
+(** RTH, long-only, 0.5 s latency, 12 min horizon, 2 s stale, 1 s settle, 95% coverage,
+    N_eff >= 50, z = 1.645, and E-key costs (2 bp slippage, $5,000 notional, no fee). *)
+val ibit_eval_config : eval_config
+
+type exclusion =
+  | Out_of_session
+  | Exit_outside_session
+  | Short_not_allowed
+  | Overlap
+  | Missing_entry_quote
+  | Stale_entry_quote
+  | Missing_exit_quote
+  | Stale_exit_quote
+  | Bad_quote
+
+(** Whether an exclusion counts against paired coverage (a data failure) rather than
+    being out of scope by design. *)
+val counts_against_coverage : exclusion -> bool
+
+val exclusion_name : exclusion -> string
+
+type result =
+  { shock : shock
+  ; day : int (** session id: the clustering block *)
+  ; side_sign : int
+  ; entry_ms : int
+  ; exit_ms : int
+  ; gross_mid_bps : float (** signed mid-to-mid *)
+  ; cost_bps : float (** spread crossed + fees + slippage + fixed *)
+  ; net_bps : float
+  ; baseline_net_bps : float (** own-momentum baseline on the same opportunity *)
+  ; paired_bps : float (** net - baseline *)
+  }
+
+type verdict =
+  | Machinery_failure of string (** cannot test: coverage or data *)
+  | Inconclusive_insufficient_n
+  | Kill_no_signal (** mean gross <= 0: evidence against *)
+  | Kill_cost_floor (** gross > 0 but net <= 0 *)
+  | Kill_baseline (** net > 0 but no better than the baseline *)
+  | Inconclusive_underpowered (** all positive, paired t < z *)
+  | Survives_to_review
+
+val verdict_name : verdict -> string
+
+type evaluation =
+  { n_shocks : int
+  ; excluded : (exclusion * int) list
+  ; n_in_scope : int
+  ; n_traded : int
+  ; coverage : float
+  ; n_days : int
+  ; mean_gross_bps : float
+  ; mean_cost_bps : float
+  ; mean_net_bps : float
+  ; mean_paired_bps : float
+  ; sd_paired_bps : float
+  ; se_paired_bps : float option (** day-cluster robust *)
+  ; n_eff : float (** n x iid variance / cluster variance, at most n *)
+  ; mde_bps : float (** 2.80 x sd / sqrt n_eff *)
+  ; verdict : verdict
+  ; results : result list
+  }
+
+(** Strict receipt-time causality: a target quote is usable at [t] only if its event is
+    [<= t] and it is known ([max(event, receipt)]) by [t] ([t + settle] for the exit). Entry
+    at [decision + latency], buying the ask (selling the bid when short); exit
+    [horizon] later at the opposite side. Both inside one session. *)
+val evaluate : eval_config -> target:quote list -> shock list -> evaluation
+
+(** Round-trip cost floor in bp for a given quoted spread (bp of mid) and cost model. *)
+val cost_floor_bps : costs -> spread_bps:float -> float

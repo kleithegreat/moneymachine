@@ -1,0 +1,895 @@
+(* Checks for Hl_flow_shock on synthetic fixtures only: calendar and embargo, the three
+   line schemas, detector timing, sessions and cadence, and the paired evaluator's
+   verdicts. Field layouts copy the real schemas; every value is invented. *)
+
+open Hl_flow_shock
+
+let failures = ref 0
+
+let check name ok =
+  if ok
+  then Printf.printf "ok   %s\n" name
+  else (
+    incr failures;
+    Printf.printf "FAIL %s\n" name)
+;;
+
+let close a b = Float.abs (a -. b) < 1e-6
+let day = 86_400_000
+let utc y m d hh mm = (days_of_civil y m d * day) + (((hh * 60) + mm) * 60_000)
+
+(* ---- Calendar and embargo ---- *)
+
+let () =
+  check "embargo instant" (embargo_ms = 1_793_491_200_000);
+  check
+    "embargo check edges"
+    (embargo_check (embargo_ms - 1) = Ok () && Result.is_error (embargo_check embargo_ms));
+  check
+    "date_allowed last pre-window day"
+    (date_allowed "20261031" && date_allowed "2026-10-31");
+  check
+    "date_allowed refuses window and later"
+    (not
+       (date_allowed "20261101" || date_allowed "2026-11-01" || date_allowed "20270201"));
+  check
+    "date_allowed refuses unparsable"
+    (not
+       (date_allowed "20261301"
+        || date_allowed "20260230"
+        || date_allowed "2026/10/01"
+        || date_allowed ""));
+  check
+    "civil round trip"
+    (List.for_all
+       (fun (y, m, d) -> civil_of_days (days_of_civil y m d) = (y, m, d))
+       [ 1970, 1, 1; 2000, 2, 29; 2026, 4, 3; 2026, 10, 31; 2026, 11, 1; 1969, 12, 31 ]);
+  check "weekday" (weekday (days_of_civil 2026 4 3) = 5 && weekday 0 = 4);
+  check
+    "iso exact ms"
+    (ms_of_iso "2026-04-03T14:00:00.336" = Some 1_775_224_800_336
+     && ms_of_iso "2026-04-03T14:00:00.336Z" = Some 1_775_224_800_336
+     && ms_of_iso "2026-04-03T14:00:00" = Some 1_775_224_800_000);
+  check
+    "iso sub-ms rounds up"
+    (ms_of_iso "2026-04-03T13:59:59.932160934" = Some 1_775_224_799_933
+     && ms_of_iso "2026-04-03T13:59:59.932000000" = Some 1_775_224_799_932);
+  check
+    "iso rounding can reach the embargo"
+    (ms_of_iso "2026-10-31T23:59:59.9995" = Some embargo_ms);
+  check
+    "iso rejects junk"
+    (List.for_all
+       (fun s -> ms_of_iso s = None)
+       [ "2026-04-03"
+       ; "2026-04-03T25:00:00"
+       ; "2026-04-03T14:00:00."
+       ; "2026-04-03T14:00:00+01:00"
+       ; "2026-02-30T00:00:00"
+       ]);
+  check
+    "DST start 2026-03-08 07:00 UTC"
+    (et_offset_ms (utc 2026 3 8 7 0 - 1) = -5 * 3_600_000
+     && et_offset_ms (utc 2026 3 8 7 0) = -4 * 3_600_000);
+  check
+    "DST end 2026-11-01 06:00 UTC"
+    (et_offset_ms (utc 2026 11 1 6 0 - 1) = -4 * 3_600_000
+     && et_offset_ms (utc 2026 11 1 6 0) = -5 * 3_600_000);
+  check
+    "et day and minute"
+    (et_day (utc 2026 6 2 3 0) = days_of_civil 2026 6 1
+     && et_minute (utc 2026 6 1 13 30) = 570
+     && et_minute (utc 2026 1 5 14 30) = 570);
+  check
+    "NYSE closes are weekdays"
+    (List.length nyse_2026_closed = 8
+     && List.for_all (fun z -> weekday z >= 1 && weekday z <= 5) nyse_2026_closed)
+;;
+
+(* ---- Parsers ---- *)
+
+let t0 = utc 2026 6 1 14 0
+let post = embargo_ms + 5
+
+let mmrec_trades ?(recv = t0 + 120) times =
+  Printf.sprintf
+    {|{"recv":%d,"conn":3,"msg":{"channel":"trades","data":[%s]}}|}
+    recv
+    (String.concat
+       ","
+       (List.mapi
+          (fun i (coin, side, t) ->
+             Printf.sprintf
+               {|{"coin":"%s","side":"%s","px":"100.5","sz":"2.0","time":%d,"hash":"0x00","tid":%d,"users":["0xa","0xb"]}|}
+               coin
+               side
+               t
+               (900 + i))
+          times))
+;;
+
+let levels n px0 step =
+  String.concat
+    ","
+    (List.init n (fun i ->
+       Printf.sprintf {|{"px":"%.1f","sz":"1.5","n":2}|} (px0 +. (float_of_int i *. step))))
+;;
+
+let book_data ?(coin = "BTC") t =
+  Printf.sprintf
+    {|{"coin":"%s","time":%d,"levels":[[%s],[%s]]}|}
+    coin
+    t
+    (levels 7 100. (-1.))
+    (levels 7 101. 1.)
+;;
+
+let iso t =
+  let z = t / day in
+  let y, m, d = civil_of_days z in
+  let r = t - (z * day) in
+  Printf.sprintf
+    "%04d-%02d-%02dT%02d:%02d:%02d.%03d123456"
+    y
+    m
+    d
+    (r / 3_600_000)
+    (r / 60_000 mod 60)
+    (r / 1000 mod 60)
+    (r mod 1000)
+;;
+
+let archive_book ?(local = t0 + 50) t =
+  Printf.sprintf
+    {|{"time":"%s","ver_num":1,"raw":{"channel":"l2Book","data":%s}}|}
+    (iso local)
+    (book_data t)
+;;
+
+let fill ~coin ~side ~crossed ~t ~tid =
+  Printf.sprintf
+    {|["0xuser",{"coin":"%s","px":"100.0","sz":"0.5","side":"%s","time":%d,"startPosition":"0.0","dir":"Open Long","closedPnl":"0.0","hash":"0x1","oid":1,"crossed":%b,"fee":"0.01","tid":%d,"feeToken":"USDC","twapId":null}]|}
+    coin
+    side
+    t
+    crossed
+    tid
+;;
+
+let fills_line ?(local = t0 + 80) ?(block = t0 + 10) evs =
+  Printf.sprintf
+    {|{"local_time":"%s","block_time":"%s","block_number":1,"events":[%s]}|}
+    (iso local)
+    (iso block)
+    (String.concat "," evs)
+;;
+
+let trades_of = function
+  | Ok rs ->
+    List.filter_map
+      (function
+        | Trade t -> Some t
+        | Book _ -> None)
+      rs
+  | Error _ -> []
+;;
+
+let books_of = function
+  | Ok rs ->
+    List.filter_map
+      (function
+        | Book b -> Some b
+        | Trade _ -> None)
+      rs
+  | Error _ -> []
+;;
+
+let is_embargoed = function
+  | Error (Embargoed _) -> true
+  | _ -> false
+;;
+
+let () =
+  let r =
+    parse_mmrec
+      ~coin:"BTC"
+      (mmrec_trades [ "BTC", "B", t0; "ETH", "A", t0; "BTC", "A", t0 + 1 ])
+  in
+  check
+    "mmrec trades: coin filter, aggressor, receipt"
+    (match trades_of r with
+     | [ a; b ] ->
+       a.aggressor = Buy
+       && b.aggressor = Sell
+       && a.receipt_ms = Some (t0 + 120)
+       && a.event_ms = t0
+       && close a.px 100.5
+       && close a.sz 2.0
+       && a.tsource = Mmrec
+     | _ -> false);
+  check
+    "mmrec trades: other coin only gives nothing"
+    (parse_mmrec ~coin:"BTC" (mmrec_trades [ "ETH", "B", t0 ]) = Ok []);
+  check
+    "mmrec trades: embargoed recv"
+    (is_embargoed (parse_mmrec ~coin:"BTC" (mmrec_trades ~recv:post [ "BTC", "B", t0 ])));
+  check
+    "mmrec trades: embargoed time of any coin drops the line"
+    (is_embargoed
+       (parse_mmrec ~coin:"BTC" (mmrec_trades [ "BTC", "B", t0; "ETH", "B", post ])));
+  let bl =
+    Printf.sprintf
+      {|{"recv":%d,"conn":1,"msg":{"channel":"l2Book","data":%s}}|}
+      (t0 + 7)
+      (book_data t0)
+  in
+  check
+    "mmrec book keeps 5 levels best first"
+    (match books_of (parse_mmrec ~coin:"BTC" bl) with
+     | [ b ] ->
+       Array.length b.bids = keep_levels
+       && Array.length b.asks = keep_levels
+       && close b.bids.(0).lpx 100.
+       && close b.asks.(0).lpx 101.
+       && close b.bids.(4).lpx 96.
+       && b.breceipt_ms = Some (t0 + 7)
+     | _ -> false);
+  check
+    "mmrec book: embargoed data time"
+    (is_embargoed
+       (parse_mmrec
+          ~coin:"BTC"
+          (Printf.sprintf
+             {|{"recv":%d,"conn":1,"msg":{"channel":"l2Book","data":%s}}|}
+             t0
+             (book_data post))));
+  check
+    "mmrec event line ignored"
+    (match
+       parse_mmrec
+         ~coin:"BTC"
+         (Printf.sprintf {|{"recv":%d,"conn":null,"msg":{"event":"start"}}|} t0)
+     with
+     | Error (Ignored _) -> true
+     | _ -> false);
+  check
+    "mmrec event line after embargo is embargoed, not ignored"
+    (is_embargoed
+       (parse_mmrec
+          ~coin:"BTC"
+          (Printf.sprintf {|{"recv":%d,"conn":null,"msg":{"event":"start"}}|} post)));
+  check
+    "archive book: receipt from local time, rounded up"
+    (match books_of (parse_archive_book ~coin:"BTC" (archive_book t0)) with
+     | [ b ] ->
+       b.breceipt_ms = Some (t0 + 51) && b.bevent_ms = t0 && b.bsource = Archive_book
+     | _ -> false);
+  check
+    "archive book: embargoed local time"
+    (is_embargoed (parse_archive_book ~coin:"BTC" (archive_book ~local:post t0)));
+  check
+    "archive book: embargoed exchange time"
+    (is_embargoed (parse_archive_book ~coin:"BTC" (archive_book post)));
+  let pair tid coin t taker =
+    [ fill ~coin ~side:taker ~crossed:true ~t ~tid
+    ; fill ~coin ~side:(if taker = "B" then "A" else "B") ~crossed:false ~t ~tid
+    ]
+  in
+  let fl =
+    fills_line
+      (pair 11 "XRP" t0 "B" @ pair 12 "BTC" (t0 + 3) "A" @ pair 13 "BTC" (t0 + 4) "B")
+  in
+  check
+    "fills: one taker fill per match, aggressor = taker side"
+    (match trades_of (parse_fills_block ~coin:"BTC" fl) with
+     | [ a; b ] ->
+       a.tid = 12
+       && a.aggressor = Sell
+       && b.tid = 13
+       && b.aggressor = Buy
+       && a.receipt_ms = Some (t0 + 81)
+       && a.event_ms = t0 + 3
+       && a.tsource = Archive_fills
+     | _ -> false);
+  check
+    "fills: a duplicated taker tid inside a line is kept once"
+    (List.length
+       (trades_of
+          (parse_fills_block
+             ~coin:"BTC"
+             (fills_line
+                [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5
+                ; fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5
+                ])))
+     = 1);
+  check
+    "fills: an embargoed fill of another coin drops the whole line"
+    (is_embargoed
+       (parse_fills_block
+          ~coin:"BTC"
+          (fills_line (pair 12 "BTC" t0 "A" @ pair 14 "XRP" post "B"))));
+  check
+    "fills: embargoed local or block time"
+    (is_embargoed
+       (parse_fills_block ~coin:"BTC" (fills_line ~local:post (pair 1 "BTC" t0 "B")))
+     && is_embargoed
+          (parse_fills_block ~coin:"BTC" (fills_line ~block:post (pair 1 "BTC" t0 "B"))));
+  check
+    "dispatch matches each schema"
+    (parse_line ~coin:"BTC" fl = parse_fills_block ~coin:"BTC" fl
+     && parse_line ~coin:"BTC" bl = parse_mmrec ~coin:"BTC" bl
+     && parse_line ~coin:"BTC" (archive_book t0)
+        = parse_archive_book ~coin:"BTC" (archive_book t0));
+  check
+    "dispatch rejects unknown and invalid lines"
+    (match parse_line ~coin:"BTC" {|{"a":1}|}, parse_line ~coin:"BTC" "{not json" with
+     | Error (Malformed _), Error (Malformed _) -> true
+     | _ -> false);
+  check
+    "malformed levels rejected"
+    (match
+       parse_mmrec
+         ~coin:"BTC"
+         (Printf.sprintf
+            {|{"recv":%d,"conn":1,"msg":{"channel":"l2Book","data":{"coin":"BTC","time":%d,"levels":[[{"px":"-1","sz":"1"}],[]]}}}|}
+            t0
+            t0)
+     with
+     | Error (Malformed _) -> true
+     | _ -> false);
+  (* Ingest: tallies, cross-source tid dedupe, and nothing at/after the embargo leaks. *)
+  let tl = new_tally () in
+  let seen = Hashtbl.create 8 in
+  let lines =
+    [ mmrec_trades [ "BTC", "B", t0 ]
+    ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 ]
+    ; mmrec_trades ~recv:post [ "BTC", "B", t0 ]
+    ; archive_book post
+    ; archive_book t0
+    ; "garbage"
+    ; Printf.sprintf {|{"recv":%d,"conn":null,"msg":{"event":"stop"}}|} t0
+    ]
+  in
+  let recs = List.concat_map (ingest ~coin:"BTC" tl ~seen) lines in
+  check
+    "ingest tallies"
+    (tl.lines = 7
+     && tl.records = 2
+     && tl.embargoed = 2
+     && tl.malformed = 1
+     && tl.ignored = 1
+     && tl.dup_tid = 1);
+  check
+    "ingest: no record at or after the embargo"
+    (List.for_all
+       (fun r ->
+          match r with
+          | Trade t -> t.event_ms < embargo_ms && Option.get t.receipt_ms < embargo_ms
+          | Book b -> b.bevent_ms < embargo_ms && Option.get b.breceipt_ms < embargo_ms)
+       recs)
+;;
+
+(* ---- Detector ---- *)
+
+let mk_book ?(rcv = 50) ev ~bid_usd ~ask_usd =
+  Book
+    { bcoin = "BTC"
+    ; bevent_ms = ev
+    ; breceipt_ms = Some (ev + rcv)
+    ; bids = [| { lpx = 99.; lsz = bid_usd /. 99. } |]
+    ; asks = [| { lpx = 101.; lsz = ask_usd /. 101. } |]
+    ; bsource = Archive_book
+    }
+;;
+
+let tid = ref 0
+
+let mk_trade ?(rcv = 50) ev side usd =
+  incr tid;
+  Trade
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = usd /. 100.
+    ; aggressor = side
+    ; event_ms = ev
+    ; receipt_ms = Some (ev + rcv)
+    ; tid = !tid
+    ; tsource = Archive_fills
+    }
+;;
+
+(* Books every 500 ms for [span] ms from [start]: depth (bid, ask) from [depth t]. Trades:
+   [n] aggressive prints of [usd] each, one per second from [start + at]. *)
+let scenario
+      ?(start = t0)
+      ?(span = 150_000)
+      ?(at = 61_000)
+      ?(n = 10)
+      ?(usd = 100_000.)
+      ?(side = Buy)
+      depth
+  =
+  let books =
+    List.init (span / 500) (fun i ->
+      let ev = start + (i * 500) in
+      let b, a = depth ev in
+      mk_book ev ~bid_usd:b ~ask_usd:a)
+  in
+  let trades = List.init n (fun i -> mk_trade (start + at + (i * 1000)) side usd) in
+  books @ trades
+;;
+
+let trigger_end = t0 + 61_000 + 9_000
+
+(* Balanced 1M/1M until the flow, then the ask stays thin (no refill). *)
+let depleted ev = if ev >= t0 + 61_000 then 1e6, 3e5 else 1e6, 1e6
+let cfg = default_config
+
+let () =
+  check "validate default" (validate cfg = Ok ());
+  check
+    "validate rejects bad settings"
+    (List.for_all
+       (fun c -> Result.is_error (validate c))
+       [ { cfg with window_ms = 0 }
+       ; { cfg with refill_frac = 0. }
+       ; { cfg with imbalance_min = 2. }
+       ; { cfg with ratio_min = 0. }
+       ; { cfg with lag_ms = -1 }
+       ]);
+  let shocks, t = detect cfg (scenario depleted) in
+  check
+    "planted buy sweep with failed refill gives one shock"
+    (match shocks with
+     | [ s ] ->
+       s.sign = 1
+       && close s.signed_usd 1e6
+       && close s.ratio 1.0
+       && close s.opp_prior_usd 1e6
+       && close s.opp_now_usd 3e5
+       && s.trigger_ms = trigger_end + 50
+       && s.decision_ms >= s.trigger_ms + cfg.refill_ms
+       && s.decision_ms < s.trigger_ms + cfg.refill_ms + 500
+       && t.shocks = 1
+       && t.candidates = 1
+     | _ -> false);
+  let shocks, t =
+    detect
+      cfg
+      (scenario (fun ev ->
+         if ev >= t0 + 61_000 && ev < trigger_end + 2_000 then 1e6, 3e5 else 1e6, 1e6))
+  in
+  check "refill within the wait: no shock" (shocks = [] && t.refilled >= 1);
+  let shocks, t =
+    detect cfg (scenario (fun ev -> if ev >= t0 + 61_000 then 2e5, 3e5 else 1e6, 1e6))
+  in
+  check "both sides thin (not aligned): no shock" (shocks = [] && t.not_aligned >= 1);
+  let shocks, t = detect cfg (scenario ~usd:50_000. depleted) in
+  check "flow below ratio: no candidate" (shocks = [] && t.candidates = 0);
+  let shocks, _ = detect { cfg with min_usd = 2e6 } (scenario depleted) in
+  check "flow below min_usd: no shock" (shocks = []);
+  let shocks, _ =
+    detect
+      cfg
+      (scenario ~side:Sell (fun ev -> if ev >= t0 + 61_000 then 3e5, 1e6 else 1e6, 1e6))
+  in
+  check
+    "planted sell sweep: sign -1"
+    (match shocks with
+     | [ s ] -> s.sign = -1 && close s.signed_usd (-1e6)
+     | _ -> false);
+  let base, _ = detect cfg (scenario depleted) in
+  let lagged, _ = detect { cfg with lag_ms = 700 } (scenario depleted) in
+  check
+    "injected lag delays the decision"
+    (match base, lagged with
+     | [ a ], [ b ] -> b.decision_ms >= a.decision_ms + 700
+     | _ -> false);
+  (* Future invariance: drop or alter everything known after the decision. *)
+  let rs = scenario depleted in
+  let cut =
+    match base with
+    | [ s ] -> s.decision_ms
+    | _ -> 0
+  in
+  let known_le r =
+    match known_ms ~lag_ms:0 r with
+    | Some k -> k <= cut
+    | None -> false
+  in
+  let truncated, _ = detect cfg (List.filter known_le rs) in
+  let altered, _ =
+    detect
+      cfg
+      (List.map
+         (fun r ->
+            if known_le r
+            then r
+            else (
+              match r with
+              | Book b -> Book { b with asks = [| { lpx = 101.; lsz = 1e9 } |] }
+              | Trade t -> Trade { t with aggressor = Sell }))
+         rs)
+  in
+  check
+    "records known after the decision cannot change it"
+    (truncated = base && altered = base);
+  (* A prior book known late (receipt after k - window) is not usable. *)
+  let late_prior =
+    List.map
+      (function
+        | Book b when b.bevent_ms >= t0 + 5_000 && b.bevent_ms <= t0 + 12_000 ->
+          Book { b with breceipt_ms = Some (b.bevent_ms + 400_000) }
+        | r -> r)
+      rs
+  in
+  let shocks, t = detect cfg late_prior in
+  check "prior depth must be known by the window start" (shocks = [] && t.stale_prior > 0);
+  let shocks, t = detect cfg (scenario ~at:10_000 depleted) in
+  check "no trigger inside the warm-up window" (shocks = [] && t.candidates = 0);
+  (* Two episodes 5 minutes apart: the 15 minute cooldown keeps one. *)
+  let two =
+    scenario ~span:600_000 (fun ev ->
+      if (ev >= t0 + 61_000 && ev < t0 + 100_000) || ev >= t0 + 361_000
+      then 1e6, 3e5
+      else 1e6, 1e6)
+    @ List.init 10 (fun i -> mk_trade (t0 + 361_000 + (i * 1000)) Buy 150_000.)
+  in
+  let one, _ = detect cfg two in
+  let both, _ = detect { cfg with cooldown_ms = 0 } two in
+  check "cooldown spaces shocks" (List.length one = 1 && List.length both = 2);
+  let d = detector cfg in
+  ignore (step d (mk_book (t0 + 1000) ~bid_usd:1e6 ~ask_usd:1e6));
+  ignore (step d (mk_book t0 ~bid_usd:1e6 ~ask_usd:1e6));
+  ignore
+    (step
+       d
+       (Trade
+          { coin = "BTC"
+          ; px = 1.
+          ; sz = 1.
+          ; aggressor = Buy
+          ; event_ms = t0 + 2000
+          ; receipt_ms = None
+          ; tid = 0
+          ; tsource = Mmrec
+          }));
+  ignore
+    (step
+       d
+       (Book
+          { bcoin = "BTC"
+          ; bevent_ms = t0 + 3000
+          ; breceipt_ms = Some (t0 + 3000)
+          ; bids = [| { lpx = 102.; lsz = 1. } |]
+          ; asks = [| { lpx = 101.; lsz = 1. } |]
+          ; bsource = Mmrec
+          }));
+  let t = dtally d in
+  check
+    "step counts out-of-order, never-known and crossed books"
+    (t.out_of_order = 1 && t.never_known = 1 && t.bad_book = 1 && t.books = 2);
+  check
+    "order_by_known sorts by known time and drops unknown"
+    (match
+       order_by_known
+         ~lag_ms:0
+         [ mk_book ~rcv:5_000 t0 ~bid_usd:1. ~ask_usd:1.
+         ; mk_book (t0 + 1_000) ~bid_usd:2. ~ask_usd:2.
+         ; Trade
+             { coin = "BTC"
+             ; px = 1.
+             ; sz = 1.
+             ; aggressor = Buy
+             ; event_ms = t0
+             ; receipt_ms = None
+             ; tid = 1
+             ; tsource = Mmrec
+             }
+         ]
+     with
+     | [ Book a; Book b ] -> a.bevent_ms = t0 + 1_000 && b.bevent_ms = t0
+     | _ -> false)
+;;
+
+(* ---- Sessions and cadence ---- *)
+
+let rth = Rth_equity nyse_2026_closed
+let mon = days_of_civil 2026 6 1
+
+let () =
+  check
+    "RTH summer open/close edges"
+    (session_id rth (utc 2026 6 1 13 30) = Some mon
+     && session_id rth (utc 2026 6 1 13 30 - 1) = None
+     && session_id rth (utc 2026 6 1 20 0 - 1) = Some mon
+     && session_id rth (utc 2026 6 1 20 0) = None);
+  check
+    "RTH winter open (EST)"
+    (session_id rth (utc 2026 1 5 14 30) = Some (days_of_civil 2026 1 5)
+     && session_id rth (utc 2026 1 5 13 30) = None);
+  check
+    "RTH closed on Good Friday and weekends"
+    (session_id rth (utc 2026 4 3 15 0) = None
+     && session_id rth (utc 2026 6 6 15 0) = None);
+  check
+    "24/5 opens Sunday 18:00 ET for Monday"
+    (session_id Weekly_24_5 (utc 2026 6 7 22 0) = Some (mon + 7)
+     && session_id Weekly_24_5 (utc 2026 6 7 22 0 - 1) = None);
+  check
+    "24/5 daily break and Friday close"
+    (session_id Weekly_24_5 (utc 2026 6 1 21 30) = None
+     && session_id Weekly_24_5 (utc 2026 6 1 22 0) = Some (mon + 1)
+     && session_id Weekly_24_5 (utc 2026 6 5 20 59) = Some (mon + 4)
+     && session_id Weekly_24_5 (utc 2026 6 5 21 0) = None
+     && session_id Weekly_24_5 (utc 2026 6 6 12 0) = None);
+  check "24x7 always open" (session_id Always (utc 2026 6 6 3 0) = Some (mon + 5));
+  let sh t =
+    { decision_ms = t
+    ; trigger_ms = t
+    ; sign = 1
+    ; signed_usd = 1.
+    ; ratio = 1.
+    ; opp_prior_usd = 1.
+    ; opp_now_usd = 1.
+    ; imbalance_now = 1.
+    ; mid = 1.
+    ; spread_bps = 1.
+    }
+  in
+  let shocks =
+    [ sh (utc 2026 6 1 14 0)
+    ; sh (utc 2026 6 1 15 0)
+    ; sh (utc 2026 6 1 3 0)
+    ; sh (utc 2026 6 3 19 0)
+    ; sh (utc 2026 6 6 15 0)
+    ]
+  in
+  let c = cadence rth ~observed:(List.init 7 (fun i -> mon + i)) shocks in
+  check
+    "RTH cadence: weekdays only, zeros kept, outside counted"
+    (c.sessions_observed = 5
+     && c.n_shocks = 3
+     && c.outside = 2
+     && c.max = 2
+     && c.sessions_with_shock = 2
+     && close c.mean 0.6
+     && close c.variance 0.8
+     && close c.n_eff_astra 2.
+     && close c.n_eff_session 2.
+     && List.assoc mon c.per_session = 2
+     && List.assoc (mon + 1) c.per_session = 0);
+  let c = cadence Always ~observed:(List.init 7 (fun i -> mon + i)) shocks in
+  check
+    "24x7 cadence counts every day"
+    (c.sessions_observed = 7 && c.n_shocks = 5 && c.outside = 0)
+;;
+
+(* ---- Evaluator ---- *)
+
+let base_shock t sign =
+  { decision_ms = t
+  ; trigger_ms = t - 5_000
+  ; sign
+  ; signed_usd = 1e6 *. float_of_int sign
+  ; ratio = 1.5
+  ; opp_prior_usd = 1e6
+  ; opp_now_usd = 3e5
+  ; imbalance_now = 0.5
+  ; mid = 1e5
+  ; spread_bps = 0.1
+  }
+;;
+
+(* One shock per trading day at 11:00 ET from 2026-06-01. Quotes each second from
+   decision - 13 min to decision + 14 min, receipt +100 ms; mid 50.00, half-spread
+   0.005, then [pre] bp over the pre-decision horizon and [drift + noise] bp after entry. *)
+let rec trading_days z n acc =
+  if n = 0
+  then List.rev acc
+  else if session_id rth ((z * day) + (15 * 3_600_000)) <> None
+  then trading_days (z + 1) (n - 1) (z :: acc)
+  else trading_days (z + 1) n acc
+;;
+
+let fixture ?(pre = 0.) ?(noise = 0.) ?(sign = 1) ?(drop = fun _ -> false) ~days drift =
+  let rng = Random.State.make [| 42 |] in
+  let ds = trading_days mon days [] in
+  let quotes = ref [] in
+  let shocks =
+    List.mapi
+      (fun i z ->
+         let dec = (z * day) + (15 * 3_600_000) in
+         let e = noise *. (Random.State.float rng 2.0 -. 1.0) in
+         let entry = dec + 500 in
+         if not (drop i)
+         then
+           for s = -780 to 840 do
+             let t = dec + (s * 1000) in
+             let frac x a b =
+               Float.max 0. (Float.min 1. (float_of_int (x - a) /. float_of_int (b - a)))
+             in
+             let bp =
+               (pre *. frac t (entry - 720_000) entry)
+               +. ((drift +. e) *. frac t entry (entry + 720_000))
+             in
+             let m = 50. *. (1. +. (float_of_int sign *. bp /. 1e4)) in
+             quotes
+             := { q_event_ms = t
+                ; q_receipt_ms = Some (t + 100)
+                ; bid = m -. 0.005
+                ; ask = m +. 0.005
+                }
+                :: !quotes
+           done;
+         base_shock dec sign)
+      ds
+  in
+  !quotes, shocks
+;;
+
+let free =
+  { fee_bps_per_side = 0.
+  ; fixed_usd_per_side = 0.
+  ; notional_usd = 5_000.
+  ; slippage_bps_per_side = 0.
+  }
+;;
+
+let ecfg = { ibit_eval_config with costs = free }
+
+let () =
+  check
+    "cost floor matches Astra's E key (4 bp spread -> 8.24 bp)"
+    (close (cost_floor_bps ibit_eval_config.costs ~spread_bps:4.) 8.24);
+  check
+    "cost floor: per-contract fixed fee on a synthetic $800 nano contract"
+    (close
+       (cost_floor_bps
+          { fee_bps_per_side = 0.
+          ; fixed_usd_per_side = 0.40
+          ; notional_usd = 800.
+          ; slippage_bps_per_side = 0.
+          }
+          ~spread_bps:1.)
+       11.);
+  let q, s = fixture ~days:60 ~noise:10. 20. in
+  let ev = evaluate ecfg ~target:q s in
+  check
+    "planted signal survives to review"
+    (ev.verdict = Survives_to_review
+     && ev.n_traded = 60
+     && close ev.coverage 1.
+     && ev.n_days = 60
+     && ev.n_eff > 50.
+     && ev.mean_gross_bps > 15.);
+  check
+    "net = gross - cost on every result"
+    (List.for_all (fun r -> close r.net_bps (r.gross_mid_bps -. r.cost_bps)) ev.results);
+  let q, s = fixture ~days:60 0. in
+  check
+    "no movement: kill_no_signal"
+    ((evaluate ecfg ~target:q s).verdict = Kill_no_signal);
+  let q, s = fixture ~days:60 3. in
+  check
+    "gross below the cost floor: kill_cost_floor"
+    ((evaluate ibit_eval_config ~target:q s).verdict = Kill_cost_floor);
+  let q, s = fixture ~days:60 ~pre:5. ~noise:4. 20. in
+  let ev = evaluate ecfg ~target:q s in
+  check
+    "momentum baseline takes the same trade: kill_baseline"
+    (ev.verdict = Kill_baseline
+     && List.for_all (fun r -> close r.paired_bps 0.) ev.results
+     && ev.mean_net_bps > 0.);
+  let q, s = fixture ~days:60 ~noise:300. 5. in
+  check
+    "noisy small edge: underpowered or killed, never survives"
+    ((evaluate ecfg ~target:q s).verdict <> Survives_to_review);
+  let q, s = fixture ~days:60 ~noise:10. ~drop:(fun i -> i mod 10 = 0) 20. in
+  let ev = evaluate ecfg ~target:q s in
+  check
+    "missing target quotes: machinery failure on coverage"
+    (match ev.verdict with
+     | Machinery_failure _ ->
+       (* Day 0 has no earlier quote; later dropped days find the previous day's. *)
+       List.assoc Missing_entry_quote ev.excluded = 1
+       && List.assoc Stale_entry_quote ev.excluded = 5
+       && ev.n_traded = 54
+     | _ -> false);
+  let q, s = fixture ~days:20 ~noise:10. 20. in
+  check
+    "too few sessions: inconclusive_insufficient_n"
+    ((evaluate ecfg ~target:q s).verdict = Inconclusive_insufficient_n);
+  let q, s = fixture ~days:60 ~sign:(-1) ~noise:10. 20. in
+  let ev = evaluate ecfg ~target:q s in
+  check
+    "long-only refuses sell shocks as out of scope"
+    (ev.n_traded = 0 && List.assoc Short_not_allowed ev.excluded = 60);
+  let ev = evaluate { ecfg with direction = Long_short; session = Always } ~target:q s in
+  check
+    "long-short trades sell shocks profitably"
+    (ev.n_traded = 60 && ev.mean_net_bps > 15.);
+  (* Session, overlap and receipt causality on single shocks. *)
+  let q, _ = fixture ~days:1 20. in
+  let open_ = utc 2026 6 1 13 30 in
+  let one t = evaluate ecfg ~target:q [ base_shock t 1 ] in
+  check
+    "decision before the open: out_of_session"
+    (List.assoc Out_of_session (one (open_ - 60_000)).excluded = 1);
+  check
+    "exit after the close: exit_outside_session"
+    (List.assoc Exit_outside_session (one (utc 2026 6 1 19 50)).excluded = 1);
+  let dec = utc 2026 6 1 15 0 in
+  let ev = evaluate ecfg ~target:q [ base_shock dec 1; base_shock (dec + 300_000) 1 ] in
+  check
+    "overlapping position refused"
+    (ev.n_traded = 1 && List.assoc Overlap ev.excluded = 1);
+  let entry = dec + 500 in
+  let late =
+    [ { q_event_ms = entry - 100
+      ; q_receipt_ms = Some (entry + 50)
+      ; bid = 49.995
+      ; ask = 50.005
+      }
+    ]
+  in
+  check
+    "entry quote received after entry is unusable"
+    (List.assoc
+       Missing_entry_quote
+       (evaluate ecfg ~target:late [ base_shock dec 1 ]).excluded
+     = 1);
+  let nor =
+    [ { q_event_ms = entry - 100; q_receipt_ms = None; bid = 49.995; ask = 50.005 } ]
+  in
+  check
+    "quote with no receipt is never known"
+    (List.assoc
+       Missing_entry_quote
+       (evaluate ecfg ~target:nor [ base_shock dec 1 ]).excluded
+     = 1);
+  let old =
+    [ { q_event_ms = entry - 3_000
+      ; q_receipt_ms = Some (entry - 2_900)
+      ; bid = 49.995
+      ; ask = 50.005
+      }
+    ]
+  in
+  check
+    "stale entry quote refused"
+    (List.assoc
+       Stale_entry_quote
+       (evaluate ecfg ~target:old [ base_shock dec 1 ]).excluded
+     = 1);
+  let bar =
+    quote_of_bar ~close_ms:entry ~delay_ms:60_000 ~half_spread_bps:1. ~close:50.
+  in
+  check
+    "bar quote: known only after its delay, widened by the half-spread"
+    (bar.q_receipt_ms = Some (entry + 60_000)
+     && close bar.ask 50.005
+     && close bar.bid 49.995
+     && List.assoc
+          Missing_entry_quote
+          (evaluate ecfg ~target:[ bar ] [ base_shock dec 1 ]).excluded
+        = 1);
+  check
+    "exclusion coverage roles"
+    (counts_against_coverage Missing_exit_quote
+     && not
+          (counts_against_coverage Short_not_allowed
+           || counts_against_coverage Out_of_session));
+  check
+    "verdict names"
+    (verdict_name Kill_cost_floor = "kill_cost_floor"
+     && exclusion_name Overlap = "overlap")
+;;
+
+let () =
+  if !failures > 0
+  then (
+    Printf.printf "%d failure(s)\n" !failures;
+    exit 1)
+  else print_endline "all hl_flow_shock checks passed"
+;;

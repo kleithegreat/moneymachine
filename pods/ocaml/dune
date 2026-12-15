@@ -253,3 +253,13 @@
  (alias runtest)
  (action
   (run %{exe:cash_conv_test.exe} --test)))
+
+(library
+ (name hl_flow_shock)
+ (modules hl_flow_shock)
+ (libraries yojson))
+
+(test
+ (name hl_flow_shock_test)
+ (modules hl_flow_shock_test)
+ (libraries hl_flow_shock))
