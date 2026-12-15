@@ -51,6 +51,7 @@ type event_flag =
   | Late_amendment
   | Amendment_in_outcome
   | Later_crossing_suppressed
+  | Family_partly_after_window
 
 let all_event_flags =
   [ Same_instant_group
@@ -61,6 +62,7 @@ let all_event_flags =
   ; Late_amendment
   ; Amendment_in_outcome
   ; Later_crossing_suppressed
+  ; Family_partly_after_window
   ]
 ;;
 
@@ -73,6 +75,7 @@ let event_flag_code = function
   | Late_amendment -> "late_amendment"
   | Amendment_in_outcome -> "amendment_in_outcome"
   | Later_crossing_suppressed -> "later_crossing_suppressed"
+  | Family_partly_after_window -> "family_partly_after_window"
 ;;
 
 type votes =
@@ -93,6 +96,7 @@ type event =
   ; managers : int
   ; outcome : outcome
   ; outcome_votes : votes
+  ; partial_families : int
   ; e_flags : event_flag list
   }
 
@@ -257,24 +261,26 @@ let decide config issuer (ps : placed list) =
         then Received_known_at
         else Acceptance_time
     in
-    (* Outcome: families with nothing of this issuer possibly known at [t]. *)
+    (* Outcome: families with nothing of this issuer, original or amendment, possibly known at [t]. *)
     let touched_by_t =
       List.fold_left
         (fun s p -> SS.add p.family s)
         SS.empty
-        (List.filter (fun p -> p.lo <= t) originals)
+        (List.filter (fun p -> p.lo <= t) ps)
     in
     let w_end = t + config.outcome_span in
     let later = List.filter (fun p -> not (SS.mem p.family touched_by_t)) originals in
+    let families_of l = List.fold_left (fun s p -> SS.add p.family s) SS.empty l in
     let straddle = List.filter (fun p -> p.lo <= w_end && p.hi > w_end) later in
     let in_window = List.filter (fun p -> p.hi <= w_end) later in
-    let uncertain_families =
-      List.fold_left (fun s p -> SS.add p.family s) SS.empty straddle
-    in
+    let after = families_of (List.filter (fun p -> p.lo > w_end) later) in
+    (* A family counts only when every disclosure it makes of the issuer lies in the window. *)
+    let uncertain_families = families_of straddle in
+    let partial = SS.diff (SS.inter (families_of in_window) after) uncertain_families in
+    let excluded = SS.union uncertain_families partial in
     let outcome_votes =
       tally_votes
-        (family_votes
-           (List.filter (fun p -> not (SS.mem p.family uncertain_families)) in_window))
+        (family_votes (List.filter (fun p -> not (SS.mem p.family excluded)) in_window))
     in
     let possibly = possibly_known_at t <> [] in
     let outcome =
@@ -284,15 +290,20 @@ let decide config issuer (ps : placed list) =
         let n = net outcome_votes in
         if n > 0 then Positive else if n < 0 then Negative else Zero)
     in
+    (* Re-crossing: breadth reaches the threshold again after leaving it, or flips side at one instant. *)
     let later_crossing =
-      let rec go above = function
+      let state u =
+        let n = net_at u in
+        if abs n >= config.threshold then compare n 0 else 0
+      in
+      let rec go prev = function
         | [] -> false
         | u :: _ when u > config.decide_until -> false
         | u :: rest ->
-          let c = crosses u in
-          if c && not above then true else go c rest
+          let s = state u in
+          if s <> 0 && s <> prev then true else go s rest
       in
-      go true (List.filter (fun u -> u > t) times)
+      go (if side = Up then 1 else -1) (List.filter (fun u -> u > t) times)
     in
     let instant_accessions =
       List.sort_uniq
@@ -306,7 +317,7 @@ let decide config issuer (ps : placed list) =
       ; breadth.split > 0, Family_split
       ; possibly, Possibly_disclosed_at_decision
       ; straddle <> [], Outcome_boundary_uncertain
-      ; List.exists (fun p -> p.hi <= t) amendments, Amendment_before_decision
+      ; List.exists (fun p -> p.lo <= t) amendments, Amendment_before_decision
       ; ( List.exists (fun p -> p.hi > t && SS.mem p.d.sub.cik voters) amendments
         , Late_amendment )
       ; ( List.exists
@@ -314,6 +325,7 @@ let decide config issuer (ps : placed list) =
             amendments
         , Amendment_in_outcome )
       ; later_crossing, Later_crossing_suppressed
+      ; not (SS.is_empty partial), Family_partly_after_window
       ]
     in
     Decision
@@ -328,6 +340,7 @@ let decide config issuer (ps : placed list) =
       ; managers = SS.cardinal voters
       ; outcome
       ; outcome_votes
+      ; partial_families = SS.cardinal partial
       ; e_flags =
           List.filter
             (fun f -> List.exists (fun (b, g) -> b && g = f) flags)
@@ -341,7 +354,9 @@ let build config ~families disclosures =
   then invalid_arg "Thirteenf_pairs.build: inverted window";
   if config.outcome_span < 0
   then invalid_arg "Thirteenf_pairs.build: negative outcome span";
-  if config.decide_until + config.outcome_span >= embargo_utc
+  if
+    config.decide_until >= embargo_utc
+    || config.outcome_span >= embargo_utc - config.decide_until
   then raise (T.Fatal "decision or outcome window reaches the protected window");
   List.iter refuse_protected disclosures;
   (match List.sort_uniq compare (List.map (fun d -> d.sub.period) disclosures) with
@@ -406,7 +421,7 @@ let build config ~families disclosures =
         events
   ; before_window = List.rev before
   ; no_crossing = List.rev none
-  ; exclusions = List.rev !exclusions
+  ; exclusions = List.sort compare !exclusions
   }
 ;;
 
@@ -447,6 +462,7 @@ let event_to_json e =
     ; "managers", `Int e.managers
     ; "outcome", `String (outcome_code e.outcome)
     ; "outcome_votes", votes_json e.outcome_votes
+    ; "partial_families", `Int e.partial_families
     ; "flags", `List (List.map (fun f -> `String (event_flag_code f)) e.e_flags)
     ]
 ;;
@@ -663,8 +679,8 @@ let parse_percent s =
   let bad () = invalid_arg ("Thirteenf_pairs.consistent_numerators: " ^ s) in
   let digits x = x <> "" && String.for_all (fun c -> c >= '0' && c <= '9') x in
   match String.split_on_char '.' s with
-  | [ w ] when digits w -> int_of_string w, 0
-  | [ w; f ] when digits w && digits f && String.length f <= 9 ->
+  | [ w ] when digits w && String.length w <= 6 -> int_of_string w, 0
+  | [ w; f ] when digits w && digits f && String.length w <= 6 && String.length f <= 9 ->
     ( (int_of_string w * int_of_float (10. ** float_of_int (String.length f)))
       + int_of_string f
     , String.length f )

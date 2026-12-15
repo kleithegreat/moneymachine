@@ -41,7 +41,9 @@ type clock =
 
 (** Times are UTC seconds. A decision is the first time the net family breadth reaches [threshold] in absolute
     value; it counts only if that time lies in [[decide_from, decide_until]]. Its outcome is the net vote of the
-    families still undisclosed at the decision whose disclosures all fall in [(t, t + outcome_span]]. *)
+    families with nothing of the issuer (original or amendment) possibly known at the decision whose original
+    disclosures of it all fall in [(t, t + outcome_span]]; a family with some in the window and some certainly
+    after it is left out and flagged. *)
 type config =
   { clock : clock
   ; threshold : int
@@ -81,13 +83,17 @@ type event_flag =
   | Outcome_boundary_uncertain
   (** a disclosure's interval straddles the outcome window's end *)
   | Amendment_before_decision
-  (** an amendment of this issuer was known by the decision; the vote uses the originals only *)
+  (** an amendment of this issuer may have been known by the decision; the vote uses the originals only, and its
+        family is no longer undisclosed *)
   | Late_amendment
   (** a manager that voted at the decision filed an amendment later; the decision is not revised *)
   | Amendment_in_outcome
   (** an amendment fell in the outcome window; it is not an outcome vote *)
   | Later_crossing_suppressed
-  (** breadth left and re-reached the threshold later; only the first counts *)
+  (** breadth later re-reached the threshold after leaving it, or flipped side at one instant; only the first
+        crossing counts *)
+  | Family_partly_after_window
+  (** a family had disclosures both in the outcome window and certainly after it: left out of the outcome *)
 
 val event_flag_code : event_flag -> string
 
@@ -109,6 +115,8 @@ type event =
   ; managers : int
   ; outcome : outcome
   ; outcome_votes : votes
+  ; partial_families : int
+    (** families left out of the outcome as [Family_partly_after_window] *)
   ; e_flags : event_flag list
   }
 
@@ -135,7 +143,7 @@ type built =
     (** issuers whose first crossing preceded [decide_from]: no decision *)
   ; no_crossing : string list
     (** issuers that never reached the threshold by [decide_until] *)
-  ; exclusions : exclusion list
+  ; exclusions : exclusion list (** sorted, so independent of input order *)
   }
 
 (** [build config ~families disclosures]. [families] maps filer CIKs (ten digits) to family labels; a CIK listed

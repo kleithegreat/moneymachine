@@ -71,6 +71,22 @@ let only (b : P.built) =
 
 let has f (e : P.event) = List.mem f e.e_flags
 
+let fatal name f =
+  expect
+    name
+    (match f () with
+     | _ -> false
+     | exception T.Fatal _ -> true)
+;;
+
+let invalid name f =
+  expect
+    name
+    (match f () with
+     | _ -> false
+     | exception Invalid_argument _ -> true)
+;;
+
 let json_events (b : P.built) =
   List.map (fun e -> Yojson.Safe.to_string (P.event_to_json e)) b.events
 ;;
@@ -369,7 +385,9 @@ let () =
   in
   expect
     "label and mapping exclusions"
-    (List.map (fun (x : P.exclusion) -> P.reason_code x.reason) lab.exclusions
+    (List.sort
+       compare
+       (List.map (fun (x : P.exclusion) -> P.reason_code x.reason) lab.exclusions)
      = [ "conflicting_family_label"; "unlabeled_manager"; "unmapped_cusip" ]);
   expect
     "a repeated identical label is one label"
@@ -515,6 +533,7 @@ let () =
     ; managers = 2
     ; outcome = P.Positive
     ; outcome_votes = P.{ up = 1; down = 0; zero = 0; split = 0 }
+    ; partial_families = 0
     ; e_flags = []
     }
   in
@@ -556,15 +575,123 @@ let () =
        (has P.Same_instant_group e
         && e.breadth = { P.up = 3; down = 1; zero = 0; split = 0 })
    | None -> expect "group event" false);
+  (* --- Review regressions. ------------------------------------------------------------------------------ *)
+  let two_up = [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase ] in
+  let g =
+    fams [ 1; 2 ]
+    @ [ "0000000003", "G"; "0000000004", "G"; "0000000005", "F"; "0000000006", "F" ]
+  in
+  let part =
+    build
+      ~families:g
+      (cfg ())
+      (two_up
+       @ [ one ~cik:3 (t0 + day) P.Increase; one ~cik:4 (t0 + (30 * day)) P.Decrease ])
+  in
+  (match only part with
+   | Some e ->
+     expect
+       "a family partly after the window is left out"
+       (e.outcome = P.Zero
+        && e.outcome_votes.up = 0
+        && e.partial_families = 1
+        && has P.Family_partly_after_window e)
+   | None -> expect "partial event" false);
+  let whole =
+    build
+      ~families:g
+      (cfg ())
+      (two_up
+       @ [ one ~cik:3 (t0 + day) P.Increase; one ~cik:4 (t0 + (2 * day)) P.Increase ])
+  in
+  expect
+    "a family wholly in the window counts once"
+    (match only whole with
+     | Some e ->
+       e.outcome = P.Positive && e.outcome_votes.up = 1 && e.partial_families = 0
+     | None -> false);
+  let amended_family =
+    build
+      ~families:g
+      (cfg ())
+      (two_up
+       @ [ one ~amend:true ~cik:5 (t0 - 60) P.Increase; one ~cik:6 (t0 + day) P.Decrease ]
+      )
+  in
+  expect
+    "a family seen through an amendment is not undisclosed"
+    (match only amended_family with
+     | Some e -> e.outcome = P.Zero && has P.Amendment_before_decision e
+     | None -> false);
+  let amended_interval =
+    build
+      ~families:g
+      (cfg ())
+      (two_up
+       @ [ one
+             ~amend:true
+             ~basis:T.Filing_date_proxy
+             ~interval:(t0 - day, t0 + day)
+             ~cik:5
+             (t0 + day)
+             P.Increase
+         ; one ~cik:6 (t0 + (2 * day)) P.Decrease
+         ])
+  in
+  expect
+    "an amendment possibly known at the decision is flagged and its family left out"
+    (match only amended_interval with
+     | Some e -> e.outcome = P.Zero && has P.Amendment_before_decision e
+     | None -> false);
+  let flip =
+    build
+      (cfg ())
+      (two_up @ List.map (fun c -> one ~cik:c (t0 + day) P.Decrease) [ 3; 4; 5; 6 ])
+  in
+  expect
+    "flipping side at one instant is a later crossing"
+    (match only flip with
+     | Some e -> e.side = P.Up && has P.Later_crossing_suppressed e
+     | None -> false);
+  let mixed_input =
+    [ [ dis ~issuer:None (sub ~cik:1 t0) P.Increase ]
+    ; one ~cik:9 t0 P.Increase
+    ; one ~cik:8 t0 P.Decrease
+    ]
+  in
+  let fams_x = fams [ 1 ] in
+  expect
+    "exclusions independent of input order"
+    ((build ~families:fams_x (cfg ()) mixed_input).exclusions
+     = (build ~families:fams_x (cfg ()) (List.rev mixed_input)).exclusions);
+  let multi =
+    List.concat_map
+      (fun i ->
+         let issuer = Printf.sprintf "ISSUER-%d" i in
+         [ one ~issuer ~cik:1 (t0 + (i * 60)) P.Increase
+         ; one ~issuer ~cik:2 (t0 + (i * 60)) P.Increase
+         ; one ~issuer ~cik:3 (t0 + day) (if i mod 2 = 0 then P.Increase else P.Decrease)
+         ])
+      [ 3; 1; 2 ]
+  in
+  expect
+    "several issuers: input order does not change decisions"
+    (json_events (build (cfg ()) multi)
+     = json_events (build (cfg ()) (List.rev_map List.rev multi)));
+  invalid "huge percent refused as invalid" (fun () ->
+    P.consistent_numerators ~percent:"99999999999999999999.5" ~denominator:10);
   (* --- Refusals. ----------------------------------------------------------------------------------------- *)
-  raises "protected filing date refused" (fun () ->
-    build (cfg ()) [ one ~fd:"2026-11-02" ~cik:1 t0 P.Increase ]);
-  raises "protected availability refused" (fun () ->
+  fatal "protected filing date refused" (fun () ->
+    build (cfg ()) [ one ~fd:"2026-11-01" ~cik:1 t0 P.Increase ]);
+  fatal "protected availability refused" (fun () ->
     build (cfg ()) [ one ~cik:1 (et "2026-11-03" 12) P.Increase ]);
-  raises "window reaching the protected window refused" (fun () ->
+  fatal "2026-10-31T12:00Z is 1 November in UTC+14: refused" (fun () ->
+    build (cfg ()) [ one ~cik:1 (et "2026-10-31" 8) P.Increase ]);
+  fatal "window reaching the protected window refused" (fun () ->
     build (cfg ~until:(et "2026-10-30" 0) ()) []);
-  raises "threshold below one refused" (fun () -> build (cfg ~threshold:0 ()) []);
-  raises "two periods refused" (fun () ->
+  fatal "overflowing outcome span refused" (fun () -> build (cfg ~span:max_int ()) []);
+  invalid "threshold below one refused" (fun () -> build (cfg ~threshold:0 ()) []);
+  invalid "two periods refused" (fun () ->
     build
       (cfg ())
       [ one ~cik:1 t0 P.Increase
