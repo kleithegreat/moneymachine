@@ -126,7 +126,7 @@
       mmfabricFor = pkgs:
         let
           o = pkgs.ocamlPackages;
-          libs = [ o.core o.core_unix o.digestif o.yojson o.ppx_jane ];
+          libs = [ o.core o.core_unix o.digestif o.yojson o.yaml o.ppx_jane ];
           testLibs = libs ++ [ o.ppx_expect o.base_quickcheck ];
           src = pkgs.lib.fileset.toSource {
             root = ./fabric/ocaml;

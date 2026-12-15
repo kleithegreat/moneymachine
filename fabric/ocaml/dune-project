@@ -10,6 +10,7 @@
   core_unix
   digestif
   yojson
+  yaml
   ppx_jane
   ppx_expect
   base_quickcheck))

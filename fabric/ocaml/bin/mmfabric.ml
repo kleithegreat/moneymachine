@@ -122,6 +122,25 @@ let daily =
          exit 2)
 ;;
 
+let validate_manifests =
+  Command.basic
+    ~summary:"validate YAML source manifests and print a JSON summary"
+    (let%map_open.Command dir =
+       flag
+         "--manifests"
+         (optional_with_default "fabric/manifests" string)
+         ~doc:"DIR directory of *.yaml and *.yml source manifests"
+     in
+     fun () ->
+       match Mmfabric.Manifest.load_all dir with
+       | Ok manifests ->
+         print_endline
+           (Yojson.Safe.pretty_to_string (Mmfabric.Manifest.summary manifests))
+       | Error errors ->
+         List.iter errors ~f:(eprintf "error: %s\n");
+         exit 1)
+;;
+
 let () =
   Command_unix.run
     ~version:"0.1.0"
@@ -132,5 +151,6 @@ let () =
        ; "cas-verify", cas_verify
        ; "book-coverage", book_coverage
        ; "daily", daily
+       ; "validate-manifests", validate_manifests
        ])
 ;;
