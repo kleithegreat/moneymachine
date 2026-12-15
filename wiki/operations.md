@@ -44,6 +44,21 @@ nix run .#mmwiki -- links --root . wiki AGENTS.md
 
 When a port deletes or moves a file, `wiki-links` names each wiki page that still links to it. Fragments are checked against the heading ids `mmwiki` renders and against GitHub `#L<n>` line anchors. `audit/` is not checked because it is append-only and keeps historical machine-local paths.
 
+### Public wiki site
+
+The wiki is published at <https://kleithegreat.github.io/moneymachine/> by
+`.github/workflows/pages.yml`, the repository's only workflow, on each push to
+`main` that touches `wiki/`, `AGENTS.md`, the flake, or markdown and PDFs under
+`subprojects/` (the linked papers). It deploys `.#wiki-site`, the
+output of `mmwiki export`: every catalog page outside `audit/` as static HTML with
+relative links, linked images and PDFs, and in-browser search. Links to `audit/`,
+source files and other unpublished paths go to the GitHub repository instead.
+Anything merged under `wiki/` is public; keep credentials out of it.
+
+```bash
+nix build .#wiki-site   # the exact site that deploys; open result/index.html
+```
+
 ## 3. Data Fabric CLI (`python -m fabric` & `mmfabric`)
 
 ```bash

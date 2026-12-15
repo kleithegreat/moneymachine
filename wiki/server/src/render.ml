@@ -430,6 +430,10 @@ let shell ~docs ~here ~page_title ~topbar_left ~topbar_right ~body_html ?(query 
     Theme.toggle_script
 ;;
 
+let render_page ~docs ~here ~page_title ~topbar_left ~topbar_right ~body_html =
+  shell ~docs ~here ~page_title ~topbar_left ~topbar_right ~body_html ()
+;;
+
 let render_doc_page ~docs ~rel_path ~title ~markdown =
   let raw_href = "/raw/" ^ url_encode_path rel_path in
   let topbar_left = breadcrumbs ~docs rel_path in

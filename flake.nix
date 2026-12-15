@@ -395,6 +395,11 @@
         mmrec = (mmrecFor pkgs).package;
         mmfabric = (mmfabricFor pkgs).package;
         mmwiki = (mmwikiFor pkgs).package;
+        # Static wiki published to GitHub Pages (wiki/operations.md#public-wiki-site).
+        wiki-site = pkgs.runCommand "wiki-site" { nativeBuildInputs = [ (mmwikiFor pkgs).package ]; } ''
+          mmwiki export --root ${self} --out $out --exclude audit \
+            --repo-url https://github.com/kleithegreat/moneymachine --base-path /moneymachine/
+        '';
         whitepaper = papers.confirmation-wall; # original target, for existing callers
         whitepapers = pkgs.linkFarm "whitepapers"
           (pkgs.lib.mapAttrsToList (k: path: { name = "${k}.pdf"; inherit path; }) papers);
@@ -525,6 +530,7 @@
           fabric-ocaml-style = (mmfabricFor pkgs).style;
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
+          wiki-site = self.packages.${system}.wiki-site;
           # Relative links and #anchors in the wiki and AGENTS.md resolve in the tracked tree (`mmwiki links`).
           wiki-links = pkgs.runCommand "wiki-links" { nativeBuildInputs = [ self.packages.${system}.mmwiki ]; } ''
             mmwiki links --root ${self} wiki AGENTS.md
