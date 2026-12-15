@@ -82,7 +82,12 @@ nix run .#mmfabric -- cas-get --root data/fabric <sha256>
 
 # Study B (ClinicalTrials.gov v2 + SEC EDGAR) offline capture & eligibility core
 nix run .#capture-b -- --help
+# Study B scheduled poller (receipt per request; `run`/`once` reach the network, `plan`/`gaps` do not)
+nix run .#capture-b-poll -- --help
+nix build .#checks.x86_64-linux.capture-b-plan   # lists targets still lacking a source certificate
 ```
+
+The [capture-b workload](../ops/capture-b.nix) is not wired into `ops/workloads.nix`: it throws until every target URL has a certificate in `venue/sources.toml`, and its placement awaits a decision. `capture-b-poll gaps` reports active schedule time with no successful receipt, the monitoring gaps Study B must treat as unknown rather than silent.
 
 ### Poll coverage
 

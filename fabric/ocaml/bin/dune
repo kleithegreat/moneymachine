@@ -19,3 +19,14 @@
   (pps ppx_jane))
  (lint
   (pps ppx_js_style)))
+
+(executable
+ (name capture_b_poll_cli)
+ (public_name capture-b-poll)
+ (package mmfabric)
+ (modules capture_b_poll_cli)
+ (libraries mmfabric core core_unix core_unix.command_unix curl yojson)
+ (preprocess
+  (pps ppx_jane))
+ (lint
+  (pps ppx_js_style)))
