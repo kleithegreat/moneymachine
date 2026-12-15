@@ -1,6 +1,8 @@
 # B · Milestone delays
 
-[Paper](../../../subprojects/milestone-delays/whitepaper.pdf) · [LaTeX](../../../subprojects/milestone-delays/whitepaper.tex) · [Proposal](proposal.md) · [Clock probe](../../../pods/ocaml/milestones.ml) · [Survey record](../literature-receipts.md)
+[Paper](../../../subprojects/parked/milestone-delays/whitepaper.pdf) · [LaTeX](../../../subprojects/parked/milestone-delays/whitepaper.tex) · [Proposal](proposal.md) · [Clock probe](../../../pods/ocaml/milestones.ml) · [Survey record](../literature-receipts.md)
+
+**Status: Parked (2026-12-14).** Not pursued for live-edge development following [Astra Run 1 Phase 1](../../../audit/context/2026-12-15-astra-run1-phase1.md) (registry delay forecast $\ne$ abnormal return; 0 fully mature at 90d under 150d clock).
 
 Can public clinical-trial registry edits or SEC filings anticipate publicly disclosed biotech timetable slippage? Using a Monday origin 30–45 days before a scheduled deadline places the 45-day grace cutoff inside a 90-day forecast window.
 

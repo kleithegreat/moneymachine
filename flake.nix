@@ -54,10 +54,16 @@
           doCheck = true;
           checkPhase = "dune build @fmt @runtest";
         } // extra);
-      paperProjects = [
-        "confirmation-wall" "agent-selection" "payroll-revisions" "milestone-delays"
-        "panama-canal" "weather-markets" "funding-dispersion" "learned-discovery"
-      ];
+      paperProjects = {
+        confirmation-wall = ./subprojects/confirmation-wall;
+        agent-selection = ./subprojects/agent-selection;
+        weather-markets = ./subprojects/weather-markets;
+        learned-discovery = ./subprojects/learned-discovery;
+        payroll-revisions = ./subprojects/parked/payroll-revisions;
+        milestone-delays = ./subprojects/parked/milestone-delays;
+        panama-canal = ./subprojects/parked/panama-canal;
+        funding-dispersion = ./subprojects/parked/funding-dispersion;
+      };
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
       feedPlan = import ./ops/feed-plan.nix { lib = nixpkgs.lib; };
       manifestJSON = builtins.mapAttrs (_: builtins.toJSON) workloads.manifests;
@@ -296,10 +302,10 @@
       packages = forAll (pkgs: let
         system = pkgs.stdenv.hostPlatform.system;
         # Keep each TeX source standalone, with the original paper's typesetting.
-        manuscript = project: ./subprojects + "/${project}/whitepaper.tex";
+        manuscript = project: paperProjects.${project} + "/whitepaper.tex";
         original = builtins.readFile (manuscript "confirmation-wall");
         preamble = builtins.head (pkgs.lib.splitString "\\title{" original);
-        papers = pkgs.lib.genAttrs paperProjects (project:
+        papers = pkgs.lib.mapAttrs (project: _:
           assert pkgs.lib.assertMsg
             (pkgs.lib.hasPrefix (preamble + "\\title{") (builtins.readFile (manuscript project)))
             "${project}: use Confirmation Wall's preamble through the title command";
@@ -313,7 +319,7 @@
             cp ${manuscript project} whitepaper.tex
             latexmk -pdf -interaction=nonstopmode -halt-on-error whitepaper.tex
             cp whitepaper.pdf $out
-          '');
+          '') paperProjects;
         targets = pkgs.lib.mapAttrs' (k: v: pkgs.lib.nameValuePair "whitepaper-${k}" v) papers;
       in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
@@ -533,9 +539,9 @@
           '';
           inherit (self.packages.${system}) whitepapers;
           whitepaper-copies = pkgs.runCommand "whitepaper-copies" { } (
-            lib.concatMapStrings (project: ''
-              cmp ${self.packages.${system}.whitepapers}/${project}.pdf ${./subprojects + "/${project}/whitepaper.pdf"}
-            '') paperProjects + "touch $out"
+            lib.concatStrings (lib.mapAttrsToList (project: dir: ''
+              cmp ${self.packages.${system}.whitepapers}/${project}.pdf ${dir}/whitepaper.pdf
+            '') paperProjects) + "touch $out"
           );
           feed-plan = assert import ./ops/feed-plan-test.nix { inherit lib; };
             pkgs.writeText "feed-plan.json" (builtins.toJSON feedPlan);

@@ -1,6 +1,8 @@
 # A · Payroll revisions
 
-[Paper](../../../subprojects/payroll-revisions/whitepaper.pdf) · [LaTeX](../../../subprojects/payroll-revisions/whitepaper.tex) · [Proposal](proposal.md) · [Clock matrix and feasibility](feasibility.md) · [Survey record](../literature-receipts.md)
+[Paper](../../../subprojects/parked/payroll-revisions/whitepaper.pdf) · [LaTeX](../../../subprojects/parked/payroll-revisions/whitepaper.tex) · [Proposal](proposal.md) · [Clock matrix and feasibility](feasibility.md) · [Survey record](../literature-receipts.md)
+
+**Status: Parked (2026-12-14).** Not pursued for live-edge development following [Astra Run 1 Phase 1](../../../audit/context/2026-12-15-astra-run1-phase1.md) (irreducible event scarcity: ~3 clusters/90d).
 
 Can Bureau of Labor Statistics (`BLS`) Employment Situation revision details predict two-year Treasury futures (`ZT`) drift between `08:45` and `15:00` New York time, after accounting for the headline surprise and initial reaction?
 

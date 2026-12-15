@@ -1,6 +1,8 @@
 # E · Funding dispersion
 
-[Paper](../../../subprojects/funding-dispersion/whitepaper.pdf) · [LaTeX](../../../subprojects/funding-dispersion/whitepaper.tex) · [Proposal](proposal.md) · [Field and timing checks](feasibility.md) · [Survey record](../literature-receipts.md)
+[Paper](../../../subprojects/parked/funding-dispersion/whitepaper.pdf) · [LaTeX](../../../subprojects/parked/funding-dispersion/whitepaper.tex) · [Proposal](proposal.md) · [Field and timing checks](feasibility.md) · [Survey record](../literature-receipts.md)
+
+**Status: Parked (2026-12-14).** Not pursued for live-edge development following [Astra Run 1 Phase 1](../../../audit/context/2026-12-15-astra-run1-phase1.md) (no lawful US replication leg without VPN/proxy).
 
 Does a change in predicted perpetual funding relative to peer venues forecast the next 15-minute relative return? Testing this requires three comparable venues, continuous warm-up history, and a monthly symbol roster fixed before observing returns.
 

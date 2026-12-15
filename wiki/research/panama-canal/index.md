@@ -1,6 +1,8 @@
 # C · Panama Canal
 
-[Paper](../../../subprojects/panama-canal/whitepaper.pdf) · [LaTeX](../../../subprojects/panama-canal/whitepaper.tex) · [Proposal](proposal.md) · [Linkage audit plan](feasibility.md) · [Survey record](../literature-receipts.md)
+[Paper](../../../subprojects/parked/panama-canal/whitepaper.pdf) · [LaTeX](../../../subprojects/parked/panama-canal/whitepaper.tex) · [Proposal](proposal.md) · [Linkage audit plan](feasibility.md) · [Survey record](../literature-receipts.md)
+
+**Status: Parked (2026-12-14).** Not pursued for live-edge development following [Astra Run 1 Phase 1](../../../audit/context/2026-12-15-astra-run1-phase1.md) (one disruption drives many equities; 0–3 independent shocks/90d).
 
 Do Panama Canal capacity disruptions predict relative equity weakness among exposed U.S. importers? Physical canal delays alone cannot answer this: an East Asia-to-East/Gulf port pair is only a route proxy, and confidential cargo redactions, freight intermediaries, Suez routing, or subsidiary divestitures can flip exposure classifications.
 
