@@ -533,37 +533,55 @@ type trade_key =
   ; ktid : int
   }
 
+type conflict_kind =
+  | Content
+  | Event_time
+
 type conflict =
   { key : trade_key
+  ; kind : conflict_kind
   ; copies : trade list
   }
 
 let trade_key tr = { kcoin = tr.coin; kevent_ms = tr.event_ms; ktid = tr.tid }
 
-(* Receipt and source are not content: one fill may reach us from two feeds. *)
-let same_content a b =
-  Float.equal a.px b.px && Float.equal a.sz b.sz && a.aggressor = b.aggressor
+(* Receipt and source are neither identity nor content: one fill may reach us from two
+   feeds. *)
+let same_copy a b =
+  a.event_ms = b.event_ms
+  && Float.equal a.px b.px
+  && Float.equal a.sz b.sz
+  && a.aggressor = b.aggressor
 ;;
 
-(* Per key, one copy of each distinct content passed so far, oldest first. *)
-type dedup = (trade_key, trade list) Hashtbl.t
+let known0 tr =
+  match tr.receipt_ms with
+  | Some r -> max tr.event_ms r
+  | None -> max_int
+;;
+
+(* Indexed by (coin, tid), so a tid seen under a second event time is caught too. Per
+   index, one copy of each distinct (event time, content), oldest first: the copy known
+   earliest among its exact repeats. *)
+type dedup = (string * int, trade list) Hashtbl.t
 
 let new_dedup () : dedup = Hashtbl.create 4096
 
 type admitted =
   { fresh : trade list
   ; conflicted : trade list
+  ; earlier : trade list
   ; repeats : int
   ; conflicts : conflict list
   }
 
-(* Keys in order of first appearance, each with its copies in batch order. *)
+(* (coin, tid) in order of first appearance, each with its copies in batch order. *)
 let by_key ts =
   let order = ref [] in
   let tbl = Hashtbl.create 16 in
   List.iter
     (fun tr ->
-       let k = trade_key tr in
+       let k = tr.coin, tr.tid in
        match Hashtbl.find_opt tbl k with
        | Some l -> Hashtbl.replace tbl k (tr :: l)
        | None ->
@@ -601,34 +619,51 @@ let take_in_order keep xs ~elt =
 let admit_trades (dd : dedup) ts =
   let fresh = ref []
   and conflicted = ref []
+  and earlier = ref []
   and repeats = ref 0
   and conflicts = ref [] in
   List.iter
     (fun (k, copies) ->
        let prior = Option.value (Hashtbl.find_opt dd k) ~default:[] in
+       let n_prior = List.length prior in
+       (* An exact repeat known earlier than the stored copy replaces it; when the stored
+          copy came from an earlier batch, the repeat is reported in [earlier]. *)
        let known =
          List.fold_left
            (fun known tr ->
-              if List.exists (same_content tr) known
-              then (
-                incr repeats;
-                known)
-              else known @ [ tr ])
+              match List.find_index (same_copy tr) known with
+              | Some i ->
+                let old = List.nth known i in
+                if known0 tr < known0 old
+                then (
+                  if i < n_prior then earlier := tr :: !earlier else incr repeats;
+                  List.mapi (fun j x -> if j = i then tr else x) known)
+                else (
+                  incr repeats;
+                  known)
+              | None -> known @ [ tr ])
            prior
            copies
        in
-       let added = List.filteri (fun i _ -> i >= List.length prior) known in
+       Hashtbl.replace dd k known;
+       let added = List.filteri (fun i _ -> i >= n_prior) known in
        if added <> []
        then (
-         Hashtbl.replace dd k known;
          match known with
          | [ _ ] -> fresh := added @ !fresh
-         | _ ->
-           conflicts := { key = k; copies = known } :: !conflicts;
-           conflicted := added @ !conflicted))
+         | first :: _ ->
+           let kind =
+             if List.for_all (fun x -> x.event_ms = first.event_ms) known
+             then Content
+             else Event_time
+           in
+           conflicts := { key = trade_key first; kind; copies = known } :: !conflicts;
+           conflicted := added @ !conflicted
+         | [] -> ()))
     (by_key ts);
   { fresh = take_in_order !fresh ts ~elt:Option.some
   ; conflicted = take_in_order !conflicted ts ~elt:Option.some
+  ; earlier = take_in_order !earlier ts ~elt:Option.some
   ; repeats = !repeats
   ; conflicts = List.rev !conflicts
   }
@@ -663,9 +698,11 @@ let new_tally () =
   }
 ;;
 
-(* Exact repeats are dropped. Conflicting copies are recorded first and then passed on,
-   so the detector sees the conflict and can block on it; the replay is invalid unless
-   each conflict is explained ({!replay_check}). *)
+(* Exact repeats are dropped, unless known earlier than the copy already passed: that one
+   is passed on too, so the detector (which sees known order) keeps the earliest and the
+   read order of sources cannot delay a fill. Conflicting copies are recorded first and
+   then passed on, so the detector sees the conflict and can block on it; the replay is
+   invalid unless each conflict is explained ({!replay_check}). *)
 let ingest ~coin t ~dedup line =
   t.lines <- t.lines + 1;
   match parse_line ~coin line with
@@ -691,9 +728,12 @@ let ingest ~coin t ~dedup line =
     t.conflicts <- t.conflicts @ a.conflicts;
     t.dup_tid <- t.dup_tid + a.repeats;
     let keep =
-      take_in_order (a.fresh @ a.conflicted) rs ~elt:(function
-        | Trade tr -> Some tr
-        | Book _ -> None)
+      take_in_order
+        (a.fresh @ a.conflicted @ a.earlier)
+        rs
+        ~elt:(function
+          | Trade tr -> Some tr
+          | Book _ -> None)
     in
     t.records <- t.records + List.length keep;
     keep
@@ -1047,7 +1087,8 @@ let order_trades ts =
 let admit d ts =
   let a = admit_trades d.dedup ts in
   d.t.conflicts <- d.t.conflicts @ a.conflicts;
-  d.t.dup_tid <- d.t.dup_tid + a.repeats;
+  (* Groups arrive in known order, so an [earlier] copy is just another repeat here. *)
+  d.t.dup_tid <- d.t.dup_tid + a.repeats + List.length a.earlier;
   d.t.dup_conflict <- d.t.dup_conflict + List.length a.conflicted;
   a.fresh, a.conflicts <> []
 ;;

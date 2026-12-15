@@ -128,8 +128,10 @@ val order_by_known : lag_ms:int -> record list -> record list
 
     One fill is identified by [(coin, event time, tid)], never by [tid] alone; its content
     is price, size and aggressor. Receipt time and source are neither: the same fill may
-    reach us from two feeds. Parsers keep every copy; {!ingest} and the detector share
-    {!admit_trades}, so both deduplicate and report conflicts the same way. *)
+    reach us from two feeds. Copies are also indexed by [(coin, tid)], so one [tid] under
+    two event times is a conflict, not two fills. Parsers keep every copy; {!ingest} and
+    the detector share {!admit_trades}, so both deduplicate and report conflicts the same
+    way. *)
 
 type trade_key =
   { kcoin : string
@@ -137,16 +139,22 @@ type trade_key =
   ; ktid : int
   }
 
-(** Copies of one identity that disagree on content: one copy of each distinct content,
-    in the order first seen. *)
+type conflict_kind =
+  | Content (** same identity, different price, size or aggressor *)
+  | Event_time (** same coin and [tid] under two or more event times *)
+
+(** Copies of one coin and [tid] that disagree: one copy of each distinct (event time,
+    content), in the order first seen. [key] is the first copy's identity. *)
 type conflict =
   { key : trade_key
+  ; kind : conflict_kind
   ; copies : trade list
   }
 
 val trade_key : trade -> trade_key
 
-(** Identities seen so far, with each distinct content passed for them. *)
+(** Coins and [tid]s seen so far, with each distinct (event time, content) passed for
+    them: the earliest known copy of each. *)
 type dedup
 
 val new_dedup : unit -> dedup
@@ -156,7 +164,10 @@ type admitted =
   ; conflicted : trade list
     (** first copy of each content new to an identity that now has two or more contents
         (whether its earlier copies came in this batch or before) *)
-  ; repeats : int (** copies matching content already seen for their identity *)
+  ; earlier : trade list
+    (** exact repeats known earlier (max of event and receipt) than the copy kept from an
+        earlier batch; they replace it as the kept copy *)
+  ; repeats : int (** other copies matching an identity and content already seen *)
   ; conflicts : conflict list (** one per identity that gained a content in conflict *)
   }
 
@@ -187,7 +198,9 @@ type tally =
 val new_tally : unit -> tally
 
 (** Parse one line of any schema and count it. Trades go through {!admit_trades}: exact
-    repeats are dropped, and conflicting copies are recorded in the tally and then passed
+    repeats are dropped unless known earlier than the copy already passed (then passed on
+    too, so the detector, which sees known order, keeps the earliest whatever order the
+    sources are read in), and conflicting copies are recorded in the tally and then passed
     on, so the detector sees the conflict and blocks on it. *)
 val ingest : coin:string -> tally -> dedup:dedup -> string -> record list
 
@@ -264,7 +277,8 @@ type dtally =
     input order cannot change any result, and a group is evaluated only once it is
     complete. Counters cover completed groups only. Trades are deduplicated by identity
     (coin, event time, tid; spec §2.1) through {!admit_trades}, also when fed without
-    {!ingest}; an identity whose copies disagree is recorded in [conflicts], blocks
+    {!ingest}; an identity whose copies disagree, or a [tid] seen under a second event
+    time, is recorded in [conflicts], blocks
     triggers for one [window_ms] and drops a pending trigger, since the flow it contributes
     is unknown. A conflict that arrives after a confirmation cannot recall the shock: the
     replay is then invalid through {!replay_check}. The identity table lives as long as

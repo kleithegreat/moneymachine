@@ -342,12 +342,14 @@ let () =
      | _ -> false);
   (* Ingest: tallies, cross-source dedupe on (coin, event time, tid), and nothing at/after
      the embargo leaks. The fill repeats the recorder trade exactly (same price, size and
-     side), so it is a duplicate, not a conflict. *)
+     side), so it is a duplicate, not a conflict; it is received after the recorder copy, so
+     it is dropped. *)
   let tl = new_tally () in
   let dedup = new_dedup () in
   let lines =
     [ mmrec_trades [ "BTC", "B", t0 ]
     ; fills_line
+        ~local:(t0 + 200)
         [ fill ~px:"100.5" ~sz:"2.0" ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 ()
         ]
     ; mmrec_trades ~recv:post [ "BTC", "B", t0 ]
@@ -383,7 +385,7 @@ let () =
      && tl.dup_tid = 0
      &&
      match tl.conflicts with
-     | [ { key; copies = [ a; b ] } ] ->
+     | [ { key; kind = Content; copies = [ a; b ] } ] ->
        key = { kcoin = "BTC"; kevent_ms = t0; ktid = 900 }
        && a.tsource = Mmrec
        && b.tsource = Archive_fills
@@ -396,18 +398,38 @@ let () =
           tl.conflicts
         = Ok ());
   check
-    "ingest: the same tid at another event time is another fill"
+    "ingest: the same tid at another event time is a conflict, reported and passed on"
     (let tl = new_tally () in
      let dedup = new_dedup () in
      List.length
        (List.concat_map
           (ingest ~coin:"BTC" tl ~dedup)
           [ fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:77 () ]
-          ; fills_line [ fill ~coin:"BTC" ~side:"A" ~crossed:true ~t:(t0 + 1) ~tid:77 () ]
+          ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:(t0 + 1) ~tid:77 () ]
           ])
      = 2
-     && tl.conflicts = []
+     && List.length tl.conflicts = 1
      && tl.dup_tid = 0);
+  check
+    "admit_trades: one tid under two event times is not two fills"
+    (let tr ev =
+       { coin = "BTC"
+       ; px = 100.
+       ; sz = 31_000.
+       ; aggressor = Buy
+       ; event_ms = ev
+       ; receipt_ms = Some (ev + 20)
+       ; tid = 7
+       ; tsource = Archive_fills
+       }
+     in
+     let a = admit_trades (new_dedup ()) [ tr (t0 + 1); tr (t0 + 2) ] in
+     a.fresh = []
+     && List.length a.conflicted = 2
+     &&
+     match a.conflicts with
+     | [ { kind = Event_time; copies = [ _; _ ]; _ } ] -> true
+     | _ -> false);
   check
     "ingest: no record at or after the embargo"
     (List.for_all
@@ -945,7 +967,33 @@ let () =
   none "conflicting price in one line: no buy" (via_ingest [ line [ buy; cheap ] ]);
   none
     "conflicting price in one line: no buy, reversed"
-    (via_ingest [ line [ cheap; buy ] ])
+    (via_ingest [ line [ cheap; buy ] ]);
+  (* One tid under two event times 1 ms apart: not two fills ($6.2M), a conflict. *)
+  let shifted = hl_fill ~t:(u - 21) "B" "100000.0" "31.0" 7 in
+  none
+    "one tid at two event times in one line: no buy"
+    (via_ingest [ line [ buy; shifted ] ]);
+  none
+    "one tid at two event times in one line: no buy, reversed"
+    (via_ingest [ line [ shifted; buy ] ]);
+  none
+    "one tid at two event times across lines: no buy"
+    (via_ingest [ line [ buy ]; line [ shifted ] ]);
+  none
+    "one tid at two event times across lines: no buy, reversed"
+    (via_ingest [ line [ shifted ]; line [ buy ] ]);
+  (* The same fill from a late feed read first and a prompt feed read second: the copy
+     known first decides the trigger time, whatever order the sources are read in. *)
+  let slow evs = fills_line ~local:(u + 2_999) ~block:(u - 20) evs in
+  let first_read_late = via_ingest [ slow [ buy ]; line [ buy ] ]
+  and first_read_prompt = via_ingest [ line [ buy ]; slow [ buy ] ] in
+  check
+    "exact copies from two feeds: earliest known copy kept, read order irrelevant"
+    (first_read_late = first_read_prompt
+     &&
+     match first_read_late with
+     | [ s ], true -> s.trigger_ms = u
+     | _ -> false)
 ;;
 
 (* Direct detector input, both orders, and tied books keep source order. *)
@@ -973,6 +1021,19 @@ let () =
           && List.length t.conflicts = 1
           && Result.is_error (replay_check ~explained:[] t.conflicts)))
     [ "buy first", [ buy; sell ]; "sell first", [ sell; buy ] ];
+  let early = with_tid 7 (mk_trade ~rcv:21 (u - 21) Buy 3.1e6) in
+  List.iter
+    (fun (name, ts) ->
+       let shocks, t = run ts in
+       let shocks', t' = direct ts in
+       check
+         ("direct detector, one tid at two event times: " ^ name)
+         (shocks = []
+          && shocks' = []
+          && t = t'
+          && t.dup_conflict = 2
+          && List.length t.conflicts = 1))
+    [ "later first", [ buy; early ]; "earlier first", [ early; buy ] ];
   (* Two books with the same event and receipt: the first received is the definitive
      check, whatever its content. *)
   let thin = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
