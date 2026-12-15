@@ -165,6 +165,50 @@
             installPhase = "touch $out";
           };
         };
+      # OCaml port of the DuckDB catalog, pod views and point-in-time search (`fabric/catalog/`).
+      mmcatalogFor = pkgs:
+        let
+          o = pkgs.ocamlPackages;
+          libs = [ o.core o.core_unix o.digestif o.yojson o.ppx_jane ];
+          testLibs = libs ++ [ o.ppx_expect ];
+          native = [ pkgs.duckdb.dev pkgs.duckdb.lib ];
+          src = pkgs.lib.fileset.toSource {
+            root = ./fabric/catalog;
+            fileset = ./fabric/catalog;
+          };
+        in {
+          package = o.buildDunePackage {
+            pname = "mmcatalog";
+            version = "0";
+            inherit src;
+            duneVersion = "3";
+            buildInputs = libs ++ native;
+            doCheck = false;
+            meta.mainProgram = "mmcatalog";
+          };
+          tests = pkgs.stdenv.mkDerivation {
+            name = "mmcatalog-tests";
+            inherit src;
+            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib ];
+            buildInputs = testLibs ++ native;
+            buildPhase = ''
+              export HOME=$TMPDIR DUNE_CACHE=disabled
+              dune build --root . --display short @runtest
+            '';
+            installPhase = "touch $out";
+          };
+          style = pkgs.stdenv.mkDerivation {
+            name = "catalog-ocaml-style";
+            inherit src;
+            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib o.ocamlformat o.ppx_js_style ];
+            buildInputs = testLibs ++ native ++ [ o.ppx_js_style ];
+            buildPhase = ''
+              export HOME=$TMPDIR DUNE_CACHE=disabled
+              dune build --root . @fmt @check @lint
+            '';
+            installPhase = "touch $out";
+          };
+        };
       # B4's version-2 reference with MPFR, and its replay harness.
       refV2For = pkgs: import ./subprojects/confirmation-wall/reference {
         inherit pkgs;
@@ -223,7 +267,7 @@
         {
           default = pkgs.mkShell {
             # OCaml toolchain and libraries across recorder/, fabric/ocaml/, and wiki/server/.
-            inputsFrom = [ (mmrecFor pkgs).style (mmfabricFor pkgs).style (mmwikiFor pkgs).style ];
+            inputsFrom = [ (mmrecFor pkgs).style (mmfabricFor pkgs).style (mmcatalogFor pkgs).style (mmwikiFor pkgs).style ];
             packages = with pkgs; [
               ocamlPackages.ocaml-lsp
               ocamlPackages.ocaml_sqlite3
@@ -241,6 +285,7 @@
               tools.ty
               tools.mmfabric
               tools.mmledger
+              tools.mmcatalog
               kubectl
               skopeo
             ];
@@ -394,6 +439,7 @@
         inherit (refV2For pkgs) refmm-mpfr refreplay;
         mmrec = (mmrecFor pkgs).package;
         mmfabric = (mmfabricFor pkgs).package;
+        mmcatalog = (mmcatalogFor pkgs).package;
         mmwiki = (mmwikiFor pkgs).package;
         # Static wiki published to GitHub Pages (wiki/operations.md#public-wiki-site).
         wiki-site = pkgs.runCommand "wiki-site" { nativeBuildInputs = [ (mmwikiFor pkgs).package ]; } ''
@@ -437,6 +483,7 @@
             ./subprojects/confirmation-wall
             (fs.fileFilter (file: file.hasExt "md" || file.hasExt "tex" || file.hasExt "pdf") ./subprojects)
             ./fabric/lean
+            ./fabric/catalog
             ./fabric/ocaml
             ./fabric/transition
             ./ingest/ocaml
@@ -454,7 +501,7 @@
             pkgs.stdenv.mkDerivation ({
               inherit name src env;
               nativeBuildInputs = toolsFor py ++ lib.optionals (name == "fabric")
-                (with self.packages.${system}; [ mmfabric mmledger ]);
+                (with self.packages.${system}; [ mmfabric mmledger mmcatalog ]);
               dontConfigure = true;
               buildPhase = ''
                 export HOME=$TMPDIR SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
@@ -528,6 +575,8 @@
           '';
           mmfabric-tests = (mmfabricFor pkgs).tests;
           fabric-ocaml-style = (mmfabricFor pkgs).style;
+          mmcatalog-tests = (mmcatalogFor pkgs).tests;
+          catalog-ocaml-style = (mmcatalogFor pkgs).style;
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
           wiki-site = self.packages.${system}.wiki-site;
@@ -555,6 +604,7 @@
         builtins.mapAttrs (_: app) apps64
         // {
           mmfabric = app (mmfabricFor pkgs).package;
+          mmcatalog = app (mmcatalogFor pkgs).package;
           feed-health = {
             type = "app";
             program = "${self.packages.x86_64-linux.mmfabric}/bin/feed-health";

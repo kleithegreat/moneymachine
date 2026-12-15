@@ -1,0 +1,14 @@
+(lang dune 3.0)
+
+(package
+ (name mmcatalog)
+ (synopsis "OCaml bitemporal DuckDB catalog, pod views and point-in-time search")
+ (depends
+  (ocaml
+   (>= 5.4.1))
+  core
+  core_unix
+  digestif
+  yojson
+  ppx_jane
+  ppx_expect))

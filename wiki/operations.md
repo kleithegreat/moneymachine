@@ -95,6 +95,11 @@ printf 'raw-bytes' | nix run .#mmfabric -- cas-put --root data/fabric
 nix run .#mmfabric -- cas-verify --root data/fabric <sha256>
 nix run .#mmfabric -- cas-get --root data/fabric <sha256>
 
+# OCaml catalog (`mmcatalog`): same DuckDB file as `fabric.catalog`
+nix run .#mmcatalog -- audit --db data/fabric/catalog.duckdb --now 2026-12-01T00:00:00Z
+nix run .#mmcatalog -- replay --db "$SCRATCH/catalog.duckdb" < ops.jsonl   # one {"op", "args"} per line
+nix run .#mmcatalog -- sql   # schema and macros, checked against fabric/catalog.py
+
 # Study B (ClinicalTrials.gov v2 + SEC EDGAR) offline capture & eligibility core
 nix run .#capture-b -- --help
 # Study B scheduled poller (receipt per request; `run`/`once` reach the network, `plan`/`gaps` do not)
