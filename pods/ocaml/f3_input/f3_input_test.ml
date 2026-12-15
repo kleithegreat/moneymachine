@@ -39,7 +39,12 @@ let full_rows = List.map (fun e -> row e) frozen_roster
 (* ADV = 1 for every underlying. *)
 let full_advs =
   List.map
-    (fun u -> { adv_underlying = u; adv = 1.; adv_received = Some (at - 3600) })
+    (fun u ->
+       { adv_underlying = u
+       ; adv = 1.
+       ; adv_window_end = prior_close
+       ; adv_received = Some (at - 3600)
+       })
     roster_underlyings
 ;;
 
@@ -94,6 +99,7 @@ let test_roster () =
     (List.map note_to_tsv (unresolved c)
      = [ "header_underlying_count_mismatch\troster\theader=6 rows=7 \
           underlyings=NVDA,TSLA,COIN,AAPL,MSFT,AMZN,GOOGL"
+       ; "adv_window_length_unspecified\tadv\tonly the window end is checked"
        ]);
   expect "COIN stays in the checked roster" (beta0 c "CONL" = 2.)
 ;;
@@ -274,7 +280,9 @@ let test_exposure () =
        full_rows);
   only
     "one ambiguous line poisons the fund, no partial sum"
-    [ "rejected_exposure_field\tAAPU\tfield=nport_val_usd problem=fair_value" ]
+    [ "mixed_exposure_fields\tAAPU\tfields=nport_val_usd,nport_notional_amt"
+    ; "rejected_exposure_field\tAAPU\tfield=nport_val_usd problem=fair_value"
+    ]
     (replace
        "AAPU"
        (fun r ->
@@ -285,6 +293,36 @@ let test_exposure () =
               ]
           })
        full_rows);
+  (* Review of PR #18: the same GraniteShares swap book reported as N-PORT
+     valUSD and as the daily Market/Notional Value used to be summed into
+     beta0 = 4 and pass the sign check. *)
+  only
+    "two descriptions of one swap book are never summed"
+    [ "mixed_exposure_fields\tNVDL\tfields=nport_val_usd,gs_daily_market_notional" ]
+    (replace
+       "NVDL"
+       (fun r ->
+          { r with
+            swaps =
+              [ { field = Gs_daily_market_notional; amount = 2. }
+              ; { field = Nport_val_usd; amount = 2. }
+              ]
+          })
+       full_rows);
+  let c =
+    ok_checked
+      (replace
+         "NVDL"
+         (fun r ->
+            { r with
+              swaps =
+                [ { field = Gs_daily_market_notional; amount = 1.25 }
+                ; { field = Gs_daily_market_notional; amount = 0.75 }
+                ]
+            })
+         full_rows)
+  in
+  expect "several counterparty lines of one field are summed" (beta0 c "NVDL" = 2.);
   only
     "non-finite amount"
     [ "invalid_amount\tGGLL\tvalue=nan" ]
@@ -401,6 +439,22 @@ let test_adv () =
            (at + 60)
            at
        ]);
+  let day d = { year = 2025; month = 7; day = d } in
+  expect
+    "stale ADV window is rejected"
+    (adv_issues (advs_with (fun a -> { a with adv_window_end = day 18 }) full_advs)
+     = [ "adv_window_mismatch\tCOIN\twindow_end=2025-07-18 expected=2025-07-22" ]);
+  expect
+    "ADV window ending on the decision session is future information"
+    (adv_issues (advs_with (fun a -> { a with adv_window_end = session }) full_advs)
+     = [ "adv_window_mismatch\tCOIN\twindow_end=2025-07-23 expected=2025-07-22" ]);
+  expect
+    "invalid ADV window date"
+    (adv_issues
+       (advs_with
+          (fun a -> { a with adv_window_end = { year = 2025; month = 4; day = 31 } })
+          full_advs)
+     = [ "invalid_date\tADV COIN\tdate=2025-4-31" ]);
   expect
     "unknown ADV receipt"
     (adv_issues (advs_with (fun a -> { a with adv_received = None }) full_advs)

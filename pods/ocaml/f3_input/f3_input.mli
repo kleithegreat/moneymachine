@@ -56,7 +56,12 @@ type instant = int
     Everything else is rejected: Direxion [Nport_val_usd] is fair value,
     GraniteShares [Nport_notional_amt] is inception notional, and Direxion's
     daily CSV [MarketValue] may be notional or fair value (unresolved
-    first-capture check). Exposure is never inferred from fair value. *)
+    first-capture check). Exposure is never inferred from fair value.
+
+    Every swap amount of one fund must come from a single field, so two
+    descriptions of the same swap book (for example GraniteShares N-PORT
+    valUSD and the daily Market/Notional Value) are never added together.
+    Several lines of one field (one per counterparty) are summed. *)
 type swap_field =
   | Nport_val_usd
   | Nport_notional_amt
@@ -94,10 +99,13 @@ type fund_input =
   ; received : instant option (** [None]: receipt time unknown *)
   }
 
-(** Dollar ADV of one underlying. *)
+(** Dollar ADV of one underlying. [adv_window_end] is the last session in
+    its averaging window and must equal the decision's prior close. The
+    window length is not fixed here; see {!note}. *)
 type adv_input =
   { adv_underlying : string
   ; adv : float
+  ; adv_window_end : date
   ; adv_received : instant option
   }
 
@@ -148,6 +156,10 @@ type issue =
       ; field : swap_field
       ; problem : field_problem
       }
+  | Mixed_exposure_fields of
+      { ticker : string
+      ; fields : swap_field list
+      }
   | Exposure_sign_mismatch of
       { ticker : string
       ; lev : float
@@ -184,6 +196,11 @@ type issue =
       { underlying : string
       ; value : float
       }
+  | Adv_window_mismatch of
+      { underlying : string
+      ; window_end : date
+      ; expected : date
+      }
 
 (** Known gaps carried with a checked roster for human review. *)
 type note =
@@ -192,6 +209,8 @@ type note =
       ; rows : int
       ; underlyings : string list
       }
+  | Adv_window_length_unspecified
+  (** Only the ADV window's end is checked; its length is not yet defined. *)
 
 type checked
 

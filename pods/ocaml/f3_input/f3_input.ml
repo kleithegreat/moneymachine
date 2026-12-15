@@ -89,6 +89,7 @@ type fund_input =
 type adv_input =
   { adv_underlying : string
   ; adv : float
+  ; adv_window_end : date
   ; adv_received : instant option
   }
 
@@ -137,6 +138,10 @@ type issue =
       ; field : swap_field
       ; problem : field_problem
       }
+  | Mixed_exposure_fields of
+      { ticker : string
+      ; fields : swap_field list
+      }
   | Exposure_sign_mismatch of
       { ticker : string
       ; lev : float
@@ -173,6 +178,11 @@ type issue =
       { underlying : string
       ; value : float
       }
+  | Adv_window_mismatch of
+      { underlying : string
+      ; window_end : date
+      ; expected : date
+      }
 
 type note =
   | Header_underlying_count_mismatch of
@@ -180,6 +190,7 @@ type note =
       ; rows : int
       ; underlyings : string list
       }
+  | Adv_window_length_unspecified
 
 type cfund =
   { entry : roster_entry
@@ -228,6 +239,7 @@ let issue_code = function
   | Invalid_net_assets _ -> "invalid_net_assets"
   | Invalid_amount _ -> "invalid_amount"
   | Rejected_exposure_field _ -> "rejected_exposure_field"
+  | Mixed_exposure_fields _ -> "mixed_exposure_fields"
   | Exposure_sign_mismatch _ -> "exposure_sign_mismatch"
   | Unverified_dates _ -> "unverified_dates"
   | Invalid_date _ -> "invalid_date"
@@ -239,6 +251,7 @@ let issue_code = function
   | Duplicate_adv _ -> "duplicate_adv"
   | Missing_adv _ -> "missing_adv"
   | Invalid_adv _ -> "invalid_adv"
+  | Adv_window_mismatch _ -> "adv_window_mismatch"
 ;;
 
 let subject_detail = function
@@ -254,6 +267,8 @@ let subject_detail = function
     ticker, "value=" ^ g value
   | Rejected_exposure_field { ticker; field; problem } ->
     ticker, Printf.sprintf "field=%s problem=%s" (field_name field) (problem_name problem)
+  | Mixed_exposure_fields { ticker; fields } ->
+    ticker, "fields=" ^ String.concat "," (List.map field_name fields)
   | Exposure_sign_mismatch { ticker; lev; exposure } ->
     ticker, Printf.sprintf "lev=%s exposure=%s" (g lev) (g exposure)
   | Unverified_dates { ticker; note } -> ticker, note
@@ -273,6 +288,12 @@ let subject_detail = function
     subject, Printf.sprintf "received=%d decision=%d" received decision
   | Unknown_adv_underlying u | Duplicate_adv u | Missing_adv u -> u, ""
   | Invalid_adv { underlying; value } -> underlying, "value=" ^ g value
+  | Adv_window_mismatch { underlying; window_end; expected } ->
+    ( underlying
+    , Printf.sprintf
+        "window_end=%s expected=%s"
+        (date_string window_end)
+        (date_string expected) )
 ;;
 
 (* Tabs and newlines inside caller-supplied strings would break the TSV. *)
@@ -295,6 +316,10 @@ let note_to_tsv = function
           rows
           (String.concat "," underlyings)
       ]
+  | Adv_window_length_unspecified ->
+    String.concat
+      "\t"
+      [ "adv_window_length_unspecified"; "adv"; "only the window end is checked" ]
 ;;
 
 (* ---- Checks ---- *)
@@ -374,7 +399,10 @@ let check_fund d add (e : roster_entry) f =
          accepted := false;
          add (Rejected_exposure_field { ticker = t; field = s.field; problem }))
     f.swaps;
-  if !finite && !accepted
+  let fields = List.sort_uniq compare (List.map (fun s -> s.field) f.swaps) in
+  let single = List.length fields <= 1 in
+  if not single then add (Mixed_exposure_fields { ticker = t; fields });
+  if !finite && !accepted && single
   then (
     let x = exposure_of f in
     if sign x <> sign e.lev
@@ -405,6 +433,13 @@ let check_adv d add a =
     if not (Float.is_finite a.adv && a.adv > 0.)
     then add (Invalid_adv { underlying = u; value = a.adv });
     let subject = "ADV " ^ u in
+    if not (valid_date a.adv_window_end)
+    then add (Invalid_date { ticker = subject; date = a.adv_window_end })
+    else if compare_date a.adv_window_end d.prior_close <> 0
+    then
+      add
+        (Adv_window_mismatch
+           { underlying = u; window_end = a.adv_window_end; expected = d.prior_close });
     match a.adv_received with
     | None -> add (Unknown_receipt subject)
     | Some r ->
@@ -414,12 +449,13 @@ let check_adv d add a =
 
 let header_notes =
   let rows = List.length roster_underlyings in
-  if rows = header_underlying_count
-  then []
-  else
-    [ Header_underlying_count_mismatch
-        { header = header_underlying_count; rows; underlyings = roster_underlyings }
-    ]
+  (if rows = header_underlying_count
+   then []
+   else
+     [ Header_underlying_count_mismatch
+         { header = header_underlying_count; rows; underlyings = roster_underlyings }
+     ])
+  @ [ Adv_window_length_unspecified ]
 ;;
 
 let check d funds advs =
