@@ -1,7 +1,7 @@
 (library
  (name mmcatalog)
  (public_name mmcatalog)
- (libraries core core_unix digestif.c yojson)
+ (libraries core core_unix digestif.c unix yojson)
  (preprocess
   (pps ppx_jane))
  (foreign_stubs
