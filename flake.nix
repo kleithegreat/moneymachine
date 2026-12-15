@@ -360,10 +360,14 @@
           buildInputs = (with pkgs.ocamlPackages; [ yojson digestif camlzip curl re otoml xmlm ])
             ++ [ pkgs.lz4.dev pkgs.lz4 pkgs.curl.dev ];
           # DuckDB (archive tables) is found on PATH: in the checks here, in the app below; not in the package.
-          nativeCheckInputs = [ pkgs.ocamlPackages.ocamlformat pkgs.duckdb ];
+          # The image's Python and the recorder modules it runs: handoff/'s Python -> OCaml -> Python rehearsal.
+          nativeCheckInputs = [ pkgs.ocamlPackages.ocamlformat pkgs.duckdb (pythonFor pkgs) ];
           INGEST_REPO = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./venue/sources.toml ./venue/sources/datalayer.json ];
+            fileset = pkgs.lib.fileset.unions [
+              ./venue/sources.toml ./venue/sources/datalayer.json
+              ./ingest/__init__.py ./ingest/live.py ./ingest/datalayer.py
+            ];
           };
           meta.mainProgram = "mmingest";
         };
