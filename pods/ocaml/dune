@@ -241,13 +241,13 @@
 (library
  (name cash_conv)
  (modules cash_conv)
- (libraries yojson digestif))
+ (libraries digestif))
 
 (executable
  (name cash_conv_test)
  (public_name cash-conv)
  (modules cash_conv_test)
- (libraries cash_conv))
+ (libraries cash_conv digestif unix))
 
 (rule
  (alias runtest)

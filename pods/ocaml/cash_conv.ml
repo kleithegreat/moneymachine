@@ -94,9 +94,15 @@ let norm_timestamp s =
   let s = String.trim s in
   let n = String.length s in
   let ok parts = List.for_all digits parts in
-  if n >= 19 && s.[4] = '-' && s.[7] = '-' && s.[10] = 'T' && s.[13] = ':' && s.[16] = ':'
+  if
+    n >= 19
+    && s.[4] = '-'
+    && s.[7] = '-'
+    && (s.[10] = 'T' || s.[10] = ' ')
+    && s.[13] = ':'
+    && s.[16] = ':'
   then (
-    let t = String.sub s 0 19 in
+    let t = String.sub s 0 10 ^ "T" ^ String.sub s 11 8 in
     if
       ok
         [ String.sub t 0 4
@@ -164,6 +170,7 @@ type submission =
   { acceptance : string option
   ; filed : string option
   ; form : string option
+  ; items : string list
   ; documents : document list
   }
 
@@ -180,6 +187,35 @@ let field s key =
   match find_from s 0 key with
   | Some i -> Some (line_after s (i + String.length key))
   | None -> None
+;;
+
+let all_fields s key =
+  let rec go i acc =
+    match find_from s i key with
+    | Some j ->
+      let k = j + String.length key in
+      go k (line_after s k :: acc)
+    | None -> List.rev acc
+  in
+  go 0 []
+;;
+
+(* Full-submission headers name 8-K items by title; .hdr.sgml headers by number. *)
+let item_titles =
+  [ "results of operations and financial condition", "2.02"
+  ; "regulation fd disclosure", "7.01"
+  ; "other events", "8.01"
+  ; "financial statements and exhibits", "9.01"
+  ]
+;;
+
+let header_items header =
+  let titled =
+    List.map
+      (fun t -> Option.value (List.assoc_opt (lower t) item_titles) ~default:(lower t))
+      (all_fields header "ITEM INFORMATION:")
+  in
+  titled @ List.map String.trim (all_fields header "<ITEMS>")
 ;;
 
 let parse_submission s =
@@ -216,6 +252,7 @@ let parse_submission s =
   { acceptance = Option.bind (field header "<ACCEPTANCE-DATETIME>") norm_timestamp
   ; filed = field header "FILED AS OF DATE:"
   ; form = field header "CONFORMED SUBMISSION TYPE:"
+  ; items = header_items header
   ; documents = docs 0 []
   }
 ;;
@@ -1214,6 +1251,7 @@ type filing =
   ; supplier_finance_active : bool
   ; shell : bool option
   ; filer_category : string option
+  ; exchanges : string list
   }
 
 let c_cfo =
@@ -1427,14 +1465,13 @@ let extract_filing html =
   ; restructuring_paid = cur [ "PaymentsForRestructuring" ]
   ; supplier_finance_xbrl = sf
   ; factoring_active = active_mention text factoring_keys
-  ; supplier_finance_active =
-      (active_mention text supplier_keys
-       ||
-       match sf with
-       | Some v -> v > 0.
-       | None -> false)
+  ; supplier_finance_active = active_mention text supplier_keys
   ; shell = Option.map (fun v -> v = "true") (dei "EntityShellCompany")
   ; filer_category = dei "EntityFilerCategory"
+  ; exchanges =
+      List.filter_map
+        (fun (k, v) -> if k = "SecurityExchangeName" then Some v else None)
+        ix.dei
   }
 ;;
 
@@ -1472,10 +1509,62 @@ let baseline r =
   { b_ni; b_cfo; b_ratio; b_wc_lines; b_flag }
 ;;
 
+type screen =
+  { s_conv : float option
+  ; s_accruals : float option
+  ; s_ni_growth : float option
+  ; s_rev_growth : float option
+  ; s_ar_growth : float option
+  ; s_inv_growth : float option
+  ; s_weak : bool
+  ; s_bloat : bool
+  }
+
+let ratio x y =
+  match x, y with
+  | Some x, Some y when y > 0. -> Some ((x /. y) -. 1.)
+  | _ -> None
+;;
+
+(* The 20-line baseline: tagged statement values only, no footnotes or release text. *)
+let screen f =
+  let a = Option.value f.assets ~default:0. in
+  let s_conv =
+    match f.cfo, f.ni with
+    | Some c, Some n when n > 0. -> Some (c /. n)
+    | _ -> None
+  in
+  let s_accruals =
+    match f.cfo, f.ni with
+    | Some c, Some n when a > 0. -> Some ((n -. c) /. a)
+    | _ -> None
+  in
+  let s_rev_growth = ratio f.revenue f.revenue_prior in
+  let g = Float.max 0. (Option.value s_rev_growth ~default:0.) in
+  let grew c o =
+    match c, o with
+    | Some c, Some o when o > 0. -> c -. o >= 0.01 *. a && (c /. o) -. 1. >= 0.20 +. g
+    | _ -> false
+  in
+  { s_conv
+  ; s_accruals
+  ; s_ni_growth = ratio f.ni f.ni_prior
+  ; s_rev_growth
+  ; s_ar_growth = ratio f.ar f.ar_open
+  ; s_inv_growth = ratio f.inv f.inv_open
+  ; s_weak =
+      Option.fold ~none:false ~some:(fun x -> x < 0.5) s_conv
+      || Option.fold ~none:false ~some:(fun x -> x >= 0.05) s_accruals
+  ; s_bloat = grew f.ar f.ar_open || grew f.inv f.inv_open
+  }
+;;
+
 type flag =
   | Cash_flow_reveal
   | Balance_sheet_reveal
   | Financing_program
+  | Acquisition_distortion
+  | Deferred_revenue
   | Restructuring_cash
   | Revision
 
@@ -1483,13 +1572,25 @@ let flag_name = function
   | Cash_flow_reveal -> "cash_flow_reveal"
   | Balance_sheet_reveal -> "balance_sheet_reveal"
   | Financing_program -> "financing_program"
+  | Acquisition_distortion -> "acquisition_distortion"
+  | Deferred_revenue -> "deferred_revenue"
   | Restructuring_cash -> "restructuring_cash"
   | Revision -> "revision"
+;;
+
+let structural = function
+  | Cash_flow_reveal | Balance_sheet_reveal -> false
+  | Financing_program
+  | Acquisition_distortion
+  | Deferred_revenue
+  | Restructuring_cash
+  | Revision -> true
 ;;
 
 type verdict =
   { usable : bool
   ; incremental : bool
+  ; structural_incremental : bool
   ; flags : flag list
   ; reasons : string list
   }
@@ -1535,8 +1636,10 @@ let judge ~pit r f =
   match pit, r.found, f.cfo, f.ni, f.assets with
   | Ok (), true, Some cfo, Some ni, Some a when a > 0. ->
     let opt l = List.filter_map Fun.id l in
+    let s = screen f in
     add
-      "release: cfo=%b fcf=%b bs=%b ar=%b inv=%b ap=%b defrev=%b nongaap=%b"
+      "release: cfo=%b fcf=%b bs=%b ar=%b inv=%b ap=%b defrev=%b nongaap=%b; screen: \
+       weak=%b bloat=%b"
       r.has_cfo
       r.has_fcf
       r.has_balance_sheet
@@ -1544,7 +1647,9 @@ let judge ~pit r f =
       r.has_inv
       r.has_ap
       r.has_defrev
-      r.non_gaap;
+      r.non_gaap
+      s.s_weak
+      s.s_bloat;
     let conv_gap =
       (ni > 0. && cfo < 0.5 *. ni) || (ni <= 0. && cfo < ni -. (0.02 *. a))
     in
@@ -1558,22 +1663,19 @@ let judge ~pit r f =
       | Some d -> Float.abs d >= 0.02 *. a && Float.abs d >= 0.5 *. Float.abs ni
       | None -> false
     in
-    let growth =
-      match f.revenue, f.revenue_prior with
-      | Some x, Some p when p > 0. -> (x /. p) -. 1.
-      | _ -> 0.
-    in
+    let growth = Float.max 0. (Option.value s.s_rev_growth ~default:0.) in
     let acq = z f.acquisitions >= 0.01 *. a in
     let bloat c o =
       match c, o with
       | Some c, Some o when o > 0. ->
-        c -. o >= 0.01 *. a && (c /. o) -. 1. >= 0.20 +. Float.max 0. growth && not acq
+        c -. o >= 0.01 *. a && (c /. o) -. 1. >= 0.20 +. growth && not acq
       | _ -> false
     in
     let ar_bloat = bloat f.ar f.ar_open
     and inv_bloat = bloat f.inv f.inv_open in
     let flags = ref [] in
     let flag fl = flags := fl :: !flags in
+    (* Release-incremental only: the screen reads these straight from tagged values. *)
     if (not (r.has_cfo || r.has_fcf)) && (conv_gap || wc_material)
     then (
       flag Cash_flow_reveal;
@@ -1597,7 +1699,13 @@ let judge ~pit r f =
               ; (if inv_bloat && not r.has_inv then Some "inventory" else None)
               ]))
         (100. *. growth));
-    if (f.factoring_active || f.supplier_finance_active) && not r.mentions_program
+    (* Structural: beyond both the release and the screen. *)
+    let supplier =
+      match f.supplier_finance_xbrl with
+      | Some v -> v >= 0.005 *. a
+      | None -> f.supplier_finance_active
+    in
+    if (f.factoring_active || supplier) && not r.mentions_program
     then (
       flag Financing_program;
       add
@@ -1606,8 +1714,25 @@ let judge ~pit r f =
            "+"
            (opt
               [ (if f.factoring_active then Some "factoring/securitization" else None)
-              ; (if f.supplier_finance_active then Some "supplier finance" else None)
+              ; (if supplier then Some "supplier finance" else None)
               ])));
+    if s.s_bloat && acq
+    then (
+      flag Acquisition_distortion;
+      add
+        "screen reads AR/inventory bloat; acquisitions paid %.0f = %.1f%% of assets"
+        (z f.acquisitions)
+        (pct (z f.acquisitions) a));
+    (match f.d_defrev with
+     | Some d
+       when (not r.has_defrev)
+            && Float.abs d >= Float.max (0.25 *. Float.abs cfo) (0.01 *. a) ->
+       flag Deferred_revenue;
+       add
+         "release lacks deferred revenue; its change %.0f = %.0f%% of |CFO|"
+         d
+         (pct d (Float.abs cfo))
+     | _ -> ());
     (match f.restructuring_paid with
      | Some p
        when r.non_gaap && Float.abs p >= Float.max (0.1 *. Float.abs cfo) (0.005 *. a) ->
@@ -1641,97 +1766,36 @@ let judge ~pit r f =
               ; (if ni_rev then Some "net income" else None)
               ])));
     let flags = List.rev !flags in
-    { usable = true; incremental = flags <> []; flags; reasons = List.rev !reasons }
-  | _ -> { usable = false; incremental = false; flags = []; reasons = List.rev !reasons }
+    { usable = true
+    ; incremental = flags <> []
+    ; structural_incremental = List.exists structural flags
+    ; flags
+    ; reasons = List.rev !reasons
+    }
+  | _ ->
+    { usable = false
+    ; incremental = false
+    ; structural_incremental = false
+    ; flags = []
+    ; reasons = List.rev !reasons
+    }
 ;;
 
 let viable ~incremental ~total = total > 0 && 100 * incremental >= 27 * total
 
-(* Sampling *)
-
-type filing_ref =
-  { accession : string
-  ; ref_form : string
-  ; filing_date : string
-  ; ref_acceptance : string
-  ; items : string list
-  ; primary_doc : string
-  }
-
-type issuer =
-  { cik : int
-  ; name : string
-  ; sic : int option
-  ; entity_type : string
-  ; exchanges : string list
-  ; category : string
-  ; filings : filing_ref list
-  }
-
-let parse_submissions_json s =
-  match Yojson.Safe.from_string s with
-  | exception _ -> Error "submissions: invalid JSON"
-  | j ->
-    let member k = function
-      | `Assoc l -> Option.value (List.assoc_opt k l) ~default:`Null
-      | _ -> `Null
-    in
-    let str = function
-      | `String x -> x
-      | `Int i -> string_of_int i
-      | _ -> ""
-    in
-    let strs = function
-      | `List l ->
-        List.filter_map
-          (function
-            | `String x -> Some x
-            | _ -> None)
-          l
-      | _ -> []
-    in
-    let recent = member "recent" (member "filings" j) in
-    let arr k =
-      match member k recent with
-      | `List l -> Array.of_list (List.map str l)
-      | _ -> [||]
-    in
-    let acc = arr "accessionNumber"
-    and form = arr "form"
-    and date = arr "filingDate"
-    and accept = arr "acceptanceDateTime"
-    and items = arr "items"
-    and doc = arr "primaryDocument" in
-    let n = Array.length acc in
-    if List.exists (fun a -> Array.length a <> n) [ form; date; accept; items; doc ]
-    then Error "submissions: ragged filings arrays"
-    else (
-      match int_of_string_opt (str (member "cik" j)) with
-      | None -> Error "submissions: no CIK"
-      | Some cik ->
-        let filings =
-          List.init n (fun i ->
-            { accession = acc.(i)
-            ; ref_form = form.(i)
-            ; filing_date = date.(i)
-            ; ref_acceptance = Option.value (norm_timestamp accept.(i)) ~default:""
-            ; items =
-                String.split_on_char ',' items.(i)
-                |> List.map String.trim
-                |> List.filter (( <> ) "")
-            ; primary_doc = doc.(i)
-            })
-        in
-        Ok
-          { cik
-          ; name = str (member "name" j)
-          ; sic = int_of_string_opt (str (member "sic" j))
-          ; entity_type = str (member "entityType" j)
-          ; exchanges = strs (member "exchanges" j)
-          ; category = str (member "category" j)
-          ; filings
-          })
+let call ~structural ~total ~confirmed ~inspected =
+  let adjusted =
+    if inspected = 0 then structural else structural * confirmed / inspected
+  in
+  if
+    inspected >= 10
+    && viable ~incremental:structural ~total
+    && viable ~incremental:adjusted ~total
+  then "PASS"
+  else "KILL"
 ;;
+
+(* Sampling *)
 
 let parse_form_index s =
   let seen = Hashtbl.create 1024 in
@@ -1758,7 +1822,7 @@ let parse_form_index s =
       in
       match cik with
       | Some cik
-        when (form = "10-Q" || form = "10-K")
+        when (form = "10-Q" || form = "10-K" || form = "8-K")
              && String.ends_with ~suffix:".txt" file
              && days_of_date date <> None ->
         let base = Filename.basename file in
@@ -1773,26 +1837,115 @@ let parse_form_index s =
 
 let order_key acc = Digestif.SHA256.(to_hex (digest_string acc))
 
-let meta_eligible i =
-  let listed = [ "nasdaq"; "nyse"; "nyse american"; "nyse mkt" ] in
-  if lower i.entity_type <> "operating"
-  then Error (Printf.sprintf "entity type %S" i.entity_type)
-  else (
-    match i.sic with
-    | None -> Error "no SIC code"
-    | Some s when s >= 6000 && s <= 6799 ->
-      Error (Printf.sprintf "SIC %d (finance, insurance, real estate, SPAC or fund)" s)
-    | Some 9995 -> Error "SIC 9995 (non-operating)"
-    | Some _ ->
-      if List.exists (fun x -> List.mem (lower x) listed) i.exchanges
-      then Ok ()
-      else Error "not listed on Nasdaq/NYSE/NYSE American")
+type index_page =
+  { ip_accept : string option
+  ; ip_form : string option
+  ; ip_period : string option
+  ; ip_sic : int option
+  ; ip_primary : string option
+  }
+
+let parse_index_page s =
+  let lines = html_lines s in
+  let rec after label = function
+    | l :: v :: _ when l = label -> Some v
+    | _ :: rest -> after label rest
+    | [] -> None
+  in
+  let word_after prefix l =
+    let n = String.length prefix in
+    if String.starts_with ~prefix l
+    then (
+      match
+        String.split_on_char ' ' (String.sub l n (String.length l - n))
+        |> List.filter (( <> ) "")
+      with
+      | w :: _ -> Some w
+      | [] -> None)
+    else None
+  in
+  let sic =
+    List.find_map
+      (fun l ->
+         match find_from l 0 "SIC: " with
+         | Some i -> word_after "SIC: " (String.sub l i (String.length l - i))
+         | None -> None)
+      lines
+  in
+  let form = List.find_map (word_after "Form ") lines in
+  (* Document table: the first row whose Type cell is the form, with its link. *)
+  let rows = ref []
+  and cells = ref []
+  and href = ref None
+  and cell = Buffer.create 64
+  and in_cell = ref false in
+  List.iter
+    (function
+      | Tag { name = "tr"; closing = false; _ } ->
+        cells := [];
+        href := None
+      | Tag { name = "tr"; closing = true; _ } ->
+        rows := (List.rev !cells, !href) :: !rows
+      | Tag { name = "td" | "th"; closing = false; _ } ->
+        Buffer.clear cell;
+        in_cell := true
+      | Tag { name = "td" | "th"; closing = true; _ } ->
+        cells := collapse (decode (Buffer.contents cell)) :: !cells;
+        in_cell := false
+      | Tag ({ name = "a"; closing = false; _ } as t) ->
+        if !href = None && attr t "href" <> "" then href := Some (attr t "href")
+      | Tag _ -> ()
+      | Text x -> if !in_cell then Buffer.add_string cell x)
+    (tokenize s);
+  let primary =
+    match form with
+    | None -> None
+    | Some form ->
+      List.find_map
+        (fun (cs, h) ->
+           match cs, h with
+           | _ :: _ :: _ :: ty :: _, Some h when ty = form ->
+             let h =
+               if String.starts_with ~prefix:"/ix?doc=" h
+               then String.sub h 8 (String.length h - 8)
+               else h
+             in
+             if
+               String.starts_with ~prefix:"/Archives/edgar/data/" h
+               && (String.ends_with ~suffix:".htm" (lower h)
+                   || String.ends_with ~suffix:".html" (lower h))
+             then Some h
+             else None
+           | _ -> None)
+        (List.rev !rows)
+  in
+  { ip_accept = Option.bind (after "Accepted" lines) norm_timestamp
+  ; ip_form = form
+  ; ip_period = after "Period of Report" lines
+  ; ip_sic = Option.bind sic int_of_string_opt
+  ; ip_primary = primary
+  }
 ;;
 
-let doc_eligible ~category (f : filing) =
-  let cat =
-    lower (if category <> "" then category else Option.value f.filer_category ~default:"")
-  in
+let sic_eligible = function
+  | None -> Error "no SIC code"
+  | Some s when s >= 6000 && s <= 6799 ->
+    Error (Printf.sprintf "SIC %d (finance, insurance, real estate, SPAC or fund)" s)
+  | Some 9995 -> Error "SIC 9995 (non-operating)"
+  | Some _ -> Ok ()
+;;
+
+let listed (f : filing) =
+  if
+    List.exists
+      (fun x -> contains_any (lower x) [ "nasdaq"; "nyse"; "new york stock exchange" ])
+      f.exchanges
+  then Ok ()
+  else Error "cover lists no Nasdaq/NYSE class"
+;;
+
+let doc_eligible (f : filing) =
+  let cat = lower (Option.value f.filer_category ~default:"") in
   if f.shell = Some true
   then Error "shell company"
   else if contains cat "large accelerated"
@@ -1808,23 +1961,26 @@ let doc_eligible ~category (f : filing) =
   else Ok ()
 ;;
 
-let match_release i fr =
-  match seconds_of_timestamp fr.ref_acceptance with
-  | None -> None
-  | Some t ->
-    List.fold_left
-      (fun best r ->
-         match seconds_of_timestamp r.ref_acceptance with
-         | Some x
-           when r.ref_form = "8-K"
-                && List.mem "2.02" r.items
-                && x < t
-                && t - x <= window_seconds ->
-           (match best with
-            | Some (bx, _) when bx >= x -> best
-            | _ -> Some (x, r))
-         | _ -> best)
-      None
-      i.filings
-    |> Option.map snd
+let release_candidates rows ~cik ~date =
+  match days_of_date date with
+  | None -> []
+  | Some d ->
+    List.filter_map
+      (fun (form, c, dt, acc) ->
+         match days_of_date dt with
+         | Some x when form = "8-K" && c = cik && x <= d && d - x <= 22 -> Some (dt, acc)
+         | _ -> None)
+      rows
+    |> List.sort (fun a b -> compare b a)
+    |> List.map snd
+;;
+
+let release_ok ~filing_accept (sub : submission) =
+  match sub.form, sub.acceptance with
+  | Some "8-K", Some release ->
+    if List.mem "2.02" sub.items
+    then pit_check ~release ~filing:filing_accept
+    else Error "8-K without Item 2.02"
+  | Some "8-K", None -> Error "8-K without acceptance stamp"
+  | _ -> Error "not an 8-K"
 ;;

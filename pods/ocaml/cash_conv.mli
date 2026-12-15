@@ -1,8 +1,10 @@
 (** Astra Run 2 Rank 2: does the 10-Q/10-K reveal cash-conversion or working-capital
     information that the preceding 8-K Item 2.02 earnings release did not?
 
-    Frozen before any EDGAR request. Inputs are SEC documents only (daily form indexes,
-    company submissions JSON, full-submission SGML, HTML and inline XBRL); no prices.
+    Frozen before any EDGAR request. Inputs are point-in-time SEC documents only: daily
+    form indexes dated before 2026-11-01, filing index pages, full-submission SGML and the
+    10-Q/10-K inline XBRL. No prices, returns or volumes; no live submissions JSON (it
+    lists post-embargo filings and carries current, not as-of, metadata).
     Method and results: audit/context/2026-12-15-cash-conversion-blind-audit.md. *)
 
 (** {1 Calendar and point-in-time order} *)
@@ -13,7 +15,7 @@ val days_of_date : string -> int option
 (** ["June 30, 2026"], ["2026-06-30"] or ["20260630"] to days. *)
 val days_of_any_date : string -> int option
 
-(** Normalise ["20260805160512"] or ["2026-08-05T16:05:12.000Z"] to ["2026-08-05T16:05:12"].
+(** Normalise ["20260805160512"], ["2026-08-05 16:05:12"] or ["2026-08-05T16:05:12.000Z"] to ["2026-08-05T16:05:12"].
     EDGAR stamps both forms with the same Eastern clock digits, so they compare directly. *)
 val norm_timestamp : string -> string option
 
@@ -41,6 +43,8 @@ type submission =
   { acceptance : string option (** normalised *)
   ; filed : string option (** [FILED AS OF DATE], YYYYMMDD *)
   ; form : string option
+  ; items : string list
+    (** 8-K item numbers, from [ITEM INFORMATION:] titles or [<ITEMS>] lines *)
   ; documents : document list
   }
 
@@ -134,6 +138,7 @@ type filing =
   ; supplier_finance_active : bool
   ; shell : bool option
   ; filer_category : string option
+  ; exchanges : string list (** dei:SecurityExchangeName as displayed on the cover *)
   }
 
 (** From a 10-Q/10-K primary document (inline XBRL HTML). *)
@@ -143,8 +148,14 @@ val extract_filing : string -> filing
     standard-adoption boilerplate. *)
 val active_mention : string -> string list -> bool
 
-(** {1 Rules} *)
+(** {1 Rules}
 
+    Primary count: pairs whose 10-Q/10-K carries material cash-conversion information
+    that is in neither the release nor the 20-line {!screen} (a [structural] flag).
+    Secondary count: any flag, including information that is new only relative to the
+    release. Unusable pairs count in the denominator. *)
+
+(** What the release alone says. *)
 type baseline =
   { b_ni : float option
   ; b_cfo : float option
@@ -153,68 +164,107 @@ type baseline =
   ; b_flag : bool (** release itself shows weak conversion *)
   }
 
-(** The strong 20-line baseline: what the release alone says. *)
 val baseline : release -> baseline
+
+(** The strong 20-line baseline: a ratio screen over tagged statement values at filing
+    receipt (CFO/NI, accruals, earnings and revenue growth, AR and inventory growth). The
+    announcement return is left out: this audit reads no market data. *)
+type screen =
+  { s_conv : float option (** CFO / NI when NI > 0 *)
+  ; s_accruals : float option (** (NI - CFO) / assets *)
+  ; s_ni_growth : float option
+  ; s_rev_growth : float option
+  ; s_ar_growth : float option (** vs the comparative balance sheet *)
+  ; s_inv_growth : float option
+  ; s_weak : bool (** CFO/NI < 0.5 or accruals >= 5 % of assets *)
+  ; s_bloat : bool
+    (** AR or inventory up >= 1 % of assets and >= 20 pp beyond revenue growth *)
+  }
+
+val screen : filing -> screen
 
 type flag =
   | Cash_flow_reveal
   (** release had no CFO/FCF; filing shows a conversion gap or WC swing *)
   | Balance_sheet_reveal (** release lacked AR/inventory; filing shows bloat *)
-  | Financing_program (** active factoring/securitisation/supplier finance, unmentioned *)
-  | Restructuring_cash (** non-GAAP release; material restructuring cash in filing *)
+  | Financing_program
+  (** active factoring/securitisation/supplier finance, unmentioned in the release;
+      a tagged supplier-finance obligation must be >= 0.5 % of assets *)
+  | Acquisition_distortion
+  (** the screen reads bloat while acquisitions paid >= 1 % of assets *)
+  | Deferred_revenue
+  (** release lacks deferred revenue; its change >= max(25 % |CFO|, 1 % assets) *)
+  | Restructuring_cash
+  (** non-GAAP release; restructuring cash >= max(10 % |CFO|, 0.5 % assets) *)
   | Revision (** period-aligned CFO or net income changed after the release *)
 
 val flag_name : flag -> string
 
+(** Beyond both the release and the screen. [Cash_flow_reveal] and
+    [Balance_sheet_reveal] are not: the screen reads them from tagged values. *)
+val structural : flag -> bool
+
 type verdict =
   { usable : bool
   ; incremental : bool (** usable and at least one flag *)
+  ; structural_incremental : bool (** usable and at least one structural flag *)
   ; flags : flag list
   ; reasons : string list
   }
 
 val judge : pit:(unit, string) result -> release -> filing -> verdict
 
-(** Astra's floor: at least 27 % of pairs incremental. *)
+(** Astra's floor: at least 27 % of pairs. *)
 val viable : incremental:int -> total:int -> bool
 
-(** {1 Sampling} *)
+(** The frozen call. PASS iff at least 10 structurally flagged pairs were inspected by
+    hand and both the automated structural count and that count scaled by the hand-
+    confirmed precision ([structural * confirmed / inspected], rounded down) clear
+    {!viable}; otherwise KILL. *)
+val call : structural:int -> total:int -> confirmed:int -> inspected:int -> string
 
-type filing_ref =
-  { accession : string
-  ; ref_form : string
-  ; filing_date : string
-  ; ref_acceptance : string (** normalised *)
-  ; items : string list
-  ; primary_doc : string
-  }
+(** {1 Sampling}
 
-type issuer =
-  { cik : int
-  ; name : string
-  ; sic : int option
-  ; entity_type : string
-  ; exchanges : string list
-  ; category : string
-  ; filings : filing_ref list
-  }
+    Frame: 10-Q and 10-K rows of the daily form indexes in the audit window, in SHA-256
+    order of accession; the first row per issuer only. A row is a pair when its index page
+    passes {!sic_eligible}, an 8-K from the 21 days before passes {!release_ok}, and its
+    primary document passes {!listed} and {!doc_eligible}. *)
 
-val parse_submissions_json : string -> (issuer, string) result
-
-(** Daily [form.YYYYMMDD.idx] rows for 10-Q and 10-K: form, CIK, date, accession. *)
+(** Daily [form.YYYYMMDD.idx] rows for 10-Q, 10-K and 8-K: form, CIK, date, accession. *)
 val parse_form_index : string -> (string * int * string * string) list
 
 (** SHA-256 hex of the accession: the frame order. *)
 val order_key : string -> string
 
-(** Metadata exclusions: non-operating entities, SIC 6000-6799 (finance, insurance,
-    real estate, SPACs, REITs, funds), SIC 9995 and missing SIC, and issuers not listed
-    on Nasdaq, NYSE or NYSE American. *)
-val meta_eligible : issuer -> (unit, string) result
+(** A filing's [-index.htm] page. *)
+type index_page =
+  { ip_accept : string option (** normalised [Accepted] stamp *)
+  ; ip_form : string option
+  ; ip_period : string option
+  ; ip_sic : int option
+  ; ip_primary : string option (** [/Archives/edgar/data/...htm] of the form's row *)
+  }
 
-(** Document exclusions: shell companies; large accelerated filers with assets above
-    $10bn; non-accelerated filers with assets below $50m. Unknown values keep the pair. *)
-val doc_eligible : category:string -> filing -> (unit, string) result
+val parse_index_page : string -> index_page
 
-(** Latest 8-K with Item 2.02 accepted in [[t - 21d, t)] of the filing. *)
-val match_release : issuer -> filing_ref -> filing_ref option
+(** SIC 6000-6799 (finance, insurance, real estate, SPACs, REITs, funds), 9995 and
+    missing SIC are excluded. *)
+val sic_eligible : int option -> (unit, string) result
+
+(** The cover lists a class on Nasdaq or NYSE (including NYSE American). *)
+val listed : filing -> (unit, string) result
+
+(** Shell companies; large accelerated filers with assets above $10bn; non-accelerated
+    filers with assets below $50m. Unknown values keep the pair. *)
+val doc_eligible : filing -> (unit, string) result
+
+(** 8-K accessions of the CIK in the index rows dated within 22 days before [date]
+    (inclusive), latest first. *)
+val release_candidates
+  :  (string * int * string * string) list
+  -> cik:int
+  -> date:string
+  -> string list
+
+(** An 8-K with Item 2.02 that passes {!pit_check} against the filing's acceptance. *)
+val release_ok : filing_accept:string -> submission -> (unit, string) result
