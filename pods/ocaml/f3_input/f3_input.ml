@@ -1,0 +1,528 @@
+(* Checked decision boundary for F3; see f3_input.mli for the contract. The
+   invariant this file keeps: a [checked] value exists only when every frozen
+   roster fund and every roster underlying's ADV appeared exactly once, with
+   issuer-consistent signed exposure, prior-close dating and a receipt at or
+   before the decision. *)
+
+type issuer = F3_reset.issuer =
+  | Graniteshares
+  | Direxion
+
+type roster_entry =
+  { ticker : string
+  ; issuer : issuer
+  ; underlying : string
+  ; lev : float
+  }
+
+let gs ticker underlying = { ticker; issuer = Graniteshares; underlying; lev = 2. }
+let bull ticker underlying = { ticker; issuer = Direxion; underlying; lev = 2. }
+let bear ticker underlying = { ticker; issuer = Direxion; underlying; lev = -1. }
+
+(* Reconciliation row 1: +2 x9, -1 x6, no -2 fund. *)
+let frozen_roster =
+  [ gs "NVDL" "NVDA"
+  ; gs "TSLR" "TSLA"
+  ; gs "CONL" "COIN"
+  ; bull "NVDU" "NVDA"
+  ; bear "NVDD" "NVDA"
+  ; bull "TSLL" "TSLA"
+  ; bear "TSLS" "TSLA"
+  ; bull "AAPU" "AAPL"
+  ; bear "AAPD" "AAPL"
+  ; bull "MSFU" "MSFT"
+  ; bear "MSFD" "MSFT"
+  ; bull "AMZU" "AMZN"
+  ; bear "AMZD" "AMZN"
+  ; bull "GGLL" "GOOGL"
+  ; bear "GGLS" "GOOGL"
+  ]
+;;
+
+let roster_underlyings =
+  List.fold_left
+    (fun acc e -> if List.mem e.underlying acc then acc else acc @ [ e.underlying ])
+    []
+    frozen_roster
+;;
+
+let header_underlying_count = 6
+
+type date =
+  { year : int
+  ; month : int
+  ; day : int
+  }
+
+type instant = int
+
+type swap_field =
+  | Nport_val_usd
+  | Nport_notional_amt
+  | Gs_daily_market_notional
+  | Dx_daily_market_value
+
+type swap_amount =
+  { field : swap_field
+  ; amount : float
+  }
+
+type dating =
+  | Dated of
+      { as_of : date
+      ; effective : date
+      }
+  | Unverified_dating of string
+
+type fund_input =
+  { f_ticker : string
+  ; f_issuer : issuer
+  ; f_underlying : string
+  ; f_lev : float
+  ; net_assets : float
+  ; direct_equity : float
+  ; swaps : swap_amount list
+  ; dating : dating
+  ; received : instant option
+  }
+
+type adv_input =
+  { adv_underlying : string
+  ; adv : float
+  ; adv_received : instant option
+  }
+
+type decision =
+  { session : date
+  ; prior_close : date
+  ; at : instant
+  }
+
+type field_problem =
+  | Fair_value
+  | Inception_notional
+  | Unresolved_semantics
+  | Other_issuer_field
+
+type issue =
+  | Invalid_decision of string
+  | Unknown_ticker of string
+  | Duplicate_ticker of string
+  | Missing_fund of string
+  | Wrong_issuer of
+      { ticker : string
+      ; expected : issuer
+      ; got : issuer
+      }
+  | Wrong_underlying of
+      { ticker : string
+      ; expected : string
+      ; got : string
+      }
+  | Wrong_leverage of
+      { ticker : string
+      ; expected : float
+      ; got : float
+      }
+  | Invalid_net_assets of
+      { ticker : string
+      ; value : float
+      }
+  | Invalid_amount of
+      { ticker : string
+      ; value : float
+      }
+  | Rejected_exposure_field of
+      { ticker : string
+      ; field : swap_field
+      ; problem : field_problem
+      }
+  | Exposure_sign_mismatch of
+      { ticker : string
+      ; lev : float
+      ; exposure : float
+      }
+  | Unverified_dates of
+      { ticker : string
+      ; note : string
+      }
+  | Invalid_date of
+      { ticker : string
+      ; date : date
+      }
+  | As_of_mismatch of
+      { ticker : string
+      ; as_of : date
+      ; expected : date
+      }
+  | Effective_mismatch of
+      { ticker : string
+      ; effective : date
+      ; expected : date
+      }
+  | Unknown_receipt of string
+  | Received_after_decision of
+      { subject : string
+      ; received : instant
+      ; decision : instant
+      }
+  | Unknown_adv_underlying of string
+  | Duplicate_adv of string
+  | Missing_adv of string
+  | Invalid_adv of
+      { underlying : string
+      ; value : float
+      }
+
+type note =
+  | Header_underlying_count_mismatch of
+      { header : int
+      ; rows : int
+      ; underlyings : string list
+      }
+
+type cfund =
+  { entry : roster_entry
+  ; a0 : float
+  ; exposure : float
+  }
+
+type checked =
+  { funds : cfund list (* roster order, so sums do not depend on input order *)
+  ; advs : (string * float) list
+  ; notes : note list
+  }
+
+(* ---- Rendering ---- *)
+
+let issuer_name = function
+  | Graniteshares -> "graniteshares"
+  | Direxion -> "direxion"
+;;
+
+let field_name = function
+  | Nport_val_usd -> "nport_val_usd"
+  | Nport_notional_amt -> "nport_notional_amt"
+  | Gs_daily_market_notional -> "gs_daily_market_notional"
+  | Dx_daily_market_value -> "dx_daily_market_value"
+;;
+
+let problem_name = function
+  | Fair_value -> "fair_value"
+  | Inception_notional -> "inception_notional"
+  | Unresolved_semantics -> "unresolved_semantics"
+  | Other_issuer_field -> "other_issuer_field"
+;;
+
+let date_string d = Printf.sprintf "%04d-%02d-%02d" d.year d.month d.day
+let g = Printf.sprintf "%.17g"
+
+let issue_code = function
+  | Invalid_decision _ -> "invalid_decision"
+  | Unknown_ticker _ -> "unknown_ticker"
+  | Duplicate_ticker _ -> "duplicate_ticker"
+  | Missing_fund _ -> "missing_fund"
+  | Wrong_issuer _ -> "wrong_issuer"
+  | Wrong_underlying _ -> "wrong_underlying"
+  | Wrong_leverage _ -> "wrong_leverage"
+  | Invalid_net_assets _ -> "invalid_net_assets"
+  | Invalid_amount _ -> "invalid_amount"
+  | Rejected_exposure_field _ -> "rejected_exposure_field"
+  | Exposure_sign_mismatch _ -> "exposure_sign_mismatch"
+  | Unverified_dates _ -> "unverified_dates"
+  | Invalid_date _ -> "invalid_date"
+  | As_of_mismatch _ -> "as_of_mismatch"
+  | Effective_mismatch _ -> "effective_mismatch"
+  | Unknown_receipt _ -> "unknown_receipt"
+  | Received_after_decision _ -> "received_after_decision"
+  | Unknown_adv_underlying _ -> "unknown_adv_underlying"
+  | Duplicate_adv _ -> "duplicate_adv"
+  | Missing_adv _ -> "missing_adv"
+  | Invalid_adv _ -> "invalid_adv"
+;;
+
+let subject_detail = function
+  | Invalid_decision s -> "decision", s
+  | Unknown_ticker t | Duplicate_ticker t | Missing_fund t -> t, ""
+  | Wrong_issuer { ticker; expected; got } ->
+    ticker, Printf.sprintf "expected=%s got=%s" (issuer_name expected) (issuer_name got)
+  | Wrong_underlying { ticker; expected; got } ->
+    ticker, Printf.sprintf "expected=%s got=%s" expected got
+  | Wrong_leverage { ticker; expected; got } ->
+    ticker, Printf.sprintf "expected=%s got=%s" (g expected) (g got)
+  | Invalid_net_assets { ticker; value } | Invalid_amount { ticker; value } ->
+    ticker, "value=" ^ g value
+  | Rejected_exposure_field { ticker; field; problem } ->
+    ticker, Printf.sprintf "field=%s problem=%s" (field_name field) (problem_name problem)
+  | Exposure_sign_mismatch { ticker; lev; exposure } ->
+    ticker, Printf.sprintf "lev=%s exposure=%s" (g lev) (g exposure)
+  | Unverified_dates { ticker; note } -> ticker, note
+  | Invalid_date { ticker; date } ->
+    ticker, Printf.sprintf "date=%d-%d-%d" date.year date.month date.day
+  | As_of_mismatch { ticker; as_of; expected } ->
+    ( ticker
+    , Printf.sprintf "as_of=%s expected=%s" (date_string as_of) (date_string expected) )
+  | Effective_mismatch { ticker; effective; expected } ->
+    ( ticker
+    , Printf.sprintf
+        "effective=%s expected=%s"
+        (date_string effective)
+        (date_string expected) )
+  | Unknown_receipt s -> s, ""
+  | Received_after_decision { subject; received; decision } ->
+    subject, Printf.sprintf "received=%d decision=%d" received decision
+  | Unknown_adv_underlying u | Duplicate_adv u | Missing_adv u -> u, ""
+  | Invalid_adv { underlying; value } -> underlying, "value=" ^ g value
+;;
+
+(* Tabs and newlines inside caller-supplied strings would break the TSV. *)
+let clean s = String.map (fun c -> if c = '\t' || c = '\n' || c = '\r' then ' ' else c) s
+
+let issue_to_tsv i =
+  let subject, detail = subject_detail i in
+  String.concat "\t" [ issue_code i; clean subject; clean detail ]
+;;
+
+let note_to_tsv = function
+  | Header_underlying_count_mismatch { header; rows; underlyings } ->
+    String.concat
+      "\t"
+      [ "header_underlying_count_mismatch"
+      ; "roster"
+      ; Printf.sprintf
+          "header=%d rows=%d underlyings=%s"
+          header
+          rows
+          (String.concat "," underlyings)
+      ]
+;;
+
+(* ---- Checks ---- *)
+
+let compare_date a b = compare (a.year, a.month, a.day) (b.year, b.month, b.day)
+let leap y = (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0
+
+let valid_date d =
+  let days =
+    match d.month with
+    | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+    | 4 | 6 | 9 | 11 -> 30
+    | 2 -> if leap d.year then 29 else 28
+    | _ -> 0
+  in
+  d.year >= 1 && d.day >= 1 && d.day <= days
+;;
+
+(* Issuer-specific meaning of each field (reconciliation section 3 and row 3).
+   Ok means the amount is signed underlying exposure in USD. *)
+let field_status issuer field =
+  match issuer, field with
+  | Graniteshares, (Nport_val_usd | Gs_daily_market_notional) -> Ok ()
+  | Graniteshares, Nport_notional_amt -> Error Inception_notional
+  | Graniteshares, Dx_daily_market_value -> Error Other_issuer_field
+  | Direxion, Nport_notional_amt -> Ok ()
+  | Direxion, Nport_val_usd -> Error Fair_value
+  | Direxion, Dx_daily_market_value -> Error Unresolved_semantics
+  | Direxion, Gs_daily_market_notional -> Error Other_issuer_field
+;;
+
+let sign x = if x > 0. then 1 else if x < 0. then -1 else 0
+let find_roster t = List.find_opt (fun e -> e.ticker = t) frozen_roster
+
+let counts key xs =
+  let h = Hashtbl.create 16 in
+  List.iter
+    (fun x ->
+       let k = key x in
+       Hashtbl.replace h k (1 + Option.value (Hashtbl.find_opt h k) ~default:0))
+    xs;
+  h
+;;
+
+let exposure_of f =
+  f.direct_equity +. List.fold_left (fun a s -> a +. s.amount) 0. f.swaps
+;;
+
+let check_fund d add (e : roster_entry) f =
+  let t = f.f_ticker in
+  if f.f_issuer <> e.issuer
+  then add (Wrong_issuer { ticker = t; expected = e.issuer; got = f.f_issuer });
+  if f.f_underlying <> e.underlying
+  then
+    add (Wrong_underlying { ticker = t; expected = e.underlying; got = f.f_underlying });
+  if not (Float.equal f.f_lev e.lev)
+  then add (Wrong_leverage { ticker = t; expected = e.lev; got = f.f_lev });
+  if not (Float.is_finite f.net_assets && f.net_assets > 0.)
+  then add (Invalid_net_assets { ticker = t; value = f.net_assets });
+  let finite = ref true
+  and accepted = ref true in
+  let amount v =
+    if not (Float.is_finite v)
+    then (
+      finite := false;
+      add (Invalid_amount { ticker = t; value = v }))
+  in
+  amount f.direct_equity;
+  List.iter
+    (fun s ->
+       amount s.amount;
+       (* Map by the roster issuer: a mislabelled issuer must not unlock the
+          other issuer's field semantics. *)
+       match field_status e.issuer s.field with
+       | Ok () -> ()
+       | Error problem ->
+         accepted := false;
+         add (Rejected_exposure_field { ticker = t; field = s.field; problem }))
+    f.swaps;
+  if !finite && !accepted
+  then (
+    let x = exposure_of f in
+    if sign x <> sign e.lev
+    then add (Exposure_sign_mismatch { ticker = t; lev = e.lev; exposure = x }));
+  (match f.dating with
+   | Unverified_dating note -> add (Unverified_dates { ticker = t; note })
+   | Dated { as_of; effective } ->
+     let ok_as_of = valid_date as_of
+     and ok_effective = valid_date effective in
+     if not ok_as_of then add (Invalid_date { ticker = t; date = as_of });
+     if not ok_effective then add (Invalid_date { ticker = t; date = effective });
+     if ok_as_of && compare_date as_of d.prior_close <> 0
+     then add (As_of_mismatch { ticker = t; as_of; expected = d.prior_close });
+     if ok_effective && compare_date effective d.session <> 0
+     then add (Effective_mismatch { ticker = t; effective; expected = d.session }));
+  match f.received with
+  | None -> add (Unknown_receipt t)
+  | Some r ->
+    if r > d.at
+    then add (Received_after_decision { subject = t; received = r; decision = d.at })
+;;
+
+let check_adv d add a =
+  let u = a.adv_underlying in
+  if not (List.mem u roster_underlyings)
+  then add (Unknown_adv_underlying u)
+  else (
+    if not (Float.is_finite a.adv && a.adv > 0.)
+    then add (Invalid_adv { underlying = u; value = a.adv });
+    let subject = "ADV " ^ u in
+    match a.adv_received with
+    | None -> add (Unknown_receipt subject)
+    | Some r ->
+      if r > d.at
+      then add (Received_after_decision { subject; received = r; decision = d.at }))
+;;
+
+let header_notes =
+  let rows = List.length roster_underlyings in
+  if rows = header_underlying_count
+  then []
+  else
+    [ Header_underlying_count_mismatch
+        { header = header_underlying_count; rows; underlyings = roster_underlyings }
+    ]
+;;
+
+let check d funds advs =
+  let issues = ref [] in
+  let add i = issues := i :: !issues in
+  let ok_session = valid_date d.session
+  and ok_prior = valid_date d.prior_close in
+  if not ok_session then add (Invalid_decision "session is not a calendar date");
+  if not ok_prior then add (Invalid_decision "prior_close is not a calendar date");
+  if ok_session && ok_prior && compare_date d.prior_close d.session >= 0
+  then add (Invalid_decision "prior_close is not before session");
+  let tickers = counts (fun f -> f.f_ticker) funds in
+  Hashtbl.iter (fun t n -> if n > 1 then add (Duplicate_ticker t)) tickers;
+  List.iter
+    (fun e -> if not (Hashtbl.mem tickers e.ticker) then add (Missing_fund e.ticker))
+    frozen_roster;
+  List.iter
+    (fun f ->
+       match find_roster f.f_ticker with
+       | None -> add (Unknown_ticker f.f_ticker)
+       | Some e -> check_fund d add e f)
+    funds;
+  let underlyings = counts (fun a -> a.adv_underlying) advs in
+  Hashtbl.iter
+    (fun u n -> if n > 1 && List.mem u roster_underlyings then add (Duplicate_adv u))
+    underlyings;
+  List.iter
+    (fun u -> if not (Hashtbl.mem underlyings u) then add (Missing_adv u))
+    roster_underlyings;
+  List.iter (check_adv d add) advs;
+  match !issues with
+  | [] ->
+    let funds =
+      List.map
+        (fun e ->
+           let f = List.find (fun f -> f.f_ticker = e.ticker) funds in
+           { entry = e; a0 = f.net_assets; exposure = exposure_of f })
+        frozen_roster
+    and advs =
+      List.map
+        (fun u -> u, (List.find (fun a -> a.adv_underlying = u) advs).adv)
+        roster_underlyings
+    in
+    Ok { funds; advs; notes = header_notes }
+  | issues ->
+    let keyed = List.map (fun i -> issue_to_tsv i, i) issues in
+    Error (List.map snd (List.sort_uniq (fun (a, _) (b, _) -> compare a b) keyed))
+;;
+
+let unresolved c = c.notes
+
+(* ---- Ranking on checked input only ---- *)
+
+let beta0 c t =
+  match List.find_opt (fun f -> f.entry.ticker = t) c.funds with
+  | Some f -> f.exposure /. f.a0
+  | None -> invalid_arg ("F3_input.beta0: ticker outside the roster: " ^ t)
+;;
+
+let group c u =
+  match List.assoc_opt u c.advs with
+  | None -> invalid_arg ("F3_input: underlying outside the roster: " ^ u)
+  | Some adv ->
+    ( adv
+    , List.filter_map
+        (fun f ->
+           if f.entry.underlying = u
+           then
+             Some
+               { F3_reset.ticker = f.entry.ticker
+               ; lev = f.entry.lev
+               ; a0 = f.a0
+               ; beta0 = f.exposure /. f.a0
+               }
+           else None)
+        c.funds )
+;;
+
+let delta_s c u ~r_a ~r_late =
+  if not (Float.is_finite r_a && Float.is_finite r_late)
+  then invalid_arg "F3_input.delta_s: non-finite return";
+  let adv, funds = group c u in
+  F3_reset.delta_s ~adv ~r_a ~r_late funds
+;;
+
+let stress_radius c u =
+  let adv, funds = group c u in
+  F3_reset.stress_radius ~adv funds
+;;
+
+type leg =
+  { leg_underlying : string
+  ; r_a : float
+  ; r_late : float
+  }
+
+let rank_survives c ~x ~y =
+  if x.leg_underlying = y.leg_underlying
+  then invalid_arg "F3_input.rank_survives: both legs reference one underlying";
+  let ds l = delta_s c l.leg_underlying ~r_a:l.r_a ~r_late:l.r_late in
+  F3_reset.rank_survives
+    ~ds_x:(ds x)
+    ~j_x:(stress_radius c x.leg_underlying)
+    ~ds_y:(ds y)
+    ~j_y:(stress_radius c y.leg_underlying)
+;;
