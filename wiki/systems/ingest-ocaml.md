@@ -49,7 +49,7 @@ A kill is not a power cut: the page cache survives it, so these tests show the o
 - the writer lock refuses the other language's recorder, and a SIGKILL releases it;
 - both readers give the same rows and last polls.
 
-It runs in the `ingest-ocaml` check, which carries the image's Python (`pythonFor`) and `ingest/{__init__,live,datalayer}.py` for it. Locally it needs `python3` with httpx, or `$MM_PYTHON`. It shows the store crossing the cut, not the cut itself: no image, StatefulSet, mirror or live endpoint is involved, so the plan's rehearsal Job and `accept` remain.
+It runs in the `ingest-ocaml` check, which carries the image's Python (`pythonFor`) and `ingest/{__init__,live,datalayer}.py` for it. Locally it needs `python3` with httpx, or `$MM_PYTHON`. The kill schedule's seed is printed; `HANDOFF_SEED=<seed>` reruns it (the schedule, not the processes' exact timing). It shows the store crossing the cut, not the cut itself: no image, StatefulSet, mirror or live endpoint is involved, so the plan's rehearsal Job and `accept` remain.
 
 ## Form 4 (`form4.ml`)
 

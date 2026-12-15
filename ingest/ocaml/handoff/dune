@@ -1,7 +1,7 @@
 ; The Python -> OCaml -> Python store handoff of the datalayer cutover, rehearsed offline on one disposable
 ; directory with the real recorders of both languages (handoff_test.ml's header). It needs a Python with
 ; httpx ($MM_PYTHON, else python3 on PATH) and the repository's ingest/ modules ($INGEST_REPO, else the
-; checkout around the build directory).
+; checkout around the build directory). $HANDOFF_SEED reruns a printed seed.
 
 (test
  (name handoff_test)
@@ -9,5 +9,6 @@
   ../mmingest.exe
   ../datalayer_crash_child.exe
   (env_var INGEST_REPO)
-  (env_var MM_PYTHON))
+  (env_var MM_PYTHON)
+  (env_var HANDOFF_SEED))
  (libraries ingest support unix yojson digestif.c))

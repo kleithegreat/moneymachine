@@ -27,9 +27,22 @@ open Support
 module D = Ingest.Datalayer
 module L = Ingest.Live
 
+(* The kill schedule's seed: $HANDOFF_SEED to rerun a printed one, else random. It fixes the test's own
+   choices (when each kill comes after the rows it waits for), not the processes' timing, so a rerun
+   repeats the schedule and its landing points only roughly. *)
 let () =
-  Random.self_init ();
-  let seed = Random.bits () in
+  let seed =
+    match Sys.getenv_opt "HANDOFF_SEED" with
+    | None | Some "" ->
+      Random.self_init ();
+      Random.bits ()
+    | Some s ->
+      (match int_of_string_opt s with
+       | Some n -> n
+       | None ->
+         Printf.eprintf "HANDOFF_SEED is not an integer: %S\n%!" s;
+         exit 2)
+  in
   Printf.printf "seed %d\n%!" seed;
   Random.init seed
 ;;
