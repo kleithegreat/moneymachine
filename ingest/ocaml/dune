@@ -2,7 +2,19 @@
 
 (library
  (name ingest)
- (modules pyjson live terms net httpq datalayer compute lz4 sigv4 s3 archive)
+ (modules
+  pyjson
+  live
+  terms
+  net
+  httpq
+  datalayer
+  compute
+  lz4
+  sigv4
+  s3
+  archive
+  form4)
  (libraries unix threads.posix yojson digestif.c zip curl re otoml xmlm)
  (foreign_stubs
   (language c)
@@ -21,14 +33,22 @@
  (libraries unix))
 
 (tests
- (names terms_test live_test httpq_test datalayer_test archive_test s3_test)
+ (names
+  terms_test
+  live_test
+  httpq_test
+  datalayer_test
+  archive_test
+  s3_test
+  form4_test)
  (modules
   terms_test
   live_test
   httpq_test
   datalayer_test
   archive_test
-  s3_test)
+  s3_test
+  form4_test)
  (deps
   (env_var INGEST_REPO)
   (env_var MM_DUCKDB))
