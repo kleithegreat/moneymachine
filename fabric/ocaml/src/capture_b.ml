@@ -2096,3 +2096,422 @@ let capture_sweep_missing
     in
     Ok (rows, rows))
 ;;
+
+(* EDGAR nightly master index ([daily-index/.../master.YYYYMMDD.idx] or [full-index/.../master.idx]):
+   every filing disseminated for a date, used to find filings the 100-item getcurrent feed never
+   showed (audit/context/2026-12-15-study-b-terms.md). *)
+
+type master_index_row =
+  { cik : string
+  ; company : string
+  ; form : string
+  ; date_filed : Date.t
+  ; accession : string
+  ; file_name : string
+  }
+[@@deriving sexp_of, equal, compare]
+
+type master_index =
+  { last_data_received : Date.t option
+  ; rows : master_index_row list
+  }
+[@@deriving sexp_of, equal, compare]
+
+let master_index_header = "CIK|Company Name|Form Type|Date Filed|File Name"
+
+let month_names =
+  [ "january"
+  ; "february"
+  ; "march"
+  ; "april"
+  ; "may"
+  ; "june"
+  ; "july"
+  ; "august"
+  ; "september"
+  ; "october"
+  ; "november"
+  ; "december"
+  ]
+;;
+
+(* "December 14, 2026", as the index preamble prints its "Last Data Received". *)
+let parse_long_date raw =
+  let invalid () = Error (sprintf "invalid date: %S" raw) in
+  match
+    String.split (String.strip raw) ~on:' ' |> List.filter ~f:(Fn.non String.is_empty)
+  with
+  | [ month; day; year ] ->
+    let day = String.chop_suffix_if_exists day ~suffix:"," in
+    (match
+       List.findi month_names ~f:(fun _ m -> String.equal m (String.lowercase month))
+     with
+     | Some (i, _) when is_all_digits day && is_all_digits year && String.length year = 4
+       ->
+       (try
+          Ok
+            (Date.create_exn
+               ~y:(Int.of_string year)
+               ~m:(Month.of_int_exn (i + 1))
+               ~d:(Int.of_string day))
+        with
+        | _ -> invalid ())
+     | _ -> invalid ())
+  | _ -> invalid ()
+;;
+
+(* Daily indexes print YYYYMMDD, full and quarterly indexes YYYY-MM-DD. *)
+let parse_index_date raw =
+  if String.length raw = 8 && is_all_digits raw
+  then
+    parse_iso_date_strict
+      (sprintf
+         "%s-%s-%s"
+         (String.sub raw ~pos:0 ~len:4)
+         (String.sub raw ~pos:4 ~len:2)
+         (String.sub raw ~pos:6 ~len:2))
+  else parse_iso_date_strict raw
+;;
+
+(* The path names the row's own filer: edgar/data/<CIK>/<accession>.txt. *)
+let parse_index_file_name file_name =
+  match String.chop_prefix file_name ~prefix:"edgar/data/" with
+  | None -> None
+  | Some rest ->
+    (match String.split rest ~on:'/' with
+     | [ dir; base ] ->
+       (match String.chop_suffix base ~suffix:".txt" with
+        | Some acc
+          when String.length acc = 20
+               && Option.equal String.equal (find_accession_in_text acc) (Some acc) ->
+          Option.map (pad_cik dir) ~f:(fun cik -> cik, acc)
+        | _ -> None)
+     | _ -> None)
+;;
+
+let parse_master_index_row ~line_no line =
+  let fail msg = Error (sprintf "line %d: %s" line_no msg) in
+  let fields = String.split line ~on:'|' |> List.map ~f:(fun f -> String.strip f) in
+  let n = List.length fields in
+  if n < 5
+  then fail (sprintf "expected 5 '|'-separated fields, got %d" n)
+  else (
+    (* A company name may itself hold '|': the fixed fields are the first and the last three. *)
+    let cik_raw = List.hd_exn fields in
+    let form = List.nth_exn fields (n - 3) in
+    let date_raw = List.nth_exn fields (n - 2) in
+    let file_name = List.nth_exn fields (n - 1) in
+    let company = List.sub fields ~pos:1 ~len:(n - 4) |> String.concat ~sep:"|" in
+    match pad_cik cik_raw, parse_index_date date_raw, parse_index_file_name file_name with
+    | None, _, _ -> fail (sprintf "invalid CIK %S" cik_raw)
+    | _, Error msg, _ -> fail msg
+    | _, _, None ->
+      fail (sprintf "file name is not edgar/data/<CIK>/<accession>.txt: %S" file_name)
+    | Some cik, Ok date_filed, Some (dir_cik, accession) ->
+      if String.is_empty form
+      then fail "empty form type"
+      else if not (String.equal dir_cik cik)
+      then fail (sprintf "file name CIK differs from row CIK %s: %S" cik file_name)
+      else Ok { cik; company; form; date_filed; accession; file_name })
+;;
+
+let is_dashed_rule line =
+  let r = String.strip line in
+  String.length r >= 3 && String.for_all r ~f:(Char.equal '-')
+;;
+
+let parse_master_index raw =
+  let open Result.Let_syntax in
+  let rec preamble line_no last_data_received = function
+    | [] -> Error (sprintf "missing master index header %S" master_index_header)
+    | line :: rest ->
+      let line = String.rstrip line in
+      if String.equal line master_index_header
+      then (
+        match rest with
+        | rule :: body when is_dashed_rule rule ->
+          Ok (last_data_received, line_no + 2, body)
+        | _ ->
+          Error (sprintf "line %d: expected a dashed rule after the header" (line_no + 1)))
+      else (
+        match String.chop_prefix line ~prefix:"Last Data Received:" with
+        | None -> preamble (line_no + 1) last_data_received rest
+        | Some v ->
+          (match parse_long_date v with
+           | Ok d -> preamble (line_no + 1) (Some d) rest
+           | Error msg -> Error (sprintf "line %d: %s" line_no msg)))
+  in
+  let%bind last_data_received, first_line_no, body =
+    preamble 1 None (String.split_lines raw)
+  in
+  let%bind rows =
+    List.filter_mapi body ~f:(fun i line ->
+      if String.is_empty (String.strip line)
+      then None
+      else Some (parse_master_index_row ~line_no:(first_line_no + i) line))
+    |> Result.all
+  in
+  let%bind (_ : String.Set.t) =
+    List.fold_result rows ~init:String.Set.empty ~f:(fun seen (r : master_index_row) ->
+      let key = r.accession ^ "|" ^ r.cik in
+      if Set.mem seen key
+      then Error (sprintf "duplicate master index row for %s, CIK %s" r.accession r.cik)
+      else Ok (Set.add seen key))
+  in
+  Ok { last_data_received; rows }
+;;
+
+let is_ownership_form form =
+  match String.uppercase (String.strip form) with
+  | "3" | "4" | "5" | "3/A" | "4/A" | "5/A" -> true
+  | _ -> false
+;;
+
+let reg_st_deemed_filing_date
+      ?(is_business_day = is_sec_business_day)
+      ~form
+      acceptance_utc_ns
+  =
+  let date, hour, minute, second, nanosecond, _ = utc_ns_to_et acceptance_utc_ns in
+  let deadline_hour, deadline_minute = if is_ownership_form form then 22, 0 else 17, 30 in
+  let after_deadline =
+    hour > deadline_hour
+    || (hour = deadline_hour
+        && (minute > deadline_minute
+            || (minute = deadline_minute && (second > 0 || nanosecond > 0))))
+  in
+  if is_business_day date && not after_deadline
+  then date
+  else next_business_day ~is_business_day date
+;;
+
+let getcurrent_type_matches ~type_ form =
+  String.is_prefix
+    (String.uppercase (String.strip form))
+    ~prefix:(String.uppercase (String.strip type_))
+;;
+
+type feed_sighting =
+  { entry : edgar_entry
+  ; updated_utc_ns : int64
+  ; acceptance_utc_ns : int64 option
+  ; first_receipt_utc_ns : int64
+  }
+[@@deriving sexp_of, equal, compare]
+
+let feed_sighting_of_row (row : ledger_row) entry =
+  let open Result.Let_syntax in
+  let%bind updated_utc_ns = parse_timestamp_utc_ns entry.updated in
+  let%map acceptance_utc_ns =
+    match entry.acceptance_datetime with
+    | None -> Ok None
+    | Some raw -> parse_acceptance_datetime_utc_ns raw >>| Option.some
+  in
+  { entry
+  ; updated_utc_ns
+  ; acceptance_utc_ns
+  ; first_receipt_utc_ns = row.lab_receipt_complete_utc_ns
+  }
+;;
+
+let feed_sightings_of_ledger rows =
+  let open Result.Let_syntax in
+  let%map sightings =
+    List.filter_map rows ~f:(fun (row : ledger_row) ->
+      match row.source, row.state, row.summary with
+      | Edgar_getcurrent, (Unchanged | Modified), Summary_edgar_entry entry ->
+        Some (feed_sighting_of_row row entry)
+      | _ -> None)
+    |> Result.all
+  in
+  (* The earliest sighting of each accession; ties keep the first in ledger order. *)
+  List.fold sightings ~init:String.Map.empty ~f:(fun acc s ->
+    Map.update acc s.entry.accession ~f:(function
+      | Some prev when Int64.(prev.first_receipt_utc_ns <= s.first_receipt_utc_ns) -> prev
+      | _ -> s))
+  |> Map.data
+;;
+
+type index_filing =
+  { accession : string
+  ; form : string
+  ; date_filed : Date.t
+  ; ciks : string list
+  }
+[@@deriving sexp_of, equal, compare]
+
+type reconciliation_finding =
+  | Seen of
+      { filing : index_filing
+      ; first_receipt_utc_ns : int64
+      ; effective_public_utc_ns : int64
+      }
+  | Missed_by_feed of
+      { filing : index_filing
+      ; recovered_public_utc_ns : int64
+      }
+  | Filing_date_mismatch of
+      { filing : index_filing
+      ; expected_date_filed : Date.t
+      ; first_receipt_utc_ns : int64
+      }
+  | Absent_from_index of
+      { sighting : feed_sighting
+      ; deemed_filing_date : Date.t
+      }
+[@@deriving sexp_of, equal, compare]
+
+type reconciliation =
+  { covered_dates : Date.t list
+  ; off_calendar_dates : Date.t list
+  ; tracked_filings : int
+  ; seen : int
+  ; missed : int
+  ; date_mismatches : int
+  ; absent_from_index : int
+  ; findings : reconciliation_finding list
+  }
+[@@deriving sexp_of, equal, compare]
+
+(* One filing per accession: co-registrants repeat it under each CIK, in index order. *)
+let index_filings (rows : master_index_row list) =
+  let open Result.Let_syntax in
+  let%map groups =
+    List.fold_result rows ~init:String.Map.empty ~f:(fun acc (r : master_index_row) ->
+      match Map.find acc r.accession with
+      | None ->
+        Ok
+          (Map.set
+             acc
+             ~key:r.accession
+             ~data:
+               { accession = r.accession
+               ; form = r.form
+               ; date_filed = r.date_filed
+               ; ciks = [ r.cik ]
+               })
+      | Some (f : index_filing) ->
+        if String.equal f.form r.form && Date.equal f.date_filed r.date_filed
+        then Ok (Map.set acc ~key:r.accession ~data:{ f with ciks = f.ciks @ [ r.cik ] })
+        else
+          Error
+            (sprintf
+               "master index rows for %s disagree on form or date filed (%s %s, %s %s)"
+               r.accession
+               f.form
+               (Date.to_string f.date_filed)
+               r.form
+               (Date.to_string r.date_filed)))
+  in
+  Map.data groups
+;;
+
+let reconcile_master_index
+      ?(is_business_day = is_sec_business_day)
+      ~tracked_types
+      ~index_receipt_utc_ns
+      (index : master_index)
+      sightings
+  =
+  let open Result.Let_syntax in
+  let tracked form =
+    List.exists tracked_types ~f:(fun type_ -> getcurrent_type_matches ~type_ form)
+  in
+  let covered =
+    List.map index.rows ~f:(fun (r : master_index_row) -> r.date_filed)
+    @ Option.to_list index.last_data_received
+    |> Date.Set.of_list
+  in
+  let opening date = et_to_utc_ns ~date ~hour:6 ~minute:0 () in
+  (* Nothing deemed filed on a date is disseminated before 06:00 ET that date, so an index
+     received earlier means a clock fault or a misdated file. *)
+  let%bind () =
+    match Set.max_elt covered with
+    | None -> Ok ()
+    | Some latest ->
+      let%bind open_ns = opening latest in
+      if Int64.(index_receipt_utc_ns < open_ns)
+      then
+        Error
+          (sprintf
+             "index received at %s, before 06:00 ET on %s, its latest filing date"
+             (format_utc_ns_iso index_receipt_utc_ns)
+             (Date.to_string latest))
+      else Ok ()
+  in
+  let%bind filings = index_filings index.rows in
+  let filings = List.filter filings ~f:(fun (f : index_filing) -> tracked f.form) in
+  let sightings = List.filter sightings ~f:(fun s -> tracked s.entry.form) in
+  let by_accession =
+    List.map sightings ~f:(fun s -> s.entry.accession, s)
+    |> String.Map.of_alist_reduce ~f:(fun a b ->
+      if Int64.(b.first_receipt_utc_ns < a.first_receipt_utc_ns) then b else a)
+  in
+  let in_index =
+    List.map filings ~f:(fun (f : index_filing) -> f.accession) |> String.Set.of_list
+  in
+  let deemed s =
+    reg_st_deemed_filing_date
+      ~is_business_day
+      ~form:s.entry.form
+      (Option.value s.acceptance_utc_ns ~default:s.updated_utc_ns)
+  in
+  let%bind index_findings =
+    List.map filings ~f:(fun (filing : index_filing) ->
+      match Map.find by_accession filing.accession with
+      | None ->
+        let%map open_ns = opening filing.date_filed in
+        Missed_by_feed
+          { filing; recovered_public_utc_ns = Int64.max index_receipt_utc_ns open_ns }
+      | Some s ->
+        let expected = deemed s in
+        if not (Date.equal expected filing.date_filed)
+        then
+          Ok
+            (Filing_date_mismatch
+               { filing
+               ; expected_date_filed = expected
+               ; first_receipt_utc_ns = s.first_receipt_utc_ns
+               })
+        else (
+          let%map earliest =
+            match s.acceptance_utc_ns with
+            | None -> Ok s.updated_utc_ns
+            | Some acc -> reg_st_earliest_dissemination_utc_ns ~is_business_day acc
+          in
+          Seen
+            { filing
+            ; first_receipt_utc_ns = s.first_receipt_utc_ns
+            ; effective_public_utc_ns =
+                Int64.max s.first_receipt_utc_ns (Int64.max s.updated_utc_ns earliest)
+            }))
+    |> Result.all
+  in
+  let absent =
+    List.filter_map (Map.data by_accession) ~f:(fun s ->
+      let d = deemed s in
+      if Set.mem covered d && not (Set.mem in_index s.entry.accession)
+      then Some (Absent_from_index { sighting = s; deemed_filing_date = d })
+      else None)
+  in
+  let count f = List.count index_findings ~f in
+  Ok
+    { covered_dates = Set.to_list covered
+    ; off_calendar_dates = Set.to_list covered |> List.filter ~f:(Fn.non is_business_day)
+    ; tracked_filings = List.length filings
+    ; seen =
+        count (function
+          | Seen _ -> true
+          | _ -> false)
+    ; missed =
+        count (function
+          | Missed_by_feed _ -> true
+          | _ -> false)
+    ; date_mismatches =
+        count (function
+          | Filing_date_mismatch _ -> true
+          | _ -> false)
+    ; absent_from_index = List.length absent
+    ; findings = index_findings @ absent
+    }
+;;

@@ -783,6 +783,62 @@ notes = '''
 machines used to submit requests." "The SEC does not allow "unclassified" bots or automated tools to crawl the site."
 The recorder identifies itself with the human's contact identity and fetches one feed an hour; it does not crawl.'''
 
+[[sec.terms]]
+host = "www.sec.gov/cgi-bin/browse-edgar"
+url = "https://www.sec.gov/about/rss-feeds"
+retrieved = 2026-12-15
+basis = "permitting clause"
+retrieval = false
+quote = '''
+Using the Latest Filings Search, you can subscribe to all filings, or filter by company, CIK, or Form Type.
+
+Current max request rate: 10 requests/second. To ensure everyone has equitable access to SEC EDGAR content, please use
+efficient scripting. Download only what you need and please moderate requests to minimize server load.'''
+notes = '''
+Study B's `getcurrent` Atom feeds (ops/capture-b.nix), one per form type, every 60 s on weekdays 05:55 to 22:05 ET: three
+requests a minute. The first quote is the RSS page; the second is
+https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data, which also says "Please declare your
+user agent in request headers" and "The SEC does not allow botnets or automated tools to crawl the site". The poller
+sends `SEC_USER_AGENT` and fetches fixed URLs without following links.
+Unresolved: `www.sec.gov/robots.txt` (retrieved 2026-12-15) has `Disallow: /cgi-bin` under `User-agent: *`. The
+certificate rests on the feed being offered for subscription, not on robots.txt; a human may overrule it. Evidence and
+hashes: audit/context/2026-12-15-study-b-terms.md. Kept `retrieval = false` until the workload is placed.'''
+
+[clinicaltrials]
+description = '''
+# ClinicalTrials.gov API v2 (keyless; Study B prospective capture)
+
+`/api/v2/version` every 15 minutes for its `dataTimestamp` refresh clock, and `/api/v2/studies` sweeps by
+LastUpdatePostDate daily and before the Monday 10:00 ET cutoff (ops/capture-b.nix,
+wiki/research/milestone-delays/index.md). The API returns current records only, so the source is prospective only.'''
+
+[[clinicaltrials.terms]]
+host = "clinicaltrials.gov/api/v2/"
+url = "https://clinicaltrials.gov/data-api/api"
+retrieved = 2026-12-15
+basis = "official API"
+retrieval = false
+quote = '''
+Data on ClinicalTrials.gov is refreshed daily Monday through Friday, generally by 9 a.m. ET (14:00 UTC). However, to
+ensure your API requests gather the most recent data, please check the “dataTimestamp” field available at
+/api/v2/version to ensure the refresh has completed.
+
+These Terms and Conditions apply to all data obtained from ClinicalTrials.gov, independent of format and method of
+acquisition.
+
+ClinicalTrials.gov data are available to all requesters, both within and outside the United States, at no charge.'''
+notes = '''
+The first quote is the API page; the others are https://clinicaltrials.gov/about-site/terms-conditions (dated
+2023-01-31). Both pages are rendered client-side: the text was read from the site's own JavaScript bundles, whose hashes
+are in audit/context/2026-12-15-study-b-terms.md. In any publication or distribution, the terms ask us to attribute
+ClinicalTrials.gov, display the date the data were processed, and state any modifications. They also warn that "The
+ClinicalTrials.gov data carry an international copyright outside the United States", and that some data may be
+subject to third parties' copyright.
+Unresolved: `clinicaltrials.gov/robots.txt` (retrieved 2026-12-15) has `Disallow: /api/` and `Crawl-delay: 1` under
+`User-agent: *`. The certificate rests on the official API inviting clients to poll `/api/v2/version`; the poller
+fetches fixed URLs at most once a second and never crawls. A human may overrule this. Kept `retrieval = false` until
+the workload is placed.'''
+
 [wikimedia]
 description = '''
 # Wikimedia REST API pageviews (terms only; no feed yet)

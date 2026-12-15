@@ -270,3 +270,133 @@ val capture_sweep_missing
   -> lab_fetch_start_utc_ns:int64
   -> lab_receipt_complete_utc_ns:int64
   -> (ledger_row list, string) Result.t
+
+(** {1 EDGAR master index reconciliation}
+
+    The nightly EDGAR master index lists every filing disseminated for a date. The
+    [getcurrent] Atom feed shows only the latest 100 filings of a form type, so a burst
+    between two polls, or a poller outage, hides filings from it. Reconciling the index
+    against the feed's ledger rows recovers those filings, with point-in-time bounds no
+    earlier than the index's own receipt.
+
+    SEC, "Accessing EDGAR Data" (retrieved 2026-12-15): "Indexes incorporating the current
+    business day's filings are updated nightly starting about 10:00 p.m., ET; the process is
+    usually completed within a few hours. Some filing submissions that begin after 5:30 p.m.
+    ET—or 10:00 p.m. for Ownership forms 3, 4, 5—will be disseminated the next business day,
+    showing up in the following business day's index." Removals processed on later business
+    days are not reflected in earlier daily indexes. *)
+
+type master_index_row =
+  { cik : string (** Ten digits, zero-padded. *)
+  ; company : string
+  ; form : string
+  ; date_filed : Date.t
+  ; accession : string
+  ; file_name : string (** [edgar/data/<CIK>/<accession>.txt] *)
+  }
+[@@deriving sexp_of, equal, compare]
+
+type master_index =
+  { last_data_received : Date.t option
+  ; rows : master_index_row list
+  }
+[@@deriving sexp_of, equal, compare]
+
+(** Parses a daily ([master.YYYYMMDD.idx], dates as [YYYYMMDD]) or full/quarterly
+    ([master.idx], dates as [YYYY-MM-DD]) master index. Fails closed, with the line number,
+    on a missing header or rule, a malformed row, a file name that is not
+    [edgar/data/<CIK>/<accession>.txt] for the row's own CIK, or a repeated
+    (accession, CIK) pair. *)
+val parse_master_index : string -> (master_index, string) Result.t
+
+(** The Reg S-T Rule 13 filing date of a submission accepted at the given instant: the same
+    business day if accepted by 17:30:00 ET (22:00:00 ET for Forms 3, 4, 5 and their
+    amendments), otherwise the next business day. This is the date the master index files
+    it under. *)
+val reg_st_deemed_filing_date
+  :  ?is_business_day:(Date.t -> bool)
+  -> form:string
+  -> int64
+  -> Date.t
+
+(** Whether a [getcurrent] feed requested with [type=type_] would list [form]: a
+    case-insensitive prefix match ("10-K" covers "10-K/A" and "10-KT"). Assumed from
+    EDGAR's form-type search, not verified against the live feed; erring wide only adds
+    reported misses. Unsuitable for one-character types such as "4". *)
+val getcurrent_type_matches : type_:string -> string -> bool
+
+(** A filing as the [getcurrent] ledger first showed it. *)
+type feed_sighting =
+  { entry : edgar_entry
+  ; updated_utc_ns : int64
+  ; acceptance_utc_ns : int64 option
+  ; first_receipt_utc_ns : int64 (** Lab receipt of the earliest present row. *)
+  }
+[@@deriving sexp_of, equal, compare]
+
+(** The earliest present [Edgar_getcurrent] row of each accession, sorted by accession. *)
+val feed_sightings_of_ledger : ledger_row list -> (feed_sighting list, string) Result.t
+
+(** One filing of the index; co-registrants repeat an accession under each CIK. *)
+type index_filing =
+  { accession : string
+  ; form : string
+  ; date_filed : Date.t
+  ; ciks : string list (** In index order. *)
+  }
+[@@deriving sexp_of, equal, compare]
+
+type reconciliation_finding =
+  | Seen of
+      { filing : index_filing
+      ; first_receipt_utc_ns : int64
+      ; effective_public_utc_ns : int64
+        (** max(first receipt, [updated], Rule 13 earliest dissemination) *)
+      }
+  | Missed_by_feed of
+      { filing : index_filing
+      ; recovered_public_utc_ns : int64
+        (** max(index receipt, 06:00 ET on [date_filed]): the index gives no acceptance time,
+          and nothing deemed filed on a date is disseminated before 06:00 ET that date. *)
+      }
+  | Filing_date_mismatch of
+      { filing : index_filing
+      ; expected_date_filed : Date.t (** From the sighting's acceptance time. *)
+      ; first_receipt_utc_ns : int64
+      }
+  | Absent_from_index of
+      { sighting : feed_sighting
+      ; deemed_filing_date : Date.t
+      }
+  (** Seen in the feed, deemed filed on a covered date, but not in the index: a removal,
+          a late correction, or a misread acceptance time. *)
+[@@deriving sexp_of, equal, compare]
+
+type reconciliation =
+  { covered_dates : Date.t list
+    (** Every date filed in the index, plus its "Last Data Received". *)
+  ; off_calendar_dates : Date.t list
+    (** Covered dates the business-day calendar rejects; Rule 13 files nothing on them. *)
+  ; tracked_filings : int
+  ; seen : int
+  ; missed : int
+  ; date_mismatches : int
+  ; absent_from_index : int
+  ; findings : reconciliation_finding list
+    (** Index filings by accession, then [Absent_from_index] by accession. *)
+  }
+[@@deriving sexp_of, equal, compare]
+
+(** Reconciles one master index, received by the lab at [index_receipt_utc_ns], against feed
+    sightings. Only forms matching [tracked_types] (see [getcurrent_type_matches]) count, on
+    both sides. Repeated sightings of an accession keep the earliest receipt, and the result
+    does not depend on their order. A sighting's deemed date comes from its acceptance time,
+    else its [updated] time. Errors if the index arrived before 06:00 ET on its latest date filed (a clock
+    fault or misdated file), or if one accession's rows disagree on form or date. *)
+val reconcile_master_index
+  :  ?is_business_day:(Date.t -> bool)
+  -> tracked_types:string list
+  -> index_receipt_utc_ns:int64
+  -> master_index
+  -> feed_sighting list
+  -> (reconciliation, string) Result.t
