@@ -146,10 +146,12 @@ let archive_book ?(local = t0 + 50) t =
     (book_data t)
 ;;
 
-let fill ~coin ~side ~crossed ~t ~tid =
+let fill ?(px = "100.0") ?(sz = "0.5") ~coin ~side ~crossed ~t ~tid () =
   Printf.sprintf
-    {|["0xuser",{"coin":"%s","px":"100.0","sz":"0.5","side":"%s","time":%d,"startPosition":"0.0","dir":"Open Long","closedPnl":"0.0","hash":"0x1","oid":1,"crossed":%b,"fee":"0.01","tid":%d,"feeToken":"USDC","twapId":null}]|}
+    {|["0xuser",{"coin":"%s","px":"%s","sz":"%s","side":"%s","time":%d,"startPosition":"0.0","dir":"Open Long","closedPnl":"0.0","hash":"0x1","oid":1,"crossed":%b,"fee":"0.01","tid":%d,"feeToken":"USDC","twapId":null}]|}
     coin
+    px
+    sz
     side
     t
     crossed
@@ -271,8 +273,8 @@ let () =
     "archive book: embargoed exchange time"
     (is_embargoed (parse_archive_book ~coin:"BTC" (archive_book post)));
   let pair tid coin t taker =
-    [ fill ~coin ~side:taker ~crossed:true ~t ~tid
-    ; fill ~coin ~side:(if taker = "B" then "A" else "B") ~crossed:false ~t ~tid
+    [ fill ~coin ~side:taker ~crossed:true ~t ~tid ()
+    ; fill ~coin ~side:(if taker = "B" then "A" else "B") ~crossed:false ~t ~tid ()
     ]
   in
   let fl =
@@ -291,17 +293,18 @@ let () =
        && a.event_ms = t0 + 3
        && a.tsource = Archive_fills
      | _ -> false);
-  check
-    "fills: a duplicated taker tid inside a line is kept once"
-    (List.length
-       (trades_of
-          (parse_fills_block
-             ~coin:"BTC"
-             (fills_line
-                [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5
-                ; fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5
-                ])))
-     = 1);
+  (let dup =
+     fills_line
+       [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5 ()
+       ; fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5 ()
+       ]
+   in
+   let tl = new_tally () in
+   check
+     "fills: the parser keeps every crossed copy; ingest keeps one"
+     (List.length (trades_of (parse_fills_block ~coin:"BTC" dup)) = 2
+      && List.length (ingest ~coin:"BTC" tl ~dedup:(new_dedup ()) dup) = 1
+      && tl.dup_tid = 1));
   check
     "fills: an embargoed fill of another coin drops the whole line"
     (is_embargoed
@@ -337,12 +340,16 @@ let () =
      with
      | Error (Malformed _) -> true
      | _ -> false);
-  (* Ingest: tallies, cross-source tid dedupe, and nothing at/after the embargo leaks. *)
+  (* Ingest: tallies, cross-source dedupe on (coin, event time, tid), and nothing at/after
+     the embargo leaks. The fill repeats the recorder trade exactly (same price, size and
+     side), so it is a duplicate, not a conflict. *)
   let tl = new_tally () in
-  let seen = Hashtbl.create 8 in
+  let dedup = new_dedup () in
   let lines =
     [ mmrec_trades [ "BTC", "B", t0 ]
-    ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 ]
+    ; fills_line
+        [ fill ~px:"100.5" ~sz:"2.0" ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 ()
+        ]
     ; mmrec_trades ~recv:post [ "BTC", "B", t0 ]
     ; archive_book post
     ; archive_book t0
@@ -350,7 +357,7 @@ let () =
     ; Printf.sprintf {|{"recv":%d,"conn":null,"msg":{"event":"stop"}}|} t0
     ]
   in
-  let recs = List.concat_map (ingest ~coin:"BTC" tl ~seen) lines in
+  let recs = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
   check
     "ingest tallies"
     (tl.lines = 7
@@ -358,7 +365,49 @@ let () =
      && tl.embargoed = 2
      && tl.malformed = 1
      && tl.ignored = 1
-     && tl.dup_tid = 1);
+     && tl.dup_tid = 1
+     && tl.conflicts = []);
+  (* Same identity with other content: recorded as a conflict, then passed on. *)
+  let tl = new_tally () in
+  let dedup = new_dedup () in
+  let recs2 =
+    List.concat_map
+      (ingest ~coin:"BTC" tl ~dedup)
+      [ mmrec_trades [ "BTC", "B", t0 ]
+      ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 () ]
+      ]
+  in
+  check
+    "ingest: a cross-source conflict is reported and passed on"
+    (List.length recs2 = 2
+     && tl.dup_tid = 0
+     &&
+     match tl.conflicts with
+     | [ { key; copies = [ a; b ] } ] ->
+       key = { kcoin = "BTC"; kevent_ms = t0; ktid = 900 }
+       && a.tsource = Mmrec
+       && b.tsource = Archive_fills
+     | _ -> false);
+  check
+    "replay check: an unexplained conflict invalidates, an explained one does not"
+    (Result.is_error (replay_check ~explained:[] tl.conflicts)
+     && replay_check
+          ~explained:[ { kcoin = "BTC"; kevent_ms = t0; ktid = 900 } ]
+          tl.conflicts
+        = Ok ());
+  check
+    "ingest: the same tid at another event time is another fill"
+    (let tl = new_tally () in
+     let dedup = new_dedup () in
+     List.length
+       (List.concat_map
+          (ingest ~coin:"BTC" tl ~dedup)
+          [ fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:77 () ]
+          ; fills_line [ fill ~coin:"BTC" ~side:"A" ~crossed:true ~t:(t0 + 1) ~tid:77 () ]
+          ])
+     = 2
+     && tl.conflicts = []
+     && tl.dup_tid = 0);
   check
     "ingest: no record at or after the embargo"
     (List.for_all
@@ -819,8 +868,9 @@ let () =
           detect p2 (shuffle seed resumed) = detect p2 resumed
           && detect p2 (shuffle seed dup_block) = detect p2 dup_block)
        [ 3; 11; 4242 ]);
-  (* A copy that disagrees with an admitted fill does not rewrite it, but the pending
-     trigger built on that flow is dropped before its confirmation. *)
+  (* A copy of the same identity (event u - 20 ms) known 1 s later disagrees with the
+     admitted fill: it does not rewrite it, but the pending trigger built on that flow is
+     dropped before its confirmation. *)
   let block = block_case [ 3.1e6 ] in
   let id =
     match List.nth block 1 with
@@ -828,11 +878,123 @@ let () =
     | _ -> -1
   in
   let shocks, t =
-    detect p2 (block @ [ with_tid id (mk_trade ~rcv:0 (u + 1_000) Sell 1.) ])
+    detect p2 (block @ [ with_tid id (mk_trade ~rcv:1_020 (u - 20) Sell 1.) ])
   in
   check
     "a later conflicting copy cancels the pending trigger"
     (shocks = [] && t.candidates = 1 && t.dup_conflict = 1 && t.ambiguous = 1)
+;;
+
+(* Conflicting crossed fills through the parser and ingest (PR 19 review): two crossed
+   fills in one node line share (coin, event time, tid) but disagree on side. Neither copy
+   can be chosen, so the order inside the line must not decide the result. *)
+let hl_fill ?(t = u - 20) side px sz tid =
+  fill ~px ~sz ~coin:"BTC" ~side ~crossed:true ~t ~tid ()
+;;
+
+(* Returns the shocks and whether the replay is valid (no conflict in ingest or detector). *)
+let via_ingest lines =
+  let tl = new_tally () in
+  let dedup = new_dedup () in
+  let trades = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
+  let rs = block_case [] in
+  let shocks, t = detect p2 ((List.hd rs :: trades) @ List.tl rs) in
+  ( shocks
+  , Result.is_ok (replay_check ~explained:[] tl.conflicts)
+    && Result.is_ok (replay_check ~explained:[] t.conflicts) )
+;;
+
+let () =
+  (* The node's local time carries microseconds that round up: u - 1 is received at u. *)
+  let line evs = fills_line ~local:(u - 1) ~block:(u - 20) evs in
+  let buy = hl_fill "B" "100000.0" "31.0" 7
+  and sell = hl_fill "A" "100000.0" "31.0" 7 in
+  let control, ok = via_ingest [ line [ buy ] ] in
+  check
+    "ingest control: one crossed $3.1M buy still gives a buy"
+    (ok
+     &&
+     match control with
+     | [ s ] -> s.sign = 1 && close s.signed_usd 3.1e6
+     | _ -> false);
+  let exact, ok = via_ingest [ line [ buy; buy ] ] in
+  check "exact copy in one line: counted once, replay valid" (ok && List.length exact = 1);
+  let none name r = check name (r = ([], false)) in
+  none
+    "conflicting crossed fills in one line: no buy, buy first"
+    (via_ingest [ line [ buy; sell ] ]);
+  none
+    "conflicting crossed fills in one line: no buy, sell first"
+    (via_ingest [ line [ sell; buy ] ]);
+  none
+    "conflicting crossed fills across lines: no buy, buy first"
+    (via_ingest [ line [ buy ]; line [ sell ] ]);
+  none
+    "conflicting crossed fills across lines: no buy, sell first"
+    (via_ingest [ line [ sell ]; line [ buy ] ]);
+  (* Across lines known 5 s apart: the later copy cancels the pending trigger either way. *)
+  let late evs = fills_line ~local:(u + 4_999) ~block:(u - 20) evs in
+  none
+    "conflict known 5 s later: no buy, buy first"
+    (via_ingest [ line [ buy ]; late [ sell ] ]);
+  none
+    "conflict known 5 s later: no sell, sell first"
+    (via_ingest [ line [ sell ]; late [ buy ] ]);
+  (* Only the price differs: still the same identity, still a conflict. *)
+  let cheap = hl_fill "B" "99000.0" "31.0" 7 in
+  none "conflicting price in one line: no buy" (via_ingest [ line [ buy; cheap ] ]);
+  none
+    "conflicting price in one line: no buy, reversed"
+    (via_ingest [ line [ cheap; buy ] ])
+;;
+
+(* Direct detector input, both orders, and tied books keep source order. *)
+let () =
+  let buy = with_tid 7 (mk_trade ~rcv:20 (u - 20) Buy 3.1e6)
+  and sell = with_tid 7 (mk_trade ~rcv:20 (u - 20) Sell 3.1e6) in
+  let rs = block_case [] in
+  let run ts = detect p2 ((List.hd rs :: ts) @ List.tl rs) in
+  let direct ts =
+    let d = detector p2 in
+    let shocks = List.filter_map (step d) ((List.hd rs :: ts) @ List.tl rs) in
+    let shocks = shocks @ Option.to_list (flush d) in
+    shocks, dtally d
+  in
+  List.iter
+    (fun (name, ts) ->
+       let shocks, t = run ts in
+       let shocks', t' = direct ts in
+       check
+         ("direct detector conflict: " ^ name)
+         (shocks = []
+          && shocks' = []
+          && t = t'
+          && t.dup_conflict = 2
+          && List.length t.conflicts = 1
+          && Result.is_error (replay_check ~explained:[] t.conflicts)))
+    [ "buy first", [ buy; sell ]; "sell first", [ sell; buy ] ];
+  (* Two books with the same event and receipt: the first received is the definitive
+     check, whatever its content. *)
+  let thin = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+  and full = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:1e5 in
+  let tied books =
+    detect
+      p2
+      ([ mk_book ~rcv:0 (u - 60_000) ~bid_usd:1e5 ~ask_usd:1e5
+       ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+       ]
+       @ books)
+  in
+  check
+    "tied books keep source order: thin first confirms"
+    (match tied [ thin; full ] with
+     | [ _ ], t -> t.refilled = 0
+     | _ -> false);
+  check
+    "tied books keep source order: full first refills"
+    (match tied [ full; thin ] with
+     | [], t -> t.refilled = 1
+     | _ -> false)
 ;;
 
 (* Invalid levels (spec §2.3): every level finite and positive, prices in order. *)

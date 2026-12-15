@@ -124,6 +124,53 @@ val known_ms : lag_ms:int -> record -> int option
 (** Stable sort by known time, then event time; records never known are dropped. *)
 val order_by_known : lag_ms:int -> record list -> record list
 
+(** {1 Trade identity}
+
+    One fill is identified by [(coin, event time, tid)], never by [tid] alone; its content
+    is price, size and aggressor. Receipt time and source are neither: the same fill may
+    reach us from two feeds. Parsers keep every copy; {!ingest} and the detector share
+    {!admit_trades}, so both deduplicate and report conflicts the same way. *)
+
+type trade_key =
+  { kcoin : string
+  ; kevent_ms : int
+  ; ktid : int
+  }
+
+(** Copies of one identity that disagree on content: one copy of each distinct content,
+    in the order first seen. *)
+type conflict =
+  { key : trade_key
+  ; copies : trade list
+  }
+
+val trade_key : trade -> trade_key
+
+(** Identities seen so far, with each distinct content passed for them. *)
+type dedup
+
+val new_dedup : unit -> dedup
+
+type admitted =
+  { fresh : trade list (** first copy of a new identity whose copies all agree *)
+  ; conflicted : trade list
+    (** first copy of each content new to an identity that now has two or more contents
+        (whether its earlier copies came in this batch or before) *)
+  ; repeats : int (** copies matching content already seen for their identity *)
+  ; conflicts : conflict list (** one per identity that gained a content in conflict *)
+  }
+
+(** Admit one batch (a line, or a known-time group). [fresh] and [conflicted] keep batch
+    order; conflicts are recorded in [dedup] before any copy is dropped by a caller. *)
+val admit_trades : dedup -> trade list -> admitted
+
+(** Phase 2 spec §3.4 (Gate 1A): a replay is valid only with no unexplained conflicting
+    duplicate. [Error] lists every conflict whose key is not in [explained]. *)
+val replay_check
+  :  explained:trade_key list
+  -> conflict list
+  -> (unit, conflict list) result
+
 (** {1 Ingest tally} *)
 
 type tally =
@@ -132,14 +179,17 @@ type tally =
   ; mutable embargoed : int
   ; mutable malformed : int
   ; mutable ignored : int
-  ; mutable dup_tid : int (** taker fills of an already-seen [tid], dropped *)
+  ; mutable dup_tid : int (** copies matching a fill already passed on, dropped *)
+  ; mutable conflicts : conflict list
+    (** recorded before passing on: any unexplained entry invalidates the replay *)
   }
 
 val new_tally : unit -> tally
 
-(** Parse one line of any schema, count it, and drop trades whose [tid] the given table
-    has already seen. *)
-val ingest : coin:string -> tally -> seen:(int, unit) Hashtbl.t -> string -> record list
+(** Parse one line of any schema and count it. Trades go through {!admit_trades}: exact
+    repeats are dropped, and conflicting copies are recorded in the tally and then passed
+    on, so the detector sees the conflict and blocks on it. *)
+val ingest : coin:string -> tally -> dedup:dedup -> string -> record list
 
 (** {1 Shock detector} *)
 
@@ -190,13 +240,17 @@ type dtally =
   ; mutable no_check_book : int
   ; mutable shocks : int
   ; mutable groups : int (** complete known-time groups evaluated *)
-  ; mutable dup_tid : int (** exact repeats of an admitted [tid], dropped *)
+  ; mutable dup_tid : int (** copies matching an identity's known content, dropped *)
   ; mutable dup_conflict : int
-    (** copies of a [tid] that disagree on coin, price, size, aggressor or event time:
-        dropped, unless one copy was admitted in an earlier group *)
+    (** copies that put an identity in conflict (new content for a known identity, or
+        disagreeing copies of a new one): dropped. A copy admitted in an earlier group
+        stays. *)
   ; mutable ambiguous : int
     (** flow passed [min_usd] while a conflicting duplicate was inside the window, or a
         conflict dropped a pending trigger *)
+  ; mutable conflicts : conflict list
+    (** recorded before dropping: any unexplained entry invalidates the replay
+        ({!replay_check}) *)
   }
 
 (** A streaming detector. Records are evaluated per {e known-time group}: all records with
@@ -204,13 +258,17 @@ type dtally =
     receipt) form one observation. Within a group, books are applied first (a confirmation
     answers a trigger raised at least [refill_ms] earlier), then the group's trades enter
     the flow window together and the trigger is evaluated once, on the net flow of every
-    trade known by [k]. Records inside a group are put in a canonical order (books by event
-    time then content, trades by [tid] then content), so input order within a group cannot
-    change any result, and a group is evaluated only once it is complete. Counters cover
-    completed groups only. Trades are deduplicated by [tid] (spec §2.1) even when fed
-    without {!ingest}; a [tid] whose copies disagree blocks triggers for one
-    [window_ms] and drops a pending trigger, since the flow it contributes is unknown. The [tid] table lives as long
-    as the detector (the spec resets daily). Phase 2 spec §2.1-2.3. *)
+    trade known by [k]. Books with the same event time keep their source (arrival) order,
+    never an order by content: the first eligible confirmation is the one received first.
+    Trades inside a group are put in a canonical order (identity, then content), so their
+    input order cannot change any result, and a group is evaluated only once it is
+    complete. Counters cover completed groups only. Trades are deduplicated by identity
+    (coin, event time, tid; spec §2.1) through {!admit_trades}, also when fed without
+    {!ingest}; an identity whose copies disagree is recorded in [conflicts], blocks
+    triggers for one [window_ms] and drops a pending trigger, since the flow it contributes
+    is unknown. A conflict that arrives after a confirmation cannot recall the shock: the
+    replay is then invalid through {!replay_check}. The identity table lives as long as
+    the detector (the spec resets daily). Phase 2 spec §2.1-2.3. *)
 type detector
 
 val detector : config -> detector

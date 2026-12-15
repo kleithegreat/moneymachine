@@ -445,7 +445,8 @@ let fills_of_json ~coin j =
         (Ok [])
     in
     let* () = guard_all times in
-    let seen = Hashtbl.create 16 in
+    (* Every crossed copy is kept in source order: deduplication and conflict reporting
+       happen once, on the (coin, event time, tid) identity, in {!admit_trades}. *)
     let* out =
       List.fold_left
         (fun acc f ->
@@ -453,29 +454,25 @@ let fills_of_json ~coin j =
            match member "coin" f, member "crossed" f with
            | Some (`String c), Some (`Bool true) when c = coin ->
              let* tid = req_int "fill" "tid" f in
-             if Hashtbl.mem seen tid
-             then Ok acc
-             else (
-               Hashtbl.replace seen tid ();
-               let* aggressor = parse_side "fill" f in
-               let* px = req_num "fill" "px" f in
-               let* sz = req_num "fill" "sz" f in
-               let* t = req_int "fill" "time" f in
-               if px <= 0. || sz <= 0.
-               then malformed "fill px/sz out of range"
-               else
-                 Ok
-                   (Trade
-                      { coin = c
-                      ; px
-                      ; sz
-                      ; aggressor
-                      ; event_ms = t
-                      ; receipt_ms = Some local
-                      ; tid
-                      ; tsource = Archive_fills
-                      }
-                    :: acc))
+             let* aggressor = parse_side "fill" f in
+             let* px = req_num "fill" "px" f in
+             let* sz = req_num "fill" "sz" f in
+             let* t = req_int "fill" "time" f in
+             if px <= 0. || sz <= 0.
+             then malformed "fill px/sz out of range"
+             else
+               Ok
+                 (Trade
+                    { coin = c
+                    ; px
+                    ; sz
+                    ; aggressor
+                    ; event_ms = t
+                    ; receipt_ms = Some local
+                    ; tid
+                    ; tsource = Archive_fills
+                    }
+                  :: acc)
            | Some (`String _), Some (`Bool _) -> Ok acc
            | _ -> malformed "fill: coin/crossed")
         (Ok [])
@@ -528,6 +525,121 @@ let order_by_known ~lag_ms rs =
   |> List.map snd
 ;;
 
+(* ---- Trade identity ---- *)
+
+type trade_key =
+  { kcoin : string
+  ; kevent_ms : int
+  ; ktid : int
+  }
+
+type conflict =
+  { key : trade_key
+  ; copies : trade list
+  }
+
+let trade_key tr = { kcoin = tr.coin; kevent_ms = tr.event_ms; ktid = tr.tid }
+
+(* Receipt and source are not content: one fill may reach us from two feeds. *)
+let same_content a b =
+  Float.equal a.px b.px && Float.equal a.sz b.sz && a.aggressor = b.aggressor
+;;
+
+(* Per key, one copy of each distinct content passed so far, oldest first. *)
+type dedup = (trade_key, trade list) Hashtbl.t
+
+let new_dedup () : dedup = Hashtbl.create 4096
+
+type admitted =
+  { fresh : trade list
+  ; conflicted : trade list
+  ; repeats : int
+  ; conflicts : conflict list
+  }
+
+(* Keys in order of first appearance, each with its copies in batch order. *)
+let by_key ts =
+  let order = ref [] in
+  let tbl = Hashtbl.create 16 in
+  List.iter
+    (fun tr ->
+       let k = trade_key tr in
+       match Hashtbl.find_opt tbl k with
+       | Some l -> Hashtbl.replace tbl k (tr :: l)
+       | None ->
+         order := k :: !order;
+         Hashtbl.replace tbl k [ tr ])
+    ts;
+  List.rev_map (fun k -> k, List.rev (Hashtbl.find tbl k)) !order
+;;
+
+(* [l] without its first element physically equal to [x], if any. *)
+let rec remove_first x = function
+  | [] -> None
+  | y :: rest when y == x -> Some rest
+  | y :: rest -> Option.map (fun r -> y :: r) (remove_first x rest)
+;;
+
+(* Elements of [xs] that are in [keep], in [xs] order, each kept element taken once even
+   if the same value appears twice in [xs]. *)
+let take_in_order keep xs ~elt =
+  let _, out =
+    List.fold_left
+      (fun (keep, out) x ->
+         match elt x with
+         | None -> keep, x :: out
+         | Some e ->
+           (match remove_first e keep with
+            | Some keep -> keep, x :: out
+            | None -> keep, out))
+      (keep, [])
+      xs
+  in
+  List.rev out
+;;
+
+let admit_trades (dd : dedup) ts =
+  let fresh = ref []
+  and conflicted = ref []
+  and repeats = ref 0
+  and conflicts = ref [] in
+  List.iter
+    (fun (k, copies) ->
+       let prior = Option.value (Hashtbl.find_opt dd k) ~default:[] in
+       let known =
+         List.fold_left
+           (fun known tr ->
+              if List.exists (same_content tr) known
+              then (
+                incr repeats;
+                known)
+              else known @ [ tr ])
+           prior
+           copies
+       in
+       let added = List.filteri (fun i _ -> i >= List.length prior) known in
+       if added <> []
+       then (
+         Hashtbl.replace dd k known;
+         match known with
+         | [ _ ] -> fresh := added @ !fresh
+         | _ ->
+           conflicts := { key = k; copies = known } :: !conflicts;
+           conflicted := added @ !conflicted))
+    (by_key ts);
+  { fresh = take_in_order !fresh ts ~elt:Option.some
+  ; conflicted = take_in_order !conflicted ts ~elt:Option.some
+  ; repeats = !repeats
+  ; conflicts = List.rev !conflicts
+  }
+;;
+
+let replay_check ~explained cs =
+  match List.filter (fun c -> not (List.mem c.key explained)) cs with
+  | [] -> Ok ()
+  | open_ -> Error open_
+;;
+
 (* ---- Ingest ---- *)
 
 type tally =
@@ -537,13 +649,24 @@ type tally =
   ; mutable malformed : int
   ; mutable ignored : int
   ; mutable dup_tid : int
+  ; mutable conflicts : conflict list
   }
 
 let new_tally () =
-  { lines = 0; records = 0; embargoed = 0; malformed = 0; ignored = 0; dup_tid = 0 }
+  { lines = 0
+  ; records = 0
+  ; embargoed = 0
+  ; malformed = 0
+  ; ignored = 0
+  ; dup_tid = 0
+  ; conflicts = []
+  }
 ;;
 
-let ingest ~coin t ~seen line =
+(* Exact repeats are dropped. Conflicting copies are recorded first and then passed on,
+   so the detector sees the conflict and can block on it; the replay is invalid unless
+   each conflict is explained ({!replay_check}). *)
+let ingest ~coin t ~dedup line =
   t.lines <- t.lines + 1;
   match parse_line ~coin line with
   | Error (Embargoed _) ->
@@ -556,19 +679,24 @@ let ingest ~coin t ~seen line =
     t.ignored <- t.ignored + 1;
     []
   | Ok rs ->
-    List.filter
-      (function
-        | Trade tr when Hashtbl.mem seen tr.tid ->
-          t.dup_tid <- t.dup_tid + 1;
-          false
-        | Trade tr ->
-          Hashtbl.replace seen tr.tid ();
-          t.records <- t.records + 1;
-          true
-        | Book _ ->
-          t.records <- t.records + 1;
-          true)
-      rs
+    let a =
+      admit_trades
+        dedup
+        (List.filter_map
+           (function
+             | Trade tr -> Some tr
+             | Book _ -> None)
+           rs)
+    in
+    t.conflicts <- t.conflicts @ a.conflicts;
+    t.dup_tid <- t.dup_tid + a.repeats;
+    let keep =
+      take_in_order (a.fresh @ a.conflicted) rs ~elt:(function
+        | Trade tr -> Some tr
+        | Book _ -> None)
+    in
+    t.records <- t.records + List.length keep;
+    keep
 ;;
 
 (* ---- Detector ---- *)
@@ -645,6 +773,7 @@ type dtally =
   ; mutable dup_tid : int
   ; mutable dup_conflict : int
   ; mutable ambiguous : int
+  ; mutable conflicts : conflict list
   }
 
 type summary =
@@ -738,12 +867,6 @@ type pending =
   ; p_opp_prior : float
   }
 
-(* First identity seen for a tid; [Conflicted] once two copies disagreed. Receipt and
-   source are not identity: the same fill may arrive twice from different feeds. *)
-type seen =
-  | Seen of string * float * float * side * int
-  | Conflicted
-
 (* Records arrive one at a time but are evaluated per known-time group: every record with
    the same known time [k] (typically one fills block) is buffered until a record known
    later, or [flush], shows the group is complete. [sealed] is the latest completed group's
@@ -760,7 +883,7 @@ type detector =
   ; mutable first_known : int option
   ; mutable pending : pending option
   ; mutable cooldown_until : int
-  ; seen : (int, seen) Hashtbl.t
+  ; dedup : dedup
   ; mutable ambiguous_until : int
     (* no trigger before this: a conflicting duplicate is in the flow window *)
   }
@@ -783,6 +906,7 @@ let detector cfg =
       ; dup_tid = 0
       ; dup_conflict = 0
       ; ambiguous = 0
+      ; conflicts = []
       }
   ; flow = Fifo.create ()
   ; flow_sum = 0.
@@ -793,7 +917,7 @@ let detector cfg =
   ; first_known = None
   ; pending = None
   ; cooldown_until = min_int
-  ; seen = Hashtbl.create 4096
+  ; dedup = new_dedup ()
   ; ambiguous_until = min_int
   }
 ;;
@@ -906,50 +1030,26 @@ let signed_usd tr =
   sgn *. tr.px *. tr.sz
 ;;
 
-(* Canonical order inside a group, so input order cannot change the result: books by
-   event time then content, trades by tid then content (also fixes the float sum order). *)
-let order_books bs =
-  List.stable_sort (fun a b -> compare (a.bevent_ms, a) (b.bevent_ms, b)) bs
+(* Books keep their chronological source order: by event time, ties in arrival order
+   (never by content). Trades are put in a canonical order (identity, then content) so
+   input order cannot change which copy is kept or the float sum order. *)
+let order_books bs = List.stable_sort (fun a b -> compare a.bevent_ms b.bevent_ms) bs
+
+let order_trades ts =
+  List.stable_sort (fun a b -> compare (trade_key a, a) (trade_key b, b)) ts
 ;;
 
-let order_trades ts = List.stable_sort (fun a b -> compare (a.tid, a) (b.tid, b)) ts
-let identity tr = Seen (tr.coin, tr.px, tr.sz, tr.aggressor, tr.event_ms)
-
-let rec split_tid tid = function
-  | x :: rest when x.tid = tid ->
-    let same, rest = split_tid tid rest in
-    x :: same, rest
-  | rest -> [], rest
-;;
-
-(* Keep one copy per tid ([ts] in [order_trades] order). Exact repeats, here or in an
-   earlier group, are dropped. Copies that disagree drop every copy still unadmitted and
-   make the whole flow window ambiguous: no copy can be chosen without guessing, and
-   dropping just one side could manufacture a one-sided flow. An already admitted copy
-   stays (the past is not rewritten). Returns the admitted trades and whether a conflict
-   was seen. *)
+(* {!admit_trades} on one group. Exact repeats, here or earlier, are dropped. A conflict
+   is recorded, then every copy not already admitted is dropped and the whole flow window
+   becomes ambiguous: no copy can be chosen without guessing, and dropping one side could
+   manufacture a one-sided flow. An admitted copy stays (the past is not rewritten).
+   Returns the admitted trades and whether a conflict was seen. *)
 let admit d ts =
-  let rec go kept conflict = function
-    | [] -> List.rev kept, conflict
-    | t :: _ as l ->
-      let same, rest = split_tid t.tid l in
-      let n = List.length same in
-      let id = identity t in
-      let agree = List.for_all (fun x -> compare (identity x) id = 0) same in
-      (match Hashtbl.find_opt d.seen t.tid with
-       | Some prev when agree && compare prev id = 0 ->
-         d.t.dup_tid <- d.t.dup_tid + n;
-         go kept conflict rest
-       | None when agree ->
-         Hashtbl.replace d.seen t.tid id;
-         d.t.dup_tid <- d.t.dup_tid + n - 1;
-         go (t :: kept) conflict rest
-       | _ ->
-         Hashtbl.replace d.seen t.tid Conflicted;
-         d.t.dup_conflict <- d.t.dup_conflict + n;
-         go kept true rest)
-  in
-  go [] false ts
+  let a = admit_trades d.dedup ts in
+  d.t.conflicts <- d.t.conflicts @ a.conflicts;
+  d.t.dup_tid <- d.t.dup_tid + a.repeats;
+  d.t.dup_conflict <- d.t.dup_conflict + List.length a.conflicted;
+  a.fresh, a.conflicts <> []
 ;;
 
 (* One complete known-time group. Books first: a confirmation answers a trigger from an
