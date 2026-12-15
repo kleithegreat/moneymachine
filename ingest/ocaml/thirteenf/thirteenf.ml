@@ -9,8 +9,8 @@ let fatal fmt = Printf.ksprintf (fun m -> raise (Fatal m)) fmt
 (* --- Time ---------------------------------------------------------------------------------------------- *)
 
 type basis =
-  | Received
-  | Accepted
+  | Local_receipt
+  | Edgar_acceptance
   | Filing_date_proxy
 
 type availability =
@@ -363,6 +363,8 @@ type submission =
   ; file_number : string
   ; crd : string
   ; availability : availability
+  ; edgar_accepted : int option
+  ; local_received : int option
   ; s_flags : flag list
   }
 
@@ -601,8 +603,8 @@ let parse_submission line get =
   in
   let availability =
     match received, accepted with
-    | Some t, _ -> { basis = Received; lo = t; hi = t }
-    | None, Some t -> { basis = Accepted; lo = t; hi = t }
+    | Some t, _ -> { basis = Local_receipt; lo = t; hi = t }
+    | None, Some t -> { basis = Edgar_acceptance; lo = t; hi = t }
     | None, None -> proxy
   in
   let is_a = String.ends_with ~suffix:"/A" ty in
@@ -669,6 +671,8 @@ let parse_submission line get =
       ; file_number = get "FORM13FFILENUMBER"
       ; crd = get "CRDNUMBER"
       ; availability
+      ; edgar_accepted = accepted
+      ; local_received = received
       ; s_flags = flags
       } )
 ;;
@@ -1177,6 +1181,32 @@ let counts t =
      |> List.sort (fun (a, _) (b, _) -> compare a b))
 ;;
 
+type overlap =
+  { any : int
+  ; same_second : int
+  ; within_group : int
+  }
+
+(* Input-wide overlap, reported as counts and never as a row flag: with filing-date proxies nearly every filing
+   overlaps some other manager's, which says nothing about any one row. Sorted by [lo], filing [i] meets an earlier
+   one iff the running maximum [hi] reaches its [lo], and a later one iff the next [lo] is within its [hi]. *)
+let overlap subs =
+  let a = Array.of_list (List.map (fun s -> s.availability) subs) in
+  Array.sort (fun x y -> compare (x.lo, x.hi) (y.lo, y.hi)) a;
+  let n = Array.length a in
+  let any = ref 0 in
+  let max_hi = ref min_int in
+  for i = 0 to n - 1 do
+    if !max_hi >= a.(i).lo || (i + 1 < n && a.(i + 1).lo <= a.(i).hi) then incr any;
+    max_hi := max !max_hi a.(i).hi
+  done;
+  let count f = List.length (List.filter (fun s -> List.mem f s.s_flags) subs) in
+  { any = !any
+  ; same_second = count Simultaneous_filing
+  ; within_group = count Availability_tie
+  }
+;;
+
 let summary_to_json s =
   let without_rows =
     List.filter_map
@@ -1200,14 +1230,22 @@ let summary_to_json s =
     List.length (List.filter (fun x -> x.availability.basis = b) s.subs.ordered)
   in
   `Assoc
-    [ "schema", `String "thirteenf/1"
+    [ "schema", `String "thirteenf/2"
     ; "embargo_start", `String embargo_start
     ; "submissions", `Int (List.length s.subs.ordered)
     ; ( "availability_basis"
       , `Assoc
-          [ "received", `Int (basis Received)
-          ; "accepted", `Int (basis Accepted)
+          [ "local_receipt", `Int (basis Local_receipt)
+          ; "edgar_acceptance", `Int (basis Edgar_acceptance)
           ; "filing_date_proxy", `Int (basis Filing_date_proxy)
+          ] )
+    ; "public_dissemination", `String "not_observed"
+    ; ( "availability_overlap"
+      , let o = overlap s.subs.ordered in
+        `Assoc
+          [ "filings_overlapping_another_filing", `Int o.any
+          ; "filings_sharing_a_point_second", `Int o.same_second
+          ; "filings_unordered_within_cik_period", `Int o.within_group
           ] )
     ; "submission_exclusions", counts s.subs.sub_exclusions
     ; "holdings_accepted", `Int s.accepted
@@ -1238,6 +1276,8 @@ let holding_header =
     ; "availability_basis"
     ; "available_from"
     ; "known_at"
+    ; "edgar_accepted_at"
+    ; "local_received_at"
     ; "row_sk"
     ; "cusip"
     ; "issuer"
@@ -1282,11 +1322,13 @@ let holding_to_tsv (h : holding) =
     ; s.file_number
     ; s.crd
     ; (match s.availability.basis with
-       | Received -> "received"
-       | Accepted -> "accepted"
+       | Local_receipt -> "local_receipt"
+       | Edgar_acceptance -> "edgar_acceptance"
        | Filing_date_proxy -> "filing_date_proxy")
     ; iso_of_utc s.availability.lo
     ; iso_of_utc s.availability.hi
+    ; Option.fold ~none:"" ~some:iso_of_utc s.edgar_accepted
+    ; Option.fold ~none:"" ~some:iso_of_utc s.local_received
     ; h.row_sk
     ; h.cusip
     ; h.issuer

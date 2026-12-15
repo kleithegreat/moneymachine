@@ -340,7 +340,7 @@ let () =
   expect
     "acceptance: winter ET to UTC"
     ((Option.get (find s a1)).availability
-     = { basis = Accepted
+     = { basis = Edgar_acceptance
        ; lo = utc "2025-02-14T21:30:00Z"
        ; hi = utc "2025-02-14T21:30:00Z"
        });
@@ -363,7 +363,7 @@ let () =
     (reasons xs = [ "receipt_inconsistent"; "receipt_inconsistent" ]);
   expect
     "receipt beats acceptance as known-at"
-    ((Option.get (find s a3)).availability.basis = Received
+    ((Option.get (find s a3)).availability.basis = Local_receipt
      && iso_of_utc (Option.get (find s a3)).availability.hi = "2025-02-14T21:30:05Z");
   expect "dst: skipped hour" (Result.is_error (utc_of_eastern "2025-03-09" 2 30 0));
   expect "dst: repeated hour" (Result.is_error (utc_of_eastern "2025-11-02" 1 30 0));
@@ -658,6 +658,118 @@ let () =
        (List.mem
           "value"
           (String.split_on_char '\t' (String.lowercase_ascii holding_header))));
+  (* --- Regression: a realistic batch of filing-date-only filings must not all be tied. The desktop run of the
+     first head flagged every row of a real data set; this batch reproduced that on 89f9103. -------------------- *)
+  let n = 1200 in
+  let accn i = Printf.sprintf "0009999999-25-%06d" (100000 + i) in
+  let batch extra =
+    List.init n (fun i ->
+      sub
+        ~cik:(string_of_int (2000000 + i))
+        ~fd:(Printf.sprintf "%02d-FEB-2025" (1 + (i mod 14)))
+        (accn i))
+    @ extra
+  in
+  let _, rows, xs, summary = run (batch []) (List.init n (fun i -> hold (accn i))) in
+  let j = summary_to_json summary in
+  let ov k = Yojson.Safe.Util.(member k (member "availability_overlap" j)) in
+  expect "batch: every row accepted" (List.length rows = n && xs = []);
+  expect
+    "batch: distinct managers' proxy filings are not availability_tie"
+    (not (List.exists (has Availability_tie) rows));
+  expect
+    "batch: nor simultaneous_filing"
+    (not (List.exists (has Simultaneous_filing) rows));
+  expect
+    "batch: global overlap is counted in the summary instead"
+    (ov "filings_overlapping_another_filing" = `Int n
+     && ov "filings_unordered_within_cik_period" = `Int 0
+     && ov "filings_sharing_a_point_second" = `Int 0);
+  expect
+    "batch: no availability_tie count"
+    (Yojson.Safe.Util.(member "availability_tie" (member "flags" j)) = `Null);
+  (* One manager's original and restatement inside the same batch: only those two are tied. *)
+  let a_rest = "0009999999-25-200000" in
+  let s, _, _, summary =
+    run
+      (batch
+         [ sub
+             ~cik:"2000000"
+             ~ty:"13F-HR/A"
+             ~isa:"Y"
+             ~ano:"1"
+             ~aty:"RESTATEMENT"
+             ~fd:"05-FEB-2025"
+             a_rest
+         ])
+      []
+  in
+  let tied =
+    List.filter
+      (fun i -> List.mem Availability_tie (Option.get (find s (accn i))).s_flags)
+      (List.init n Fun.id)
+  in
+  expect
+    "batch: only the one manager's original and amendment are tied"
+    (tied = [ 0 ] && List.mem Availability_tie (Option.get (find s a_rest)).s_flags);
+  expect
+    "batch: summary counts the two"
+    (Yojson.Safe.Util.(
+       member
+         "filings_unordered_within_cik_period"
+         (member "availability_overlap" (summary_to_json summary)))
+     = `Int 2);
+  (* Point filings far apart overlap nothing. *)
+  let _, _, _, summary =
+    run
+      [ sub ~recv:"2025-02-10T15:00:00Z" a1
+      ; sub ~cik:"1000002" ~recv:"2025-02-11T15:00:00Z" a2
+      ]
+      []
+  in
+  expect
+    "overlap: separate points are not counted"
+    (Yojson.Safe.Util.(
+       member
+         "filings_overlapping_another_filing"
+         (member "availability_overlap" (summary_to_json summary)))
+     = `Int 0);
+  (* --- Acceptance, receipt and dissemination are separate. ------------------------------------------------ *)
+  let s, rows, _, summary =
+    run
+      [ sub ~acc_dt:"20250214163000" ~recv:"2025-02-14T21:31:05Z" a1
+      ; sub ~cik:"1000002" ~acc_dt:"20250214163000" a2
+      ]
+      [ hold a1; hold a2 ]
+  in
+  let f1 = Option.get (find s a1) in
+  expect
+    "instants: both kept when receipt supplies known_at"
+    (f1.availability.basis = Local_receipt
+     && f1.edgar_accepted = Some (utc "2025-02-14T21:30:00Z")
+     && f1.local_received = Some (utc "2025-02-14T21:31:05Z"));
+  let col name row =
+    let hs = String.split_on_char '\t' holding_header in
+    let vs = String.split_on_char '\t' row in
+    List.assoc name (List.combine hs vs)
+  in
+  let r1 = holding_to_tsv (List.nth rows 0) in
+  let r2 = holding_to_tsv (List.nth rows 1) in
+  expect
+    "instants: TSV keeps acceptance and receipt apart"
+    (col "availability_basis" r1 = "local_receipt"
+     && col "edgar_accepted_at" r1 = "2025-02-14T21:30:00Z"
+     && col "local_received_at" r1 = "2025-02-14T21:31:05Z"
+     && col "known_at" r1 = "2025-02-14T21:31:05Z");
+  expect
+    "instants: acceptance-only row has no receipt"
+    (col "availability_basis" r2 = "edgar_acceptance"
+     && col "local_received_at" r2 = ""
+     && col "known_at" r2 = "2025-02-14T21:30:00Z");
+  expect
+    "instants: dissemination is reported as not observed"
+    (Yojson.Safe.Util.member "public_dissemination" (summary_to_json summary)
+     = `String "not_observed");
   (* --- The command: outputs appear only on success. ------------------------------------------------------ *)
   let dir = tmp_dir () in
   let path n = Filename.concat dir n in

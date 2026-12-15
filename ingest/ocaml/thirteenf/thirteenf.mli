@@ -27,15 +27,21 @@ exception Fatal of string
 
 (** {1 Time} *)
 
-(** How a filing's availability is known: local receipt (live [known_at]), EDGAR's acceptance time (historical,
-    Eastern time converted to UTC), or only the EDGAR filing date.
+(** Which time a filing's [known_at] comes from. Three different instants are kept apart:
 
-    Assumption: [Accepted] takes EDGAR's acceptance second as the known-at time. Public dissemination can come later
-    than acceptance, so it is not dissemination time; a decision that needs public availability should use
-    [Received] or add its own delay. *)
+    - [Local_receipt]: when this system itself received the filing ([RECEIVED_AT], UTC). The only basis that says
+      the filing was in hand; preferred whenever present.
+    - [Edgar_acceptance]: EDGAR's acceptance second ([ACCEPTANCE_DATETIME], Eastern converted to UTC). This is when
+      the SEC accepted the filing, not when it was publicly disseminated: dissemination can come later and no input
+      field records it ([public_dissemination] is ["not_observed"] in the summary). A decision that needs public
+      availability should use [Local_receipt] or add its own delay.
+    - [Filing_date_proxy]: only the EDGAR filing date is known.
+
+    Both observed instants stay on the submission ({!submission.edgar_accepted}, {!submission.local_received}) and in
+    the output, whichever one supplies [known_at]. *)
 type basis =
-  | Received
-  | Accepted
+  | Local_receipt
+  | Edgar_acceptance
   | Filing_date_proxy
 
 (** Availability as an inclusive interval of UTC seconds since 1970. A receipt or an acceptance is a point. A
@@ -144,6 +150,9 @@ type submission =
   ; file_number : string
   ; crd : string
   ; availability : availability
+  ; edgar_accepted : int option
+    (** EDGAR acceptance, UTC seconds, when the input had it *)
+  ; local_received : int option (** local receipt, UTC seconds, when the input had it *)
   ; s_flags : flag list
   }
 
@@ -246,8 +255,11 @@ val stream_holdings
   -> on_exclusion:(exclusion -> unit)
   -> summary
 
-(** Counts by exclusion reason and flag, accepted rows, holdings reports with no rows, and CUSIPs filed under more
-    than one class title across the input. *)
+(** Counts by availability basis, exclusion reason and flag, accepted rows, holdings reports with no rows, and CUSIPs
+    filed under more than one class title across the input. [availability_overlap] reports input-wide overlap as
+    counts only: filings whose availability interval meets any other filing's, filings sharing a point second
+    ({!Simultaneous_filing}), and filings unordered within their CIK and period ({!Availability_tie}). Overlap with
+    other managers is never a row flag, since with filing-date proxies nearly every filing has some. *)
 val summary_to_json : summary -> Yojson.Safe.t
 
 (** {1 Output} *)
