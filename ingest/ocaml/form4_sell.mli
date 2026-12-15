@@ -8,8 +8,10 @@
     different cutoffs:
 
     - {!naive}: every open-market sale, gross dollars and % of post-transaction shares.
-    - {!strong}: the strong 20-line baseline: no Rule 10b5-1 rows (checkbox or footnote), and same-filing,
+    - {!strong}: the strong 20-line baseline (V1): no Rule 10b5-1 rows (checkbox or footnote), and same-filing,
       same-day option exercise-and-sell shares removed.
+    - {!v2}: V1 minus rows whose own footnotes say sell-to-cover or automatic tax sale (Astra Run 2 Phase 2,
+      audit/context/2026-12-15-astra-p2-form4-selling.md).
     - {!judge}: the structural rule: economic groups, plan adoption dates, cross-filing exercise links, sell-to-cover
       and forced-sale text, duplicate reports, and % of total group exposure (direct, indirect and derivative). *)
 
@@ -66,13 +68,17 @@ val is_sale : Form4.txn -> bool
 (** The baselines' plan screen: the filing's 10b5-1 checkbox, or any footnote on the row naming Rule 10b5-1. *)
 val plan_flagged : Form4.filing -> Form4.txn -> bool
 
-(** The structural plan screen: a row footnote names Rule 10b5-1 without negating it; or the checkbox is set, no
-    sale in the filing carries such a footnote, and the row's footnotes do not negate it. *)
+(** The structural plan screen: a row footnote names Rule 10b5-1 without negating it; or the checkbox is set (or
+    the remarks name Rule 10b5-1 without negating it), no sale in the filing carries such a footnote, and the row's
+    footnotes do not negate it. *)
 val plan_row : Form4.filing -> Form4.txn -> bool
 
-(** Plan dates ([YYYY-MM-DD]): the first date within 100 characters after "adopt", "entered into", "establish",
-    "modif", "amend" or "dated" in each footnote of the row that names Rule 10b5-1 positively (else in such
-    footnotes of the filing), keeping only dates on or before the transaction date. *)
+(** Plan dates ([YYYY-MM-DD]): for each "adopt", "entered into", "establish", "modif", "amend" or "dated" in each
+    footnote of the row that names Rule 10b5-1 positively (else in such footnotes of the filing), the first date
+    within 100 characters after it; failing that, the last date within 100 characters before it in the same
+    sentence with no sale word around it ("On June 10, 2026, Mr. Doe adopted ..."). Dates are month-name,
+    [M/D/Y], ISO or [MM-DD-YYYY]. When no footnote yields a date, remarks that name Rule 10b5-1 positively are
+    read the same way. Only dates on or before the transaction date are kept. *)
 val plan_dates : Form4.filing -> Form4.txn -> string list
 
 (** Days from the first [YYYY-MM-DD] date to the second; [None] when either does not parse. *)
@@ -84,7 +90,8 @@ val fresh_plan_days : int
 (** Footnote text says the sale covers taxes on vesting or exercise, or is otherwise non-discretionary. *)
 val is_sell_to_cover : Form4.txn -> bool
 
-(** Footnote text ties the sale to a gift, estate, divorce, margin call, lender or court order. *)
+(** Footnote text ties the sale to a gift received ("as a gift", "donee"; a bare "gift" such as a trust's name
+    does not count), estate, divorce, margin call, lender or court order. *)
 val is_forced : Form4.txn -> bool
 
 (** {1 Decisions} *)
@@ -138,6 +145,9 @@ type verdict =
   ; k_dollars : float (** strong baseline dollars *)
   ; k_frac : float
   ; k_alert : bool
+  ; v2_dollars : float (** V2 baseline dollars *)
+  ; v2_frac : float
+  ; v2_alert : bool
   ; s_dollars : float (** structural: discretionary dollars *)
   ; s_frac : float (** structural: largest per-group % of total group exposure sold *)
   ; s_alert : bool
@@ -153,7 +163,11 @@ val naive : bundle -> float * float * bool
 (** The strong 20-line baseline: (dollars, largest per-person fraction, alert). *)
 val strong : bundle -> float * float * bool
 
-(** All three rules on one bundle. *)
+(** The V2 baseline: {!strong} minus [S] rows for which {!is_sell_to_cover} holds (row footnotes only). *)
+val v2 : bundle -> float * float * bool
+
+(** All rules on one bundle. In the structural rule an exercise or conversion row whose footnote states a net
+    exercise and the shares actually issued funds at most those shares. *)
 val judge : bundle -> verdict
 
 (** Dollars of the legs of one kind ([Disc_fresh_plan] and [Mech_plan] match whatever their payload). *)
@@ -163,11 +177,20 @@ val kind_dollars : verdict -> leg_kind -> float
 val switch_naive : verdict -> bool
 
 val switch_strong : verdict -> bool
+val switch_v2 : verdict -> bool
 
 (** A baseline's bearish alert that the structural rule drops (a false-alert veto). *)
 val veto_naive : verdict -> bool
 
 val veto_strong : verdict -> bool
+val veto_v2 : verdict -> bool
+
+(** [(91, 96)]: a fresh-plan sale this many days after adoption is a first trade after the 90-day cooling-off. *)
+val first_trade_days : int * int
+
+(** Some leg is a fresh-plan sale whose age lies in {!first_trade_days}. *)
+val first_trade_fresh : verdict -> bool
+
 val string_of_label : label -> string
 val string_of_kind : leg_kind -> string
 

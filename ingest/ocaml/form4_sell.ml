@@ -142,9 +142,10 @@ let plan_flagged f t = f.aff10b5one || notes_match plan_re t
 let positive n = Re.execp plan_re n && not (Re.execp neg_re n)
 let plan_pos t = List.exists positive t.footnotes
 
+(* Remarks that name a plan positively stand in for the checkbox, as plan_dates also reads them. *)
 let plan_row f t =
   plan_pos t
-  || (f.aff10b5one
+  || ((f.aff10b5one || positive f.remarks)
       && (not (notes_match neg_re t))
       && not (List.exists (fun u -> is_sale u && plan_pos u) f.txns))
 ;;
@@ -206,38 +207,81 @@ let date_re =
     [ "\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+([0-9]{1,2})(st|nd|rd|th)?,?\\s+([0-9]{4})"
     ; "\\b([0-9]{1,2})/([0-9]{1,2})/([0-9]{2,4})\\b"
     ; "\\b([0-9]{4})-([0-9]{2})-([0-9]{2})\\b"
+    ; "\\b([0-9]{1,2})-([0-9]{1,2})-([0-9]{4})\\b" (* MM-DD-YYYY (W16 fix: LSCC) *)
     ]
 ;;
 
-let first_date s =
-  match Re.exec_opt date_re s with
-  | None -> None
-  | Some g ->
-    let get i = Re.Group.get_opt g i in
-    let int i = Option.bind (get i) int_of_string_opt in
-    (match get 1, get 5, get 8 with
-     | Some mon, _, _ ->
-       (match List.assoc_opt (String.lowercase_ascii mon) months, int 2, int 4 with
-        | Some m, Some d, Some y -> iso y m d
-        | _ -> None)
-     | None, Some _, _ ->
-       (match int 5, int 6, int 7 with
-        | Some m, Some d, Some y -> iso (if y < 100 then 2000 + y else y) m d
-        | _ -> None)
-     | None, None, Some _ ->
-       (match int 8, int 9, int 10 with
-        | Some y, Some m, Some d -> iso y m d
-        | _ -> None)
-     | None, None, None -> None)
+let date_of_group g =
+  let get i = Re.Group.get_opt g i in
+  let int i = Option.bind (get i) int_of_string_opt in
+  match get 1, get 5, get 8, get 11 with
+  | Some mon, _, _, _ ->
+    (match List.assoc_opt (String.lowercase_ascii mon) months, int 2, int 4 with
+     | Some m, Some d, Some y -> iso y m d
+     | _ -> None)
+  | None, Some _, _, _ ->
+    (match int 5, int 6, int 7 with
+     | Some m, Some d, Some y -> iso (if y < 100 then 2000 + y else y) m d
+     | _ -> None)
+  | None, None, Some _, _ ->
+    (match int 8, int 9, int 10 with
+     | Some y, Some m, Some d -> iso y m d
+     | _ -> None)
+  | None, None, None, Some _ ->
+    (match int 11, int 12, int 13 with
+     | Some m, Some d, Some y -> iso y m d
+     | _ -> None)
+  | None, None, None, None -> None
 ;;
 
+let first_date s = Option.bind (Re.exec_opt date_re s) date_of_group
 let plan_kw = re_any [ "adopt"; "entered into"; "establish"; "modif"; "amend"; "dated" ]
+
+(* A date written before the verb ("On June 10, 2026, Mr. Doe adopted a 10b5-1 Plan"; W16 fix: DXCM) counts only
+   when no date follows the verb, it is the last date in the 100 characters before it, no sentence ends in between
+   (a word of four or more characters followed by [.] or [;], so "Mr." does not end one), and no sale word sits
+   just before the date or between it and the verb (so "sold on <date> under a plan adopted by" is not read as an
+   adoption date). *)
+let sale_word_re =
+  re_any
+    [ "\\bsold\\b"
+    ; "\\bsales?\\b"
+    ; "\\bpurchas"
+    ; "\\btransactions?\\b"
+    ; "\\beffected\\b"
+    ; "\\bexecuted\\b"
+    ; "\\btrades?\\b"
+    ]
+;;
+
+let sentence_end_re = Re.Perl.compile_pat "^\\s*[.;]|[A-Za-z0-9]{4,}[.;](\\s|$)"
+
+let date_before note k =
+  let a = max 0 (k - 100) in
+  let w = String.sub note a (k - a) in
+  match List.rev (Re.all date_re w) with
+  | [] -> None
+  | g :: _ ->
+    let between =
+      String.sub w (Re.Group.stop g 0) (String.length w - Re.Group.stop g 0)
+    in
+    let s0 = Re.Group.start g 0 in
+    let lead = String.sub w (max 0 (s0 - 40)) (s0 - max 0 (s0 - 40)) in
+    if
+      Re.execp sentence_end_re between
+      || Re.execp sale_word_re between
+      || Re.execp sale_word_re lead
+    then None
+    else date_of_group g
+;;
 
 let dates_in note =
   List.filter_map
     (fun g ->
        let a = Re.Group.stop g 0 in
-       first_date (String.sub note a (min 100 (String.length note - a))))
+       match first_date (String.sub note a (min 100 (String.length note - a))) with
+       | Some d -> Some d
+       | None -> date_before note (Re.Group.start g 0))
     (Re.all plan_kw note)
 ;;
 
@@ -248,9 +292,12 @@ let plan_dates f t =
     | ns -> ns
   in
   let day = if String.length t.date >= 10 then String.sub t.date 0 10 else t.date in
-  List.concat_map dates_in notes
-  |> List.filter (fun d -> d <= day)
-  |> List.sort_uniq compare
+  let keep ds = List.filter (fun d -> d <= day) ds |> List.sort_uniq compare in
+  (* Remarks are the last resort: they are filing-wide, so they speak only when no footnote dates the plan
+     (W16 fix: BNTX). *)
+  match keep (List.concat_map dates_in notes) with
+  | [] when positive f.remarks -> keep (dates_in f.remarks)
+  | ds -> ds
 ;;
 
 let fresh_plan_days = 180
@@ -285,7 +332,11 @@ let forced_re =
     ; "death of"
     ; "\\bexecut(or|rix)\\b"
     ; "bankruptcy"
-    ; "\\bgift"
+      (* A gift only when the text says the shares came by gift; a bare "gift" also names trusts ("JRH Gift
+         Trust" in a holdings footnote; W16 fix: SPT). *)
+    ; "\\bdonee\\b"
+    ; "\\b(as|by) (a )?(bona fide )?gift\\b"
+    ; "\\bgifted\\b"
     ]
 ;;
 
@@ -341,6 +392,9 @@ type verdict =
   ; k_dollars : float
   ; k_frac : float
   ; k_alert : bool
+  ; v2_dollars : float
+  ; v2_frac : float
+  ; v2_alert : bool
   ; s_dollars : float
   ; s_frac : float
   ; s_alert : bool
@@ -420,8 +474,8 @@ let naive b =
 
 (* The strong 20-line baseline: drop 10b5-1 rows (checkbox or footnote); within one filing and one date, sales up to
    the shares acquired by option exercise (non-derivative M) are exercise-and-sell, scaled out pro rata. *)
-let strong b =
-  let rows = sale_rows b (fun f t -> not (plan_flagged f t)) in
+let strong_dropping drop b =
+  let rows = sale_rows b (fun f t -> not (plan_flagged f t || drop t)) in
   let scale (f, t) =
     let same u = u.date = t.date && not u.derivative in
     let ex =
@@ -446,6 +500,12 @@ let strong b =
           lead f, s *. shares t, s *. gross t, t)
        rows)
 ;;
+
+let strong = strong_dropping (fun _ -> false)
+
+(* V2 (Astra Run 2 Phase 2, lines 14-15 of its 20-line comparator): V1 minus rows whose own footnotes say
+   sell-to-cover or automatic tax sale. Only transaction-linked text suppresses a sale, so remarks do not. *)
+let v2 = strong_dropping is_sell_to_cover
 
 (* Economic groups: union-find over reporting-owner CIKs, local to one bundle. *)
 let make_uf () =
@@ -557,6 +617,37 @@ let groups_of b =
 
 let exercise_codes = [ "M"; "X"; "C" ]
 
+(* A net exercise or settlement whose footnote states the shares actually issued ("exercised 22,396 options on a net
+   basis ... resulting in the issuance of 3,877 shares"; W16 fix: ZIM) can fund at most those shares. *)
+let net_re =
+  re_any
+    [ "\\bnet (basis|exercise|settle|share settle)"
+    ; "withheld to (cover|pay|satisfy)[^.]{0,40}exercise price"
+    ]
+;;
+
+let issued_re =
+  re_any
+    [ "(issuance of|resulting in|received|issued)\\s+(an aggregate \
+       of\\s+)?([0-9][0-9,]*)\\s+(net\\s+)?([a-z]+\\s+)?shares"
+    ]
+;;
+
+let net_issued t =
+  List.find_map
+    (fun n ->
+       if Re.execp net_re n
+       then Option.bind (Re.exec_opt issued_re n) (fun g -> num (Re.Group.get g 3))
+       else None)
+    t.footnotes
+;;
+
+let capped t base =
+  match net_issued t with
+  | Some n -> Float.min n base
+  | None -> base
+;;
+
 (* Shares a filing acquired by exercise, conversion or vesting settlement, by date. Non-derivative rows when the
    filing has them; otherwise the derivative rows' underlying shares (one exercise appears in both tables). *)
 let acquisitions f =
@@ -567,7 +658,7 @@ let acquisitions f =
            (not t.derivative)
            && t.acq_disp = "A"
            && (List.mem t.code exercise_codes || (t.code = "A" && notes_match vest_re t))
-         then Some (t.date, shares t)
+         then Some (t.date, capped t (shares t))
          else None)
       f.txns
   in
@@ -577,7 +668,8 @@ let acquisitions f =
     List.filter_map
       (fun t ->
          if t.derivative && List.mem t.code exercise_codes
-         then Some (t.date, Option.value t.underlying_shares ~default:(shares t))
+         then
+           Some (t.date, capped t (Option.value t.underlying_shares ~default:(shares t)))
          else None)
       f.txns
 ;;
@@ -632,6 +724,7 @@ let exposure group b g =
 let judge b =
   let n_dollars, n_frac, n_alert = naive b in
   let k_dollars, k_frac, k_alert = strong b in
+  let v2_dollars, v2_frac, v2_alert = v2 b in
   let group = groups_of b in
   (* 1. Duplicates: one sale (date, shares, price) reported again by a filer of the same group. *)
   let seen = Hashtbl.create 16 in
@@ -759,6 +852,9 @@ let judge b =
   ; k_dollars
   ; k_frac
   ; k_alert
+  ; v2_dollars
+  ; v2_frac
+  ; v2_alert
   ; s_dollars
   ; s_frac = List.fold_left (fun m (_, fr) -> Float.max m fr) 0. units
   ; s_alert
@@ -789,8 +885,21 @@ let kind_dollars v k =
 
 let switch_naive v = v.n_alert <> v.s_alert
 let switch_strong v = v.k_alert <> v.s_alert
+let switch_v2 v = v.v2_alert <> v.s_alert
 let veto_naive v = v.n_alert && not v.s_alert
 let veto_strong v = v.k_alert && not v.s_alert
+let veto_v2 v = v.v2_alert && not v.s_alert
+let first_trade_days = 91, 96
+
+let first_trade_fresh v =
+  let lo, hi = first_trade_days in
+  List.exists
+    (fun l ->
+       match l.l_kind with
+       | Disc_fresh_plan a -> a >= lo && a <= hi
+       | _ -> false)
+    v.legs
+;;
 
 let string_of_label = function
   | Signal -> "SIGNAL"
@@ -836,19 +945,23 @@ let render_tsv vs =
       ; Printf.sprintf "%.0f" v.k_dollars
       ; Printf.sprintf "%.3f" v.k_frac
       ; yn v.k_alert
+      ; Printf.sprintf "%.0f" v.v2_dollars
+      ; Printf.sprintf "%.3f" v.v2_frac
+      ; yn v.v2_alert
       ; Printf.sprintf "%.0f" v.s_dollars
       ; Printf.sprintf "%.3f" v.s_frac
       ; yn v.s_alert
       ; string_of_label v.label
       ; (if switch_naive v then "SW" else "")
       ; (if switch_strong v then "SW" else "")
+      ; (if switch_v2 v then "SW" else "")
       ; String.concat "; " (reasons v)
       ; String.concat "," v.v_accessions
       ]
   in
   String.concat
     "\n"
-    ("issuer_cik\tticker\tissuer\tn_dollars\tn_frac\tnaive\tk_dollars\tk_frac\tstrong\ts_dollars\ts_frac\tstructural\tlabel\tsw_naive\tsw_strong\treasons\taccessions"
+    ("issuer_cik\tticker\tissuer\tn_dollars\tn_frac\tnaive\tk_dollars\tk_frac\tstrong\tv2_dollars\tv2_frac\tv2\ts_dollars\ts_frac\tstructural\tlabel\tsw_naive\tsw_strong\tsw_v2\treasons\taccessions"
      :: List.map row vs)
   ^ "\n"
 ;;
@@ -866,14 +979,17 @@ let render_detail b v =
   in
   p "== %s %s (%s)\n" v.v_issuer v.v_ticker v.v_name;
   p
-    "naive $%.0f frac %.3f %b | strong $%.0f frac %.3f %b | structural $%.0f frac %.3f \
-     %b %s\n"
+    "naive $%.0f frac %.3f %b | strong $%.0f frac %.3f %b | v2 $%.0f frac %.3f %b | \
+     structural $%.0f frac %.3f %b %s\n"
     v.n_dollars
     v.n_frac
     v.n_alert
     v.k_dollars
     v.k_frac
     v.k_alert
+    v.v2_dollars
+    v.v2_frac
+    v.v2_alert
     v.s_dollars
     v.s_frac
     v.s_alert

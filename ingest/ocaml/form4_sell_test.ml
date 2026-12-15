@@ -124,6 +124,7 @@ let doc
       ?(checkbox = false)
       ?(notes = [])
       ?(holdings = [])
+      ?(remarks = "Synthetic.")
       ~owners
       rows
   =
@@ -144,7 +145,7 @@ let doc
 <aff10b5One>%d</aff10b5One>
 <issuer><issuerCik>%s</issuerCik><issuerName>Example Gadgets &amp; Co</issuerName><issuerTradingSymbol>EXG</issuerTradingSymbol></issuer>
 %s<nonDerivativeTable>%s%s</nonDerivativeTable><derivativeTable>%s%s</derivativeTable>
-<footnotes>%s</footnotes><remarks>Synthetic.</remarks></ownershipDocument>|}
+<footnotes>%s</footnotes><remarks>%s</remarks></ownershipDocument>|}
     (if checkbox then 1 else 0)
     issuer
     (String.concat "" (List.map owner owners))
@@ -157,6 +158,7 @@ let doc
        (List.map
           (fun (id, t) -> Printf.sprintf "<footnote id=\"%s\">%s</footnote>" id t)
           notes))
+    remarks
 ;;
 
 let submission ~acc ~filed ~accepted ~form xml =
@@ -201,6 +203,7 @@ let sf
       ?checkbox
       ?notes
       ?holdings
+      ?remarks
       ~owners
       rows
   =
@@ -216,7 +219,7 @@ let sf
        ~filed
        ~accepted
        ~form
-       (doc ?issuer ?checkbox ?notes ?holdings ~owners rows))
+       (doc ?issuer ?checkbox ?notes ?holdings ?remarks ~owners rows))
 ;;
 
 let bundle fs =
@@ -763,13 +766,236 @@ let () =
   expect
     "render_tsv: header + 3 rows"
     (List.length (String.split_on_char '\n' (String.trim tsv)) = 4);
+  let sw_fields =
+    List.concat_map (String.split_on_char '\t') (String.split_on_char '\n' tsv)
+    |> List.filter (( = ) "SW")
+  in
   expect
-    "render_tsv: marks switches"
-    (List.length (Re.all (Re.compile (Re.str "\tSW\t")) tsv) = 2);
+    "render_tsv: marks switches (seasoned vs naive; fresh vs strong and V2)"
+    (List.length sw_fields = 3);
+  expect
+    "render_tsv: V2 columns"
+    (contains tsv "\tv2_dollars\tv2_frac\tv2\t" && contains tsv "\tsw_v2\t");
   expect "reasons: plan kinds" (reasons seasoned = [ "seasoned/undated plan $800000" ]);
   let det = render_detail (bundle [ pf ]) (judge (bundle [ pf ])) in
   expect
     "render_detail: footnotes and legs"
     (contains det "range $9.50" && contains det "LEG ");
+  (* W16 regressions: the five parser gaps of the W14 audit (§7), each in the shape that tripped it. *)
+  let one ?checkbox ?remarks note =
+    sf
+      ?checkbox
+      ?remarks
+      ~notes:[ "F1", note ]
+      ~owners:[ alice ]
+      [ sale ~notes:[ "F1" ] ~after:"100000" "20000" "40" ]
+  in
+  let dates x = plan_dates x.f (List.hd x.f.txns) in
+  let kinds x = List.map (fun l -> l.l_kind) (judge (bundle [ x ])).legs in
+  (* 1. Date before the verb (DXCM). *)
+  let before =
+    one
+      "On June 10, 2026, Ms. Quill adopted a 10b5-1 Plan. This 10b5-1 Plan allows the \
+       orderly disposition of shares owned by Ms. Quill. The shares set forth above were \
+       sold pursuant to the 10b5-1 Plan."
+  in
+  expect "date before the verb: read" (dates before = [ "2026-06-10" ]);
+  expect "date before the verb: fresh plan" (kinds before = [ Disc_fresh_plan 96 ]);
+  expect
+    "date before the verb: a signal, an addition vs strong and V2"
+    (let v = judge (bundle [ before ]) in
+     v.s_alert && switch_strong v && switch_v2 v);
+  expect
+    "date before the verb: a seasoned plan stays seasoned"
+    (kinds (one "On November 26, 2025, Ms. Quill adopted a 10b5-1 Plan.")
+     = [ Mech_plan (Some 292) ]);
+  expect
+    "date before the verb: a sale date is not an adoption date"
+    (dates
+       (one
+          "Shares sold on September 1, 2026 pursuant to a Rule 10b5-1 trading plan \
+           adopted by the reporting person.")
+     = []);
+  expect
+    "date before the verb: not across a sentence end"
+    (dates
+       (one
+          "A prior plan expired on May 1, 2026. Ms. Quill adopted a new Rule 10b5-1 plan.")
+     = []);
+  expect
+    "a date after the verb wins over one before it"
+    (dates
+       (one "On May 1, 2026, Ms. Quill adopted a Rule 10b5-1 plan dated April 2, 2026.")
+     = [ "2026-04-02" ]);
+  (* 2. Date only in the remarks (BNTX). *)
+  let bntx_remarks =
+    "The sales reported on this Form 4 were effected pursuant to a Rule 10b5-1 trading \
+     plan established by the reporting person on June 3, 2026."
+  and holder =
+    "The shares are held by Quillfeather GmbH, of which the reporting person is the sole \
+     shareholder."
+  in
+  let rem = one ~checkbox:true ~remarks:bntx_remarks holder in
+  expect "remarks: plan date read" (dates rem = [ "2026-06-03" ]);
+  expect "remarks: fresh plan" (kinds rem = [ Disc_fresh_plan 103 ]);
+  let rem_nobox = one ~remarks:bntx_remarks holder in
+  expect
+    "remarks: name a plan without the checkbox"
+    (plan_row rem_nobox.f (List.hd rem_nobox.f.txns)
+     && kinds rem_nobox = [ Disc_fresh_plan 103 ]);
+  expect
+    "remarks: the baselines' plan screen is unchanged (checkbox or footnote only)"
+    (not (plan_flagged rem_nobox.f (List.hd rem_nobox.f.txns)));
+  expect
+    "remarks: a footnote date wins"
+    (dates
+       (one
+          ~remarks:bntx_remarks
+          "Sold under a Rule 10b5-1 trading plan adopted on January 5, 2026.")
+     = [ "2026-01-05" ]);
+  expect
+    "remarks: a negated plan is not read"
+    (dates
+       (one
+          ~checkbox:true
+          ~remarks:
+            "These sales were not made pursuant to a Rule 10b5-1 plan established on \
+             June 3, 2026."
+          holder)
+     = []);
+  (* 3. MM-DD-YYYY (LSCC). *)
+  expect
+    "MM-DD-YYYY"
+    (dates
+       (one
+          "The transaction indicated was conducted under an approved 10b5-1 Plan, \
+           adoption modification date of referenced 10b5-1(c) plan is: 02-18-2026.")
+     = [ "2026-02-18" ]);
+  (* 4. Net exercise (ZIM): only the shares issued fund a sale. *)
+  let net_note =
+    "The reporting person exercised 20,000 stock options on a net basis. Shares were \
+     withheld to cover the aggregate exercise price, resulting in the issuance of 4,000 \
+     shares. All shares received upon exercise were sold on the same day."
+  in
+  let netex note =
+    judge
+      (bundle
+         [ sf
+             ~notes:[ "F1", note ]
+             ~owners:[ alice ]
+             [ sale ~after:"90000" "4000" "30"
+             ; sale ~after:"70000" "20000" "30"
+             ; row ~d:true ~notes:[ "F1" ] "M" "20000" "0" ~und:"20000" ~after:"0"
+             ]
+         ])
+  in
+  let ne = netex net_note in
+  expect
+    "net exercise: 4,000 issued shares absorbed, the rest discretionary"
+    (List.map (fun l -> l.l_kind, l.l_shares) ne.legs
+     = [ Mech_exercise, 4000.; Disc_open, 20000. ]);
+  expect "net exercise: alerts on $600,000" (ne.s_alert && near ne.s_dollars 600_000.);
+  expect
+    "net exercise: without the net footnote the gross count absorbs as before"
+    (not (netex "Stock options exercised.").s_alert);
+  let nd_net =
+    judge
+      (bundle
+         [ sf
+             ~notes:[ "F1", net_note ]
+             ~owners:[ alice ]
+             [ row ~notes:[ "F1" ] "M" "20000" "0" ~after:"20000"
+             ; sale ~after:"0" "20000" "30"
+             ]
+         ])
+  in
+  expect
+    "net exercise: a non-derivative exercise row is capped too"
+    (List.map (fun l -> l.l_kind, l.l_shares) nd_net.legs
+     = [ Mech_exercise, 4000.; Disc_open, 16000. ]);
+  (* 5. A bare "gift" (SPT). *)
+  expect
+    "gift: a trust's name is not a forced sale"
+    (not
+       (is_forced
+          (txn0
+             (flagged
+                "Held by the Doe Gift Trust, of which the reporting person is trustee."))));
+  expect
+    "gift: shares received by gift and sold"
+    (List.for_all
+       (fun n -> is_forced (txn0 (flagged n)))
+       [ "Shares received by gift and sold by the donee."
+       ; "Shares acquired as a bona fide gift."
+       ; "These shares were gifted to the reporting person's foundation and then sold."
+       ]);
+  let spt =
+    sf
+      ~notes:
+        [ ( "F1"
+          , "Sold under a 10b5-1 plan adopted by the Reporting Person on September 12, \
+             2025." )
+        ; "F2", "Held by the Doe Gift Trust, of which the Reporting Person is trustee."
+        ]
+      ~owners:[ alice ]
+      [ sale ~notes:[ "F1"; "F2" ] ~after:"100000" "20000" "40" ]
+  in
+  expect
+    "gift: a seasoned plan sale labeled as such"
+    (kinds spt = [ Mech_plan (Some 367) ]);
+  (* V2 baseline. *)
+  let stc =
+    "Shares sold to cover tax withholding obligations upon vesting of restricted stock \
+     units."
+  in
+  let v2b =
+    bundle
+      [ sf
+          ~notes:[ "F1", stc; "F2", snd plan_note ]
+          ~owners:[ alice ]
+          [ sale ~notes:[ "F1" ] ~after:"50000" "15000" "40" (* $600k sell-to-cover *)
+          ; sale ~notes:[ "F2" ] ~after:"40000" "10000" "40" (* $400k plan *)
+          ; sale ~after:"38000" "2000" "40" (* $80k plain *)
+          ]
+      ]
+  in
+  let vd, _, va = v2 v2b in
+  expect "V2: drops sell-to-cover and plan rows, keeps the plain sale" (near vd 80_000.);
+  expect "V2: below threshold" (not va);
+  let kd2, _, ka2 = strong v2b in
+  expect "V2: V1 still counts the sell-to-cover sale" (near kd2 680_000. && ka2);
+  let vv = judge v2b in
+  expect
+    "V2: verdict fields and no switch where V2 and structural agree"
+    (near vv.v2_dollars 80_000.
+     && (not vv.v2_alert)
+     && (not (switch_v2 vv))
+     && veto_strong vv
+     && not (veto_v2 vv));
+  let rem_cover =
+    bundle [ sf ~remarks:stc ~owners:[ alice ] [ sale ~after:"50000" "15000" "40" ] ]
+  in
+  expect
+    "V2: remarks alone never suppress a sale"
+    (let _, _, a = v2 rem_cover in
+     a);
+  let ex_sell =
+    bundle
+      [ sf
+          ~owners:[ alice ]
+          [ row "M" "10000" "0" ~after:"10000"; sale ~after:"0" "15000" "40" ]
+      ]
+  in
+  expect
+    "V2: same-day exercise-and-sell scaled out as in V1"
+    (let d, _, _ = v2 ex_sell in
+     near d 200_000.);
+  (* First trades after the cooling-off. *)
+  expect "first_trade_days" (first_trade_days = (91, 96));
+  expect "first_trade_fresh: 96 days" (first_trade_fresh (judge (bundle [ before ])));
+  expect
+    "first_trade_fresh: 103 days is not"
+    (not (first_trade_fresh (judge (bundle [ rem ]))));
+  expect "first_trade_fresh: 60 days is not" (not (first_trade_fresh fresh));
   finish ()
 ;;
