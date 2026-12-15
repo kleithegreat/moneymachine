@@ -835,6 +835,77 @@ let () =
     (shocks = [] && t.candidates = 1 && t.dup_conflict = 1 && t.ambiguous = 1)
 ;;
 
+(* Invalid levels (spec §2.3): every level finite and positive, prices in order. *)
+let raw_book ev bids asks =
+  Book
+    { bcoin = "BTC"
+    ; bevent_ms = ev
+    ; breceipt_ms = Some ev
+    ; bids = Array.of_list (List.map (fun (lpx, lsz) -> { lpx; lsz }) bids)
+    ; asks = Array.of_list (List.map (fun (lpx, lsz) -> { lpx; lsz }) asks)
+    ; bsource = Archive_book
+    }
+;;
+
+let () =
+  let good_bids = [ 99., 1000.; 98., 500. ]
+  and good_asks = [ 101., 1000.; 102., 500. ] in
+  let bad =
+    [ "negative size", [ 99., 2000.; 98., -500. ], good_asks
+    ; "zero size", [ 99., 1000.; 98., 0. ], good_asks
+    ; "nan price", good_bids, [ 101., 1000.; Float.nan, 500. ]
+    ; "infinite size", good_bids, [ 101., Float.infinity ]
+    ; "bids out of order", [ 98., 500.; 99., 1000. ], good_asks
+    ; "asks out of order", good_bids, [ 102., 500.; 101., 1000. ]
+    ; "repeated price level", [ 99., 1000.; 99., 500. ], good_asks
+    ; "crossed", [ 101.5, 1000. ], good_asks
+    ; "empty side", good_bids, []
+    ]
+  in
+  List.iter
+    (fun (name, bids, asks) ->
+       let d = detector p2 in
+       ignore (step d (raw_book t0 bids asks));
+       ignore (flush d);
+       let t = dtally d in
+       check ("invalid level rejected: " ^ name) (t.bad_book = 1 && t.books = 1))
+    bad;
+  let d = detector p2 in
+  ignore (step d (raw_book t0 good_bids good_asks));
+  ignore (flush d);
+  check "valid two-level book accepted" ((dtally d).bad_book = 0);
+  (* An invalid book is skipped, not taken as the definitive check: the next valid book
+     inside the deadline confirms. *)
+  let thin_invalid = raw_book (u + 10_000) [ 99., 1e5 /. 99.; 98., -1. ] [ 101., 10. ] in
+  let shocks, t =
+    detect
+      p2
+      [ mk_book ~rcv:0 (u - 60_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; thin_invalid
+      ; mk_book ~rcv:0 (u + 11_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ]
+  in
+  check
+    "invalid confirmation book is skipped: the next valid book refills"
+    (shocks = [] && t.bad_book = 1 && t.refilled = 1);
+  (* An invalid book cannot be prior depth either. *)
+  let shocks, t =
+    detect
+      p2
+      [ mk_book ~rcv:0 (u - 66_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; raw_book (u - 60_000) [ 99., 1000.; 99.5, 1. ] [ 101., 990. ]
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  check
+    "invalid book is never prior depth"
+    (match shocks with
+     | [ s ] -> close s.opp_prior_usd 1e5 && t.bad_book = 1
+     | _ -> false)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed

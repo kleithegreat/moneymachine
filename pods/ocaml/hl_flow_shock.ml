@@ -658,8 +658,21 @@ type summary =
 
 let usd side = Array.fold_left (fun a l -> a +. (l.lpx *. l.lsz)) 0. side
 
+(* Every level finite and positive, prices strictly better toward the touch (bids
+   descending, asks ascending). Spec §2.3: a book failing this is not eligible. *)
+let valid_side ~better side =
+  let ok l = Float.is_finite l.lpx && Float.is_finite l.lsz && l.lpx > 0. && l.lsz > 0. in
+  Array.length side > 0
+  && Array.for_all ok side
+  &&
+  let rec ordered i =
+    i + 1 >= Array.length side || (better side.(i).lpx side.(i + 1).lpx && ordered (i + 1))
+  in
+  ordered 0
+;;
+
 let summarize b ~known =
-  if Array.length b.bids = 0 || Array.length b.asks = 0
+  if not (valid_side ~better:( > ) b.bids && valid_side ~better:( < ) b.asks)
   then None
   else (
     let bb = b.bids.(0).lpx

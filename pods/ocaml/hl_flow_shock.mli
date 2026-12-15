@@ -180,7 +180,9 @@ type dtally =
   ; mutable books : int
   ; mutable never_known : int
   ; mutable out_of_order : int (** known earlier than an already-fed record: dropped *)
-  ; mutable bad_book : int (** empty side, crossed or nonpositive depth: dropped *)
+  ; mutable bad_book : int
+    (** empty side, crossed, or a level that is not finite and positive or out of price
+        order: dropped, so never a prior or a confirmation *)
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
