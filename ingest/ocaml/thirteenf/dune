@@ -5,7 +5,15 @@
  (modules thirteenf)
  (libraries yojson))
 
+(executable
+ (name mm13f)
+ (public_name mm13f)
+ (package mmingest)
+ (modules mm13f)
+ (libraries thirteenf yojson))
+
 (test
  (name thirteenf_test)
  (modules thirteenf_test)
- (libraries thirteenf support yojson))
+ (deps mm13f.exe)
+ (libraries thirteenf support unix yojson))

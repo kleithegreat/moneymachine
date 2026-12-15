@@ -641,5 +641,39 @@ let () =
        (List.mem
           "value"
           (String.split_on_char '\t' (String.lowercase_ascii holding_header))));
+  (* --- The command: outputs appear only on success. ------------------------------------------------------ *)
+  let dir = tmp_dir () in
+  let path n = Filename.concat dir n in
+  write_file (path "s.tsv") (tsv sub_header [ sub ~recv:"2025-02-10T15:00:00Z" a1 ]);
+  write_file (path "h.tsv") (tsv hold_header [ hold a1; hold ~cusip:"AAAA" a1 ]);
+  write_file (path "hv.tsv") (tsv (hold_header ^ "\tVALUE") [ hold a1 ^ "\t1" ]);
+  let cmd h tag =
+    Sys.command
+      (Filename.quote_command
+         "./mm13f.exe"
+         ~stderr:(path "err")
+         [ "--submissions"
+         ; path "s.tsv"
+         ; "--holdings"
+         ; path h
+         ; "--out-holdings"
+         ; path (tag ^ ".tsv")
+         ; "--out-exclusions"
+         ; path (tag ^ ".jsonl")
+         ; "--out-summary"
+         ; path (tag ^ ".json")
+         ])
+  in
+  let lines p = List.length (In_channel.with_open_text p In_channel.input_lines) in
+  expect "cli: ingests" (cmd "h.tsv" "ok" = 0);
+  expect "cli: header and one row" (lines (path "ok.tsv") = 2);
+  expect "cli: one exclusion line" (lines (path "ok.jsonl") = 1);
+  expect "cli: summary written" (Sys.file_exists (path "ok.json"));
+  expect "cli: VALUE refused with exit 2" (cmd "hv.tsv" "bad" = 2);
+  expect
+    "cli: nothing left behind on refusal"
+    (List.for_all
+       (fun n -> not (Sys.file_exists (path n)))
+       [ "bad.tsv"; "bad.jsonl"; "bad.json"; "bad.tsv.partial"; "bad.jsonl.partial" ]);
   finish ()
 ;;
