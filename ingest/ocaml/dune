@@ -14,7 +14,8 @@
   sigv4
   s3
   archive
-  form4)
+  form4
+  form4_sell)
  (libraries unix threads.posix yojson digestif.c zip curl re otoml xmlm)
  (foreign_stubs
   (language c)
@@ -40,7 +41,8 @@
   datalayer_test
   archive_test
   s3_test
-  form4_test)
+  form4_test
+  form4_sell_test)
  (modules
   terms_test
   live_test
@@ -48,7 +50,8 @@
   datalayer_test
   archive_test
   s3_test
-  form4_test)
+  form4_test
+  form4_sell_test)
  (deps
   (env_var INGEST_REPO)
   (env_var MM_DUCKDB))
