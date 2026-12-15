@@ -756,6 +756,85 @@ let () =
   check "same-time book and trades: input order does not matter" (r1 = r2)
 ;;
 
+(* Duplicate tids (spec §2.1: deduplicate by tid), fed straight to the detector. *)
+let with_tid id = function
+  | Trade t -> Trade { t with tid = id }
+  | r -> r
+;;
+
+let () =
+  let half = mk_trade ~rcv:20 (u - 20) Buy 1.6e6 in
+  let rs = block_case [] in
+  let dup_block = List.hd rs :: half :: half :: List.tl rs in
+  let shocks, t = detect p2 dup_block in
+  check
+    "an exact duplicate fill is counted once ($1.6M twice is not $3.2M)"
+    (shocks = [] && t.candidates = 0 && t.dup_tid = 1 && t.trades = 2);
+  let full = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let late_copy =
+    match full with
+    | Trade tr -> Trade { tr with receipt_ms = Some (u + 5_000); tsource = Mmrec }
+    | r -> r
+  in
+  let shocks, t =
+    detect p2 (List.hd rs :: full :: late_copy :: List.tl rs |> shuffle 5)
+  in
+  check
+    "a later copy from another feed is dropped, the buy keeps its size"
+    (t.dup_tid = 1
+     &&
+     match shocks with
+     | [ s ] -> close s.signed_usd 3.1e6
+     | _ -> false);
+  (* One tid seen as both +$3.1M buy and -$3.1M sell in one block, plus a distinct
+     +$3.1M five seconds later: neither copy can be chosen, so the window is ambiguous. *)
+  let books =
+    List.init 40 (fun i ->
+      let ev = u - 60_000 + (i * 5_000) in
+      mk_book ~rcv:0 ev ~bid_usd:1e5 ~ask_usd:(if ev >= u + 75_000 then 5e4 else 1e5))
+  in
+  let conflict =
+    [ with_tid 900_001 (mk_trade ~rcv:20 (u - 20) Buy 3.1e6)
+    ; with_tid 900_001 (mk_trade ~rcv:20 (u - 20) Sell 3.1e6)
+    ; mk_trade ~rcv:20 (u + 4_980) Buy 3.1e6
+    ]
+  in
+  let shocks, t = detect p2 (books @ conflict) in
+  check
+    "conflicting duplicate tid blocks triggers for the window"
+    (shocks = [] && t.dup_conflict = 2 && t.ambiguous = 1 && t.candidates = 0);
+  let resumed = books @ conflict @ [ mk_trade ~rcv:20 (u + 64_980) Buy 3.1e6 ] in
+  let shocks, t = detect p2 resumed in
+  check
+    "triggers resume once the conflicting group leaves the window"
+    (t.ambiguous = 1
+     &&
+     match shocks with
+     | [ s ] -> s.trigger_ms = u + 65_000 && s.decision_ms = u + 75_000
+     | _ -> false);
+  check
+    "duplicate handling is permutation invariant"
+    (List.for_all
+       (fun seed ->
+          detect p2 (shuffle seed resumed) = detect p2 resumed
+          && detect p2 (shuffle seed dup_block) = detect p2 dup_block)
+       [ 3; 11; 4242 ]);
+  (* A copy that disagrees with an admitted fill does not rewrite it, but the pending
+     trigger built on that flow is dropped before its confirmation. *)
+  let block = block_case [ 3.1e6 ] in
+  let id =
+    match List.nth block 1 with
+    | Trade tr -> tr.tid
+    | _ -> -1
+  in
+  let shocks, t =
+    detect p2 (block @ [ with_tid id (mk_trade ~rcv:0 (u + 1_000) Sell 1.) ])
+  in
+  check
+    "a later conflicting copy cancels the pending trigger"
+    (shocks = [] && t.candidates = 1 && t.dup_conflict = 1 && t.ambiguous = 1)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed

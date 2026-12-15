@@ -642,6 +642,9 @@ type dtally =
   ; mutable no_check_book : int
   ; mutable shocks : int
   ; mutable groups : int
+  ; mutable dup_tid : int
+  ; mutable dup_conflict : int
+  ; mutable ambiguous : int
   }
 
 type summary =
@@ -722,6 +725,12 @@ type pending =
   ; p_opp_prior : float
   }
 
+(* First identity seen for a tid; [Conflicted] once two copies disagreed. Receipt and
+   source are not identity: the same fill may arrive twice from different feeds. *)
+type seen =
+  | Seen of string * float * float * side * int
+  | Conflicted
+
 (* Records arrive one at a time but are evaluated per known-time group: every record with
    the same known time [k] (typically one fills block) is buffered until a record known
    later, or [flush], shows the group is complete. [sealed] is the latest completed group's
@@ -738,6 +747,9 @@ type detector =
   ; mutable first_known : int option
   ; mutable pending : pending option
   ; mutable cooldown_until : int
+  ; seen : (int, seen) Hashtbl.t
+  ; mutable ambiguous_until : int
+    (* no trigger before this: a conflicting duplicate is in the flow window *)
   }
 
 let detector cfg =
@@ -755,6 +767,9 @@ let detector cfg =
       ; no_check_book = 0
       ; shocks = 0
       ; groups = 0
+      ; dup_tid = 0
+      ; dup_conflict = 0
+      ; ambiguous = 0
       }
   ; flow = Fifo.create ()
   ; flow_sum = 0.
@@ -765,6 +780,8 @@ let detector cfg =
   ; first_known = None
   ; pending = None
   ; cooldown_until = min_int
+  ; seen = Hashtbl.create 4096
+  ; ambiguous_until = min_int
   }
 ;;
 
@@ -809,6 +826,7 @@ let maybe_trigger d k =
   then (
     let sign = if d.flow_sum > 0. then 1 else -1 in
     match prior d (k - c.window_ms) with
+    | _ when k < d.ambiguous_until -> d.t.ambiguous <- d.t.ambiguous + 1
     | None -> d.t.stale_prior <- d.t.stale_prior + 1
     | Some pr ->
       let opp = if sign > 0 then pr.ask_usd else pr.bid_usd in
@@ -882,6 +900,44 @@ let order_books bs =
 ;;
 
 let order_trades ts = List.stable_sort (fun a b -> compare (a.tid, a) (b.tid, b)) ts
+let identity tr = Seen (tr.coin, tr.px, tr.sz, tr.aggressor, tr.event_ms)
+
+let rec split_tid tid = function
+  | x :: rest when x.tid = tid ->
+    let same, rest = split_tid tid rest in
+    x :: same, rest
+  | rest -> [], rest
+;;
+
+(* Keep one copy per tid ([ts] in [order_trades] order). Exact repeats, here or in an
+   earlier group, are dropped. Copies that disagree drop every copy still unadmitted and
+   make the whole flow window ambiguous: no copy can be chosen without guessing, and
+   dropping just one side could manufacture a one-sided flow. An already admitted copy
+   stays (the past is not rewritten). Returns the admitted trades and whether a conflict
+   was seen. *)
+let admit d ts =
+  let rec go kept conflict = function
+    | [] -> List.rev kept, conflict
+    | t :: _ as l ->
+      let same, rest = split_tid t.tid l in
+      let n = List.length same in
+      let id = identity t in
+      let agree = List.for_all (fun x -> compare (identity x) id = 0) same in
+      (match Hashtbl.find_opt d.seen t.tid with
+       | Some prev when agree && compare prev id = 0 ->
+         d.t.dup_tid <- d.t.dup_tid + n;
+         go kept conflict rest
+       | None when agree ->
+         Hashtbl.replace d.seen t.tid id;
+         d.t.dup_tid <- d.t.dup_tid + n - 1;
+         go (t :: kept) conflict rest
+       | _ ->
+         Hashtbl.replace d.seen t.tid Conflicted;
+         d.t.dup_conflict <- d.t.dup_conflict + n;
+         go kept true rest)
+  in
+  go [] false ts
+;;
 
 (* One complete known-time group. Books first: a confirmation answers a trigger from an
    earlier group (it needs [k >= trigger + refill_ms]), never one raised at [k]. Then the
@@ -919,10 +975,18 @@ let process_group d k rs =
       None
       (order_books books)
   in
-  (match order_trades trades with
+  d.t.trades <- d.t.trades + List.length trades;
+  let kept, conflict = admit d (order_trades trades) in
+  if conflict
+  then (
+    d.ambiguous_until <- max d.ambiguous_until (k + d.cfg.window_ms);
+    if d.pending <> None
+    then (
+      d.pending <- None;
+      d.t.ambiguous <- d.t.ambiguous + 1));
+  (match kept with
    | [] -> ()
    | ts ->
-     d.t.trades <- d.t.trades + List.length ts;
      let v = List.fold_left (fun a tr -> a +. signed_usd tr) 0. ts in
      Fifo.push d.flow (k, v);
      d.flow_sum <- d.flow_sum +. v;

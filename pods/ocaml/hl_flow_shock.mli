@@ -188,6 +188,13 @@ type dtally =
   ; mutable no_check_book : int
   ; mutable shocks : int
   ; mutable groups : int (** complete known-time groups evaluated *)
+  ; mutable dup_tid : int (** exact repeats of an admitted [tid], dropped *)
+  ; mutable dup_conflict : int
+    (** copies of a [tid] that disagree on coin, price, size, aggressor or event time:
+        dropped, unless one copy was admitted in an earlier group *)
+  ; mutable ambiguous : int
+    (** flow passed [min_usd] while a conflicting duplicate was inside the window, or a
+        conflict dropped a pending trigger *)
   }
 
 (** A streaming detector. Records are evaluated per {e known-time group}: all records with
@@ -198,7 +205,10 @@ type dtally =
     trade known by [k]. Records inside a group are put in a canonical order (books by event
     time then content, trades by [tid] then content), so input order within a group cannot
     change any result, and a group is evaluated only once it is complete. Counters cover
-    completed groups only. Phase 2 spec §2.1-2.3. *)
+    completed groups only. Trades are deduplicated by [tid] (spec §2.1) even when fed
+    without {!ingest}; a [tid] whose copies disagree blocks triggers for one
+    [window_ms] and drops a pending trigger, since the flow it contributes is unknown. The [tid] table lives as long
+    as the detector (the spec resets daily). Phase 2 spec §2.1-2.3. *)
 type detector
 
 val detector : config -> detector
