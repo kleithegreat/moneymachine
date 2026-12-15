@@ -5,6 +5,8 @@ All code workstreams compile and pass Nix verification; no judged model calls, n
 
 ## Where to resume
 
+0. **Priority #1 — Live-edge frontier search ([Astra live-edge plan](research/astra-live-edge.md)):** Human directive (`2026-12-14`) confirms finding a real live trading edge is the #1 goal; routine Lean/OCaml formalization stays on cheaper compliant models (Opus 5.5 / Gemini 4 Neon). Ready for **GPT-6.3 Astra Run 1 Phase 1** (kill-audit of Studies A–E + 5-archetype search under US-executable, 90–180d Confirmation Wall constraints), followed by Gate 1 primary-source verification and Phase 2 offline mechanism/impossibility checks on 2–3 finalists.
+
 1. **Empirical studies ([source gates](research/sources.md)):** All five real-world studies remain in pre-spend feasibility review.
    - **[A · Payroll revisions](research/payroll-revisions/index.md):** `www.bls.gov/news.release/` terms verified and certified in [`venue/sources.toml`](../venue/sources.toml) (`retrieval = false`; `/news.release/` not disallowed in `robots.txt`; [Wave 11 sources](../audit/context/2026-12-14-wave11-sources.md)). `nix run .#payroll-probe -- --test` passes synthetic point-in-time and lookahead controls.
    - **[B · Milestone delays](research/milestone-delays/index.md):** ClinicalTrials.gov v2 (`apiVersion 2.0.5`, naive `dataTimestamp` $> 2\text{d}$ lag) and SEC EDGAR `getcurrent` Atom (`-05:00` clocks) verified; offline OCaml capture core `nix run .#capture-b` (`capture_b.ml`) now uses an incremental fail-closed `Ledger_index` (~6,000/s warm ingest up to 100k rows), and `capture-b-poll` + gated `ops/capture-b.nix` (`capture-b-plan` check; not wired into `ops/workloads.nix`) await source certificates and placement.
