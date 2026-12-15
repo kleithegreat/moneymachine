@@ -74,6 +74,18 @@
  (modules ablation_test)
  (libraries ledger paired_brier manifest ablation_ledger unix sqlite3 yojson))
 
+; Live-edge Confirmation Wall evaluator (Astra Run 1 Phase 2, audit/context).
+
+(library
+ (name live_eval)
+ (modules live_eval)
+ (libraries yojson))
+
+(test
+ (name live_eval_test)
+ (modules live_eval_test)
+ (libraries live_eval yojson))
+
 ; Random scripts for the Lean model replay (`ledger-spec`, fabric/lean).
 
 (executable
