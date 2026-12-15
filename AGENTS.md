@@ -5,8 +5,8 @@ failed machinery, inconclusive evidence and evidence against a hypothesis.
 
 - Coordinating? Read [current state](wiki/progress.md) and [handoff](wiki/coordinator.md).
   Workers: use the assigned scope and [map](wiki/index.md) as needed. Report
-  changes, rationale, checks and remaining uncertainty. Don't infer human rules
-  from old chats, audit entries or model suggestions.
+  changes, rationale, checks and remaining uncertainty. Never use Gemini Hydrogen.
+  Don't infer human rules from old chats, audit entries or model suggestions.
 - Keep documentation in [the wiki](wiki/index.md), papers in `subprojects/`
   and evidence in `audit/`. Prefer short comments explaining local invariants;
   link to the wiki for design, workflows and history.

@@ -5,7 +5,7 @@ Choose one concrete outcome and a check that could contradict it. Verify inherit
 
 ## Divide work
 
-For independent work use one-off commands in the model's own harness (Claude Code Opus 5.5 at high effort or higher, or `agy` Gemini 4 Neon high).
+For independent work use one-off commands in the model's own harness (Claude Code Opus 5.5 at high effort or higher, or `agy` Gemini 4 Neon high). Never use Gemini Hydrogen.
 Scope edits to disjoint paths or clean worktrees; a directory is not a security boundary. Supply only the inputs needed, never private payloads or holdout data.
 
 > Objective and why · base revision · allowed inputs and owned paths ·
