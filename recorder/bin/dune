@@ -19,3 +19,14 @@
   (pps ppx_jane))
  (lint
   (pps ppx_js_style)))
+
+(executable
+ (name mmalpaca)
+ (public_name mmalpaca)
+ (package mmrec)
+ (modules mmalpaca)
+ (libraries mmrec core core_unix async async_unix)
+ (preprocess
+  (pps ppx_jane))
+ (lint
+  (pps ppx_js_style)))
