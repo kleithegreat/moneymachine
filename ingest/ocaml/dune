@@ -33,3 +33,18 @@
   (env_var INGEST_REPO)
   (env_var MM_DUCKDB))
  (libraries ingest support unix threads.posix yojson digestif.c zip re))
+
+; Test-only: the recorder over a synthetic transport, for crash_test's kills (no public_name: never installed).
+
+(executable
+ (name datalayer_crash_child)
+ (modules datalayer_crash_child)
+ (libraries ingest unix))
+
+; Real processes, spawned and killed (crash_test.ml's header).
+
+(test
+ (name crash_test)
+ (modules crash_test)
+ (deps mmingest.exe datalayer_crash_child.exe)
+ (libraries ingest support unix yojson digestif.c))

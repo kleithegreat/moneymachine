@@ -57,6 +57,19 @@
  (modules guard_test)
  (libraries unix))
 
+; The guard's units (units_test.ml's header): the exit-status contract here, the module from the repository root.
+
+(executable
+ (name units_test)
+ (public_name units-tests)
+ (modules units_test)
+ (libraries capacity unix yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:units_test.exe} --contract)))
+
 (executable
  (name workload_test)
  (public_name workload-tests)
