@@ -157,10 +157,16 @@
  (public_name payroll-probe)
  (modules payroll_probe))
 
+(library
+ (name exhibit21)
+ (modules exhibit21)
+ (libraries digestif yojson))
+
 (executable
  (name panama_probe)
  (public_name panama-probe)
- (modules panama_probe))
+ (modules panama_probe)
+ (libraries exhibit21 yojson))
 
 (library
  (name gefs_idx)

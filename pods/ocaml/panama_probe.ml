@@ -557,6 +557,87 @@ let print_report () =
     ]
 ;;
 
+(* ---- Exhibit 21 linkage (pods/ocaml/exhibit21.ml) ----
+   Mechanism 4 (changing ownership): consignees match the dated roster known
+   before the Tuesday 16:30 New York cutoff, after interim 8-K / 10-Q events. *)
+
+let exhibit21_matched roster consignee =
+  Exhibit21.cleanly_matched (Exhibit21.match_consignee roster consignee)
+;;
+
+(* Gate 4's interim-ownership item comes from the frozen roster audit. *)
+let provenance_with_roster p (audit : Exhibit21.cohort_audit) =
+  { p with interim_ownership_checks = audit.interim_checks_ok && audit.references_ok }
+;;
+
+(* Synthetic Importer X's 100 divested East/Gulf tons were consigned to
+   Eastern Seaboard Imports, divested by an 8-K before the roster week. A
+   static 10-K roster still links them; the dated roster does not. *)
+let check_importer_x_roster () =
+  let open Exhibit21 in
+  let fx =
+    match parse_submission importer_x_filing_text with
+    | Ok f -> f
+    | Error e -> failwith e
+  in
+  let audit week =
+    match audit_cohort ~week ~expected_ciks:[ cik_x ] [ fx ] with
+    | Ok a -> a
+    | Error e -> failwith e
+  in
+  let before = audit "2026-06-09"
+  and after = audit "2026-06-16" in
+  let consignee = "EASTERN SEABOARD IMPORTS CORP" in
+  assert (exhibit21_matched before.entries consignee);
+  assert (not (exhibit21_matched after.entries consignee));
+  assert (exhibit21_matched after.entries "Gulf Coast Distribution Inc");
+  (* Removing the divested tons from the naive count reproduces the worked
+     example's ownership correction. *)
+  let x = Result.get_ok (audit_importer synthetic_importer_x) in
+  assert (x.naive_eg_tons - synthetic_importer_x.divested_eg_tons = 500);
+  let frozen = freeze after in
+  let p =
+    provenance_with_roster { full_provenance with interim_ownership_checks = false } after
+  in
+  assert p.interim_ownership_checks;
+  assert (Result.is_ok (unblind frozen ~digest:frozen.digest));
+  let unchecked =
+    { fx with
+      interim_ownership_delta = { fx.interim_ownership_delta with checked = false }
+    }
+  in
+  (match audit_cohort ~week:"2026-06-16" ~expected_ciks:[ cik_x ] [ unchecked ] with
+   | Ok a ->
+     assert (not (provenance_with_roster full_provenance a).interim_ownership_checks)
+   | Error e -> failwith e);
+  print_endline
+    "  ok Exhibit 21 roster drops the divested consignee from 2026-06-16; gate 4 reads \
+     the frozen audit"
+;;
+
+(* panama-probe --exhibit21 FILE [--week YYYY-MM-DD]: one synthetic
+   submission (with its <AUDIT> sidecar) as JSON, and its roster entry. *)
+let print_exhibit21 file week =
+  let text = In_channel.with_open_bin file In_channel.input_all in
+  match Exhibit21.parse_submission text with
+  | Error e ->
+    prerr_endline ("panama-probe: " ^ e);
+    exit 1
+  | Ok f ->
+    let roster =
+      match week with
+      | None -> []
+      | Some w ->
+        (match Exhibit21.audit_cohort ~week:w ~expected_ciks:[ f.cik ] [ f ] with
+         | Ok a -> [ "roster", Exhibit21.audit_json a ]
+         | Error e ->
+           prerr_endline ("panama-probe: " ^ e);
+           exit 1)
+    in
+    print_endline
+      (Yojson.Safe.to_string (`Assoc ([ "filing", Exhibit21.filing_json f ] @ roster)))
+;;
+
 let assert_close ~eps a b = assert (Float.abs (a -. b) < eps)
 
 let run_tests () =
@@ -653,14 +734,20 @@ let run_tests () =
   assert (Result.is_error (evaluate_cohort { passing_cohort with importers = [] }));
   assert (
     Result.is_error (audit_importer { synthetic_importer_x with divested_eg_tons = 700 }));
-  print_endline "panama_probe tests passed (Synthetic Importer X & 4 Go/Defer gates ok)"
+  (* 5. Exhibit 21 parser, dated roster and blind-audit gate. *)
+  Exhibit21.run_tests ();
+  check_importer_x_roster ();
+  print_endline
+    "panama_probe tests passed (Synthetic Importer X, 4 Go/Defer gates & Exhibit 21 ok)"
 ;;
 
 let () =
   match Sys.argv with
   | [| _ |] -> print_report ()
   | [| _; "--test" |] -> run_tests ()
+  | [| _; "--exhibit21"; file |] -> print_exhibit21 file None
+  | [| _; "--exhibit21"; file; "--week"; week |] -> print_exhibit21 file (Some week)
   | _ ->
-    prerr_endline "usage: panama-probe [--test]";
+    prerr_endline "usage: panama-probe [--test | --exhibit21 FILE [--week YYYY-MM-DD]]";
     exit 2
 ;;
