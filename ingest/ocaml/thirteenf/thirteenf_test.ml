@@ -388,9 +388,26 @@ let () =
       ]
       []
   in
-  let tie a = List.mem Availability_tie (Option.get (find s a)).s_flags in
-  expect "tie: same second flagged both ways" (tie a1 && tie a2);
-  expect "tie: one second later is ordered" (not (tie a3));
+  let has_s f a = List.mem f (Option.get (find s a)).s_flags in
+  expect
+    "simultaneous: same second flagged both ways"
+    (has_s Simultaneous_filing a1 && has_s Simultaneous_filing a2);
+  expect "simultaneous: one second later is not" (not (has_s Simultaneous_filing a3));
+  expect "tie: other filers do not make an order tie" (not (has_s Availability_tie a1));
+  let s2, _, _, _ =
+    run
+      [ sub ~fd:"14-FEB-2025" a1
+      ; sub ~ty:"13F-HR/A" ~isa:"Y" ~ano:"1" ~aty:"RESTATEMENT" ~fd:"18-FEB-2025" a2
+      ; sub ~cik:"1000002" ~fd:"14-FEB-2025" a3
+      ]
+      []
+  in
+  let has2 f a = List.mem f (Option.get (find s2 a)).s_flags in
+  expect
+    "tie: overlapping original and amendment flagged"
+    (has2 Availability_tie a1 && has2 Availability_tie a2);
+  expect "tie: another filer's overlapping proxy is not" (not (has2 Availability_tie a3));
+  expect "simultaneous: proxies never compared" (not (has2 Simultaneous_filing a3));
   expect
     "order: compare"
     (let av a = (Option.get (find s a)).availability in

@@ -307,6 +307,7 @@ type report_type =
 type flag =
   | Unknown_receipt
   | Availability_tie
+  | Simultaneous_filing
   | Is_amendment
   | Amendment_ambiguous
   | Amendment_without_prior_original
@@ -328,6 +329,7 @@ type flag =
 let flag_code = function
   | Unknown_receipt -> "unknown_receipt"
   | Availability_tie -> "availability_tie"
+  | Simultaneous_filing -> "simultaneous_filing"
   | Is_amendment -> "amendment"
   | Amendment_ambiguous -> "amendment_ambiguous"
   | Amendment_without_prior_original -> "amendment_without_prior_original"
@@ -697,18 +699,17 @@ let contextual_flags subs =
       s.accession
       (f :: Option.value ~default:[] (Hashtbl.find_opt extra s.accession))
   in
-  (* Availability ties: sorted by [lo], a filing overlaps an earlier one iff the running maximum [hi] reaches its
-     [lo], and a later one iff the next [lo] is within its [hi]. *)
-  let arr = Array.of_list (List.sort by_availability subs) in
-  let max_hi = ref min_int in
-  Array.iteri
-    (fun i s ->
+  (* Simultaneous filings: another filing's point availability is the same second. Proxy intervals are left out:
+     their order against anything nearby is already uncertain, and [Unknown_receipt] says so. *)
+  let points = Hashtbl.create 64 in
+  List.iter
+    (fun s -> if s.availability.lo = s.availability.hi then bump points s.availability.lo)
+    subs;
+  List.iter
+    (fun s ->
        let a = s.availability in
-       let back = !max_hi >= a.lo in
-       let fwd = i + 1 < Array.length arr && arr.(i + 1).availability.lo <= a.hi in
-       if back || fwd then add s Availability_tie;
-       max_hi := max !max_hi a.hi)
-    arr;
+       if a.lo = a.hi && Hashtbl.find points a.lo > 1 then add s Simultaneous_filing)
+    subs;
   let groups = Hashtbl.create 64 in
   List.iter
     (fun s ->
@@ -726,6 +727,16 @@ let contextual_flags subs =
             let certainly_earlier o =
               compare_availability o.availability s.availability = Before
             in
+            if
+              List.exists
+                (fun o ->
+                   o.accession <> s.accession
+                   &&
+                   match compare_availability o.availability s.availability with
+                   | Tie | Unordered -> true
+                   | Before | After -> false)
+                group
+            then add s Availability_tie;
             match s.amendment with
             | Original ->
               if List.exists (fun o -> o.amendment = Original && not_later o) group

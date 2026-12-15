@@ -28,7 +28,11 @@ exception Fatal of string
 (** {1 Time} *)
 
 (** How a filing's availability is known: local receipt (live [known_at]), EDGAR's acceptance time (historical,
-    Eastern time converted to UTC), or only the EDGAR filing date. *)
+    Eastern time converted to UTC), or only the EDGAR filing date.
+
+    Assumption: [Accepted] takes EDGAR's acceptance second as the known-at time. Public dissemination can come later
+    than acceptance, so it is not dissemination time; a decision that needs public availability should use
+    [Received] or add its own delay. *)
 type basis =
   | Received
   | Accepted
@@ -94,7 +98,12 @@ type report_type =
 (** Machine-readable flags. Codes are stable ({!flag_code}). *)
 type flag =
   | Unknown_receipt (** availability is the filing-date proxy *)
-  | Availability_tie (** another filing's availability is the same instant or overlaps *)
+  | Availability_tie
+  (** another filing for the same CIK and period has the same instant or an overlapping interval, so their order
+        (an original against its amendments) cannot be told *)
+  | Simultaneous_filing
+  (** another filing anywhere in the input has the same point availability (the same second); proxy-dated
+        filings are not compared, since [Unknown_receipt] already marks their order as uncertain *)
   | Is_amendment
   | Amendment_ambiguous
   (** amendment marker and form type disagree, an original carries an amendment type, an amendment's type is
