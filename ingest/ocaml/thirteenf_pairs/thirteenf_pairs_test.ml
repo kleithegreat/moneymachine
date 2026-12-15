@@ -1,0 +1,574 @@
+(* Thirteenf_pairs on synthetic fixtures only: invented accessions, CIKs, CUSIPs, issuers and families; no SEC
+   data, no prices, nothing on or after the protected window. *)
+
+open Support
+module T = Thirteenf
+module P = Thirteenf_pairs
+
+let et date h = Result.get_ok (T.utc_of_eastern date h 0 0)
+let day = 86400
+let t0 = et "2025-02-10" 10
+let acc_n = ref 0
+
+let sub ?(amend = false) ?(basis = T.Local_receipt) ?interval ?(fd = "2025-02-14") ~cik at
+  =
+  incr acc_n;
+  let lo, hi = Option.value interval ~default:(at, at) in
+  { T.accession = Printf.sprintf "0009999999-25-%06d" !acc_n
+  ; cik = Printf.sprintf "%010d" cik
+  ; submission_type = (if amend then "13F-HR/A" else "13F-HR")
+  ; period = "2024-12-31"
+  ; filing_date = fd
+  ; report_type = T.Holdings_report
+  ; amendment =
+      (if amend then T.Amendment { number = Some 1; kind = T.Restatement } else T.Original)
+  ; file_number = ""
+  ; crd = ""
+  ; availability = { T.basis; lo; hi }
+  ; edgar_accepted = (if basis = T.Edgar_acceptance then Some at else None)
+  ; local_received = (if basis = T.Local_receipt then Some at else None)
+  ; s_flags = []
+  }
+;;
+
+let dis ?(cusip = "AAAAAAAA8") ?(issuer = Some "ISSUER-A") s direction =
+  { P.sub = s; cusip; issuer; direction }
+;;
+
+(* One filing, several rows. *)
+let filing ?amend ?basis ?interval ?fd ~cik at rows =
+  let s = sub ?amend ?basis ?interval ?fd ~cik at in
+  List.map (fun (cusip, issuer, dir) -> dis ~cusip ~issuer:(Some issuer) s dir) rows
+;;
+
+let one ?amend ?basis ?interval ?fd ?(issuer = "ISSUER-A") ~cik at dir =
+  filing ?amend ?basis ?interval ?fd ~cik at [ "AAAAAAAA8", issuer, dir ]
+;;
+
+let cfg
+      ?(clock = P.Known_at)
+      ?(threshold = 2)
+      ?(from = t0 - day)
+      ?(until = t0 + (42 * day))
+      ?(span = 7 * day)
+      ()
+  =
+  { P.clock; threshold; decide_from = from; decide_until = until; outcome_span = span }
+;;
+
+(* CIK n is family "F<n>" unless overridden. *)
+let fams ciks = List.map (fun n -> Printf.sprintf "%010d" n, Printf.sprintf "F%d" n) ciks
+
+let build ?(families = fams (List.init 50 succ)) c ds =
+  P.build c ~families (List.concat ds)
+;;
+
+let only (b : P.built) =
+  match b.events with
+  | [ e ] -> Some e
+  | _ -> None
+;;
+
+let has f (e : P.event) = List.mem f e.e_flags
+
+let json_events (b : P.built) =
+  List.map (fun e -> Yojson.Safe.to_string (P.event_to_json e)) b.events
+;;
+
+let () =
+  (* --- The reported percentage that no shared denominator can produce. ------------------------------------ *)
+  expect
+    "54.77% is no count out of 1,111"
+    (P.consistent_numerators ~percent:"54.77" ~denominator:1111 = []);
+  expect
+    "54.46% of 1,111 is 605"
+    (P.consistent_numerators ~percent:"54.46" ~denominator:1111 = [ 605 ]);
+  expect
+    "58.18% of 1,143 is 665"
+    (P.consistent_numerators ~percent:"58.18" ~denominator:1143 = [ 665 ]);
+  expect
+    "58.01% of 1,143 is 663"
+    (P.consistent_numerators ~percent:"58.01" ~denominator:1143 = [ 663 ]);
+  expect
+    "54.77% fits 609 of 1,112"
+    (P.consistent_numerators ~percent:"54.77" ~denominator:1112 = [ 609 ]);
+  expect
+    "neighbours of 1,111 round elsewhere"
+    (P.percent 608 1111 = "54.73" && P.percent 609 1111 = "54.82");
+  expect "percent 605/1111" (P.percent 605 1111 = "54.46");
+  expect
+    "percent half up"
+    (P.percent 1 8 = "12.50" && P.percent 1 1600 = "0.06" && P.percent 1 3 = "33.33");
+  expect "percent bounds" (P.percent 0 7 = "0.00" && P.percent 7 7 = "100.00");
+  raises "percent refuses num > den" (fun () -> P.percent 2 1);
+  raises "percent refuses den 0" (fun () -> P.percent 0 0);
+  raises "malformed percent refused" (fun () ->
+    P.consistent_numerators ~percent:"54,77" ~denominator:10);
+  expect
+    "every computed percent is consistent with its own count"
+    (List.for_all
+       (fun n ->
+          List.for_all
+            (fun m ->
+               List.mem
+                 m
+                 (P.consistent_numerators ~percent:(P.percent m n) ~denominator:n))
+            (List.init (n + 1) Fun.id))
+       [ 1; 3; 7; 97; 1111 ]);
+  (* --- Identical decisions for both arms: 1,111 synthetic issuers, one decision each. -------------------- *)
+  let n = 1111 in
+  let issuer i = Printf.sprintf "ISSUER-%04d" i in
+  let ds =
+    List.init n (fun i ->
+      let at = t0 + (i * 60) in
+      (* two families up at [at], one more up or down a day later (undisclosed at the decision) *)
+      one ~issuer:(issuer i) ~cik:1 at P.Increase
+      @ one ~issuer:(issuer i) ~cik:2 at P.Increase
+      @ one
+          ~issuer:(issuer i)
+          ~cik:3
+          (at + day)
+          (if i mod 2 = 0 then P.Increase else P.Decrease))
+  in
+  let b = build (cfg ()) ds in
+  expect "1,111 decisions" (List.length b.events = n);
+  expect
+    "all up, all received known-at"
+    (List.for_all
+       (fun (e : P.event) -> e.side = P.Up && e.timing = P.Received_known_at)
+       b.events);
+  let arm_a =
+    List.mapi
+      (fun i (e : P.event) ->
+         ( e.issuer
+         , if i < 605
+           then if e.outcome = P.Positive then P.Predict_up else P.Predict_down
+           else if e.outcome = P.Positive
+           then P.Predict_down
+           else P.Predict_up ))
+      b.events
+  in
+  let arm_b = List.map (fun (e : P.event) -> e.issuer, P.Predict_up) b.events in
+  (match
+     P.pair
+       b.events
+       ~a:("adjusted", arm_a)
+       ~b:("raw", ("ISSUER-EXTRA", P.Predict_up) :: arm_b)
+   with
+   | Error [ P.Unknown_event { arm = "raw"; issuer = "ISSUER-EXTRA" } ] ->
+     expect "1,112th prediction refused" true
+   | _ -> expect "1,112th prediction refused" false);
+  (match P.pair b.events ~a:("adjusted", List.tl arm_a) ~b:("raw", arm_b) with
+   | Error [ P.Missing { arm = "adjusted"; _ } ] ->
+     expect "missing prediction refused" true
+   | _ -> expect "missing prediction refused" false);
+  (match P.pair b.events ~a:("adjusted", List.hd arm_a :: arm_a) ~b:("raw", arm_b) with
+   | Error [ P.Duplicate { arm = "adjusted"; _ } ] ->
+     expect "repeated prediction refused" true
+   | _ -> expect "repeated prediction refused" false);
+  raises "arms need distinct names" (fun () ->
+    P.pair b.events ~a:("x", arm_a) ~b:("x", arm_b));
+  (match P.pair b.events ~a:("adjusted", arm_a) ~b:("raw", arm_b) with
+   | Ok { strata = [ s ]; _ } ->
+     let decided = s.positive + s.negative in
+     expect
+       "one denominator for both arms"
+       (decided = n
+        && s.a.correct + s.a.wrong + s.a.abstain = decided
+        && s.b.correct + s.b.wrong + s.b.abstain = decided);
+     expect
+       "arm a 605 of 1,111"
+       (s.a.correct = 605 && P.percent s.a.correct decided = "54.46");
+     expect "arm b scores the same events" (s.b.correct = s.positive);
+     expect
+       "concordance partitions the decided"
+       (s.both_correct + s.a_only + s.b_only + s.neither = decided)
+   | _ -> expect "paired report" false);
+  (* --- Explicit zeros and abstentions. --------------------------------------------------------------------- *)
+  let z =
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Increase
+      ; one ~cik:3 (t0 + day) P.Increase
+      ; one ~cik:4 (t0 + day) P.Decrease
+      ; one ~cik:5 (t0 + day) P.Unchanged
+      ]
+  in
+  (match only z with
+   | Some e ->
+     expect "balanced outcome is Zero" (e.outcome = P.Zero);
+     expect
+       "outcome votes counted"
+       (e.outcome_votes = { P.up = 1; down = 1; zero = 1; split = 0 })
+   | None -> expect "zero event" false);
+  let none_after =
+    build (cfg ()) [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase ]
+  in
+  expect
+    "no later disclosure is Zero, not dropped"
+    (match only none_after with
+     | Some e -> e.outcome = P.Zero
+     | None -> false);
+  (match
+     P.pair
+       z.events
+       ~a:("a", [ "ISSUER-A", P.Predict_up ])
+       ~b:("b", [ "ISSUER-A", P.Abstain ])
+   with
+   | Ok { strata = [ s ]; _ } ->
+     expect
+       "zero outcome scored apart"
+       (s.zero = 1
+        && s.positive + s.negative = 0
+        && s.a_zero.z_up = 1
+        && s.b_zero.z_abstain = 1)
+   | _ -> expect "zero stratum" false);
+  (match
+     P.pair b.events ~a:("a", List.map (fun (i, _) -> i, P.Abstain) arm_a) ~b:("b", arm_b)
+   with
+   | Ok { strata = [ s ]; _ } ->
+     expect
+       "abstention stays in the denominator"
+       (s.a.abstain = n && s.a.correct = 0 && s.b_only = s.b.correct)
+   | _ -> expect "abstain stratum" false);
+  let unch =
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Unchanged; one ~cik:3 t0 P.Increase ]
+  in
+  expect
+    "unchanged is a counted zero vote"
+    (match only unch with
+     | Some e -> e.breadth = { P.up = 2; down = 0; zero = 1; split = 0 }
+     | None -> false);
+  (* --- One first crossing. ------------------------------------------------------------------------------- *)
+  let fc =
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Increase
+      ; one ~cik:3 (t0 + day) P.Decrease
+      ; one ~cik:4 (t0 + (2 * day)) P.Increase
+      ]
+  in
+  (match fc.events with
+   | [ e ] ->
+     expect "first crossing kept" (e.decided_at = t0 && e.side = P.Up);
+     expect "re-crossing flagged, not a second event" (has P.Later_crossing_suppressed e)
+   | _ -> expect "one event per issuer" false);
+  let stay =
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Increase
+      ; one ~cik:3 (t0 + day) P.Increase
+      ]
+  in
+  expect
+    "staying above is no re-crossing"
+    (match only stay with
+     | Some e -> not (has P.Later_crossing_suppressed e)
+     | None -> false);
+  let early =
+    build (cfg ~from:(t0 + day) ()) [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase ]
+  in
+  expect
+    "crossing before the window is no decision"
+    (early.events = [] && early.before_window = [ "ISSUER-A" ]);
+  let never = build (cfg ()) [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Decrease ] in
+  expect "no crossing listed" (never.events = [] && never.no_crossing = [ "ISSUER-A" ]);
+  let late =
+    build
+      (cfg ~until:(t0 - 1) ~from:(t0 - day) ())
+      [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase ]
+  in
+  expect
+    "crossing after the window is no decision"
+    (late.events = [] && late.no_crossing = [ "ISSUER-A" ]);
+  (* --- Rows and CUSIPs never vote. ----------------------------------------------------------------------- *)
+  let rows =
+    build
+      (cfg ())
+      [ filing
+          ~cik:1
+          t0
+          [ "AAAAAAAA8", "ISSUER-A", P.Increase
+          ; "BBBBBBBB6", "ISSUER-A", P.Increase
+          ; "CCCCCCCC4", "ISSUER-A", P.Increase
+          ]
+      ]
+  in
+  expect
+    "three CUSIPs of one manager are one vote"
+    (rows.events = [] && rows.no_crossing = [ "ISSUER-A" ]);
+  let fam =
+    build
+      ~families:[ "0000000001", "F"; "0000000002", "F" ]
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase ]
+  in
+  expect "two managers of one family are one vote" (fam.events = []);
+  let fam3 =
+    build
+      ~families:[ "0000000001", "F"; "0000000002", "F"; "0000000003", "G" ]
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase; one ~cik:3 t0 P.Increase ]
+  in
+  (match only fam3 with
+   | Some e ->
+     expect
+       "two families, three managers"
+       (e.breadth.up = 2 && e.managers = 3 && e.rows = 3 && e.cusips = 1)
+   | None -> expect "family event" false);
+  let split =
+    build
+      ~families:
+        [ "0000000001", "F"; "0000000002", "F"; "0000000003", "G"; "0000000004", "H" ]
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Decrease
+      ; one ~cik:3 t0 P.Increase
+      ; one ~cik:4 t0 P.Increase
+      ]
+  in
+  (match only split with
+   | Some e ->
+     expect
+       "family split counted, adds nothing"
+       (e.breadth = { P.up = 2; down = 0; zero = 0; split = 1 } && has P.Family_split e)
+   | None -> expect "split event" false);
+  let mgr_split =
+    build
+      (cfg ())
+      [ filing
+          ~cik:1
+          t0
+          [ "AAAAAAAA8", "ISSUER-A", P.Increase; "BBBBBBBB6", "ISSUER-A", P.Decrease ]
+      ; one ~cik:2 t0 P.Increase
+      ]
+  in
+  expect "a manager's disagreeing CUSIPs split its vote" (mgr_split.events = []);
+  (* --- Family labels. ------------------------------------------------------------------------------------ *)
+  let lab =
+    build
+      ~families:
+        [ "0000000001", "F1"
+        ; "0000000002", "F2"
+        ; "0000000003", "X"
+        ; "0000000003", "Y"
+        ; "0000000002", "F2"
+        ]
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Increase
+      ; one ~cik:3 t0 P.Decrease
+      ; one ~cik:9 t0 P.Decrease
+      ; [ dis ~issuer:None (sub ~cik:1 t0) P.Increase ]
+      ]
+  in
+  expect
+    "label and mapping exclusions"
+    (List.map (fun (x : P.exclusion) -> P.reason_code x.reason) lab.exclusions
+     = [ "conflicting_family_label"; "unlabeled_manager"; "unmapped_cusip" ]);
+  expect
+    "a repeated identical label is one label"
+    (match only lab with
+     | Some e -> e.breadth.up = 2 && e.breadth.down = 0
+     | None -> false);
+  (* --- Amendments are never backdated. ------------------------------------------------------------------- *)
+  let base =
+    [ one ~cik:1 t0 P.Increase
+    ; one ~cik:2 t0 P.Increase
+    ; one ~cik:3 (t0 + day) P.Increase
+    ]
+  in
+  let plain = build (cfg ()) base in
+  let amended =
+    build (cfg ()) (base @ [ one ~amend:true ~cik:1 (t0 + 3600) P.Decrease ])
+  in
+  (match only plain, only amended with
+   | Some p, Some a ->
+     expect "late amendment flagged" (has P.Late_amendment a);
+     expect
+       "late amendment changes nothing"
+       (a.decided_at = p.decided_at
+        && a.side = p.side
+        && a.breadth = p.breadth
+        && a.outcome = p.outcome)
+   | _ -> expect "amendment events" false);
+  let in_out = build (cfg ()) (base @ [ one ~amend:true ~cik:4 (t0 + day) P.Decrease ]) in
+  (match only in_out with
+   | Some e ->
+     expect
+       "amendment in the outcome window is not a vote"
+       (has P.Amendment_in_outcome e && e.outcome_votes.down = 0 && e.outcome = P.Positive)
+   | None -> expect "amendment in outcome" false);
+  let before = build (cfg ()) (one ~amend:true ~cik:5 (t0 - 60) P.Decrease :: base) in
+  (match only before with
+   | Some e ->
+     expect
+       "amendment before the decision flagged, not counted"
+       (has P.Amendment_before_decision e && e.breadth.down = 0)
+   | None -> expect "amendment before" false);
+  let amend_only =
+    build
+      (cfg ())
+      [ one ~amend:true ~cik:1 t0 P.Increase; one ~amend:true ~cik:2 t0 P.Increase ]
+  in
+  expect "amendments alone make no decision" (amend_only.events = []);
+  (* --- Clocks and strata. -------------------------------------------------------------------------------- *)
+  let acc_ev =
+    build
+      (cfg ())
+      [ one ~basis:T.Edgar_acceptance ~cik:1 t0 P.Increase; one ~cik:2 t0 P.Increase ]
+  in
+  expect
+    "acceptance is not receipt"
+    (match only acc_ev with
+     | Some e -> e.timing = P.Acceptance_time
+     | None -> false);
+  let proxy = et "2025-02-06" 0, et "2025-02-13" 23 + 3599 in
+  let iv =
+    build
+      (cfg ())
+      [ one ~basis:T.Filing_date_proxy ~interval:proxy ~cik:1 (snd proxy) P.Increase
+      ; one ~cik:2 (snd proxy) P.Increase
+      ]
+  in
+  expect
+    "filing-date proxy leaves timing unresolved"
+    (match only iv with
+     | Some e -> e.timing = P.Interval_unresolved && e.decided_at = snd proxy
+     | None -> false);
+  let possibly =
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Increase
+      ; one
+          ~basis:T.Filing_date_proxy
+          ~interval:(t0 - day, t0 + day)
+          ~cik:3
+          (t0 + day)
+          P.Decrease
+      ]
+  in
+  (match only possibly with
+   | Some e ->
+     expect
+       "possibly known at the decision: outcome uncertain"
+       (e.outcome = P.Uncertain
+        && has P.Possibly_disclosed_at_decision e
+        && e.timing = P.Interval_unresolved)
+   | None -> expect "possibly event" false);
+  let straddle =
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; one ~cik:2 t0 P.Increase
+      ; one
+          ~basis:T.Filing_date_proxy
+          ~interval:(t0 + (6 * day), t0 + (8 * day))
+          ~cik:3
+          (t0 + (8 * day))
+          P.Decrease
+      ]
+  in
+  (match only straddle with
+   | Some e ->
+     expect
+       "straddling the window end: outcome uncertain"
+       (e.outcome = P.Uncertain
+        && has P.Outcome_boundary_uncertain e
+        && e.timing = P.Received_known_at)
+   | None -> expect "straddle event" false);
+  let fd =
+    build
+      (cfg ~clock:P.Filing_day ())
+      [ one
+          ~fd:"2025-02-10"
+          ~basis:T.Filing_date_proxy
+          ~interval:proxy
+          ~cik:1
+          0
+          P.Increase
+      ; one ~fd:"2025-02-10" ~cik:2 t0 P.Increase
+      ; one ~fd:"2025-02-11" ~cik:3 t0 P.Decrease
+      ]
+  in
+  (match only fd with
+   | Some e ->
+     expect
+       "filing-day clock is its own timing"
+       (e.timing = P.Filing_day_only && e.decided_at = et "2025-02-10" 0);
+     expect "filing-day outcome by filing date" (e.outcome = P.Negative)
+   | None -> expect "filing-day event" false);
+  let mixed =
+    { P.issuer = "ISSUER-B"
+    ; decided_at = t0
+    ; side = P.Up
+    ; timing = P.Filing_day_only
+    ; breadth = P.{ up = 2; down = 0; zero = 0; split = 0 }
+    ; rows = 2
+    ; cusips = 1
+    ; managers = 2
+    ; outcome = P.Positive
+    ; outcome_votes = P.{ up = 1; down = 0; zero = 0; split = 0 }
+    ; e_flags = []
+    }
+  in
+  let evs =
+    List.hd plain.events
+    :: (List.hd iv.events |> fun e -> { e with P.issuer = "ISSUER-C" })
+    :: [ mixed ]
+  in
+  let pr = List.map (fun (e : P.event) -> e.issuer, P.Predict_up) evs in
+  (match P.pair evs ~a:("a", pr) ~b:("b", pr) with
+   | Ok r ->
+     expect
+       "one stratum per timing, no total"
+       (List.map (fun (s : P.stratum) -> s.s_timing) r.strata
+        = [ P.Received_known_at; P.Interval_unresolved; P.Filing_day_only ]
+        && List.for_all (fun (s : P.stratum) -> s.events = 1) r.strata);
+     expect
+       "report json has no total"
+       (not (contains (Yojson.Safe.to_string (P.report_to_json r)) "total"))
+   | Error _ -> expect "strata report" false);
+  raises "repeated issuer in events refused" (fun () ->
+    P.pair [ mixed; mixed ] ~a:("a", []) ~b:("b", []));
+  (* --- Same instant: order of input does not matter. ----------------------------------------------------- *)
+  let grp =
+    [ one ~cik:1 t0 P.Increase
+    ; one ~cik:2 t0 P.Decrease
+    ; one ~cik:3 t0 P.Increase
+    ; one ~cik:4 t0 P.Increase
+    ; one ~cik:5 (t0 + day) P.Decrease
+    ]
+  in
+  let fwd = build (cfg ()) grp
+  and rev = build (cfg ()) (List.rev_map List.rev grp) in
+  expect "input order does not change decisions" (json_events fwd = json_events rev);
+  (match only fwd with
+   | Some e ->
+     expect
+       "same-instant group applied whole"
+       (has P.Same_instant_group e
+        && e.breadth = { P.up = 3; down = 1; zero = 0; split = 0 })
+   | None -> expect "group event" false);
+  (* --- Refusals. ----------------------------------------------------------------------------------------- *)
+  raises "protected filing date refused" (fun () ->
+    build (cfg ()) [ one ~fd:"2026-11-02" ~cik:1 t0 P.Increase ]);
+  raises "protected availability refused" (fun () ->
+    build (cfg ()) [ one ~cik:1 (et "2026-11-03" 12) P.Increase ]);
+  raises "window reaching the protected window refused" (fun () ->
+    build (cfg ~until:(et "2026-10-30" 0) ()) []);
+  raises "threshold below one refused" (fun () -> build (cfg ~threshold:0 ()) []);
+  raises "two periods refused" (fun () ->
+    build
+      (cfg ())
+      [ one ~cik:1 t0 P.Increase
+      ; [ dis { (sub ~cik:2 t0) with T.period = "2024-09-30" } P.Increase ]
+      ]);
+  finish ()
+;;
