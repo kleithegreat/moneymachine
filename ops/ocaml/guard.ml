@@ -97,9 +97,27 @@ let check tree base =
       ; "audit"
       ]
   in
+  (* A deleted [audit/X] is allowed only as a move: [audit/archive/X] holds the
+     same mode and blob. Archived paths are under [audit/] too, so they stay
+     append-only, and nothing leaves the archive (wiki/adrs/0010-*.md). *)
+  let entry rev path =
+    let row = git [ "ls-tree"; rev; "--"; path ] in
+    match String.index_opt row '\t' with
+    | Some tab -> Some (String.sub row 0 tab)
+    | None -> None
+  in
+  let archived path =
+    let rest = String.sub path 6 (String.length path - 6) in
+    (not (starts path "audit/archive/"))
+    && Option.is_some (entry base path)
+    && entry tree ("audit/archive/" ^ rest) = entry base path
+  in
   List.iter
     (fun path ->
-       if mode path = "" || not (starts (blob tree path) (blob base path))
+       let kept = mode path <> "" in
+       if
+         (kept && not (starts (blob tree path) (blob base path)))
+         || ((not kept) && not (archived path))
        then fail "%s: append corrections, never replace evidence" path)
     changes
 ;;
@@ -141,7 +159,15 @@ let times () =
   let paths = [ "audit"; ":!audit/reviews" ] in
   let diff =
     git
-      ([ "diff"; "--no-color"; "--no-ext-diff"; since; "--"; "wiki/progress.md" ] @ paths)
+      ([ "diff"
+       ; "--no-color"
+       ; "--no-ext-diff"
+       ; "--find-renames"
+       ; since
+       ; "--"
+       ; "wiki/progress.md"
+       ]
+       @ paths)
   in
   String.split_on_char '\n' diff
   |> List.iter (fun line ->

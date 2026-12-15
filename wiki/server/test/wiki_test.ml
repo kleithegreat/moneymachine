@@ -147,6 +147,8 @@ let%expect_test "wiki layout categories, directory index redirects, and file cla
       ; "wiki/other.png", "not a library asset"
       ; "wiki/systems/recorders.md", "# Recorders\n"
       ; "subprojects/agent-selection/whitepaper.pdf", "%PDF-1.4\n"
+      ; "audit/decisions.md", "# Decisions\n"
+      ; "audit/archive/stage0/exit.md", "# Stage 0 exit\n"
       ];
     List.iter (Mmwiki.Catalog.discover_docs ~root) ~f:(fun d ->
       printf "%s: %s\n" d.category d.path);
@@ -179,6 +181,8 @@ let%expect_test "wiki layout categories, directory index redirects, and file cla
     ADRs: wiki/adrs/0001-pivot.md
     Governance: AGENTS.md
     Research Library: wiki/research/library/old.md
+    Audit: audit/decisions.md
+    Audit archive: audit/archive/stage0/exit.md
     view/wiki/research/ => 302 /view/wiki/research/index.md
     view/wiki/research/agent-selection => 302 /view/wiki/research/agent-selection/index.md
     view/subprojects/agent-selection/whitepaper.pdf => 200 -
@@ -210,6 +214,8 @@ let synthetic_docs =
      ; "wiki/adrs/0001-pivot.md"
      ; "AGENTS.md"
      ; "audit/decisions.md"
+     ; "audit/README.md"
+     ; "audit/archive/stage1/exit.md"
      ]
      @ List.init 20 ~f:(fun i -> sprintf "audit/context/2026-12-%02d-note.md" (i + 1))
      @ [ "subprojects/papers/README.md" ])
@@ -247,7 +253,9 @@ let print_nav ?(only = Fn.const true) here =
         List.iter s.items ~f:(print_nav_item 1)))
 ;;
 
-let%expect_test "sidebar leads with daily pages and keeps the audit archive last" =
+let%expect_test
+    "sidebar leads with daily pages and keeps the audit ledger and archive last"
+  =
   print_nav (Mmwiki.Nav.Page "audit/context/2026-12-05-note.md");
   [%expect
     {|
@@ -270,15 +278,17 @@ let%expect_test "sidebar leads with daily pages and keeps the audit archive last
       - wiki/systems/ledger.md
     Decisions [closed]
       - Decision log
+      - Audit layout
       - wiki/adrs/0001-pivot.md
     More wiki [closed]
       - wiki/glossary.md
     Subprojects [closed]
       - papers -> /browse/subprojects/papers (1)
     Browse
-      - All documents -> /browse/ (37)
-      - Audit archive -> /browse/audit (21)
+      - All documents -> /browse/ (39)
+      - Audit ledger -> /browse/audit (22)
         * audit/context/2026-12-05-note.md
+      - Audit archive -> /browse/audit/archive (1)
     |}];
   print_nav
     ~only:(String.equal "Research projects")
@@ -287,6 +297,7 @@ let%expect_test "sidebar leads with daily pages and keeps the audit archive last
     ~only:(String.equal "Research notes")
     (Mmwiki.Nav.Page "wiki/research/sources.md");
   print_nav ~only:(String.equal "Browse") (Mmwiki.Nav.Folder "audit/context");
+  print_nav ~only:(String.equal "Browse") (Mmwiki.Nav.Folder "audit/archive/stage1");
   [%expect
     {|
     Research projects
@@ -297,27 +308,35 @@ let%expect_test "sidebar leads with daily pages and keeps the audit archive last
       - Research index
       * Source gaps
     Browse
-      - All documents -> /browse/ (37)
-      * Audit archive -> /browse/audit (21)
+      - All documents -> /browse/ (39)
+      * Audit ledger -> /browse/audit (22)
+      - Audit archive -> /browse/audit/archive (1)
+    Browse
+      - All documents -> /browse/ (39)
+      - Audit ledger -> /browse/audit (22)
+      * Audit archive -> /browse/audit/archive (1)
     |}]
 ;;
 
 let%expect_test "browse listings order folders and dated pages" =
-  List.iter [ ""; "audit"; "audit/context"; "wiki/research" ] ~f:(fun dir ->
-    let l = Mmwiki.Nav.listing ~docs:synthetic_docs ~dir in
-    printf
-      "%s: %d docs; folders=%s; pages=%s\n"
-      (if String.is_empty dir then "/" else dir)
-      l.doc_count
-      (List.map l.folders ~f:(fun (name, n) -> sprintf "%s:%d" name n)
-       |> String.concat ~sep:",")
-      (List.take l.pages 3
-       |> List.map ~f:(fun (d : Mmwiki.Catalog.doc_entry) -> Filename.basename d.path)
-       |> String.concat ~sep:","));
+  List.iter
+    [ ""; "audit"; "audit/archive"; "audit/context"; "wiki/research" ]
+    ~f:(fun dir ->
+      let l = Mmwiki.Nav.listing ~docs:synthetic_docs ~dir in
+      printf
+        "%s: %d docs; folders=%s; pages=%s\n"
+        (if String.is_empty dir then "/" else dir)
+        l.doc_count
+        (List.map l.folders ~f:(fun (name, n) -> sprintf "%s:%d" name n)
+         |> String.concat ~sep:",")
+        (List.take l.pages 3
+         |> List.map ~f:(fun (d : Mmwiki.Catalog.doc_entry) -> Filename.basename d.path)
+         |> String.concat ~sep:","));
   [%expect
     {|
-    /: 37 docs; folders=wiki:14,subprojects:1,audit:21; pages=AGENTS.md
-    audit: 21 docs; folders=context:20; pages=decisions.md
+    /: 39 docs; folders=wiki:14,subprojects:1,audit:23; pages=AGENTS.md
+    audit: 23 docs; folders=context:20,archive:1; pages=README.md,decisions.md
+    audit/archive: 1 docs; folders=stage1:1; pages=
     audit/context: 20 docs; folders=; pages=2026-12-20-note.md,2026-12-19-note.md,2026-12-18-note.md
     wiki/research: 6 docs; folders=funding:2,weather:1; pages=index.md,agenda.md,sources.md
     |}]

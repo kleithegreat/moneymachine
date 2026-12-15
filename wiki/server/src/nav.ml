@@ -55,6 +55,7 @@ let decision_pages =
   [ "wiki/adrs/index.md", "ADR index"
   ; "audit/decisions.md", "Decision log"
   ; "audit/criteria.md", "Criteria"
+  ; "audit/README.md", "Audit layout"
   ]
 ;;
 
@@ -222,6 +223,7 @@ let build ~docs ~here =
     || is_library path
   in
   let in_audit = is_under ~dir:"audit" in
+  let in_archive = is_under ~dir:"audit/archive" in
   let start = curated start_pages in
   let projects = group_by rest ~key:project_of in
   let project_items =
@@ -248,22 +250,37 @@ let build ~docs ~here =
       && ((not (String.equal p "CLAUDE.md")) || page_is_current here p))
   in
   let audit_all = List.filter docs ~f:(fun (d : Catalog.doc_entry) -> in_audit d.path) in
+  let archive, ledger =
+    List.partition_tf audit_all ~f:(fun (d : Catalog.doc_entry) -> in_archive d.path)
+  in
+  let rest_in f = only (fun p -> in_audit p && Bool.equal (in_archive p) f) in
   let grouped_total groups =
     List.sum (module Int) groups ~f:(fun (_, ds) -> List.length ds)
   in
+  (* The live ledger and its archive (wiki/adrs/0010-*.md) are separate links;
+     inside the archive only the archive link is current. *)
+  let audit_link ~dir ~label ~archived group =
+    if List.is_empty group
+    then []
+    else (
+      let item =
+        folder_item
+          here
+          ~dir
+          ~label
+          ~count:(List.length group)
+          ~children:(current_pages here (rest_in archived))
+      in
+      [ { item with
+          current =
+            item.current && (archived || not (folder_is_current here "audit/archive"))
+        }
+      ])
+  in
   let browse =
     folder_item here ~dir:"" ~label:"All documents" ~count:(List.length docs)
-    ::
-    (if List.is_empty audit_all
-     then []
-     else
-       [ folder_item
-           here
-           ~dir:"audit"
-           ~label:"Audit archive"
-           ~count:(List.length audit_all)
-           ~children:(current_pages here (only in_audit))
-       ])
+    :: (audit_link ~dir:"audit" ~label:"Audit ledger" ~archived:false ledger
+        @ audit_link ~dir:"audit/archive" ~label:"Audit archive" ~archived:true archive)
   in
   [ section
       ~collapsible:false
@@ -336,22 +353,24 @@ let month_of name =
   else None
 ;;
 
-let name_rank ~top name =
+let name_rank ~top ~dir name =
   if String.equal name "index.md" || String.equal name "README.md"
   then 0
   else if top && String.equal name "wiki"
   then 1
   else if top && String.equal name "subprojects"
   then 2
-  else if top && String.equal name "audit"
+  else if
+    (top && String.equal name "audit")
+    || (String.equal dir "audit" && String.equal name "archive")
   then 5
   else if Option.is_some (month_of name)
   then 4
   else 3
 ;;
 
-let compare_names ~top a b =
-  match Int.compare (name_rank ~top a) (name_rank ~top b) with
+let compare_names ~top ~dir a b =
+  match Int.compare (name_rank ~top ~dir a) (name_rank ~top ~dir b) with
   | 0 -> if Option.is_some (month_of a) then String.compare b a else String.compare a b
   | c -> c
 ;;
@@ -370,13 +389,13 @@ let listing ~docs ~dir =
     |> List.filter_map ~f:(function
       | name :: _ as group -> Some (name, List.length group)
       | [] -> None)
-    |> List.sort ~compare:(fun (a, _) (b, _) -> compare_names ~top a b)
+    |> List.sort ~compare:(fun (a, _) (b, _) -> compare_names ~top ~dir a b)
   in
   let pages =
     List.filter_map inside ~f:(fun (rest, d) ->
       if String.mem rest '/' then None else Some d)
     |> List.sort ~compare:(fun (a : Catalog.doc_entry) (b : Catalog.doc_entry) ->
-      compare_names ~top (Filename.basename a.path) (Filename.basename b.path))
+      compare_names ~top ~dir (Filename.basename a.path) (Filename.basename b.path))
   in
   { folders; pages; doc_count = List.length inside }
 ;;

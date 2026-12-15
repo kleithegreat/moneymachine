@@ -1,7 +1,7 @@
 (** Sidebar structure and directory listings derived from the document catalog.
 
     The sidebar foregrounds daily entry points and research projects, folds
-    secondary material and never lists the audit archive inline: large groups
+    secondary material and never lists the audit ledger or its archive inline: large groups
     become a single link to [/browse/<dir>], which pages one directory level at
     a time. The current page always stays visible inside its group. *)
 
@@ -41,7 +41,7 @@ type listing =
 
 (** One directory level of the catalog. Index pages come first, dated names
     ([YYYY-MM...]) last and newest first; at the root, [wiki] leads and [audit]
-    trails. *)
+    trails, and inside [audit] its [archive] trails. *)
 val listing : docs:Catalog.doc_entry list -> dir:string -> listing
 
 (** [Some "YYYY-MM"] when a file or directory name starts with a date. *)

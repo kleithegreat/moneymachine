@@ -1,7 +1,7 @@
 # Coordinating a fresh session
 
 Start with the user's request, [current progress](progress.md), `git status -sb`, and `git log -5`.
-Choose one concrete outcome and a check that could contradict it. Verify inherited claims against primary files or `audit/` records; treat summary notes as pointers, not proof. The November 11 decision counted six [write-disabled sessions](../audit/stage3/write-denied-2026-10-31.md) as a negative result (broken sandbox machinery, not zero signal).
+Choose one concrete outcome and a check that could contradict it. Verify inherited claims against primary files or `audit/` records; treat summary notes as pointers, not proof. Update the wiki for current state; append evidence to `audit/` as its [README](../audit/README.md) describes ([ADR 0010](adrs/0010-three-layer-knowledge-layout.md)). The November 11 decision counted six [write-disabled sessions](../audit/archive/stage3/write-denied-2026-10-31.md) as a negative result (broken sandbox machinery, not zero signal).
 
 ## Divide work
 

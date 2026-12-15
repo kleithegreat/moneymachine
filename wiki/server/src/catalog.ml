@@ -95,6 +95,8 @@ let category_of_path rel =
   then "Governance"
   else if String.is_prefix rel ~prefix:"subprojects/"
   then "Subprojects"
+  else if String.is_prefix rel ~prefix:"audit/archive/"
+  then "Audit archive"
   else if String.is_prefix rel ~prefix:"audit/"
   then "Audit"
   else "Repo"
@@ -110,7 +112,8 @@ let category_rank = function
   | "Research Library" -> 6
   | "Subprojects" -> 7
   | "Audit" -> 8
-  | _ -> 9
+  | "Audit archive" -> 9
+  | _ -> 10
 ;;
 
 let extract_title path lines =
@@ -259,7 +262,8 @@ let search_in ~root ~within ~query =
             }
         | None -> None)
     in
-    (* Equal scores favor curated wiki pages over the audit archive. *)
+    (* Equal scores favor curated wiki pages over the audit ledger, and the ledger
+       over its archive. *)
     List.sort hits ~compare:(fun a b ->
       match Int.compare b.score a.score with
       | 0 ->

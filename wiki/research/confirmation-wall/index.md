@@ -12,7 +12,7 @@ This subproject holds the pilot rules, Stage 6 reference proofs, and work toward
   - **Step 5a (items 1–5 built):** `Eval.lean` SWAG+Chan windows and linear `Mach.step`, `MachineCore.lean` `quotes` FIFO and `pending` min-heap. [One-core benchmarks](../../../audit/context/2026-12-14-kernel2-step5a-bench.md) (`b4-local`'s `bin/step5a-bench`): windows 215× faster at 20,000 ticks, pending heap 12×, streaming finish 783 MB → 32 MB. Moving fed states into Lean in `stubs.c` (`finish_last` on `mm2 finish`) cut the 1,048,576-tick max-window peak from 802 MB to **452 MB** (< 600 MB limit; [binding-move note](../../../audit/context/2026-12-14-kernel2-binding-move.md)), and `b4-local` now accepts B4's v2 reference manifest (`mm2-local-tools`). Test 2's first bullet was narrowed by an appended [correction](../../../audit/program/briefs/3-kernel-v2.md#corrections-appended-the-text-above-stands-as-frozen).
   - **Still open:** test 1's desktop B4 v2 C6.4 corpus replay (`refreplay` + `b4-local`); `engine-proofs` on the desktop. Ledger attempt/result rows are step 9, not 5a.
 - [`reference/`](../../../subprojects/confirmation-wall/reference/): Stage 6 Lean 4 reference kernel (`refmm` executable and `Ref` library) and Study 1 formalized theorems ([`Ref/Study1.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/Study1.lean)), built by the root flake check `lean-proofs`. [B4's v2 reference](b4-v2-reference.md) (stage 6 + MPFR + SWAG/Chan) adds `refmm run-v2`, `.#refmm-mpfr` and the `.#refreplay` harness.
-- [`kernel-v1/`](../../../subprojects/confirmation-wall/kernel-v1/): Archived pilot test fixtures. [DSL](../../systems/DSL.md) · [Canonical semantics](../../systems/CANONICAL.md) · [Invariants](../../systems/INVARIANTS.md).
+- [`kernel-v1/`](../../../subprojects/confirmation-wall/kernel-v1/): Archived pilot test fixtures. [DSL](dsl.md) · [Canonical semantics](canonical.md) · [Invariants](invariants.md) · [Reference semantics](semantics.md) · [Derived event inputs](derived.md). These v1 specifications moved here from `wiki/systems/` on 2026-12-15 unchanged; source comments still cite them by their old upper-case filenames (`DSL.md`, `SEMANTICS.md` …).
 
 ## Working on Kernel2
 
@@ -63,7 +63,7 @@ T="$K/ocaml/_build/default/test"
 
 ## Plugging Into the Data Fabric
 
-[`export_kernel2_bar_market`](../../../fabric/adapters/kernel2_pod.py) stages Parquet bars and a candidate market header (`[open, close)` with prices known at close, zero volume as placeholder for missing trade counts). Full A18 event encoding, engine round-trip, funding, listings, and venue fidelity checks are needed before claiming executable replay. See [Kernel2 contract](../../systems/KERNEL.md) and [adapter tests](../../../fabric/tests/test_adapters.py).
+[`export_kernel2_bar_market`](../../../fabric/adapters/kernel2_pod.py) stages Parquet bars and a candidate market header (`[open, close)` with prices known at close, zero volume as placeholder for missing trade counts). Full A18 event encoding, engine round-trip, funding, listings, and venue fidelity checks are needed before claiming executable replay. See [Kernel2 contract](../../systems/kernel2.md) and [adapter tests](../../../fabric/tests/test_adapters.py).
 
 ## Research Record
 

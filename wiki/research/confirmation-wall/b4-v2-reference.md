@@ -4,7 +4,7 @@ Kernel2 step 5a test 1 ([brief](../../../audit/program/briefs/3-kernel-v2.md), Â
 
 ## Pieces
 
-- **Windows:** [`Ref/SwagV2.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/SwagV2.lean), from `KERNEL.md` A17 alone (`refmm swag-v2-check`).
+- **Windows:** [`Ref/SwagV2.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/SwagV2.lean), from `KERNEL.md` A17 alone (now [`wiki/systems/kernel2.md`](../../systems/kernel2.md)) (`refmm swag-v2-check`).
 - **Machine:** [`Ref/MachineV2.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/MachineV2.lean) runs stage 6's frozen `tickNode` with each SWAG node's stage-6 window removed, then pushes the node's value into its SWAG queue. `tickV2_eq_tick` and `initV2_eq_init` prove that a program without `sum`/`mean`/`std` ticks exactly as stage 6.
 - **Loop:** [`Ref/SimV2.lean`](../../../subprojects/confirmation-wall/reference/lean/Ref/SimV2.lean) copies `Ctx.step`, threading the queues beside `SState` and changing only item 8. A test checks the textual difference. `refmm run-v2` writes the same `.json`/`.bin` format as `refmm run`.
 - **MPFR:** [`c/ref_mpfr.c`](../../../subprojects/confirmation-wall/reference/c/ref_mpfr.c) is the reference's own binding (exponent range `[-1073, 1024]`, `mpfr_subnormalize`, canonical qNaN). `.#refmm-mpfr` links it with `-Wl,--wrap=exp -Wl,--wrap=log` (the same method as the stored v1 MPFR reference), so its `run` is stage 6 + MPFR and its `run-v2` is B4's v2 reference. `refmm exp-log` prints which `exp`/`log` a binary links.

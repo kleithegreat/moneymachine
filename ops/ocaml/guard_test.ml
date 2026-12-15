@@ -278,7 +278,37 @@ let () =
     ; Git
         [ "-c"; "commit.gpgsign=false"; "commit"; "-q"; "--no-verify"; "-am"; "rewrite" ]
     ]
-    [ [ "check"; "HEAD~1" ], Refuse; ck, Accept ]
+    [ [ "check"; "HEAD~1" ], Refuse; ck, Accept ];
+  (* The archive migration (wiki/adrs/0010-*.md): a byte-identical move into audit/archive/ passes. *)
+  let mv dst = Git [ "mv"; "audit/criteria.md"; dst ] in
+  case
+    "2n. a byte-identical move into audit/archive/ passes"
+    [ Write ("audit/archive/.keep", ""); mv "audit/archive/criteria.md" ]
+    [ pc, Accept; ck, Accept ];
+  case
+    "2o. a move into audit/archive/ that edits the file fails"
+    [ Write ("audit/archive/.keep", "")
+    ; mv "audit/archive/criteria.md"
+    ; Append ("audit/archive/criteria.md", "edited\n")
+    ; add "audit/archive/criteria.md"
+    ]
+    [ pc, Refuse; ck, Refuse ];
+  case
+    "2p. a move elsewhere under audit/ fails"
+    [ mv "audit/criteria-moved.md" ]
+    [ pc, Refuse; ck, Refuse ];
+  case
+    "2q. a move to a different archive path fails"
+    [ Write ("audit/archive/x/.keep", ""); mv "audit/archive/x/criteria.md" ]
+    [ pc, Refuse; ck, Refuse ];
+  case
+    "2r. deleting an archived file fails"
+    [ Write ("audit/archive/.keep", "")
+    ; mv "audit/archive/criteria.md"
+    ; Git [ "-c"; "commit.gpgsign=false"; "commit"; "-q"; "--no-verify"; "-m"; "archive" ]
+    ; Git [ "rm"; "-q"; "audit/archive/criteria.md" ]
+    ]
+    [ pc, Refuse; ck, Refuse ]
 ;;
 
 let () =
