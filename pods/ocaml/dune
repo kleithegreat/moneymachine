@@ -237,3 +237,19 @@
  (alias runtest)
  (action
   (run %{exe:selector_trial.exe} --test)))
+
+(library
+ (name cash_conv)
+ (modules cash_conv)
+ (libraries yojson digestif))
+
+(executable
+ (name cash_conv_test)
+ (public_name cash-conv)
+ (modules cash_conv_test)
+ (libraries cash_conv))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:cash_conv_test.exe} --test)))
