@@ -28,9 +28,22 @@ An OCaml port of `ingest/terms.py`, `live.py`, `datalayer.py`, `archive.py` and 
 - A raw archive file whose first frame decodes past 1 GiB is refused (an hour of one coin's books is tens of MB); a coin named twice in one fetch is fetched and built once.
 - A discovery pattern's `\d` matches ASCII digits only (Python's matches any Unicode digit). The one declared pattern, GDELT's, reads ASCII.
 
+## Crash tests
+
+[`crash_test.ml`](../../ingest/ocaml/crash_test.ml) (added 2026-12-14) restates the Python's `local` SIGKILL tests (`test_crash_recovery.py`, and those of `test_datalayer.py` and `test_recorder_spec.py`) on real spawned and killed processes, as part of the `ingest-ocaml` check:
+
+- **Body before row.** After every SIGKILL each poll row names a body on disk that decompresses to its SHA-256 and length; a cut body write stays a `.tmp`, never a damaged file under its final name; logs stay append-only. Random kills land inside large body writes of [`datalayer_crash_child`](../../ingest/ocaml/datalayer_crash_child.ml) (the same recorder over a synthetic transport, never installed), plus kills of the real `mmingest datalayer-record`, whose only transport is HTTPS and so here records refused connections.
+- **Torn lines.** A cut log line, mid-file or at the end, is skipped on restart and named on stderr, kept byte for byte; the next row starts on its own line and rows after the cut are still read.
+- **The writer lock.** A second recorder on a held directory exits 1 ("has a running writer") without recording while the first runs on; a SIGKILL passes the `flock` to the next recorder; SIGTERM stops one with status 0.
+
+A kill is not a power cut: the page cache survives it, so these tests show the order of the writes, not that `fsync` reached the disk. Kill times are random and the seed is printed.
+
+## Form 4 (`form4.ml`)
+
+[`form4.mli`](../../ingest/ocaml/form4.mli) (2026-12-15) is an offline SEC Form 4 parser plus the frozen rules of the Astra Run 1 Rank 5 kill test ("independent insider cash commitments", [blind audit](../../audit/context/2026-12-15-rank5-form4-blind-audit.md)). It is pure: it reads EDGAR full-submission text and daily `form.*.idx` bodies that a caller fetched, and never touches prices or returns. A raw baseline (gross non-plan open-market purchases and reporting-person count) and a structural rule (collapsed duplicates, offerings, financing, bundled clusters, same-group sales and derivative hedges netted out) share one entry threshold, so any disagreement comes from collapsing, not from different cutoffs. It has tests (`form4_test.ml`) but no `mmingest` subcommand. A Form 4 selling variant is not in this tree.
+
 ## Not yet covered
 
-- The Python tests marked `local` that kill a recorder mid-write (`test_crash_recovery.py`, the SIGKILL tests of `test_datalayer.py` and `test_recorder_spec.py`) are not restated. The OCaml keeps the same order (body durable before its row; a repair on the record before the move), which those tests check in the Python.
 - `sources_record.py` is not ported: the [Python extinction plan](../../audit/program/python-extinction.md) section 2.1 retires it.
 
 ## Cutover

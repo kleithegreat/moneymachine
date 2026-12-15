@@ -738,6 +738,152 @@ let process_sigterm_and_lock () =
   return ()
 ;;
 
+(* Pinned byte for byte in fabric/ocaml/test/replay_test.ml too, whose replay reader must take these lines. *)
+let golden_envelopes () =
+  let stamp = { A.utc_ns = 1_717_423_200_123_456_789; mono_ns = 42 } in
+  let head =
+    {|{"recv":1717423200123,"conn":0,"recv_ns":1717423200123456789,"mono_ns":42|}
+  in
+  check_bytes
+    ~what:"golden OPRA envelope"
+    ~expected:(head ^ {|,"len":26,"bin":"kYKhVKdzdWNjZXNzo21zZ6ljb25uZWN0ZWQ="}|} ^ "\n")
+    (A.Envelope.line Opra ~conn:0 stamp welcome_mp);
+  check_bytes
+    ~what:"golden SIP envelope"
+    ~expected:(head ^ {|,"msg":[{"T":"success","msg":"connected"}]}|} ^ "\n")
+    (A.Envelope.line Sip ~conn:0 stamp welcome_json);
+  check_bytes
+    ~what:"golden SIP envelope with a newline"
+    ~expected:
+      (head
+       ^ {|,"len":36,"bin":"W3siVCI6InN1Y2Nlc3MiLAoibXNnIjoiY29ubmVjdGVkIn1d"}|}
+       ^ "\n")
+    (A.Envelope.line Sip ~conn:0 stamp "[{\"T\":\"success\",\n\"msg\":\"connected\"}]");
+  return ()
+;;
+
+(* [Net.websocket] against a bare server that answers the upgrade, then reports the request lines and the first
+   byte of the client's first frame (FIN plus opcode: 0x81 text, 0x82 binary). *)
+let upgrade_probe
+      ?headers
+      ?opcode
+      ?(url = fun port -> sprintf "ws://127.0.0.1:%d/v1beta1/opra" port)
+      ()
+  =
+  let got = Ivar.create () in
+  let accepts = ref 0 in
+  let%bind server =
+    Tcp.Server.create
+      ~on_handler_error:`Ignore
+      (Tcp.Where_to_listen.bind_to Localhost On_port_chosen_by_os)
+      (fun _ reader writer ->
+         incr accepts;
+         let%bind request = Fake.read_request reader [] in
+         let key = Option.value_exn (header_value request "sec-websocket-key") in
+         Writer.write
+           writer
+           (sprintf
+              "HTTP/1.1 101 Switching Protocols\r\n\
+               Upgrade: websocket\r\n\
+               Connection: Upgrade\r\n\
+               Sec-WebSocket-Accept: %s\r\n\
+               \r\n"
+              (Websocket.sec_websocket_accept_header_value ~sec_websocket_key:key));
+         let buf = Bytes.create 1 in
+         match%map Reader.really_read reader buf with
+         | `Ok -> Ivar.fill_if_empty got (request, Some (Bytes.get buf 0))
+         | `Eof _ -> Ivar.fill_if_empty got (request, None))
+  in
+  let port = Tcp.Server.listening_on server in
+  let%bind outcome =
+    try_with (fun () ->
+      let%bind ws = Mmrec.Net.websocket ?headers ?opcode (url port) ~connected:ignore in
+      let _, to_server = Websocket.pipes ws in
+      let%bind () = Pipe.write to_server "x" in
+      let%map seen = Clock_ns.with_timeout (Time_ns.Span.of_sec 5.) (Ivar.read got) in
+      Pipe.close to_server;
+      match seen with
+      | `Result seen -> seen
+      | `Timeout -> failwith "no frame reached the server")
+  in
+  let%map () = Tcp.Server.close server in
+  port, outcome, !accepts
+;;
+
+let net_headers_and_frames () =
+  let%bind port, outcome, _ = upgrade_probe () in
+  (match outcome with
+   | Error exn -> check false (sprintf "default upgrade failed: %s" (Exn.to_string exn))
+   | Ok (request, first) ->
+     check
+       ([%equal: char option] first (Some '\x81'))
+       "the default client frame is a final text frame";
+     check
+       ([%equal: string option]
+          (header_value request "host")
+          (Some (sprintf "127.0.0.1:%d" port)))
+       "Host carries the non-default port";
+     check
+       (Option.is_none (header_value request "content-type"))
+       "no extra header by default");
+  let%bind _, outcome, _ =
+    upgrade_probe
+      ~headers:[ "Content-Type", "application/msgpack"; "X-Probe", "1" ]
+      ~opcode:`Binary
+      ()
+  in
+  (match outcome with
+   | Error exn -> check false (sprintf "MsgPack upgrade failed: %s" (Exn.to_string exn))
+   | Ok (request, first) ->
+     check
+       ([%equal: char option] first (Some '\x82'))
+       "a binary opcode sends final binary frames";
+     let index name =
+       List.findi request ~f:(fun _ line ->
+         String.Caseless.is_prefix line ~prefix:(name ^ ":"))
+       |> Option.map ~f:fst
+     in
+     check
+       ([%equal: string option]
+          (header_value request "content-type")
+          (Some "application/msgpack"))
+       "the extra header is sent";
+     check
+       (match index "Sec-WebSocket-Version", index "Content-Type", index "X-Probe" with
+        | Some v, Some c, Some x -> v < c && c < x
+        | _ -> false)
+       "extra headers follow the upgrade headers, in order");
+  let refused =
+    [ [ "Bad Name", "v" ]
+    ; [ "", "v" ]
+    ; [ "X-Smuggle", "v\r\nInjected: 1" ]
+    ; [ "X-Nul", "a\000b" ]
+    ; [ "Host", "elsewhere" ]
+    ; [ "sec-websocket-key", "chosen" ]
+    ]
+  in
+  let%bind () =
+    Deferred.List.iter ~how:`Sequential refused ~f:(fun headers ->
+      let%map _, outcome, accepts = upgrade_probe ~headers () in
+      check
+        (match outcome with
+         | Error exn ->
+           String.is_substring (Exn.to_string exn) ~substring:"websocket handshake"
+         | Ok _ -> false)
+        (sprintf "header %S refused" (fst (List.hd_exn headers)));
+      check (accepts = 0) "a refused header never connects")
+  in
+  let%map _, outcome, accepts =
+    upgrade_probe ~url:(fun port -> sprintf "http://127.0.0.1:%d/x" port) ()
+  in
+  check
+    (match outcome with
+     | Error exn -> String.is_substring (Exn.to_string exn) ~substring:"scheme"
+     | Ok _ -> false)
+    "a non-websocket URL scheme is refused";
+  check (accepts = 0) "a refused URL never connects"
+;;
+
 let () =
   H.main "mmalpaca: offline synthetic tests" (fun () ->
     H.run_all
@@ -745,6 +891,8 @@ let () =
       ; "subscription cap", cap
       ; "MsgPack round trip", msgpack_round_trip
       ; "zstd receipt envelope round trip", envelope_round_trip
+      ; "golden envelopes shared with the fabric replay", golden_envelopes
+      ; "Net.websocket extra headers and binary frames", net_headers_and_frames
       ; "gaps and error counts", gaps_and_counts
       ; "OPRA reconnect gap logging", opra_reconnect
       ; "SIGTERM and the writer lock", process_sigterm_and_lock

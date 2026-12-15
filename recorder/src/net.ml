@@ -15,14 +15,20 @@ type url =
   }
 
 let parse_url s =
-  let scheme, rest = String.lsplit2_exn s ~on:':' in
-  let rest = String.chop_prefix_exn rest ~prefix:"//" in
+  let bad () = failwithf "bad websocket URL: %s" s () in
+  let scheme, rest = Option.value_or_thunk (String.lsplit2 s ~on:':') ~default:bad in
+  let rest = Option.value_or_thunk (String.chop_prefix rest ~prefix:"//") ~default:bad in
   let authority, path =
     match String.lsplit2 rest ~on:'/' with
     | Some (authority, path) -> authority, "/" ^ path
     | None -> rest, "/"
   in
-  let tls = List.mem [ "wss"; "https" ] scheme ~equal:String.equal in
+  let tls =
+    match scheme with
+    | "wss" -> true
+    | "ws" -> false
+    | _ -> failwithf "bad websocket URL scheme: %s" scheme ()
+  in
   let host, port =
     match String.lsplit2 authority ~on:':' with
     | Some (host, port) -> host, Int.of_string port
@@ -215,37 +221,78 @@ let verify_accept_header ~key headers =
   | _ -> handshake_failure "invalid Sec-WebSocket-Accept"
 ;;
 
-let upgrade url (net : t) =
+let reserved_headers =
+  [ "host"; "upgrade"; "connection"; "sec-websocket-key"; "sec-websocket-version" ]
+;;
+
+(* RFC 7230 token characters; anything else would let a header smuggle a second line or field. *)
+let token_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+  | '!'
+  | '#'
+  | '$'
+  | '%'
+  | '&'
+  | '\''
+  | '*'
+  | '+'
+  | '-'
+  | '.'
+  | '^'
+  | '_'
+  | '`'
+  | '|'
+  | '~' -> true
+  | _ -> false
+;;
+
+let check_header (name, value) =
+  if String.is_empty name || not (String.for_all name ~f:token_char)
+  then handshake_failure (sprintf "bad header name %S" name);
+  if
+    String.exists value ~f:(function
+      | '\r' | '\n' | '\000' -> true
+      | _ -> false)
+  then handshake_failure (sprintf "bad value for header %s" name);
+  if List.mem reserved_headers (String.lowercase name) ~equal:String.equal
+  then handshake_failure (sprintf "header %s is set by the upgrade" name)
+;;
+
+let upgrade url ~headers ~opcode (net : t) =
   let key = handshake_key () in
+  let default_port = if url.tls then 443 else 80 in
+  let host =
+    if url.port = default_port then url.host else sprintf "%s:%d" url.host url.port
+  in
   Writer.write
     net.writer
-    (sprintf
-       "GET %s HTTP/1.1\r\n\
-        Host: %s\r\n\
-        Upgrade: websocket\r\n\
-        Connection: Upgrade\r\n\
-        Sec-WebSocket-Key: %s\r\n\
-        Sec-WebSocket-Version: 13\r\n\
-        \r\n"
-       url.path
-       url.host
-       key);
+    (String.concat
+       ([ sprintf "GET %s HTTP/1.1\r\n" url.path
+        ; sprintf "Host: %s\r\n" host
+        ; "Upgrade: websocket\r\n"
+        ; "Connection: Upgrade\r\n"
+        ; sprintf "Sec-WebSocket-Key: %s\r\n" key
+        ; "Sec-WebSocket-Version: 13\r\n"
+        ]
+        @ List.map headers ~f:(fun (name, value) -> sprintf "%s: %s\r\n" name value)
+        @ [ "\r\n" ]));
   match%bind Reader.read_line net.reader with
   | `Eof -> handshake_failure "eof"
   | `Ok status ->
     if status_code status <> 101 then handshake_failure status;
     (match%map read_headers net.reader [] with
      | None -> handshake_failure "eof"
-     | Some headers ->
-       verify_accept_header ~key headers;
-       Websocket.create ~role:Client net.reader net.writer)
+     | Some lines ->
+       verify_accept_header ~key lines;
+       Websocket.create ~opcode ~role:Client net.reader net.writer)
 ;;
 
-let websocket url ~connected =
+let websocket ?(headers = []) ?(opcode = `Text) url ~connected =
+  List.iter headers ~f:check_header;
   let url = parse_url url in
   let establish () =
     let%bind net = connect ~connected url in
-    upgrade url net
+    upgrade url ~headers ~opcode net
   in
   match%bind Clock_ns.with_timeout (Time_ns.Span.of_sec 30.) (establish ()) with
   | `Result ws -> return ws

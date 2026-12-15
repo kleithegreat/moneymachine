@@ -8,7 +8,10 @@
   yojson
   base_quickcheck)
  (inline_tests
-  (deps ../health/feed_health.exe ../bin/capture_b_cli.exe))
+  (deps
+   ../health/feed_health.exe
+   ../bin/capture_b_cli.exe
+   ../bin/mmfabric.exe))
  (preprocess
   (pps ppx_jane))
  (lint

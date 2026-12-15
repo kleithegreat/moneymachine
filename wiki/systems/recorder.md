@@ -314,3 +314,43 @@ Tests run offline against a local fake websocket server (no TLS) and a fake REST
       `200` (preserving the final `200`'s `Date` header as `"date"` while discarding `103`'s); whitespace around the
       value; a 4 MiB body sent in 1 KiB pieces, by length and chunked; a framed response whose server keeps the
       connection open, by length and chunked, stored within 5 s and with no error.
+
+## The Alpaca collector (`mmalpaca`)
+
+A second collector in the same package, built for the Astra F1/F2 48-hour gates
+([pipeline](../architecture.md#live-edge-capture-to-scoring-astra-f1f2)). It records one Alpaca market-data stream per
+process over one connection, reusing the writer, backoff, liveness and `events` channel above, so `mmrec check` and
+`mmrec cat` read its files. Source: [`alpaca_rec.mli`](../../recorder/src/alpaca_rec.mli),
+[`mmalpaca.ml`](../../recorder/bin/mmalpaca.ml). Nothing is deployed: it runs by hand once the human approves the paid
+SIP/OPRA subscription and keys.
+
+- **`mmalpaca run <root> --feed sip|test|opra [--trades S,..] [--quotes S,..] [--bars S,..] [--url URL]`.** Credentials
+  come from `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` and are never recorded. Exit 0 after SIGTERM or SIGINT; 1 when
+  another writer holds the root (`flock` on `<root>/.writer.lock`) or a fatal server error ends the run; 2 when the
+  subscription breaks a guard or credentials are missing.
+- **Feeds.** `sip` and the free `test` (`FAKEPACA`) stream are JSON text frames; `opra` is MsgPack only, so its
+  upgrade carries `Content-Type: application/msgpack` and its requests go as binary frames.
+- **Guards, checked before anything is sent.** Something to subscribe to; on OPRA at most **1,000** distinct quote
+  symbols (Alpaca's cap, kept client-side), no `*` quote wildcard and no bars. Errors 400, 401, 402, 405, 409, 410, 412
+  and 413 end the run (a reconnect would only repeat them); 406 and 407 reopen after backoff.
+- **Storage.** `<root>/alpaca-<feed>/<YYYYMMDD>/<HH>.<run>.jsonl.zst`, one line per received frame:
+  `{"recv":<ms>,"conn":0,"recv_ns":<UTC ns>,"mono_ns":<CLOCK_MONOTONIC ns>,...}` then either `"msg":<frame>`, a JSON
+  frame spliced byte for byte when it is strict JSON with no CR or LF, or `"len":<n>,"bin":"<base64>"` for every other
+  frame (all of OPRA's). `recv` and `conn` are the fields `mmrec check` reads; exchange times stay inside the frame.
+  The recorder's own facts (`start`, `open`, `subscribed`, `alpaca-error`, `close`, `stop`, ...) go to `events`.
+- **Health log.** `<root>/alpaca-health.jsonl`, plain and uncompressed so it can be followed live: one line per start,
+  stop, open, disconnect, reconnect (with `gap_ms` on the monotonic clock), failed connect, server error (each 407 as
+  `slow_client`) and refusal, each with `utc_ms`, `mono_ns`, `feed`, `kind` and the cumulative error `counts` (405,
+  406, 407 and 413 always present).
+- **One websocket client.** Both collectors connect through [`Net.websocket`](../../recorder/src/net.mli), so `mmalpaca`
+  shares the TLS CA probe cache, peer and hostname checks, the 30 s upgrade timeout and the cleanup of half-open
+  transports that items 14, 15, 17 and 20 test. Its optional `headers` (sent after the upgrade's own, in order) and
+  `opcode` (`` `Text `` by default, `` `Binary `` for OPRA) replaced the separate client `mmalpaca` first carried.
+  A header name outside the RFC 7230 token set, a value holding CR, LF or NUL, or a name the upgrade sets itself is
+  refused before connecting; `Host` carries the port when it is not the scheme's default; URLs other than `ws://` and
+  `wss://` are refused.
+- **Tests** ([`alpaca_rec_test.ml`](../../recorder/test/alpaca_rec_test.ml), offline against a local fake): auth framing,
+  the guards, MsgPack against hand-assembled bytes, the envelope round trip through the real writer, reconnect gaps,
+  SIGTERM and the writer lock on the built binary, `Net`'s extra headers and binary frames on the wire, and three golden
+  envelope lines that [`replay_test.ml`](../../fabric/ocaml/test/replay_test.ml) pins too, so the writer and the
+  `mmfabric` replay reader cannot drift apart.

@@ -141,6 +141,112 @@ let validate_manifests =
          exit 1)
 ;;
 
+(* Exit codes of the gate commands: 0 pass, 1 kill, 2 bad input, 3 machinery failed
+   (a malformed envelope or undecodable frame, or for F1 an unhealthy feed). *)
+let gate_exit (outcome : Mmfabric.F1_f2_replay.outcome) =
+  match outcome with
+  | Pass -> 0
+  | Kill -> 1
+  | Machinery_failed -> 3
+;;
+
+let bad_input msg =
+  eprintf "error: %s\n" msg;
+  exit 2
+;;
+
+let ok_or_bad = function
+  | Ok v -> v
+  | Error msg -> bad_input msg
+;;
+
+let read_all_lines paths =
+  List.concat_map paths ~f:(fun path -> ok_or_bad (Mmfabric.F1_f2_replay.read_lines path))
+;;
+
+let read_plan path ~of_json =
+  match Yojson.Safe.from_file path with
+  | exception (Yojson.Json_error msg | Sys_error msg) -> bad_input (path ^ ": " ^ msg)
+  | json -> ok_or_bad (Result.map_error (of_json json) ~f:(fun e -> path ^ ": " ^ e))
+;;
+
+let read_health paths =
+  read_all_lines paths
+  |> List.mapi ~f:(fun i line ->
+    match Mmfabric.F1_f2_replay.Health.read line with
+    | Ok h -> h
+    | Error e -> bad_input (sprintf "health line %d: %s" (i + 1) e))
+;;
+
+let plan_flag =
+  Command.Param.flag
+    "--plan"
+    (Command.Param.required Command.Param.string)
+    ~doc:"FILE frozen gate plan (JSON; see fabric/ocaml/src/f1_f2_replay.mli)"
+;;
+
+let feed_flag name ~doc =
+  Command.Param.flag name (Command.Param.listed Command.Param.string) ~doc
+;;
+
+let health_flag =
+  feed_flag "--health" ~doc:"FILE alpaca-health.jsonl of a recording root (repeatable)"
+;;
+
+let emit json = print_endline (Yojson.Safe.pretty_to_string json)
+
+let f1_gate =
+  Command.basic
+    ~summary:"replay recorded mmalpaca SIP envelopes through the F1 48-hour kill gate"
+    ~readme:(fun () ->
+      "Reads .jsonl or .jsonl.zst envelope files in the order given, prints one JSON \
+       report.\n\
+       Exit 0 pass, 1 kill, 2 bad input, 3 machinery failed.")
+    (let%map_open.Command plan_path = plan_flag
+     and sip_paths =
+       feed_flag "--sip" ~doc:"FILE alpaca-sip (or alpaca-test) recording (repeatable)"
+     and health_paths = health_flag in
+     fun () ->
+       let module R = Mmfabric.F1_f2_replay in
+       let plan = read_plan plan_path ~of_json:R.f1_plan_of_json in
+       if List.is_empty sip_paths then bad_input "at least one --sip file is required";
+       let health = read_health health_paths in
+       let sip =
+         R.replay Sip ~sessions:plan.sessions ~health (read_all_lines sip_paths)
+       in
+       let report = R.f1_gate plan ~sip in
+       emit report.json;
+       exit (gate_exit report.outcome))
+;;
+
+let f2_gate =
+  Command.basic
+    ~summary:
+      "replay recorded mmalpaca SIP and OPRA envelopes through the F2 48-hour gates"
+    ~readme:(fun () ->
+      "Reads .jsonl or .jsonl.zst envelope files in the order given, prints one JSON \
+       report.\n\
+       Exit 0 pass, 1 kill, 2 bad input, 3 machinery failed.")
+    (let%map_open.Command plan_path = plan_flag
+     and sip_paths = feed_flag "--sip" ~doc:"FILE alpaca-sip recording (repeatable)"
+     and opra_paths = feed_flag "--opra" ~doc:"FILE alpaca-opra recording (repeatable)"
+     and health_paths = health_flag in
+     fun () ->
+       let module R = Mmfabric.F1_f2_replay in
+       let plan = read_plan plan_path ~of_json:R.f2_plan_of_json in
+       if List.is_empty sip_paths || List.is_empty opra_paths
+       then bad_input "at least one --sip and one --opra file are required";
+       let health = read_health health_paths in
+       let replay feed paths =
+         R.replay feed ~sessions:plan.sessions ~health (read_all_lines paths)
+       in
+       let report =
+         R.f2_gate plan ~sip:(replay Sip sip_paths) ~opra:(replay Opra opra_paths)
+       in
+       emit report.json;
+       exit (gate_exit report.outcome))
+;;
+
 let () =
   Command_unix.run
     ~version:"0.1.0"
@@ -152,5 +258,7 @@ let () =
        ; "book-coverage", book_coverage
        ; "daily", daily
        ; "validate-manifests", validate_manifests
+       ; "f1-gate", f1_gate
+       ; "f2-gate", f2_gate
        ])
 ;;
