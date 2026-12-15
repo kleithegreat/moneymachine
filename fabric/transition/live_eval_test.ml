@@ -762,7 +762,1031 @@ let test_golden () =
   let r = ok_exn "golden" (run default_config ~gate:s ()) in
   let got = run_to_string default_config r in
   if got <> golden then Printf.printf "got:  %s\n" got;
-  check "golden: gate JSON" (got = golden)
+  check "golden: gate JSON" (got = golden);
+  let inp = { stage = Gate_48h; config = default_config; sample = s } in
+  let scored = ok_exn "golden score_json" (score_json (input_to_json inp)) in
+  check "golden: score_json matches run_to_string" (Yojson.Safe.to_string scored = golden)
+;;
+
+let assoc_member key = function
+  | `Assoc kvs -> List.assoc key kvs
+  | _ -> failwith ("expected object for key " ^ key)
+;;
+
+let test_json_roundtrip () =
+  (* Every field differs from [default_config], so a dropped key cannot round-trip. *)
+  let custom_cfg =
+    { normalization = Per_observation
+    ; matching = Unit
+    ; bartlett_lags = 3
+    ; block_sessions = 4
+    ; block_calendar_days = 6.5
+    ; horizon_days = 150.0
+    ; min_confirm_days = 75.0
+    ; shadow_days = 35.0
+    ; min_n_eff = 25.0
+    ; min_blocks = 3
+    ; completeness_floor = 0.9
+    ; gate_min_baseline_clusters = 5
+    ; gate_min_selected_clusters = 2
+    ; gate_min_disagreement_clusters = 1
+    ; week2_min_selected_clusters = 8
+    ; standalone_overhead_bp = 0.75
+    }
+  in
+  let s =
+    sample
+      ~attestations:[ "borrow", Some true; "execution", Some false; "pending", None ]
+      ~sessions:(0, 2)
+      ~elapsed_days:2.0
+      (f1_fixture ())
+  in
+  List.iter
+    (fun (label, inp) ->
+       let raw = Yojson.Safe.to_string (input_to_json inp) in
+       let parsed = ok_exn label (input_of_json (Yojson.Safe.from_string raw)) in
+       check (label ^ ": input round-trip") (parsed = inp);
+       let direct =
+         ok_exn (label ^ " direct") (evaluate inp.config inp.stage inp.sample)
+       in
+       let via_json =
+         ok_exn (label ^ " eval_json") (evaluate_json (Yojson.Safe.from_string raw))
+       in
+       check (label ^ ": evaluate_json matches evaluate") (via_json = direct);
+       let scored =
+         ok_exn (label ^ " score_json") (score_json (Yojson.Safe.from_string raw))
+       in
+       check
+         (label ^ ": score_json schema and final")
+         (assoc_member "schema" scored = `String "live_eval/1"
+          && assoc_member "final" scored = `String (verdict_to_string direct.verdict)
+          && assoc_member (stage_to_string inp.stage) scored = result_to_json direct))
+    [ "roundtrip gate default", { stage = Gate_48h; config = default_config; sample = s }
+    ; ( "roundtrip week2 custom"
+      , { stage = Week2_checkpoint; config = custom_cfg; sample = s } )
+    ; ( "roundtrip week6 custom"
+      , { stage = Week6_decision; config = custom_cfg; sample = s } )
+    ];
+  (* Omitted config and attestations inherit default_config and []; int literals parse as floats. *)
+  let minimal =
+    Yojson.Safe.from_string
+      {|{"stage":"48h_gate","sample":{"obs":[{"session":0,"cluster":0,"challenger":10,"baseline":10,"challenger_risk":1,"baseline_risk":1,"challenger_active":true,"baseline_active":true,"positions_differ":false,"complete":true}],"sessions":[0,1],"elapsed_days":1}}|}
+  in
+  let inp = ok_exn "minimal standalone" (input_of_json minimal) in
+  check "minimal: defaults config" (inp.config = default_config);
+  check "minimal: defaults attestations" (inp.sample.attestations = []);
+  check "minimal: int literals to float" (inp.sample.elapsed_days = 1.0);
+  (* Partial config (as emitted by F1_f2_replay) inherits remaining default_config fields. *)
+  let partial =
+    Yojson.Safe.from_string
+      {|{"stage":"48h_gate","config":{"normalization":"per_observation","matching":"unit"},"sample":{"obs":[{"session":0,"cluster":0,"challenger":2.5,"baseline":1.0,"challenger_risk":1.0,"baseline_risk":1.0,"challenger_active":true,"baseline_active":true,"positions_differ":true,"complete":true}],"sessions":[0,2],"elapsed_days":2.0,"attestations":[]}}|}
+  in
+  let inp_p = ok_exn "partial config" (input_of_json partial) in
+  check
+    "partial config: overrides only specified keys"
+    (inp_p.config
+     = { default_config with normalization = Per_observation; matching = Unit });
+  (* Week 6 promotion through score_json. *)
+  let w6_sample =
+    sample
+      ~attestations:attest
+      ~sessions:(0, 30)
+      ~elapsed_days:42.0
+      (shadow
+         ~seed:11
+         ~sessions:30
+         ~per:4
+         ~p_select:0.6
+         ~sel_mean:10.0
+         ~rej_mean:(-5.0)
+         ~sd:8.0)
+  in
+  let w6_inp = { stage = Week6_decision; config = default_config; sample = w6_sample } in
+  let w6_scored = ok_exn "week6 score_json" (score_json (input_to_json w6_inp)) in
+  check
+    "week6 score_json: final PROMOTE and earlier stages null"
+    (assoc_member "final" w6_scored = `String "PROMOTE"
+     && assoc_member "48h_gate" w6_scored = `Null
+     && assoc_member "week2_checkpoint" w6_scored = `Null)
+;;
+
+let test_json_validation () =
+  let valid_obs =
+    `Assoc
+      [ "session", `Int 0
+      ; "cluster", `Int 0
+      ; "challenger", `Float 1.0
+      ; "baseline", `Float 1.0
+      ; "challenger_risk", `Float 1.0
+      ; "baseline_risk", `Float 1.0
+      ; "challenger_active", `Bool true
+      ; "baseline_active", `Bool true
+      ; "positions_differ", `Bool false
+      ; "complete", `Bool true
+      ]
+  in
+  let valid_sample =
+    `Assoc
+      [ "obs", `List [ valid_obs ]
+      ; "sessions", `List [ `Int 0; `Int 2 ]
+      ; "elapsed_days", `Float 2.0
+      ; "attestations", `List [ `Assoc [ "name", `String "borrow"; "value", `Bool true ] ]
+      ]
+  in
+  let valid_standalone =
+    `Assoc
+      [ "stage", `String "48h_gate"
+      ; "config", `Assoc [ "wall_z", `Float 3.41 ]
+      ; "sample", valid_sample
+      ]
+  in
+  let is_invalid = function
+    | Invalid_json _ -> true
+    | _ -> false
+  in
+  let is_non_finite = function
+    | Non_finite _ -> true
+    | _ -> false
+  in
+  let is_bad_config = function
+    | Bad_config _ -> true
+    | _ -> false
+  in
+  check "json valid baseline parses" (Result.is_ok (input_of_json valid_standalone));
+  (* Frozen wall_z checks. *)
+  expect_err
+    "json: wall_z tampered (2.0)"
+    is_bad_config
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "wall_z", `Float 2.0 ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: wall_z tampered (3.42)"
+    is_bad_config
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "wall_z", `Float 3.42 ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: wall_z NaN"
+    is_non_finite
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "wall_z", `Float Float.nan ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: wall_z wrong type"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "wall_z", `String "3.41" ]
+           ; "sample", valid_sample
+           ]));
+  (* Duplicate keys at every level. *)
+  expect_err
+    "json: duplicate root key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "stage", `String "week2_checkpoint"
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: duplicate config key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "bartlett_lags", `Int 5; "bartlett_lags", `Int 3 ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: duplicate sample key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ; "elapsed_days", `Float 3.0
+                 ] )
+           ]));
+  expect_err
+    "json: duplicate obs key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ ( "obs"
+                   , `List
+                       [ `Assoc
+                           [ "session", `Int 0
+                           ; "session", `Int 1
+                           ; "cluster", `Int 0
+                           ; "challenger", `Float 1.0
+                           ; "baseline", `Float 1.0
+                           ; "challenger_risk", `Float 1.0
+                           ; "baseline_risk", `Float 1.0
+                           ; "challenger_active", `Bool true
+                           ; "baseline_active", `Bool true
+                           ; "positions_differ", `Bool false
+                           ; "complete", `Bool true
+                           ]
+                       ] )
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ] )
+           ]));
+  expect_err
+    "json: duplicate attestation key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ; ( "attestations"
+                   , `List
+                       [ `Assoc
+                           [ "name", `String "borrow"
+                           ; "value", `Bool true
+                           ; "value", `Bool false
+                           ]
+                       ] )
+                 ] )
+           ]));
+  expect_err
+    "json: duplicate wrapper key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "schema", `String "f1_f2_replay/1"
+           ; "live_eval", valid_standalone
+           ; "live_eval", valid_standalone
+           ]));
+  (* Unknown keys at every level. *)
+  expect_err
+    "json: unknown root key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"; "sample", valid_sample; "extra", `Bool true ]));
+  expect_err
+    "json: unknown config key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "bogus", `Int 1 ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: unknown sample key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ; "extra", `Null
+                 ] )
+           ]));
+  expect_err
+    "json: unknown obs key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ ( "obs"
+                   , `List
+                       [ `Assoc
+                           [ "session", `Int 0
+                           ; "cluster", `Int 0
+                           ; "challenger", `Float 1.0
+                           ; "baseline", `Float 1.0
+                           ; "challenger_risk", `Float 1.0
+                           ; "baseline_risk", `Float 1.0
+                           ; "challenger_active", `Bool true
+                           ; "baseline_active", `Bool true
+                           ; "positions_differ", `Bool false
+                           ; "complete", `Bool true
+                           ; "extra", `Int 0
+                           ]
+                       ] )
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ] )
+           ]));
+  expect_err
+    "json: unknown attestation key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ; ( "attestations"
+                   , `List
+                       [ `Assoc
+                           [ "name", `String "borrow"
+                           ; "value", `Bool true
+                           ; "extra", `String "x"
+                           ]
+                       ] )
+                 ] )
+           ]));
+  expect_err
+    "json: unknown wrapper key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "schema", `String "f1_f2_replay/1"
+           ; "finalist", `String "F1"
+           ; "live_eval", valid_standalone
+           ; "bogus", `Int 1
+           ]));
+  expect_err
+    "json: wrapper F1 rejects F2-only key"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "schema", `String "f1_f2_replay/1"
+           ; "finalist", `String "F1"
+           ; "live_eval", valid_standalone
+           ; "calibration", `Assoc []
+           ]));
+  expect_err
+    "json: unsupported wrapper schema"
+    is_invalid
+    (input_of_json
+       (`Assoc [ "schema", `String "other/1"; "live_eval", valid_standalone ]));
+  expect_err
+    "json: live_eval without schema"
+    is_invalid
+    (input_of_json (`Assoc [ "live_eval", valid_standalone ]));
+  (* Wrapper finalist and outcome. *)
+  let wrapper ?(finalist = Some (`String "F1")) ?(outcome = `String "pass") le =
+    `Assoc
+      ([ "schema", `String "f1_f2_replay/1" ]
+       @ Option.fold ~none:[] ~some:(fun f -> [ "finalist", f ]) finalist
+       @ [ "outcome", outcome; "live_eval", le ])
+  in
+  check
+    "json: minimal F1 wrapper parses like its live_eval"
+    (input_of_json (wrapper valid_standalone) = input_of_json valid_standalone);
+  expect_err
+    "json: wrapper without finalist"
+    is_invalid
+    (input_of_json (wrapper ~finalist:None valid_standalone));
+  expect_err
+    "json: wrapper unknown finalist"
+    is_invalid
+    (input_of_json (wrapper ~finalist:(Some (`String "F3")) valid_standalone));
+  expect_err
+    "json: wrapper unknown outcome"
+    is_invalid
+    (input_of_json (wrapper ~outcome:(`String "maybe") valid_standalone));
+  expect_err
+    "json: wrapper F2 with F1 endpoint definitions"
+    is_bad_config
+    (input_of_json (wrapper ~finalist:(Some (`String "F2")) valid_standalone));
+  expect_err
+    "json: wrapper with tampered live_eval wall_z"
+    is_bad_config
+    (input_of_json
+       (wrapper
+          (`Assoc
+              [ "stage", `String "48h_gate"
+              ; "config", `Assoc [ "wall_z", `Float 3.4 ]
+              ; "sample", valid_sample
+              ])));
+  (* Non-finite floats in config, sample and obs. *)
+  expect_err
+    "json: non-finite config horizon_days"
+    is_non_finite
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "horizon_days", `Float Float.infinity ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: non-finite elapsed_days"
+    is_non_finite
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float Float.neg_infinity
+                 ] )
+           ]));
+  expect_err
+    "json: non-finite obs challenger"
+    is_non_finite
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ ( "obs"
+                   , `List
+                       [ `Assoc
+                           [ "session", `Int 0
+                           ; "cluster", `Int 0
+                           ; "challenger", `Float Float.nan
+                           ; "baseline", `Float 1.0
+                           ; "challenger_risk", `Float 1.0
+                           ; "baseline_risk", `Float 1.0
+                           ; "challenger_active", `Bool true
+                           ; "baseline_active", `Bool true
+                           ; "positions_differ", `Bool false
+                           ; "complete", `Bool true
+                           ]
+                       ] )
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ] )
+           ]));
+  expect_err
+    "json: null obs baseline (the emitters' non-finite) is Non_finite"
+    is_non_finite
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ ( "obs"
+                   , `List
+                       [ `Assoc
+                           [ "session", `Int 0
+                           ; "cluster", `Int 0
+                           ; "challenger", `Float 1.0
+                           ; "baseline", `Null
+                           ; "challenger_risk", `Float 1.0
+                           ; "baseline_risk", `Float 1.0
+                           ; "challenger_active", `Bool true
+                           ; "baseline_active", `Bool true
+                           ; "positions_differ", `Bool false
+                           ; "complete", `Bool true
+                           ]
+                       ] )
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ] )
+           ]));
+  (* Type & enum errors. *)
+  expect_err
+    "json: unknown stage"
+    is_invalid
+    (input_of_json (`Assoc [ "stage", `String "week99"; "sample", valid_sample ]));
+  expect_err
+    "json: null config rejected"
+    is_invalid
+    (input_of_json
+       (`Assoc [ "stage", `String "48h_gate"; "config", `Null; "sample", valid_sample ]));
+  expect_err
+    "json: float where int required"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; "config", `Assoc [ "bartlett_lags", `Float 5.0 ]
+           ; "sample", valid_sample
+           ]));
+  expect_err
+    "json: bad sessions length"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0 ]
+                 ; "elapsed_days", `Float 2.0
+                 ] )
+           ]));
+  expect_err
+    "json: bad attestation value type"
+    is_invalid
+    (input_of_json
+       (`Assoc
+           [ "stage", `String "48h_gate"
+           ; ( "sample"
+             , `Assoc
+                 [ "obs", `List [ valid_obs ]
+                 ; "sessions", `List [ `Int 0; `Int 2 ]
+                 ; "elapsed_days", `Float 2.0
+                 ; ( "attestations"
+                   , `List [ `Assoc [ "name", `String "borrow"; "value", `String "yes" ] ]
+                   )
+                 ] )
+           ]));
+  (* Domain error propagated through evaluate_json and score_json. *)
+  let empty_obs_json =
+    `Assoc
+      [ "stage", `String "48h_gate"
+      ; ( "sample"
+        , `Assoc
+            [ "obs", `List []
+            ; "sessions", `List [ `Int 0; `Int 2 ]
+            ; "elapsed_days", `Float 2.0
+            ] )
+      ]
+  in
+  check "json: empty obs parses as input" (Result.is_ok (input_of_json empty_obs_json));
+  expect_err
+    "json: empty obs evaluate_json"
+    (( = ) Empty_sample)
+    (evaluate_json empty_obs_json);
+  expect_err "json: empty obs score_json" (( = ) Empty_sample) (score_json empty_obs_json)
+;;
+
+(* End-to-end round-trip against Mmfabric.F1_f2_replay's exact F1 and F2 report JSONs. *)
+let test_f1_f2_replay_payloads () =
+  let module R = Mmfabric.F1_f2_replay in
+  let module W = Mmfabric.Alpaca_wire in
+  let module G = W.Receipt_gate in
+  let module F1 = Mmfabric.F1_exhaustion in
+  let module F2 = Mmfabric.F2_options in
+  let s_ns = W.ns_per_s in
+  let ms_ns = s_ns / 1000 in
+  let ts str =
+    match W.parse_rfc3339 str with
+    | Ok ns -> ns
+    | Error e -> failwith ("bad test timestamp: " ^ e)
+  in
+  let mk_quote ?(bid_size = 10) ?(ask_size = 10) symbol ~t ~mid ~half : W.quote_obs =
+    { symbol
+    ; exchange_ns = t
+    ; receipt_ns = t + ms_ns
+    ; bid = mid -. half
+    ; bid_size
+    ; ask = mid +. half
+    ; ask_size
+    }
+  in
+  let mk_trade ?(cond = "I") ?(venue = "C") symbol ~t ~price ~size : W.trade_obs =
+    { symbol
+    ; exchange_ns = t
+    ; receipt_ns = t + ms_ns
+    ; price
+    ; size
+    ; conditions = [ cond ]
+    ; venue
+    }
+  in
+  let healthy_tally ?subscribed_quotes () : R.tally =
+    { lines = 1
+    ; envelopes = 1
+    ; malformed_envelopes = 0
+    ; undecodable_frames = 0
+    ; quotes = 0
+    ; trades = 0
+    ; corrections = 0
+    ; cancels = 0
+    ; controls = 0
+    ; server_errors = []
+    ; disconnects = 0
+    ; outside_sessions = 0
+    ; mono_regressions = 0
+    ; subscribed_quotes
+    }
+  in
+  let healthy_stats = G.stats (G.create ()) in
+  (* ---- F1 exact payload from F1_f2_replay.f1_gate ---- *)
+  let open1 = ts "2024-06-03T13:30:00Z" in
+  let open2 = ts "2024-06-04T13:30:00Z" in
+  let minute open_ m = open_ + (m * 60 * s_ns) in
+  let f1_plan_json =
+    {|{"sessions":[{"open":"2024-06-03T13:30:00Z"},{"open":"2024-06-04T13:30:00Z"}],
+       "params":{"half_life_s":60,"kappa":0.5,"kappa_f":6,"lambda_a":2,"lambda_e":0.5,"sigma_a":1,"sigma_e":1,"sigma_f":1,
+                 "theta_a":3,"theta_e":0.5,"theta_f":1,"r_a":0.2,"r_e":0.8,"r_f":0.5},
+       "vbar":{"CAT":3000,"JPM":3000},"risk_scale":{"CAT":1,"JPM":1},
+       "borrow":{"XLI":"verified","XLF":"verified"},"execution_capacity":"verified"}|}
+  in
+  let f1_plan =
+    match R.f1_plan_of_json (Yojson.Safe.from_string f1_plan_json) with
+    | Ok p -> p
+    | Error e -> failwith ("f1_plan_of_json: " ^ e)
+  in
+  let f1_cfg = F1.default_config in
+  let vbar = 3000.0 in
+  let half = 0.005 in
+  let n_plan = 206 in
+  let rho = F1.rho f1_plan.params in
+  let step_plan scen j : F1.regime * float * int * bool =
+    let a_r = j mod 5 = 0 in
+    match scen with
+    | `Exhaustion ->
+      if j <= 48
+      then Active, 0.2, 3, a_r
+      else if j <= 66
+      then Active, 1.5, 3, a_r
+      else if j mod 2 = 1
+      then Exhausted, 0.1, 1, j mod 5 <> 0
+      else Exhausted, 0.0, 0, false
+    | `Permanent ->
+      let q = if j >= 37 && j <= 60 then 0.3 else 0.0 in
+      Fundamental, q, 1, j mod 2 = 1
+    | `Ongoing ->
+      let q = if (j >= 49 && j <= 60) || (j >= 85 && j <= 114) then 1.5 else 0.2 in
+      Active, q, 3, a_r
+  in
+  let d_path scen =
+    let p = ref 0.0
+    and i = ref 0.0 in
+    Array.init n_plan (fun j0 ->
+      let z, q, _, _ = step_plan scen (j0 + 1) in
+      let kappa, lambda =
+        match z with
+        | Active -> f1_plan.params.kappa, f1_plan.params.lambda_a
+        | Exhausted -> f1_plan.params.kappa, f1_plan.params.lambda_e
+        | Fundamental -> f1_plan.params.kappa_f, 0.0
+      in
+      p := !p +. (kappa *. q);
+      i := (rho *. !i) +. (lambda *. q);
+      !p +. !i)
+  in
+  let px (pair : F1.pair) = if pair.stock = "CAT" then 350.0, 130.0 else 200.0, 45.0 in
+  let f1_episode_obs scen (pair : F1.pair) ~t0 =
+    let stock_px, hedge_px = px pair in
+    let a = t0 - f1_cfg.lookback_ns in
+    let n_s = int_of_float (Float.floor (f1_cfg.notional /. stock_px)) in
+    let to_mid d = stock_px -. (d *. f1_cfg.notional /. (10_000.0 *. float_of_int n_s)) in
+    let path = d_path scen in
+    let tick = s_ns / 2 in
+    let qs =
+      List.init 140 (fun k ->
+        mk_quote pair.stock ~t:(a - (70 * s_ns) + (k * tick)) ~mid:stock_px ~half)
+      @ List.concat
+          (List.init n_plan (fun j0 ->
+             let _, _, _, r = step_plan scen (j0 + 1) in
+             let lo = a + (j0 * f1_cfg.bin_ns) in
+             List.init 10 (fun k ->
+               let bid_size = if r && k >= 3 then 15 else 10 in
+               mk_quote
+                 ~bid_size
+                 pair.stock
+                 ~t:(lo + (k * tick))
+                 ~mid:(to_mid path.(j0))
+                 ~half)))
+    in
+    let qh =
+      List.init
+        (140 + (n_plan * 10))
+        (fun k ->
+           mk_quote pair.hedge ~t:(a - (70 * s_ns) + (k * tick)) ~mid:hedge_px ~half)
+    in
+    let ts =
+      List.concat
+        (List.init n_plan (fun j0 ->
+           let _, q, n, _ = step_plan scen (j0 + 1) in
+           let lo = a + (j0 * f1_cfg.bin_ns) in
+           let m = to_mid path.(j0) in
+           let sell_vol = int_of_float (Float.round (q *. vbar)) in
+           if n = 0
+           then []
+           else if sell_vol = 0
+           then
+             [ mk_trade pair.stock ~t:(lo + s_ns) ~price:(m -. half) ~size:100
+             ; mk_trade pair.stock ~t:(lo + (1500 * ms_ns)) ~price:(m +. half) ~size:100
+             ]
+           else
+             List.init n (fun k ->
+               mk_trade
+                 pair.stock
+                 ~t:(lo + s_ns + (k * 100 * ms_ns))
+                 ~price:(m -. half)
+                 ~size:(sell_vol / n))))
+    in
+    qs @ qh, ts
+  in
+  let f1_parts =
+    List.map
+      (fun (scen, pair, t0) -> f1_episode_obs scen pair ~t0)
+      [ `Exhaustion, F1.cat_xli, minute open1 60
+      ; `Permanent, F1.jpm_xlf, minute open1 120
+      ; `Ongoing, F1.cat_xli, minute open1 210
+      ; `Exhaustion, F1.jpm_xlf, minute open1 300
+      ; `Exhaustion, F1.jpm_xlf, minute open2 60
+      ; `Permanent, F1.cat_xli, minute open2 150
+      ; `Ongoing, F1.jpm_xlf, minute open2 240
+      ]
+  in
+  let f1_sip : R.stream =
+    { feed = Sip
+    ; quotes = List.concat_map fst f1_parts
+    ; trades = List.concat_map snd f1_parts
+    ; health = healthy_stats
+    ; tally = healthy_tally ()
+    ; problems = []
+    }
+  in
+  let f1_report = R.f1_gate f1_plan ~sip:f1_sip in
+  check "F1 replay: report outcome pass" (f1_report.outcome = R.Pass);
+  let f1_raw = Yojson.Safe.to_string f1_report.json in
+  let f1_wrapper = Yojson.Safe.from_string f1_raw in
+  let f1_standalone = assoc_member "live_eval" f1_wrapper in
+  let f1_inp_wrap = ok_exn "F1 wrapper input" (input_of_json f1_wrapper) in
+  let f1_inp_only = ok_exn "F1 standalone input" (input_of_json f1_standalone) in
+  check "F1 replay: wrapper and standalone parse identically" (f1_inp_wrap = f1_inp_only);
+  check
+    "F1 replay: config is Per_challenger_trade + Risk_matched"
+    (f1_inp_wrap.config = default_config && f1_inp_wrap.stage = Gate_48h);
+  let f1_res_wrap = ok_exn "F1 wrapper eval" (evaluate_json f1_wrapper) in
+  let f1_res_only = ok_exn "F1 standalone eval" (evaluate_json f1_standalone) in
+  check "F1 replay: evaluate_json agrees wrapper vs standalone" (f1_res_wrap = f1_res_only);
+  check
+    "F1 replay: 48h gate passes to CONTINUE with 7/3/4 episodes"
+    (f1_res_wrap.verdict = Continue
+     && f1_res_wrap.failed = []
+     && f1_res_wrap.stats.n_obs = 7
+     && f1_res_wrap.stats.n_challenger = 3
+     && f1_res_wrap.stats.baseline_clusters = 7
+     && f1_res_wrap.stats.selected_clusters = 3
+     && f1_res_wrap.stats.disagreement_clusters = 4);
+  let f1_scored_wrap = ok_exn "F1 wrapper score" (score_json f1_wrapper) in
+  let f1_scored_only = ok_exn "F1 standalone score" (score_json f1_standalone) in
+  check
+    "F1 replay: score_json wrapper matches standalone"
+    (Yojson.Safe.to_string f1_scored_wrap = Yojson.Safe.to_string f1_scored_only);
+  check
+    "F1 replay: score_json matches run_to_json"
+    (let r =
+       ok_exn "F1 direct run" (run f1_inp_wrap.config ~gate:f1_inp_wrap.sample ())
+     in
+     Yojson.Safe.to_string f1_scored_wrap = run_to_string f1_inp_wrap.config r);
+  (* Tampering with the emitted live_eval: a mismatched frozen wall_z, or F2's endpoint
+     definitions under an F1 report. *)
+  let with_live_eval_config extra =
+    match f1_wrapper with
+    | `Assoc kvs ->
+      `Assoc
+        (List.map
+           (fun (k, v) ->
+              match k, v with
+              | "live_eval", `Assoc le ->
+                ( k
+                , `Assoc
+                    (List.map
+                       (fun (k', v') ->
+                          match k', v' with
+                          | "config", `Assoc c -> k', `Assoc (c @ extra)
+                          | _ -> k', v')
+                       le) )
+              | _ -> k, v)
+           kvs)
+    | _ -> failwith "F1 report is not an object"
+  in
+  check
+    "F1 replay: explicit frozen wall_z still parses"
+    (input_of_json (with_live_eval_config [ "wall_z", `Float wall_z ]) = Ok f1_inp_wrap);
+  expect_err
+    "F1 replay: mismatched wall_z rejected"
+    (function
+      | Bad_config _ -> true
+      | _ -> false)
+    (score_json (with_live_eval_config [ "wall_z", `Float 3.0 ]));
+  expect_err
+    "F1 replay: duplicated live_eval normalization rejected"
+    (function
+      | Invalid_json _ -> true
+      | _ -> false)
+    (input_of_json (with_live_eval_config [ "normalization", `String "per_observation" ]));
+  (* Unhealthy SIP feed yields outcome=machinery_failed and attest:feed_health Kill. *)
+  let f1_unhealthy =
+    R.f1_gate
+      f1_plan
+      ~sip:{ f1_sip with health = { healthy_stats with slow_client_407 = 1 } }
+  in
+  check
+    "F1 unhealthy: outcome machinery_failed"
+    (f1_unhealthy.outcome = R.Machinery_failed);
+  let f1_bad_res = ok_exn "F1 unhealthy eval" (evaluate_json f1_unhealthy.json) in
+  check
+    "F1 unhealthy: live_eval kills on attest:feed_health"
+    (f1_bad_res.verdict = Kill && f1_bad_res.failed = [ "attest:feed_health" ]);
+  (* ---- F2 exact payload from F1_f2_replay.f2_gate_windows ---- *)
+  let f2_cfg = F2.default_config in
+  let expiry = ts "2024-07-03T20:00:00Z" in
+  let tau_ref = F2.year_fraction ~from_ns:open1 ~to_ns:expiry in
+  let mk_contract symbol right strike : F2.contract =
+    { symbol; underlying = "AAPL"; strike; expiry_ns = expiry; right; multiplier = 100.0 }
+  in
+  let c200 = mk_contract "AAPL240703C00200000" Call 200.0 in
+  let c210 = mk_contract "AAPL240703C00210000" Call 210.0 in
+  let p190 = mk_contract "AAPL240703P00190000" Put 190.0 in
+  let contracts = [ c200; c210; p190 ] in
+  let window_at day k =
+    F2.make_window
+      f2_cfg
+      ~t0:(day + ((60 + (k * 15)) * 60 * s_ns))
+      ~underlying:"AAPL"
+      ~etf:"XLK"
+  in
+  let f2_schedule =
+    [ `Directional, window_at open1 0
+    ; `Directional, window_at open1 2
+    ; `Directional, window_at open2 0
+    ; `Disguised, window_at open2 1
+    ; `Fast_hedge, window_at open2 2
+    ]
+  in
+  let f2_sessions =
+    List.map
+      (fun day ->
+         let ws =
+           List.filter_map
+             (fun (_, (w : F2.window)) ->
+                if w.t0 >= day && w.t0 < day + (86_400 * s_ns) then Some w else None)
+             f2_schedule
+         in
+         let first = List.hd ws in
+         let last = List.hd (List.rev ws) in
+         { R.open_ns = first.t0 - (10 * s_ns); close_ns = last.exit_ + (10 * s_ns) })
+      [ open1; open2 ]
+  in
+  let jumps =
+    List.filter_map
+      (fun (kind, (w : F2.window)) ->
+         match kind with
+         | `Directional -> Some (w.entry + (60 * s_ns))
+         | `Fast_hedge -> Some (w.t0 + (201 * s_ns) + (s_ns / 2))
+         | `Disguised -> None)
+      f2_schedule
+  in
+  let spot t =
+    let k = List.length (List.filter (fun j -> j <= t) jumps) in
+    200.0 *. (1.005 ** float_of_int k)
+  in
+  let opt_mid (c : F2.contract) t =
+    let raw =
+      F2.bs_price c.right ~spot:(spot t) ~strike:c.strike ~tau:tau_ref ~sigma:0.3
+    in
+    Float.round (raw *. 100.0) /. 100.0
+  in
+  let f2_ticks =
+    let tick = s_ns / 2 in
+    List.concat_map
+      (fun (ses : R.session) ->
+         List.init
+           ((ses.close_ns - ses.open_ns) / tick)
+           (fun k -> ses.open_ns + (k * tick)))
+      f2_sessions
+  in
+  let f2_sip_q =
+    List.concat_map
+      (fun t ->
+         [ mk_quote "AAPL" ~t ~mid:(spot t) ~half:0.005
+         ; mk_quote "XLK" ~t ~mid:220.0 ~half:0.005
+         ])
+      f2_ticks
+  in
+  let f2_opra_q =
+    List.concat_map
+      (fun t ->
+         List.map
+           (fun c -> mk_quote c.F2.symbol ~t ~mid:(opt_mid c t) ~half:0.05)
+           contracts)
+      f2_ticks
+  in
+  let opt_trade ?(cond = "I") ?(venue = "C") (c : F2.contract) t ~side =
+    let m = opt_mid c t in
+    let price =
+      match side with
+      | `Buy -> m +. 0.05
+      | `Sell -> m -. 0.05
+      | `Mid -> m
+    in
+    mk_trade ~cond ~venue c.symbol ~t ~price ~size:10
+  in
+  let f2_opra_t =
+    List.concat_map
+      (fun (kind, (w : F2.window)) ->
+         let at k = w.t0 + (10 * s_ns) + (k * 7 * s_ns) in
+         match kind with
+         | `Directional | `Fast_hedge ->
+           List.init 40 (fun k ->
+             opt_trade ~cond:(if k mod 8 = 0 then "S" else "I") c200 (at k) ~side:`Buy)
+         | `Disguised ->
+           List.concat
+             (List.init 20 (fun k ->
+                [ opt_trade c200 (at k) ~side:`Buy
+                ; opt_trade ~venue:"X" c210 (at k + (10 * ms_ns)) ~side:`Sell
+                ; opt_trade ~cond:"f" c200 (at k + (3 * s_ns)) ~side:`Buy
+                ; opt_trade ~cond:"k" ~venue:"X" p190 (at k + (3 * s_ns)) ~side:`Sell
+                ]))
+           @ [ opt_trade ~cond:"A" c200 (at 30) ~side:`Buy
+             ; opt_trade ~cond:"a" c200 (at 31) ~side:`Buy
+             ; opt_trade c200 (at 32) ~side:`Mid
+             ])
+      f2_schedule
+  in
+  let f2_plan : R.f2_plan =
+    { sessions = f2_sessions; pairs = [ "AAPL", "XLK" ]; contracts; notional = 10_000.0 }
+  in
+  let f2_sip : R.stream =
+    { feed = Sip
+    ; quotes = f2_sip_q
+    ; trades = []
+    ; health = healthy_stats
+    ; tally = healthy_tally ()
+    ; problems = []
+    }
+  in
+  let f2_opra : R.stream =
+    { feed = Opra
+    ; quotes = f2_opra_q
+    ; trades = f2_opra_t
+    ; health = healthy_stats
+    ; tally = healthy_tally ~subscribed_quotes:960 ()
+    ; problems = []
+    }
+  in
+  let windows day =
+    List.filter_map
+      (fun (_, (w : F2.window)) ->
+         if w.t0 >= day && w.t0 < day + (86_400 * s_ns) then Some w else None)
+      f2_schedule
+  in
+  let f2_report =
+    R.f2_gate_windows
+      f2_plan
+      ~session1:(windows open1)
+      ~session2:(windows open2)
+      ~sip:f2_sip
+      ~opra:f2_opra
+  in
+  check "F2 replay: report outcome pass" (f2_report.outcome = R.Pass);
+  let f2_raw = Yojson.Safe.to_string f2_report.json in
+  let f2_wrapper = Yojson.Safe.from_string f2_raw in
+  let f2_standalone = assoc_member "live_eval" f2_wrapper in
+  let f2_inp_wrap = ok_exn "F2 wrapper input" (input_of_json f2_wrapper) in
+  let f2_inp_only = ok_exn "F2 standalone input" (input_of_json f2_standalone) in
+  check "F2 replay: wrapper and standalone parse identically" (f2_inp_wrap = f2_inp_only);
+  check
+    "F2 replay: config is Per_observation + Unit"
+    (f2_inp_wrap.config
+     = { default_config with normalization = Per_observation; matching = Unit }
+     && f2_inp_wrap.stage = Gate_48h);
+  let f2_res = ok_exn "F2 wrapper eval" (evaluate_json f2_wrapper) in
+  check
+    "F2 replay: 3 session-two obs, 1 selected, 2 disagreements, positive economics"
+    (f2_res.stats.n_obs = 3
+     && f2_res.stats.n_challenger = 1
+     && f2_res.stats.disagreement_clusters = 2
+     && positive_means f2_res.stats);
+  check
+    "F2 replay: small 3-window fixture fails only incidence floors, all attestations pass"
+    (f2_res.verdict = Kill
+     && f2_res.failed = [ "incidence_baseline"; "incidence_selected" ]);
+  let f2_scored_wrap = ok_exn "F2 wrapper score" (score_json f2_wrapper) in
+  let f2_scored_only = ok_exn "F2 standalone score" (score_json f2_standalone) in
+  check
+    "F2 replay: score_json wrapper matches standalone"
+    (Yojson.Safe.to_string f2_scored_wrap = Yojson.Safe.to_string f2_scored_only);
+  (* Short OPRA roster fails attest:subscribed_all in live_eval as well as Gate A. *)
+  let f2_short =
+    R.f2_gate_windows
+      f2_plan
+      ~session1:(windows open1)
+      ~session2:(windows open2)
+      ~sip:f2_sip
+      ~opra:{ f2_opra with tally = healthy_tally ~subscribed_quotes:959 () }
+  in
+  let f2_short_res = ok_exn "F2 short eval" (evaluate_json f2_short.json) in
+  check
+    "F2 short roster: attest:subscribed_all fails"
+    (List.mem "attest:subscribed_all" f2_short_res.failed)
 ;;
 
 let () =
@@ -779,6 +1803,9 @@ let () =
   test_invariance ();
   test_run ();
   test_golden ();
+  test_json_roundtrip ();
+  test_json_validation ();
+  test_f1_f2_replay_payloads ();
   if !failures > 0
   then (
     Printf.printf "%d failure(s)\n" !failures;

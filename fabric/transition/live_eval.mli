@@ -114,9 +114,11 @@ type error =
   | Duplicate_attestation of string
   | Bad_config of string
   | Missing_prior_stage of stage (** a later stage was supplied without this one *)
+  | Invalid_json of string
 
 val error_to_string : error -> string
 val stage_to_string : stage -> string
+val stage_of_string : string -> (stage, error) Stdlib.result
 val verdict_to_string : verdict -> string
 
 (** [wall_z * sigma / sqrt n_eff]; [None] unless [sigma >= 0] and [n_eff > 0]. *)
@@ -222,7 +224,17 @@ val run
   -> unit
   -> (run, error) Stdlib.result
 
+(** Single-stage input bundle, mirroring the [live_eval] object emitted by
+    [Mmfabric.F1_f2_replay]. *)
+type input =
+  { stage : stage
+  ; config : config
+  ; sample : sample
+  }
+
 val config_to_json : config -> Yojson.Safe.t
+val sample_to_json : sample -> Yojson.Safe.t
+val input_to_json : input -> Yojson.Safe.t
 val result_to_json : result -> Yojson.Safe.t
 
 (** [{"schema":"live_eval/1","config":...,"48h_gate":...,"week2_checkpoint":...,
@@ -231,3 +243,26 @@ val result_to_json : result -> Yojson.Safe.t
 val run_to_json : config -> run -> Yojson.Safe.t
 
 val run_to_string : config -> run -> string
+
+(** Deserialize either a standalone [live_eval] input JSON object
+    ([{"stage":...,"config":...?,"sample":...}]) or a full [f1_f2_replay/1] report
+    wrapper ([{"schema":"f1_f2_replay/1",...,"live_eval":{...}}]).
+
+    Validates duplicate and unknown object keys, finite numeric fields (rejecting
+    non-finite values and [null], the emitters' encoding of them, with [Non_finite]),
+    and frozen [wall_z] (rejecting any value other than [3.41] with [Bad_config]). A
+    wrapper must name its [finalist] ([F1] or [F2]), which fixes the allowed report keys
+    and the [live_eval] normalization and matching ([Bad_config] on a mismatch), and an
+    [outcome] of [pass], [kill] or [machinery_failed]. The wrapper's [outcome] is
+    validated but not carried: a [machinery_failed] report still scores, and its failed
+    [attest:*] clauses make the verdict [Kill], so read the outcome beside the verdict.
+    Omitted [config] fields inherit [default_config]; omitted [attestations] defaults
+    to [[]]. *)
+val input_of_json : Yojson.Safe.t -> (input, error) Stdlib.result
+
+(** Deserialize with {!input_of_json} and evaluate the stage with {!evaluate}. *)
+val evaluate_json : Yojson.Safe.t -> (result, error) Stdlib.result
+
+(** Deserialize with {!input_of_json}, evaluate with {!evaluate}, and render the
+    deterministic [live_eval/1] JSON report ({!run_to_json} for the evaluated stage). *)
+val score_json : Yojson.Safe.t -> (Yojson.Safe.t, error) Stdlib.result

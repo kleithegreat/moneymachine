@@ -84,7 +84,7 @@
 (test
  (name live_eval_test)
  (modules live_eval_test)
- (libraries live_eval yojson))
+ (libraries live_eval mmfabric yojson))
 
 ; Random scripts for the Lean model replay (`ledger-spec`, fabric/lean).
 

@@ -92,11 +92,19 @@ type error =
   | Duplicate_attestation of string
   | Bad_config of string
   | Missing_prior_stage of stage
+  | Invalid_json of string
 
 let stage_to_string = function
   | Gate_48h -> "48h_gate"
   | Week2_checkpoint -> "week2_checkpoint"
   | Week6_decision -> "week6_decision"
+;;
+
+let stage_of_string = function
+  | "48h_gate" -> Ok Gate_48h
+  | "week2_checkpoint" -> Ok Week2_checkpoint
+  | "week6_decision" -> Ok Week6_decision
+  | s -> Error (Invalid_json (Printf.sprintf "unknown stage %S" s))
 ;;
 
 let verdict_to_string = function
@@ -119,6 +127,7 @@ let error_to_string = function
   | Duplicate_attestation n -> "attestation listed twice: " ^ n
   | Bad_config m -> "bad config: " ^ m
   | Missing_prior_stage s -> "stage supplied without its prior stage " ^ stage_to_string s
+  | Invalid_json m -> "invalid JSON: " ^ m
 ;;
 
 exception Reject of error
@@ -778,4 +787,384 @@ let run_to_json cfg r =
     ]
 ;;
 
+type input =
+  { stage : stage
+  ; config : config
+  ; sample : sample
+  }
+
+let obs_to_json (o : obs) =
+  `Assoc
+    [ "session", `Int o.session
+    ; "cluster", `Int o.cluster
+    ; "challenger", jf o.challenger
+    ; "baseline", jf o.baseline
+    ; "challenger_risk", jf o.challenger_risk
+    ; "baseline_risk", jf o.baseline_risk
+    ; "challenger_active", `Bool o.challenger_active
+    ; "baseline_active", `Bool o.baseline_active
+    ; "positions_differ", `Bool o.positions_differ
+    ; "complete", `Bool o.complete
+    ]
+;;
+
+let sample_to_json (s : sample) =
+  let lo, hi = s.sessions in
+  `Assoc
+    [ "obs", `List (List.map obs_to_json s.obs)
+    ; "sessions", `List [ `Int lo; `Int hi ]
+    ; "elapsed_days", jf s.elapsed_days
+    ; ( "attestations"
+      , `List
+          (List.map
+             (fun (name, v) ->
+                `Assoc
+                  [ "name", `String name
+                  ; "value", Option.fold ~none:`Null ~some:(fun b -> `Bool b) v
+                  ])
+             s.attestations) )
+    ]
+;;
+
+let input_to_json (inp : input) =
+  `Assoc
+    [ "stage", `String (stage_to_string inp.stage)
+    ; "config", config_to_json inp.config
+    ; "sample", sample_to_json inp.sample
+    ]
+;;
+
 let run_to_string cfg r = Yojson.Safe.to_string (run_to_json cfg r)
+
+(* JSON deserialization. Strict on object keys, numeric finiteness and frozen wall_z. *)
+
+let expect_object label = function
+  | `Assoc kvs ->
+    let seen = Hashtbl.create (List.length kvs) in
+    List.iter
+      (fun (k, _) ->
+         if Hashtbl.mem seen k
+         then reject (Invalid_json (Printf.sprintf "%s: duplicate key %S" label k));
+         Hashtbl.add seen k ())
+      kvs;
+    kvs
+  | _ -> reject (Invalid_json (label ^ ": expected a JSON object"))
+;;
+
+let check_known_keys label allowed kvs =
+  List.iter
+    (fun (k, _) ->
+       if not (List.mem k allowed)
+       then reject (Invalid_json (Printf.sprintf "%s: unknown key %S" label k)))
+    kvs
+;;
+
+let require_field label kvs key =
+  match List.assoc_opt key kvs with
+  | Some v -> v
+  | None -> reject (Invalid_json (Printf.sprintf "%s: missing key %S" label key))
+;;
+
+let expect_string label = function
+  | `String s -> s
+  | _ -> reject (Invalid_json (label ^ ": expected a string"))
+;;
+
+let expect_bool label = function
+  | `Bool b -> b
+  | _ -> reject (Invalid_json (label ^ ": expected a boolean"))
+;;
+
+let expect_int label = function
+  | `Int n -> n
+  | _ -> reject (Invalid_json (label ^ ": expected an integer"))
+;;
+
+(* The emitters write non-finite floats as [null] ([jf], [F1_f2_replay.jnum]). *)
+let expect_float label = function
+  | `Int n -> float_of_int n
+  | `Null -> reject (Non_finite (label ^ " (null)"))
+  | `Float f -> if finite f then f else reject (Non_finite label)
+  | `Intlit s ->
+    (match float_of_string_opt s with
+     | Some f when finite f -> f
+     | _ -> reject (Non_finite label))
+  | _ -> reject (Invalid_json (label ^ ": expected a number"))
+;;
+
+let expect_list label = function
+  | `List xs -> xs
+  | _ -> reject (Invalid_json (label ^ ": expected a JSON array"))
+;;
+
+let normalization_of_json label j =
+  match expect_string label j with
+  | "per_challenger_trade" -> Per_challenger_trade
+  | "per_observation" -> Per_observation
+  | s -> reject (Invalid_json (Printf.sprintf "%s: unknown normalization %S" label s))
+;;
+
+let matching_of_json label j =
+  match expect_string label j with
+  | "risk_matched" -> Risk_matched
+  | "unit" -> Unit
+  | s -> reject (Invalid_json (Printf.sprintf "%s: unknown matching %S" label s))
+;;
+
+let config_keys =
+  [ "normalization"
+  ; "matching"
+  ; "wall_z"
+  ; "bartlett_lags"
+  ; "block_sessions"
+  ; "block_calendar_days"
+  ; "horizon_days"
+  ; "min_confirm_days"
+  ; "shadow_days"
+  ; "min_n_eff"
+  ; "min_blocks"
+  ; "completeness_floor"
+  ; "gate_min_baseline_clusters"
+  ; "gate_min_selected_clusters"
+  ; "gate_min_disagreement_clusters"
+  ; "week2_min_selected_clusters"
+  ; "standalone_overhead_bp"
+  ]
+;;
+
+let config_of_json json =
+  let kvs = expect_object "config" json in
+  check_known_keys "config" config_keys kvs;
+  (match List.assoc_opt "wall_z" kvs with
+   | None -> ()
+   | Some v ->
+     let z = expect_float "config.wall_z" v in
+     if z <> wall_z
+     then
+       reject (Bad_config (Printf.sprintf "wall_z is frozen at %.2f, got %.17g" wall_z z)));
+  let opt key parse default =
+    match List.assoc_opt key kvs with
+    | None -> default
+    | Some v -> parse ("config." ^ key) v
+  in
+  let d = default_config in
+  { normalization = opt "normalization" normalization_of_json d.normalization
+  ; matching = opt "matching" matching_of_json d.matching
+  ; bartlett_lags = opt "bartlett_lags" expect_int d.bartlett_lags
+  ; block_sessions = opt "block_sessions" expect_int d.block_sessions
+  ; block_calendar_days = opt "block_calendar_days" expect_float d.block_calendar_days
+  ; horizon_days = opt "horizon_days" expect_float d.horizon_days
+  ; min_confirm_days = opt "min_confirm_days" expect_float d.min_confirm_days
+  ; shadow_days = opt "shadow_days" expect_float d.shadow_days
+  ; min_n_eff = opt "min_n_eff" expect_float d.min_n_eff
+  ; min_blocks = opt "min_blocks" expect_int d.min_blocks
+  ; completeness_floor = opt "completeness_floor" expect_float d.completeness_floor
+  ; gate_min_baseline_clusters =
+      opt "gate_min_baseline_clusters" expect_int d.gate_min_baseline_clusters
+  ; gate_min_selected_clusters =
+      opt "gate_min_selected_clusters" expect_int d.gate_min_selected_clusters
+  ; gate_min_disagreement_clusters =
+      opt "gate_min_disagreement_clusters" expect_int d.gate_min_disagreement_clusters
+  ; week2_min_selected_clusters =
+      opt "week2_min_selected_clusters" expect_int d.week2_min_selected_clusters
+  ; standalone_overhead_bp =
+      opt "standalone_overhead_bp" expect_float d.standalone_overhead_bp
+  }
+;;
+
+let obs_keys =
+  [ "session"
+  ; "cluster"
+  ; "challenger"
+  ; "baseline"
+  ; "challenger_risk"
+  ; "baseline_risk"
+  ; "challenger_active"
+  ; "baseline_active"
+  ; "positions_differ"
+  ; "complete"
+  ]
+;;
+
+let obs_of_json i json =
+  let label = Printf.sprintf "sample.obs[%d]" i in
+  let kvs = expect_object label json in
+  check_known_keys label obs_keys kvs;
+  let req key parse = parse (label ^ "." ^ key) (require_field label kvs key) in
+  { session = req "session" expect_int
+  ; cluster = req "cluster" expect_int
+  ; challenger = req "challenger" expect_float
+  ; baseline = req "baseline" expect_float
+  ; challenger_risk = req "challenger_risk" expect_float
+  ; baseline_risk = req "baseline_risk" expect_float
+  ; challenger_active = req "challenger_active" expect_bool
+  ; baseline_active = req "baseline_active" expect_bool
+  ; positions_differ = req "positions_differ" expect_bool
+  ; complete = req "complete" expect_bool
+  }
+;;
+
+let attestation_of_json i json =
+  let label = Printf.sprintf "sample.attestations[%d]" i in
+  let kvs = expect_object label json in
+  check_known_keys label [ "name"; "value" ] kvs;
+  let name = expect_string (label ^ ".name") (require_field label kvs "name") in
+  let value =
+    match require_field label kvs "value" with
+    | `Null -> None
+    | `Bool b -> Some b
+    | _ -> reject (Invalid_json (label ^ ".value: expected a boolean or null"))
+  in
+  name, value
+;;
+
+let sample_of_json json =
+  let kvs = expect_object "sample" json in
+  check_known_keys "sample" [ "obs"; "sessions"; "elapsed_days"; "attestations" ] kvs;
+  let obs =
+    expect_list "sample.obs" (require_field "sample" kvs "obs") |> List.mapi obs_of_json
+  in
+  let sessions =
+    match require_field "sample" kvs "sessions" with
+    | `List [ `Int lo; `Int hi ] -> lo, hi
+    | _ ->
+      reject
+        (Invalid_json "sample.sessions: expected a 2-element integer array [start, stop]")
+  in
+  let elapsed_days =
+    expect_float "sample.elapsed_days" (require_field "sample" kvs "elapsed_days")
+  in
+  let attestations =
+    match List.assoc_opt "attestations" kvs with
+    | None -> []
+    | Some v -> expect_list "sample.attestations" v |> List.mapi attestation_of_json
+  in
+  { obs; sessions; elapsed_days; attestations }
+;;
+
+let standalone_of_kvs label kvs =
+  check_known_keys label [ "stage"; "config"; "sample" ] kvs;
+  let stage_s = expect_string (label ^ ".stage") (require_field label kvs "stage") in
+  let stage =
+    match stage_of_string stage_s with
+    | Ok s -> s
+    | Error e -> reject e
+  in
+  let config =
+    match List.assoc_opt "config" kvs with
+    | None -> default_config
+    | Some v -> config_of_json v
+  in
+  let sample = sample_of_json (require_field label kvs "sample") in
+  { stage; config; sample }
+;;
+
+let f1_replay_keys =
+  [ "schema"
+  ; "finalist"
+  ; "outcome"
+  ; "plan"
+  ; "minutes"
+  ; "replay"
+  ; "episodes"
+  ; "gate"
+  ; "live_eval"
+  ]
+;;
+
+let f2_replay_keys =
+  [ "schema"
+  ; "finalist"
+  ; "outcome"
+  ; "plan"
+  ; "windows"
+  ; "replay"
+  ; "subscribed"
+  ; "observed"
+  ; "gates"
+  ; "distribution"
+  ; "calibration"
+  ; "decisions"
+  ; "live_eval"
+  ]
+;;
+
+(* [finalist] fixes the report's keys and its [live_eval] endpoint definitions, as
+   [F1_f2_replay.f1_gate] and [f2_gate_windows] write them. *)
+let unwrap_f1_f2_replay kvs =
+  let label = "f1_f2_replay/1" in
+  let schema = expect_string "schema" (require_field "input" kvs "schema") in
+  if schema <> label
+  then reject (Invalid_json (Printf.sprintf "unsupported schema %S" schema));
+  let finalist =
+    expect_string (label ^ ".finalist") (require_field label kvs "finalist")
+  in
+  let allowed, normalization, matching =
+    match finalist with
+    | "F1" -> f1_replay_keys, Per_challenger_trade, Risk_matched
+    | "F2" -> f2_replay_keys, Per_observation, Unit
+    | s -> reject (Invalid_json (Printf.sprintf "%s: unknown finalist %S" label s))
+  in
+  check_known_keys label allowed kvs;
+  (match expect_string (label ^ ".outcome") (require_field label kvs "outcome") with
+   | "pass" | "kill" | "machinery_failed" -> ()
+   | s -> reject (Invalid_json (Printf.sprintf "%s: unknown outcome %S" label s)));
+  let le = require_field label kvs "live_eval" in
+  let inp = standalone_of_kvs "live_eval" (expect_object "live_eval" le) in
+  if inp.config.normalization <> normalization || inp.config.matching <> matching
+  then
+    reject
+      (Bad_config
+         (Printf.sprintf
+            "%s: live_eval normalization or matching differs from %s's"
+            label
+            finalist));
+  inp
+;;
+
+let input_of_json json =
+  try
+    let kvs = expect_object "input" json in
+    if List.mem_assoc "schema" kvs
+    then Ok (unwrap_f1_f2_replay kvs)
+    else Ok (standalone_of_kvs "input" kvs)
+  with
+  | Reject e -> Error e
+;;
+
+let evaluate_json json =
+  match input_of_json json with
+  | Error _ as e -> e
+  | Ok inp -> evaluate inp.config inp.stage inp.sample
+;;
+
+let score_json json =
+  match input_of_json json with
+  | Error _ as e -> e
+  | Ok inp ->
+    (match evaluate inp.config inp.stage inp.sample with
+     | Error _ as e -> e
+     | Ok res ->
+       let r =
+         match inp.stage with
+         | Gate_48h ->
+           { gate = Some (Evaluated res)
+           ; week2 = None
+           ; week6 = None
+           ; final = Some res.verdict
+           }
+         | Week2_checkpoint ->
+           { gate = None
+           ; week2 = Some (Evaluated res)
+           ; week6 = None
+           ; final = Some res.verdict
+           }
+         | Week6_decision ->
+           { gate = None
+           ; week2 = None
+           ; week6 = Some (Evaluated res)
+           ; final = Some res.verdict
+           }
+       in
+       Ok (run_to_json inp.config r))
+;;
