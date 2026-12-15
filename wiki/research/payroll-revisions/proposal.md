@@ -45,7 +45,7 @@ or coverage report for the actual intraday interval, without buying history.
 
 1. Inventory each archived release, first estimates, subsequent vintages,
    errata, response-rate publication times and proof of receipt. Date-only
-   vintages cannot establish availability at 08:45. The [previous census](../agenda.md#pod-d-feasibility)
+   vintages cannot establish availability at 08:45. The [previous census](feasibility.md#calendar-inventory--uncertainty)
    identified 35 dates in 2023–25 and **zero** receipt-certified pairs.
    Missing coverage is not a failed market hypothesis.
 2. Freeze the roll, delivery conversion, DV01 and sign convention (higher

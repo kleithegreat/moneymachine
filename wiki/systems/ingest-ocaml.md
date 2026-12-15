@@ -40,7 +40,9 @@ A kill is not a power cut: the page cache survives it, so these tests show the o
 
 ## Form 4 (`form4.ml`)
 
-[`form4.mli`](../../ingest/ocaml/form4.mli) (2026-12-15) is an offline SEC Form 4 parser plus the frozen rules of the Astra Run 1 Rank 5 kill test ("independent insider cash commitments", [blind audit](../../audit/context/2026-12-15-rank5-form4-blind-audit.md)). It is pure: it reads EDGAR full-submission text and daily `form.*.idx` bodies that a caller fetched, and never touches prices or returns. A raw baseline (gross non-plan open-market purchases and reporting-person count) and a structural rule (collapsed duplicates, offerings, financing, bundled clusters, same-group sales and derivative hedges netted out) share one entry threshold, so any disagreement comes from collapsing, not from different cutoffs. It has tests (`form4_test.ml`) but no `mmingest` subcommand. A Form 4 selling variant is not in this tree.
+[`form4.mli`](../../ingest/ocaml/form4.mli) parses previously fetched EDGAR full submissions and daily `form.*.idx` bodies offline. The [buying test](../../audit/context/2026-12-15-rank5-form4-blind-audit.md) compares gross non-plan open-market purchases and reporting-person counts with a structural rule that collapses duplicates, offerings, financing, bundled clusters, same-group sales and derivative hedges. Both use the same entry threshold.
+
+[`form4_sell.mli`](../../ingest/ocaml/form4_sell.mli) adds holdings and issuer-week selling rules. It compares gross sales, V1 (exclude plans and paired exercises), V2 (also exclude automatic tax sales) and an economic-exposure rule that links filings and plan dates. Both modules are price-blind. The [selling follow-up](../../audit/context/2026-12-15-form4-item408-form144-audit.md) found prior disclosure and insufficient breadth despite the parser fixes.
 
 ## Not yet covered
 

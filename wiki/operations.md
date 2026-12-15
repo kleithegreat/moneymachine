@@ -177,12 +177,16 @@ The desktop RTX 3080 (10 GiB) is available for batched embeddings, reranking, an
 
 The desktop root filesystem (458 GiB total) sits near the [20% capacity alarm](cluster.md#capacity-guard) (~94 GiB free as of Dec 13, 2026). Never delete original recordings. Verify that desktop notifications are visible before starting large jobs (`nix run .#diskguard -- --test-alarm`).
 
-- **Primary reclaim candidate (`data/stage6/c64-reference` and `c64-reference-mpfr`):** These two frozen synthetic reference runs (12,480 `.zst` files, 47.06 GiB) have distinct numerical semantics, `SHA256SUMS` hashes beginning `1d5456ed` and `975cfa6f`, and 6,516 repeated files (21.59 GiB duplicate content). Avoid in-place hard links across them because their write permissions differ.
+- **Hyperliquid archive (`data/hl-archive`, 64 GiB):** The human is migrating it to TeraBox. Keep the local copy until the human verifies the transfer. Record any subsequent removal in [`audit/data-deletions.json`](../audit/data-deletions.json). A verified copy does not by itself authorize reuse in the [IBIT study](research/sources.md#live-edge-source-gates).
+- **Stage 6 (`data/stage6/c64-reference` and `c64-reference-mpfr`):** These two frozen synthetic reference runs (12,480 `.zst` files, 47.06 GiB) have distinct numerical semantics, `SHA256SUMS` hashes beginning `1d5456ed` and `975cfa6f`, and 6,516 repeated files (21.59 GiB duplicate content). Avoid in-place hard links across them because their write permissions differ.
+- **Scratch:** `data/preview`, `data/crossmachine` and empty `data/tmp*` directories are candidates for cleanup under the [December 15 plan](../audit/decisions.md). Preserve `data/holdout`, `data/databento`, live recordings and ledgers.
 - **Secondary candidate (`data/` derived Parquet tables):** 3,379 pre-November 2026 derived book snapshots account for 14.35 GiB. Keep them until offline rebuild from eligible raw hours preserves hours, values, and artifact hashes.
 
 ### Reference restore
 
-`/mnt/shared/moneymachine-c64-wave8` on `/dev/sda3` holds the 25.52 GiB deduplicated SquashFS archive `c64.sqfs` (18,778 files, 7,192 duplicates), the original `source-stat.tsv`, and their `SHA256SUMS` ([restore evidence](../audit/context/2026-12-12-c64-restore.md)). An application-reader probe passed on one item per market ([reader probe](../audit/context/2026-12-13-c64-reader.md)), but **a full read-only `b4-local` replay and an independent backup are still incomplete—keep both originals intact until both finish.**
+`/mnt/shared/moneymachine-c64-wave8` on `/dev/sda3` holds the 25.52 GiB deduplicated SquashFS archive `c64.sqfs` (18,778 files, 7,192 duplicates), the original `source-stat.tsv`, and their `SHA256SUMS` ([restore evidence](../audit/context/2026-12-12-c64-restore.md)). The [reader probe](../audit/context/2026-12-13-c64-reader.md) passed on one item per market. [B4 Part 1](../audit/context/2026-12-15-kernel2-desktop-checks.md) subsequently passed on all non-window streams.
+
+**Keep the original trees and `restore-a`/`restore-b` pending verification.** Check the [six-shard service](research/confirmation-wall/b4-v2-reference.md#desktop-service) for successful sealing and both `refreplay verify` results, then verify `c64.sqfs` against `SHA256SUMS`. The original glibc reference is still needed for `b4-local` Part 2. Confirm full replay and an independent backup before retiring originals; two restores beside the archive share its device.
 
 Restore and verification procedure on a separate device:
 1. Verify `SHA256SUMS` on `c64.sqfs` and extract `c64-reference` and `c64-reference-mpfr` separately under `restore-a` and `restore-b`, then run `sha256sum --quiet --check --strict SHA256SUMS` in each tree.

@@ -1,7 +1,7 @@
 # moneymachine
 
 Can agents discover financial relationships that survive new evidence?
-This repository houses live market and macro data recorders, a point-in-time data fabric, synthetic benchmarks testing agent formula discovery and selection, five empirical study proposals in feasibility review, and the formally verified Confirmation Wall trading simulator.
+The priority is a US-executable trading edge that survives costs and fresh evidence. The lab uses live recorders, point-in-time data, synthetic benchmarks and the Confirmation Wall simulator to test candidates. Four of the [original proposals](research/papers.md) are parked; the weather study stopped at its metadata check.
 
 Start with [current progress](progress.md) or the [research plan](research/agenda.md).
 

@@ -13,6 +13,8 @@ We reserve **GPT-6.3 Astra** for the top of the funnel where its comparative adv
 
 ## 2. The Six Hard Constraints (Design Box)
 
+For current candidates and results see the [research agenda](agenda.md#active-priorities). [ADR 0009](../adrs/0009-flag-not-kill-terms-and-zero-budget.md) sets the current data budget at **$0**. Flag terms, licensing and US-access uncertainties for human review. Hold affected access pending a decision; reject a mechanism only on substantive evidence.
+
 Every candidate edge—whether from existing [Studies A–E](papers.md) or newly proposed—must satisfy all six constraints:
 
 1. **US-legal execution, no VPN/proxy:** The execution leg must be legally tradable from the US (for example: US-regulated event contracts such as Kalshi, US equities/ETFs/listed options, CME/CBOE futures and options, or US-accessible regulated crypto venues). Non-US public read-only APIs (such as Hyperliquid, Polymarket, or OKX) may serve only as *informational signals* where terms allow, never as the execution leg.
@@ -57,7 +59,7 @@ Run one dedicated Astra session per finalist **with web/arXiv search disabled**,
 - **Hard turn budget:** 1–2 turns for Phase 1, 2–3 turns per finalist in Phase 2. Never follow up with open-ended `"amazing, complete this"` prompts.
 - **No web search in Phase 2:** Self-contained verified specs prevent Astra from wandering onto unrelated arXiv problems.
 - **Explicit negative constraints:** Never relax the six constraints, never assume institutional feeds (`CME`/`OPRA`/Bloomberg) unless explicitly budgeted, never assume US-blocked execution, and never retreat to frictionless continuous-time toy models.
-- **Append-only audit trail:** Save raw prompts, served model, raw Astra responses, and Gate 1 primary-source verification logs under `audit/context/YYYY-MM-DD-astra-run1-*.md` (keeping secrets and credentials out of Git).
+- **Append-only audit trail:** Record frozen specifications, served model, primary-source evidence, checks and verdicts in dated `audit/context/` memos. Link decisions from `audit/decisions.md`. Keep raw prompts, transcripts, payloads and secrets outside Git ([ADR 0010](../adrs/0010-three-layer-knowledge-layout.md)).
 
 ## 5. Prompt Templates
 
@@ -71,7 +73,7 @@ HARD CONSTRAINTS (fixed; do not relax):
 2. Must name the executable instrument(s), realistic all-in costs (fees, spread, slippage, funding/borrow), and the constrained counterparty or structural friction explaining why simple bots have not closed it.
 3. Must produce enough independent observations (N_eff per 90 days) to clear statistical confirmation within 90-180 days.
 4. Must have genuine structural headroom over a 20-line statistical baseline (screening/simple regression).
-5. Must run on public, free, or modest-cost data that can be prospectively receipt-logged on a single homelab node (minute-to-day horizons, no co-location/HFT).
+5. Find a $0 route with prospective receipt logging on one homelab node (minute-to-day horizons, no co-location/HFT). Flag terms and access uncertainties for human review; do not reject on terms alone.
 6. No lookahead and no reliance on unavailable historical tick/quote reconstructions; evaluate prospectively from timestamped receipts.
 
 TASK:

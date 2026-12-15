@@ -6,6 +6,8 @@ Does reading a National Weather Service forecaster's Area Forecast Discussion (`
 
 `nix run .#weather` tests synthetic clock and lock controls on one invented station-day: an eligible correction arriving before its original, a newer blend arriving inside the 60-second response window too late for the snapshot, and later retractions that cannot rewrite locked citations (seven of ten constructed responses fall back to the mechanical forecast). Scorer controls read the outcome only after forecasts lock. No reading skill or market return follows.
 
+**Conditional Kalshi pivot:** [Gate 1](../../../audit/context/2026-12-15-kalshi-gate1.md) found `CHIHIGH` settles on Chicago Midway, not O'Hare. A tradable test would need station-matched inputs, verified fees and human review of polling, storage and AI terms. The [free-data check](../../../audit/context/2026-12-15-astra-run4-free-data.md) found no trade with at least 2¢ gross edge among ten stale weather brackets.
+
 ## Chicago O'Hare (`KORD`) · stopped at the metadata gate
 
 The [frozen coverage protocol](../../../audit/context/2026-12-12-weather-coverage.md) requires the first current Chicago forecast office (`LOT`) discussion in `[17:00, 23:00)` fixed Central Standard Time (`CST`), a prior discussion and observation, compatible numerical guidance, and a verifiable midnight-to-midnight daily high.

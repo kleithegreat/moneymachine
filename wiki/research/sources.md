@@ -4,7 +4,24 @@ The static [feed plan](../operations.md#poll-coverage) counts configured HTTP en
 
 For every candidate record, log its source version, usage rights, raw content hash, observation period, issue and receipt timestamps, supersession chain, and gaps. Keep inferred historical availability separate from measured client receipt.
 
+## Live-edge source gates
+
+The [current budget is $0](../adrs/0009-flag-not-kill-terms-and-zero-budget.md). Flag terms and US-access questions for the human. A free endpoint alone does not establish permission, coverage or a usable decision clock.
+
+For **Hyperliquid BTC → IBIT / BIP**, use the [frozen checklist, §§12–13](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md). All items remain pending. IBIT may proceed independently of BIP.
+
+| Scope | Evidence needed |
+|---|---|
+| Both routes (H1–H2) | Confirm reuse of `data/hl-archive` beyond Study 2 and permitted access to overlapping pre-cutoff `mmrec` trades for the aggressor-side cross-check. |
+| IBIT (H3–H5) | Approve a free Alpaca Basic account and confirm historical SIP research, storage and retention rights. Verify quote coverage and timestamp semantics. Delayed history cannot reconstruct client receipt times. |
+| BIP (H6–H11) | Resolve Coinbase CDP §9 and Market Data §3.5 before affected capture. Reconcile trading hours, IBKR/CFM eligibility and charges, and historical funding and settlement. |
+| Phase 3 (H12) | Human review of the frozen configuration, source-only event hashes and gate report. Use only authorized pre-`2026-11-01` history. |
+
+For F1/F2 and F3, see the [feed comparison](../../audit/context/2026-12-15-astra-run4-free-data.md) and [current gates](agenda.md#active-priorities).
+
 ## Empirical study source gates
+
+These are reopening requirements for the [parked or stopped proposals](papers.md), not an acquisition queue.
 
 | Study | What to acquire / verify first | Decision clock and current gate |
 |---|---|---|
