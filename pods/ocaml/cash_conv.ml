@@ -508,6 +508,8 @@ let html_lines s =
     let lines = ref [] in
     let cur = Buffer.create 256 in
     let hidden = ref 0 in
+    (* Inside a table row, block tags wrapping cell text must not split the row. *)
+    let in_row = ref false in
     let flush () =
       let l = trim_bars (collapse (Buffer.contents cur)) in
       Buffer.clear cur;
@@ -520,7 +522,11 @@ let html_lines s =
           then hidden := max 0 (!hidden - 1)
           else if not t.self_closing
           then incr hidden
-        | Tag t when List.mem t.name block_tags -> flush ()
+        | Tag t when t.name = "tr" || t.name = "table" ->
+          flush ();
+          in_row := t.name = "tr" && not t.closing
+        | Tag t when List.mem t.name block_tags ->
+          if !in_row then Buffer.add_char cur ' ' else flush ()
         | Tag t when (t.name = "td" || t.name = "th") && t.closing ->
           Buffer.add_string cur " | "
         | Tag _ -> ()

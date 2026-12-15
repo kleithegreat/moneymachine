@@ -249,6 +249,12 @@ let tests () =
     (html_lines "<table><tr><td>Net income</td><td>$</td><td>5,000</td></tr></table>"
      = [ "Net income | $ | 5,000" ]);
   check
+    "block tags inside cells keep the row"
+    (html_lines
+       "<table><tr><td><p>Deferred \
+        revenue</p></td><td><p>3,872</p></td></tr><tr><td><div>AR</div></td><td><div>1<br/>2</div></td></tr></table><p>after</p>"
+     = [ "Deferred revenue | 3,872"; "AR | 1 2"; "after" ]);
+  check
     "entities, utf-8 dash and hidden header"
     (html_lines
        "<div><ix:header>secret 2026-06-30</ix:header>Cash&nbsp;&#8212;\xe2\x80\x94 &amp; \
