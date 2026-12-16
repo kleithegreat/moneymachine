@@ -758,9 +758,34 @@ let test_dates () =
   in
   let m = mgr ~cik:40 ~day:3 (filler 40) in
   fatal "a protected filing date" (input [ with_filing_date m "2026-11-01" ]);
+  (* An impossible date is no date: never refused for itself, even if a rolling reader would land in the window,
+     but still refused when its availability reaches the window. *)
+  let near =
+    R.run
+      (input
+         [ with_filing_date
+             (mgr ~cik:44 ~day:3 (pos x (Some "100") (Some "200") :: filler 44))
+             "2026-10-32"
+         ])
+      base
+  in
+  expect
+    "an impossible date near the window is set aside on both arms, not refused"
+    (near.screen.eligible = 1
+     && near.pairs_exclusions = 1
+     && near.raw_unreadable_dates = 1);
   fatal
-    "an impossible date that rolls into the window"
-    (input [ with_filing_date m "2026-10-32" ]);
+    "an impossible date with availability in the window"
+    (input
+       [ with_filing_date
+           (mgr
+              ~basis:T.Filing_date_proxy
+              ~interval:(et "2025-04-03" 0, et "2026-11-01" 0)
+              ~cik:43
+              ~day:3
+              (filler 43))
+           "2026-10-32"
+       ]);
   expect
     "the day before the window is read"
     ((R.run (input [ with_filing_date m "2026-10-31" ]) base).screen.eligible = 1);
@@ -793,7 +818,9 @@ let test_dates () =
   let s = R.run (input (tie_managers () @ [ m30 ])) { base with clock = P.Filing_day } in
   expect
     "an impossible filing date places no raw disclosure"
-    (match s.report.strata with
+    (s.raw_unreadable_dates = 1
+     &&
+     match s.report.strata with
      | [ st ] -> st.b.abstain = 1 && st.events = 1
      | _ -> false);
   (* Thirteenf_pairs sets such a disclosure aside on either clock; so does the raw arm. *)
