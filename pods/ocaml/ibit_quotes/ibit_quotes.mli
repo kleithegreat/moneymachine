@@ -148,7 +148,8 @@ type schedule =
   ; horizon_ms : int
   }
 
-(** [decision + latency] and [decision + latency + horizon]. *)
+(** [decision + latency] and [decision + latency + horizon], unchecked sums; {!label}
+    range-checks the schedule first. *)
 val entry_ms : schedule -> int
 
 val exit_ms : schedule -> int
@@ -167,8 +168,10 @@ type label =
       } (** missing exit after a fill: unresolved risk, never imputed, blocks PASS *)
 
 type label_error =
-  | Bad_schedule (** negative latency or horizon *)
-  | Embargoed_mark of int (** the exit mark at or after the embargo *)
+  | Bad_schedule
+  (** negative decision, latency or horizon, or a latency or horizon above the embargo
+      instant: refused before any sum can overflow *)
+  | Embargoed_mark of int (** the decision, else the exit mark, at or after the embargo *)
   | Cost of Ibit_cost.cost_error (** unreachable for marks this engine accepts *)
 
 val label_error_name : label_error -> string
