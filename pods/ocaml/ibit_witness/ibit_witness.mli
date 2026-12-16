@@ -216,10 +216,17 @@ type error =
       { source : source
       ; day : int
       } (** event day before {!first_day} or at/after {!embargo_day} *)
+  | Known_in_protected_window of
+      { source : source
+      ; ms : int
+      }
+  (** receipt, or K = max(event, receipt) + lag, at or after 2026-11-01T00:00Z, even
+      when the event is earlier; equality refuses *)
 
 val error_name : error -> string
 
 (** Pure and deterministic in the set of legs: the order of the input list does not
-    matter, only each leg's recorded source. Any leg dated outside
-    [\[first_day, embargo_day)] refuses the whole input. *)
+    matter, only each leg's recorded source. Any leg whose event is dated outside
+    [\[first_day, embargo_day)], or whose receipt or known time is at or after the start
+    of {!embargo_day}, refuses the whole input. *)
 val run : config -> leg list -> (report, error) result
