@@ -292,7 +292,24 @@ let test_selector () =
        ; comparisons = [ { above = "X"; below = "Y" }; { above = "Y"; below = "X" } ]
        }
        [ x; y ])
-    [ "contradictory_comparison\tY\tX" ];
+    [ "contradictory_comparison\tX\tY" ];
+  (* The report does not depend on comparison order; the refusal is the same. *)
+  let contra cs =
+    let sel = { frozen = false; positions = None; selector = "s"; comparisons = cs } in
+    issues sel [ x; y ], (certify (Some sel) [ x; y ]).status
+  in
+  let xy = { above = "X"; below = "Y" }
+  and yx = { above = "Y"; below = "X" } in
+  expect "contradictory pair is order-independent" (contra [ yx; xy ] = contra [ xy; yx ]);
+  let dup = contra [ xy; xy; yx ] in
+  expect
+    "contradictory pair with a duplicate is order-independent"
+    (List.for_all (fun cs -> contra cs = dup) [ [ xy; yx; xy ]; [ yx; xy; xy ] ]);
+  expect
+    "contradictory pair is still refused"
+    (match snd (contra [ yx; xy ]) with
+     | Invalid _ -> true
+     | _ -> false);
   expect_eq
     "duplicate leg and blank selector, sorted"
     (String.concat "; ")
