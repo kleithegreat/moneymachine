@@ -515,6 +515,104 @@ let test_scale () =
      && List.for_all (fun x -> size x = 1) (List.filteri (fun i _ -> i >= n) fs))
 ;;
 
+(* Sizes at which the quadratic paths found by the 21E benches (PR 46) took many seconds each: they check results,
+   not time, so a regression shows as a slow test rather than a flaky one. *)
+let test_perf_scale () =
+  (* 40,000 CIKs holding one CRD: one family whose evidence is every holder's fact. *)
+  let n = 40_000 in
+  let crd =
+    List.init n (fun i ->
+      fact
+        (Printf.sprintf "c%06d" i)
+        (Identifier { cik = cik (300_000 + i); scheme = Crd; value = "777" }))
+  in
+  (match family_at (build crd) ~known_at:(day 2) (cik 300_000) with
+   | Assigned m ->
+     expect
+       "perf: 40,000 CIKs sharing a CRD are one family with every holder as evidence"
+       (List.length m.members = n && List.length m.evidence = n)
+   | _ -> expect "perf: shared CRD family assigned" false);
+  (* 40,000 one-position portfolios. *)
+  let single c =
+    Assigned { cik = c; label = c; members = [ c ]; evidence = []; possibly_known = [] }
+  in
+  let ps distinct =
+    List.init n (fun i ->
+      ( cik (400_000 + i)
+      , [ (if distinct then Printf.sprintf "%08dD" i else "00000000D"), "1" ] ))
+  in
+  expect
+    "perf: 40,000 distinct portfolios have no duplicates"
+    (duplicate_portfolios ~family:single (ps true) = []);
+  expect
+    "perf: 40,000 identical portfolios are one exact group"
+    (match duplicate_portfolios ~family:single (ps false) with
+     | [ d ] -> d.exact && List.length d.ciks = n && d.positions = 1
+     | _ -> false);
+  (* label_lookup asked at 500 interleaved instants, twenty passes, two CIKs each: 4,000 CIKs in families of four,
+     every link known at its own second, and a file-number collision known mid-way, so the answers change across
+     epochs. *)
+  let m = 4_000 in
+  let c i = cik (500_000 + i) in
+  let links =
+    List.filter_map
+      (fun i ->
+         if i mod 4 = 3
+         then None
+         else
+           Some
+             (shared
+                ~known:(pt (day 1 + (i * 2_000)))
+                (Printf.sprintf "l%05d" i)
+                (c i)
+                (c (i + 1))))
+      (List.init (m - 1) Fun.id)
+  in
+  let fnum i =
+    fact
+      ~known:(pt (day 40))
+      (Printf.sprintf "f%05d" i)
+      (Identifier { cik = c i; scheme = File_number; value = "028-1" })
+  in
+  let g = build (fnum 8 :: fnum 1_000 :: links) in
+  let lookup = label_lookup g in
+  let label_of = function
+    | Assigned a -> Label a.label
+    | Ambiguous x -> Unlabeled (Ambiguous x)
+    | Invalid _ as f -> Unlabeled f
+  in
+  let instant k = day 1 + (k * 16_000) in
+  let ask k =
+    lookup ~known_at:(instant k) (c (8 * k)), lookup ~known_at:(instant k) (c 8)
+  in
+  let first = Array.init 500 ask in
+  let stable = ref true in
+  for _ = 2 to 20 do
+    for k = 0 to 499 do
+      if ask k <> first.(k) then stable := false
+    done
+  done;
+  expect "perf: 20,000 interleaved lookups give the first pass's answers" !stable;
+  Random.init 46;
+  let agree = ref true in
+  for _ = 1 to 400 do
+    let t = day 0 + Random.int (100 * 86_400) in
+    let x = c (Random.int m) in
+    if lookup ~known_at:t x <> label_of (family_at g ~known_at:t x) then agree := false
+  done;
+  expect
+    "perf: random instants across many epochs agree with family_at"
+    !agree;
+  expect
+    "perf: answers change across epochs"
+    (Array.exists (fun (_, l) -> l <> snd first.(0)) first
+     && Array.exists
+          (function
+            | _, Unlabeled _ -> true
+            | _, Label _ -> false)
+          first)
+;;
+
 let fact_header = String.concat "\t" fact_columns
 
 let row
@@ -866,6 +964,7 @@ let () =
   test_oracle ();
   test_families_at ();
   test_scale ();
+  test_perf_scale ();
   test_load ();
   test_cli ();
   test_review ();
