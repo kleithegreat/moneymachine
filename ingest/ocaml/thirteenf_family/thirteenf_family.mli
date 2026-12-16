@@ -188,10 +188,11 @@ type label =
     ([valid_at = known_at]), for a caller that asks at every decision instant, as [Thirteenf_pairs.families]
     does at 1c3c65e. It reads only facts certainly known by [known_at], so a link documented later never changes
     an earlier answer, whatever order the instants are asked in. Adapting it to [Thirteenf_pairs.families] is one
-    match: [Label l -> Family l], [Unlabeled _ -> Unlabeled]; it never answers [Conflicting]. Instants between
-    consecutive fact times (an epoch) have the same answers, so it reads the facts once per epoch asked, in any
-    order, and keeps for each such epoch only the CIKs whose answer is not their own CIK as label: memory grows
-    with the epochs asked times the CIKs in multi-CIK or unlabeled families. Raises
+    match: [Label l -> Family l], [Unlabeled _ -> Unlabeled]; it never answers [Conflicting]. A CIK's answer depends
+    only on the facts that can ever reach it (through links, shared identifiers, references, separations,
+    retractions or ends), and instants between consecutive times of those facts have the same answer, so it reads
+    each such part of the graph once per epoch of that part asked, in any order, and keeps only the CIKs whose
+    answer is not their own CIK as label. Raises
     [Invalid_argument] for a malformed CIK and {!Thirteenf.Fatal} for an instant in the protected window. *)
 val label_lookup : t -> known_at:int -> string -> label
 
