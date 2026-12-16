@@ -397,6 +397,38 @@ let () =
      n_signals r = 0 && outcomes (triggers r) = [ Stale_check ])
 ;;
 
+(* PR 19's cross-day guard: a prior or check book whose event time is before midnight
+   never confirms a trigger after it, even when the book is known after midnight. *)
+let () =
+  let m = at (fast_day + 1) 0 0 0 in
+  let u = m + 61_500 in
+  let tail = [ book ~e:(u + 30_000) ~k:(u + 30_100) ~bid:1. ~ask:1. () ] in
+  let run ?chk ?stale_age prior_e =
+    run_batch (episode ?chk ?stale_age ~prior_e u @ tail)
+  in
+  let next r = List.find (fun (d : day) -> d.date = fast_day + 1) r.days in
+  let same = run (-61_400) in
+  check
+    "cross day: same-day prior and check confirm just after midnight"
+    (valid same && n_signals same = 1);
+  let p = run (-62_500) in
+  check
+    "cross day: prior from before midnight, known after, gives no trigger"
+    (valid p
+     && n_signals p = 0
+     && triggers p = []
+     && (next p).dtally.cross_day_prior = 1
+     && (next p).registered_tally.cross_day_prior = 1);
+  let c = run ~chk:Stale ~stale_age:73_000 (-61_400) in
+  check
+    "cross day: check book from before midnight ends the trigger, not as stale"
+    (valid c
+     && n_signals c = 0
+     && outcomes (triggers c) = [ Cross_day_check ]
+     && (next c).dtally.cross_day_check = 1
+     && (expiries Registered c).cross_day_check = 1)
+;;
+
 (* ---- UTC midnight reset and final flush ---- *)
 
 let () =
