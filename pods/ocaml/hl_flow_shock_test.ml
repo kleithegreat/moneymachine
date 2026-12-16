@@ -1600,6 +1600,301 @@ let () =
     (List.length shocks = 1 && t.cross_day_check = 0)
 ;;
 
+(* ---- Numerics (PR 39 audit, D1 and D2) ---- *)
+let h1 = { p2 with refill_frac = 0.8 }
+let lv lpx lsz = { lpx; lsz }
+
+let nbook t bids asks =
+  Book
+    { bcoin = "BTC"
+    ; bevent_ms = t
+    ; breceipt_ms = Some t
+    ; bids
+    ; asks
+    ; bsource = Archive_book
+    }
+;;
+
+let nbuy t tid px sz =
+  Trade
+    { coin = "BTC"
+    ; px
+    ; sz
+    ; aggressor = Buy
+    ; event_ms = t
+    ; receipt_ms = Some t
+    ; tid
+    ; tsource = Archive_fills
+    }
+;;
+
+let deep_bids = Array.init 5 (fun i -> lv (999. -. float_of_int i) 100.)
+
+(* D1: every check size is exactly 4/5 of the prior size in decimal, so the depth ratio
+   is exactly 0.80 (refilled), but the float sums land about 1e-16 below. *)
+let asks_prior =
+  [| lv 1018.53 9.720
+   ; lv 1026.15 8.740
+   ; lv 1041.45 6.365
+   ; lv 1079.74 6.250
+   ; lv 1091.42 0.110
+  |]
+;;
+
+let asks_check =
+  [| lv 1018.53 7.776
+   ; lv 1026.15 6.992
+   ; lv 1041.45 5.092
+   ; lv 1079.74 5.000
+   ; lv 1091.42 0.088
+  |]
+;;
+
+let () =
+  let _, t =
+    detect
+      h1
+      [ nbook 0 deep_bids asks_prior
+      ; nbuy 60_000 900_001 100000. 30.
+      ; nbook 70_000 deep_bids asks_check
+      ]
+  in
+  check
+    "D1 repro: a refill of exactly 0.80 in decimal is refilled, not a shock"
+    (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
+;;
+
+(* D2: the window at 60.5 s holds $2,983,140.32 + $16,859.68 = $3,000,000.00 in both
+   streams; stream A also had a trade at 0 that left the window first. *)
+let () =
+  let cents t tid c = nbuy t tid (float_of_int c /. 100.) 1. in
+  let gate rs =
+    let _, t = detect { h1 with stale_ms = 0 } rs in
+    t.stale_prior
+  in
+  let window = [ cents 30_000 900_102 298_314_032; cents 60_500 900_103 1_685_968 ] in
+  let a = gate (nbook 0 deep_bids deep_bids :: cents 0 900_101 130_577_138 :: window) in
+  let b = gate (nbook 0 deep_bids deep_bids :: window) in
+  check "D2 repro: a trade that left the window cannot change the flow gate" (a = b);
+  check "D2: the window's $3,000,000.00 passes the gate in both streams" (a = 1 && b = 1)
+;;
+
+(* D1 boundary neighbours: clearly below 0.80 still confirms; a one-ulp binary miss
+   (PR 39 D12) is within rounding of the bound, so it is refilled here. *)
+let () =
+  let scaled f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
+  let run asks =
+    snd
+      (detect
+         h1
+         [ nbook 0 deep_bids asks_prior
+         ; nbuy 60_000 900_201 100000. 30.
+         ; nbook 70_000 deep_bids asks
+         ])
+  in
+  let t = run (scaled 0.7999) in
+  check "a refill of 0.7999 is still a shock" (t.shocks = 1 && t.refilled = 0);
+  let t = run (scaled 0.8001) in
+  check "a refill of 0.8001 is refilled" (t.shocks = 0 && t.refilled = 1);
+  let book_worth total =
+    let small = [| lv 1025. 0.5; lv 1026. 0.5; lv 1027. 0.5; lv 1028. 0.5 |] in
+    Array.append [| lv 1024. ((total -. 2053.) /. 1024.) |] small
+  in
+  let p = 375313.9052734375 in
+  let bids = Array.init 5 (fun i -> lv (999. -. float_of_int i) 1000.) in
+  let _, t =
+    detect
+      h1
+      [ nbook 0 bids (book_worth p)
+      ; nbuy 60_000 900_202 100000. 80.
+      ; nbook 70_000 bids (book_worth (0.8 *. p))
+      ]
+  in
+  check
+    "a check depth one rounding step below 0.80 of the prior is refilled (tie band)"
+    (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
+;;
+
+(* ---- Hostile trade values (PR 43 adversarial suite) ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let world =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let base, _ = detect p2 world in
+  let raw ?(side = Buy) ev rcv tid px sz =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz
+      ; aggressor = side
+      ; event_ms = ev
+      ; receipt_ms = Some (ev + rcv)
+      ; tid
+      ; tsource = Archive_fills
+      }
+  in
+  let finite_shock (x : shock) =
+    Float.is_finite x.signed_usd && Float.is_finite x.ratio
+  in
+  List.iter
+    (fun (name, px, sz) ->
+       let shocks, _ = detect p2 (world @ [ raw (u - 21) 20 910_001 px sz ]) in
+       check
+         (Printf.sprintf
+            "R8 repro: a %s print leaves the shock unchanged and finite"
+            name)
+         (List.for_all finite_shock shocks && shocks = base))
+    [ "NaN price", nan, 1.
+    ; "NaN size", 100., nan
+    ; "infinite size", 100., infinity
+    ; "negative size", 100., -1e9
+    ; "zero price", 0., 1e9
+    ; "overflowing", 1e10, 1e300
+    ];
+  (* A NaN print five minutes earlier must not hide the shock. *)
+  let shocks, _ = detect p2 (raw (u - 300_000) 0 910_002 nan 1. :: world) in
+  check "R8 repro: a NaN print 5 min earlier does not hide a later shock" (shocks = base);
+  List.iter
+    (fun x ->
+       let pair =
+         (* event after the trigger's trade, so the canonical order sums it last *)
+         [ raw (u - 10) 10 910_003 1. x; raw ~side:Sell (u - 10) 10 910_004 1. x ]
+       in
+       let shocks, _ = detect p2 (world @ pair) in
+       check
+         (Printf.sprintf
+            "R8 repro: an offsetting $%g pair in the trigger block changes no shock"
+            x)
+         (shocks = base))
+    [ 1e9; 1e12; 1e22; 1e300 ]
+;;
+
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let raw ?(side = Buy) ev rcv tid px sz =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz
+      ; aggressor = side
+      ; event_ms = ev
+      ; receipt_ms = Some (ev + rcv)
+      ; tid
+      ; tsource = Archive_fills
+      }
+  in
+  let world =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let base, _ = detect p2 world in
+  let _, t =
+    detect
+      p2
+      (world
+       @ [ raw (u - 21) 20 920_001 nan 1.
+         ; raw (u - 21) 20 920_002 100. infinity
+         ; raw (u - 21) 20 920_003 100. (-1.)
+         ; raw (u - 21) 20 920_004 0. 1.
+         ; raw (u - 21) 20 920_005 1e10 1e300
+         ])
+  in
+  check
+    "refused prints are counted as bad_trade, not flow"
+    (t.bad_trade = 5 && t.dup_tid = 0);
+  (* Offsetting $1e22 prints in two different groups inside the window. *)
+  let shocks, _ =
+    detect
+      p2
+      (world
+       @ [ raw (u - 30_000) 0 920_011 1. 1e22
+         ; raw ~side:Sell (u - 29_000) 0 920_012 1. 1e22
+         ])
+  in
+  check "offsetting $1e22 prints in separate groups change no shock" (shocks = base);
+  check
+    "fsum is exact on cancelling values in any order"
+    (fsum [ 3.1e6; 1e22; -1e22 ] = 3.1e6
+     && fsum [ 1e22; 3.1e6; -1e22 ] = 3.1e6
+     && fsum [ 0.1; 0.2; -0.3 ] = 2.7755575615628914e-17
+     && fsum [] = 0.)
+;;
+
+(* ---- Exported eligibility rules (for PR 34's replay) ---- *)
+let () =
+  let book bids asks =
+    { bcoin = "BTC"
+    ; bevent_ms = 0
+    ; breceipt_ms = Some 0
+    ; bids
+    ; asks
+    ; bsource = Archive_book
+    }
+  in
+  let asks5 = Array.init 5 (fun i -> lv (1001. +. float_of_int i) 1.) in
+  let good = book deep_bids asks5 in
+  let usd5 a = Array.fold_left (fun acc l -> acc +. (l.lpx *. l.lsz)) 0. a in
+  check "book_valid accepts five ordered levels per side" (book_valid good);
+  check
+    "book_depth sums the best five levels per side"
+    (book_depth good = Some (usd5 deep_bids, usd5 asks5));
+  check
+    "book_valid refuses one level, misordered, crossed or invalid books"
+    ((not (book_valid (book [| lv 999. 100. |] asks5)))
+     && (not
+           (book_valid (book deep_bids (Array.of_list (List.rev (Array.to_list asks5))))))
+     && (not
+           (book_valid (book deep_bids (Array.map (fun l -> lv (l.lpx -. 10.) 1.) asks5))))
+     && (not
+           (book_valid
+              (book
+                 deep_bids
+                 (Array.mapi (fun i l -> if i = 2 then lv l.lpx nan else l) asks5))))
+     && book_depth (book [| lv 999. 100. |] asks5) = None);
+  let tr px sz =
+    { coin = "BTC"
+    ; px
+    ; sz
+    ; aggressor = Buy
+    ; event_ms = 0
+    ; receipt_ms = Some 0
+    ; tid = 1
+    ; tsource = Archive_fills
+    }
+  in
+  check
+    "trade_ok refuses non-finite, non-positive and overflowing prints"
+    (trade_ok (tr 1000. 1.)
+     && trade_ok (tr 1. 1e22)
+     && (not (trade_ok (tr nan 1.)))
+     && (not (trade_ok (tr 1000. infinity)))
+     && (not (trade_ok (tr 0. 1.)))
+     && (not (trade_ok (tr 1000. (-1.))))
+     && not (trade_ok (tr 1e10 1e300)));
+  check
+    "depleted is strict at 0.80 with the float tie band"
+    (Hl_flow_shock.depleted h1 ~opp:79. ~prior:100.
+     && (not (Hl_flow_shock.depleted h1 ~opp:80. ~prior:100.))
+     && (not
+           (Hl_flow_shock.depleted
+              h1
+              ~opp:(0.8 *. 100. *. (1. -. epsilon_float))
+              ~prior:100.))
+     && not (Hl_flow_shock.depleted h1 ~opp:81. ~prior:100.))
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed

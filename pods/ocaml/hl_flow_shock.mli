@@ -252,9 +252,15 @@ type dtally =
     (** fewer than five levels on a side, crossed, or one of the best five levels not
         finite and positive or out of price order: dropped, so never a prior or a
         confirmation *)
+  ; mutable bad_trade : int
+    (** price or size not finite and positive, or [px * sz] overflows: dropped before
+        deduplication, so never flow *)
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
+    (** check depth not strictly below [refill_frac] of the prior. A check depth within
+        float rounding ([64 * epsilon_float] relative) of that bound counts as on it,
+        so a decimal-exact 0.80 is refilled *)
   ; mutable not_aligned : int
   ; mutable no_check_book : int
     (** a pending check expired: its first confirmation book was stale, or none was
@@ -381,6 +387,31 @@ val traces : detector -> trace list
 
 (** [order_by_known], [step] over all records, then {!finish}. *)
 val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
+
+(** Exact sum of floats, rounded once at the end (Shewchuk's partials): offsetting
+    values cancel exactly in any order. The window flow is this sum of the trades still in
+    the window. *)
+val fsum : float list -> float
+
+(** The detector's own eligibility rules, exported so that a replay can apply them
+    without copying them. Using them changes nothing in the detector. *)
+
+(** A trade enters the flow only if its price and size are finite and positive and their
+    product is finite; others are counted in [bad_trade]. *)
+val trade_ok : trade -> bool
+
+(** Book eligibility apart from freshness: five valid levels per side, ordered toward
+    the touch, uncrossed, with finite positive depth. *)
+val book_valid : book -> bool
+
+(** [(bid_usd, ask_usd)] over the best five levels of an eligible book, summed in the
+    detector's order; [None] if not {!book_valid}. *)
+val book_depth : book -> (float * float) option
+
+(** [depleted cfg ~opp ~prior]: a check's opposite depth [opp] confirms against the prior
+    depth [prior] only below [cfg.refill_frac * prior] by more than float rounding
+    (64 [epsilon_float] relative); the boundary itself counts as refilled. *)
+val depleted : config -> opp:float -> prior:float -> bool
 
 (** {!detect} plus {!traces}: the same shocks and counters. *)
 val detect_traced

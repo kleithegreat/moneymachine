@@ -837,6 +837,7 @@ type dtally =
   ; mutable never_known : int
   ; mutable out_of_order : int
   ; mutable bad_book : int
+  ; mutable bad_trade : int
   ; mutable stale_prior : int
   ; mutable candidates : int
   ; mutable refilled : int
@@ -902,6 +903,10 @@ let summarize b ~known =
         ; s_spread_bps = (ba -. bb) /. mid *. 1e4
         }))
 ;;
+
+(* Exported for replays that must judge books exactly as the detector does. *)
+let book_depth b = Option.map (fun s -> s.bid_usd, s.ask_usd) (summarize b ~known:0)
+let book_valid b = Option.is_some (book_depth b)
 
 (* Growable FIFO with random access from the front. *)
 module Fifo = struct
@@ -1000,6 +1005,7 @@ let detector ?(reuse = []) cfg =
       ; never_known = 0
       ; out_of_order = 0
       ; bad_book = 0
+      ; bad_trade = 0
       ; stale_prior = 0
       ; candidates = 0
       ; refilled = 0
@@ -1070,12 +1076,56 @@ let prior d p =
     if s.s_known <= p && p - s.s_event <= d.cfg.stale_ms then Some s else None)
 ;;
 
+(* Sum of floats with no intermediate rounding (Shewchuk's partials, as in Python's
+   math.fsum): the partials hold the exact running sum, and only the final total is
+   rounded. So offsetting values cancel exactly whatever their size or order. The final
+   largest-first fold is nearly always the correctly rounded total. *)
+let fsum xs =
+  let partials =
+    List.fold_left
+      (fun ps x0 ->
+         let x, keep =
+           List.fold_left
+             (fun (x, keep) y ->
+                let a, b = if Float.abs x < Float.abs y then y, x else x, y in
+                let hi = a +. b in
+                let lo = b -. (hi -. a) in
+                hi, if lo <> 0. then lo :: keep else keep)
+             (x0, [])
+             ps
+         in
+         List.rev (x :: keep))
+      []
+      xs
+  in
+  List.fold_left ( +. ) 0. (List.rev partials)
+;;
+
+(* [flow_sum] is always the exact sum of the entries still in the window, recomputed
+   whenever the window changes. A running sum would keep an evicted entry's rounding
+   residue, so a trade that has left the window could still move the [min_usd] gate. *)
+let refold_flow d =
+  d.flow_sum <- fsum (List.init (Fifo.length d.flow) (fun i -> snd (Fifo.get d.flow i)))
+;;
+
 let evict_flow d k =
+  let dropped = ref false in
   while Fifo.length d.flow > 0 && fst (Fifo.get d.flow 0) <= k - d.cfg.window_ms do
-    d.flow_sum <- d.flow_sum -. snd (Fifo.get d.flow 0);
-    Fifo.drop d.flow
+    Fifo.drop d.flow;
+    dropped := true
   done;
-  if Fifo.length d.flow = 0 then d.flow_sum <- 0.
+  if !dropped then refold_flow d
+;;
+
+(* Spec §2.1 values are [px * sz] of real prints: a price or size that is not finite and
+   positive, or a value that overflows, is not one and is refused before deduplication.
+   No size cap: an absurd but finite print is summed exactly ({!fsum}). *)
+let trade_ok tr =
+  Float.is_finite tr.px
+  && Float.is_finite tr.sz
+  && tr.px > 0.
+  && tr.sz > 0.
+  && Float.is_finite (tr.px *. tr.sz)
 ;;
 
 let maybe_trigger d k =
@@ -1089,6 +1139,7 @@ let maybe_trigger d k =
     d.pending = None
     && k >= d.cooldown_until
     && warm
+    && Float.is_finite d.flow_sum
     && Float.abs d.flow_sum >= c.min_usd
     && d.flow_sum <> 0.
   then (
@@ -1116,6 +1167,17 @@ let maybe_trigger d k =
              }))
 ;;
 
+(* Depth inputs are decimal exchange quantities and the spec's 0.80 boundary is decimal,
+   but the float sums carry rounding of order [epsilon_float] relative. A check depth
+   within that rounding of [refill_frac * prior] is the boundary itself, which the spec's
+   strict [<] puts in [refilled]. The band is float precision, not a tuned threshold. *)
+let refill_tie_rel = 64. *. epsilon_float
+
+let depleted c ~opp ~prior =
+  let bound = c.refill_frac *. prior in
+  opp < bound && bound -. opp > refill_tie_rel *. Float.abs bound
+;;
+
 let resolve d k s =
   let c = d.cfg in
   match d.pending with
@@ -1136,7 +1198,7 @@ let resolve d k s =
         if p.p_sign > 0 then s.ask_usd, s.bid_usd else s.bid_usd, s.ask_usd
       in
       let imb = (same -. opp) /. (same +. opp) in
-      if not (opp < c.refill_frac *. p.p_opp_prior)
+      if not (depleted c ~opp ~prior:p.p_opp_prior)
       then (
         d.t.refilled <- d.t.refilled + 1;
         note d p ~check:s Refilled;
@@ -1235,6 +1297,8 @@ let process_group d k rs =
       (order_books books)
   in
   d.t.trades <- d.t.trades + List.length trades;
+  let trades, bad = List.partition trade_ok trades in
+  d.t.bad_trade <- d.t.bad_trade + List.length bad;
   let kept, conflict = admit d (order_trades trades) in
   if conflict
   then (
@@ -1248,9 +1312,9 @@ let process_group d k rs =
   (match kept with
    | [] -> ()
    | ts ->
-     let v = List.fold_left (fun a tr -> a +. signed_usd tr) 0. ts in
-     Fifo.push d.flow (k, v);
-     d.flow_sum <- d.flow_sum +. v;
+     (* one entry per trade, so the window total is exact across groups too *)
+     List.iter (fun tr -> Fifo.push d.flow (k, signed_usd tr)) ts;
+     refold_flow d;
      maybe_trigger d k);
   shock
 ;;
