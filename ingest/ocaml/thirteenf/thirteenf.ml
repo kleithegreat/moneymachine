@@ -1010,6 +1010,37 @@ let norm_text s =
   |> String.concat " "
 ;;
 
+(* Distinct values seen under one key. A key nearly always has one value, so a set is allocated only for a
+   second; a list per key made a filing with tens of thousands of rows at one key quadratic
+   (wiki/systems/thirteenf-scale.md). Equality is structural, as List.mem's was. *)
+type 'v distinct_values =
+  { first : 'v
+  ; mutable others : ('v, unit) Hashtbl.t option (* never holds [first] *)
+  }
+
+let note_distinct tbl k v =
+  match Hashtbl.find_opt tbl k with
+  | None -> Hashtbl.replace tbl k { first = v; others = None }
+  | Some d when v = d.first -> ()
+  | Some ({ others = Some s; _ } : _ distinct_values) -> Hashtbl.replace s v ()
+  | Some d ->
+    let s = Hashtbl.create 16 in
+    Hashtbl.replace s v ();
+    d.others <- Some s
+;;
+
+let distinct_count d =
+  match d.others with
+  | None -> 1
+  | Some s -> 1 + Hashtbl.length s
+;;
+
+let distinct_list d =
+  match d.others with
+  | None -> [ d.first ]
+  | Some s -> Hashtbl.fold (fun v () acc -> v :: acc) s [ d.first ]
+;;
+
 (* Within one filing: duplicate rows, duplicate keys, repeated row ids and identity conflicts. *)
 let group_flags (rows : holding list) =
   let count key =
@@ -1035,12 +1066,8 @@ let group_flags (rows : holding list) =
   let id_n = count (fun h -> h.row_sk) in
   let distinct key value =
     let t = Hashtbl.create 64 in
-    List.iter
-      (fun h ->
-         let s = Option.value ~default:[] (Hashtbl.find_opt t (key h)) in
-         if not (List.mem (value h) s) then Hashtbl.replace t (key h) (value h :: s))
-      rows;
-    fun h -> List.length (Hashtbl.find t (key h))
+    List.iter (fun h -> note_distinct t (key h) (value h)) rows;
+    fun h -> distinct_count (Hashtbl.find t (key h))
   in
   let variants_at_position = distinct position full in
   let names = distinct (fun h -> h.cusip) (fun h -> norm_text h.issuer) in
@@ -1063,7 +1090,7 @@ type summary =
   ; x_counts : (string, int) Hashtbl.t
   ; f_counts : (string, int) Hashtbl.t
   ; seen : (string, unit) Hashtbl.t
-  ; class_variants : (string, string list) Hashtbl.t
+  ; class_variants : (string, string distinct_values) Hashtbl.t
   ; split_calendar : bool
   }
 
@@ -1110,12 +1137,7 @@ let stream_holdings subs ?splits src ~on_holding ~on_exclusion =
     let h = { h with flags = norm_flags h.flags } in
     summary.accepted <- summary.accepted + 1;
     List.iter (fun f -> bump summary.f_counts (flag_code f)) h.flags;
-    let c = norm_text h.class_title in
-    let known =
-      Option.value ~default:[] (Hashtbl.find_opt summary.class_variants h.cusip)
-    in
-    if not (List.mem c known)
-    then Hashtbl.replace summary.class_variants h.cusip (c :: known);
+    note_distinct summary.class_variants h.cusip (norm_text h.class_title);
     on_holding h
   in
   let finished = Hashtbl.create 1024 in
@@ -1218,9 +1240,11 @@ let summary_to_json s =
   in
   let variants =
     Hashtbl.fold
-      (fun c cls acc ->
-         if List.length cls > 1
-         then (c, `List (List.map (fun x -> `String x) (List.sort compare cls))) :: acc
+      (fun c d acc ->
+         if distinct_count d > 1
+         then (
+           let cls = List.sort compare (distinct_list d) in
+           (c, `List (List.map (fun x -> `String x) cls)) :: acc)
          else acc)
       s.class_variants
       []
