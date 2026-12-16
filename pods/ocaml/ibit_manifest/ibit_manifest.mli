@@ -75,7 +75,9 @@ type t
 
 type error =
   | Bad_rev of string
-  | Bad_target of string (** not a Git-filtered [".#..."] reference *)
+  | Bad_target of string
+  (** not a Git-filtered [".#..."] reference, or not visible ASCII without [/], [:] or a
+      backslash *)
   | Dirty_tree
   | Bad_sha256 of string (** path of the input *)
   | Missing_license of string
