@@ -10,10 +10,11 @@
     This module reports; it never decides. It chooses no threshold, adds no
     gate and makes no economic claim:
     - The certificate is [F3_stress.certify] on the observation's own selection
-      and legs, or, for [Direct (Error issues)], [F3_stress.certify_check] on
-      that refusal (no leg scored), returned unchanged
-      ({!diagnostic.certificate}). Nothing here re-evaluates a comparison or
-      an execution.
+      and legs, or, for a failed check ([Direct (Error _)] or [Pit (Error _)]),
+      [F3_stress.certify_check] on that refusal (no leg scored), returned
+      unchanged ({!diagnostic.certificate}). Failed checks never count as
+      actionable or shock-robust. [Synthetic_only] scores only synthetic
+      legs; its diagnostics are not evidence of a real pass.
     - Input reasons are [F3_pit] gaps and issues and [F3_input] issues,
       grouped by kind; the upstream line is kept verbatim as the detail.
     - Margins are [F3_stress]'s worst-case gap and its [F3_guard] bound.
@@ -45,12 +46,16 @@ type inputs =
   (** [F3_pit.check] on point-in-time archives *)
   | Direct of (F3_input.checked, F3_input.issue list) result
   (** [F3_input.check] on rows built elsewhere *)
-  | Synthetic_only (** legs built with [F3_stress.synthetic]; no input stage *)
+  | Synthetic_only
+  (** legs built with [F3_stress.synthetic]; no input stage. Checked legs
+      supplied here are not scored and raise [Unchecked_legs]. *)
 
 (** One scheduled observation (one decision). [legs] are the scored legs the
-    selector saw; when [inputs] failed they are normally empty. Nothing links a
-    checked leg to this observation's roster beyond [F3_stress]'s provenance,
-    so the caller must build [legs] from the roster in [inputs]. *)
+    selector saw. They are scored only when [inputs] checked, or, under
+    [Synthetic_only], when they are synthetic; legs supplied with failed
+    inputs are ignored. Nothing links a checked leg to this observation's
+    roster beyond [F3_stress]'s provenance, so the caller must build [legs]
+    from the roster in [inputs]. *)
 type observation =
   { label : string
   ; phase : phase
@@ -96,6 +101,10 @@ type margin =
 
 (** Why the certificate is not an executable, shock-robust disagreement. *)
 type gate =
+  | Unchecked_legs of string list
+  (** sorted underlyings of checked legs supplied under [Synthetic_only]:
+      dropped before certifying, so a comparison naming one is an
+      [Invalid_contract] *)
   | No_selector
   | Empty_selection of string
   | Invalid_contract of string list (** [F3_stress.issue_to_tsv] lines *)
@@ -143,7 +152,8 @@ type diagnostic =
   ; inputs_checked : bool (** [inputs] is [Pit (Ok _)] or [Direct (Ok _)] *)
   ; blocking : reason list
     (** every input reason, sorted by kind then detail, then every gate in
-        this order: selector and contract gates, [Selector_not_frozen],
+        this order: [Unchecked_legs], selector and contract gates,
+        [Selector_not_frozen],
         [No_positions], ties and failures in contract order,
         [Identical_positions], [Synthetic_provenance]. Empty exactly when the
         inputs checked and the certificate is [Executable] with [Checked]
@@ -156,10 +166,13 @@ type diagnostic =
         Empty unless the disagreement is [Shock_robust] or
         [Actionable_not_robust]. *)
   ; certificate : F3_stress.certificate
-    (** [F3_stress.certify selection legs], or for [Direct (Error issues)]
-        [F3_stress.certify_check selection (Error issues) []], unchanged. An
-        [Input_refused] status adds no gate: its issues are already the
-        input reasons. *)
+    (** Unchanged from [F3_stress]: [certify selection legs] for checked
+        inputs; [certify selection synthetic_legs] for [Synthetic_only] (so
+        its provenance is never [Checked]); and
+        [certify_check selection (Error issues) []] for [Direct (Error issues)]
+        or, with [issues] the failure's [check_issues] (possibly none),
+        [Pit (Error _)]. An [Input_refused] status adds no gate: its issues
+        and gaps are already the input reasons. *)
   }
 
 val diagnose : observation -> diagnostic

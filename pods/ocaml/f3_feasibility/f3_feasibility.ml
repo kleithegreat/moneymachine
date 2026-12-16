@@ -47,6 +47,7 @@ type margin =
   }
 
 type gate =
+  | Unchecked_legs of string list
   | No_selector
   | Empty_selection of string
   | Invalid_contract of string list
@@ -129,6 +130,7 @@ let input_kind_code = function
 ;;
 
 let gate_code = function
+  | Unchecked_legs _ -> "unchecked_legs"
   | No_selector -> "no_selector"
   | Empty_selection _ -> "empty_selection"
   | Invalid_contract _ -> "invalid_contract"
@@ -246,8 +248,9 @@ let gates (cert : F3_stress.certificate) =
     match cert.status with
     | Unresolved Missing_selector -> [ No_selector ]
     | Unresolved (Empty_selection s) -> [ Empty_selection s ]
-    (* Built only for [Direct (Error issues)], whose issues are already the
-       observation's input reasons; a gate here would count them twice. *)
+    (* Built only for [Direct (Error _)] and [Pit (Error _)], whose issues and
+       gaps are already the observation's input reasons; a gate here would
+       count them twice. *)
     | Unresolved (Input_refused _) -> []
     | Invalid is -> [ Invalid_contract (List.map F3_stress.issue_to_tsv is) ]
     | Evaluated _ -> []
@@ -315,16 +318,40 @@ let differing (p : F3_stress.position_pair) =
   List.filter (fun u -> get p.naive_positions u <> get p.structural_positions u) us
 ;;
 
-let diagnose (o : observation) =
-  let certificate =
-    match o.inputs with
-    | Direct (Error issues) ->
-      (* F3_input.check sorts its issues this way; sorting again keeps the
-         certificate independent of the order a caller supplies. *)
-      let by_tsv a b = compare (F3_input.issue_to_tsv a) (F3_input.issue_to_tsv b) in
-      F3_stress.certify_check o.selection (Error (List.sort by_tsv issues)) []
-    | Pit _ | Direct (Ok _) | Synthetic_only -> F3_stress.certify o.selection o.legs
+let is_synthetic s = F3_stress.provenance s = F3_stress.Synthetic
+
+(* Checked legs under [Synthetic_only] passed no input stage here; they are
+   reported and never scored. *)
+let unchecked_legs (o : observation) =
+  match o.inputs with
+  | Synthetic_only ->
+    List.sort_uniq
+      compare
+      (List.filter_map
+         (fun s -> if is_synthetic s then None else Some (F3_stress.underlying s))
+         o.legs)
+  | Pit _ | Direct _ -> []
+;;
+
+(* The certificate [diagnose] reports. A failed check, direct or
+   point-in-time, scores no leg: whatever legs the caller supplied, a refused
+   input can never be [Executable]. *)
+let certificate_of (o : observation) =
+  let refused issues =
+    (* F3_input.check sorts its issues this way; sorting again keeps the
+       certificate independent of the order a caller supplies. *)
+    let by_tsv a b = compare (F3_input.issue_to_tsv a) (F3_input.issue_to_tsv b) in
+    F3_stress.certify_check o.selection (Error (List.sort by_tsv issues)) []
   in
+  match o.inputs with
+  | Direct (Error issues) -> refused issues
+  | Pit (Error (f : F3_pit.failure)) -> refused f.check_issues
+  | Pit (Ok _) | Direct (Ok _) -> F3_stress.certify o.selection o.legs
+  | Synthetic_only -> F3_stress.certify o.selection (List.filter is_synthetic o.legs)
+;;
+
+let diagnose (o : observation) =
+  let certificate = certificate_of o in
   let disagreement = disagreement_of certificate in
   let margins =
     match certificate.status with
@@ -352,7 +379,12 @@ let diagnose (o : observation) =
   ; inputs_checked = Option.is_some roster
   ; blocking =
       sort_inputs (input_reasons o.inputs)
-      @ List.map (fun g -> Gate g) (gates certificate)
+      @ List.map
+          (fun g -> Gate g)
+          ((match unchecked_legs o with
+            | [] -> []
+            | us -> [ Unchecked_legs us ])
+           @ gates certificate)
   ; conventions =
       Option.fold ~none:[] ~some:roster_conventions roster
       @ List.map (fun n -> Certificate_note n) certificate.notes
@@ -374,6 +406,7 @@ let reason_detail = function
   | Input { detail; _ } -> detail
   | Gate (Empty_selection s) -> s
   | Gate (Invalid_contract ls) -> String.concat "; " ls
+  | Gate (Unchecked_legs us) -> String.concat " " us
   | Gate (Tie { comparison; margin }) | Gate (Not_surviving { comparison; margin }) ->
     comparison_s comparison ^ "\t" ^ margin_s margin
   | Gate (Identical_positions { rank_disagreements }) ->

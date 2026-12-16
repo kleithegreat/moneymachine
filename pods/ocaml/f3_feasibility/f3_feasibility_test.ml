@@ -559,6 +559,101 @@ let test_refusals () =
     [ "off 15:25", late; "protected window", window ]
 ;;
 
+(* Failed point-in-time checks: a real run over empty archives (missing), and
+   a stale-only failure built directly. Neither carries any check issue. *)
+let missing_pit () =
+  Pit (F3_pit.check decision ~adv_window:[ prior_close ] ~holdings:[] ~aum:[] ~volume:[])
+;;
+
+let stale_pit () =
+  Pit
+    (Error
+       { F3_pit.gaps =
+           [ Stale_only
+               { subject = F3_pit.Holdings "AAPU"
+               ; latest_as_of = { prior_close with day = 21 }
+               }
+           ]
+       ; issues = []
+       ; check_issues = []
+       })
+;;
+
+(* Regression: checked legs that would be shock-robust under checked inputs
+   must not count as actionable or robust when the check failed (point in
+   time) or never ran ([Synthetic_only]). *)
+let test_failed_checks_never_count () =
+  let c = roster () in
+  let robust inputs = checked_obs inputs c (-190.) checked_differ in
+  expect_eq
+    "control: same legs with checked inputs are shock-robust"
+    disagreement_code
+    (diagnose (robust (Direct (Ok c)))).disagreement
+    Shock_robust;
+  List.iter
+    (fun (name, inputs) ->
+       let d = diagnose (robust inputs) in
+       expect_eq (name ^ ": unresolved") disagreement_code d.disagreement Unresolved;
+       expect (name ^ ": inputs not checked") (not d.inputs_checked);
+       expect (name ^ ": no leg scored") (d.margins = []);
+       expect (name ^ ": no differing underlying") (d.differing_underlyings = []);
+       expect
+         (name ^ ": never Checked provenance")
+         (d.certificate.provenance = F3_stress.Synthetic);
+       expect (name ^ ": blocked") (d.blocking <> []))
+    [ "pit missing", missing_pit ()
+    ; "pit stale", stale_pit ()
+    ; "synthetic_only with checked legs", Synthetic_only
+    ];
+  List.iter
+    (fun (name, inputs) ->
+       expect
+         (name ^ ": certificate is a refusal")
+         (match (diagnose (robust inputs)).certificate.status with
+          | Unresolved (Input_refused _) -> true
+          | _ -> false))
+    [ "pit missing", missing_pit (); "pit stale", stale_pit () ];
+  expect_eq
+    "pit stale: input reason, refusal adds no gate"
+    codes
+    (reason_codes (diagnose (robust (stale_pit ()))))
+    [ "stale_input"; "synthetic_provenance" ];
+  let s = diagnose (robust Synthetic_only) in
+  expect_eq
+    "synthetic_only: checked legs reported, dropped, then unknown to the contract"
+    codes
+    (reason_codes s)
+    [ "unchecked_legs"; "invalid_contract"; "synthetic_provenance" ];
+  expect
+    "synthetic_only: unchecked legs named"
+    (List.mem (Gate (Unchecked_legs [ "AAPL"; "COIN" ])) s.blocking);
+  (* Intended synthetic diagnostics survive a stray checked leg, which is
+     reported but never scored. *)
+  let mixed = diagnose (obs (sel ()) (F3_stress.of_checked c aapl :: pair 1.5e6)) in
+  expect_eq
+    "mixed: synthetic pass still diagnosed"
+    disagreement_code
+    mixed.disagreement
+    Shock_robust;
+  expect_eq
+    "mixed: unchecked leg and synthetic provenance block"
+    codes
+    (reason_codes mixed)
+    [ "unchecked_legs"; "synthetic_provenance" ];
+  let sum =
+    summarize
+      Screening
+      [ robust (missing_pit ()); robust (stale_pit ()); robust Synthetic_only ]
+  in
+  expect
+    "summary: failed or missing checks count as neither actionable nor robust"
+    (sum.actionable = 0
+     && sum.shock_robust = 0
+     && sum.resolved = 0
+     && sum.checked_inputs = 0
+     && sum.q_robust_scheduled = { num = 0; den = 3 })
+;;
+
 let all_fixtures () =
   let c = roster () in
   let x15 = pair 1.5e6
@@ -582,6 +677,9 @@ let all_fixtures () =
       (Some { naive_positions = [ "AAPL", 1 ]; structural_positions = [ "AAPL", 1 ] })
     (* checked legs but failed inputs: the diagnostic still reports the inputs *)
   ; checked_obs (Direct (Error (combined_issues ()))) c (-190.) checked_differ
+  ; checked_obs (missing_pit ()) c (-190.) checked_differ
+  ; checked_obs (stale_pit ()) c (-190.) checked_differ
+  ; checked_obs Synthetic_only c (-190.) checked_differ
   ]
 ;;
 
@@ -589,12 +687,19 @@ let test_never_changes_verdict () =
   List.iteri
     (fun k (o : observation) ->
        let d = diagnose o in
+       let refused is =
+         let by_tsv a b = compare (F3_input.issue_to_tsv a) (F3_input.issue_to_tsv b) in
+         F3_stress.certify_check o.selection (Error (List.sort by_tsv is)) []
+       in
        let cert =
          match o.inputs with
-         | Direct (Error is) ->
-           let by_tsv a b = compare (F3_input.issue_to_tsv a) (F3_input.issue_to_tsv b) in
-           F3_stress.certify_check o.selection (Error (List.sort by_tsv is)) []
-         | _ -> F3_stress.certify o.selection o.legs
+         | Direct (Error is) -> refused is
+         | Pit (Error (f : F3_pit.failure)) -> refused f.check_issues
+         | Synthetic_only ->
+           F3_stress.certify
+             o.selection
+             (List.filter (fun s -> F3_stress.provenance s = F3_stress.Synthetic) o.legs)
+         | Pit (Ok _) | Direct (Ok _) -> F3_stress.certify o.selection o.legs
        in
        let name s = Printf.sprintf "fixture %d: %s" k s in
        expect (name "certificate is F3_stress's, unchanged") (d.certificate = cert);
@@ -625,7 +730,7 @@ let test_never_changes_verdict () =
             = List.map (fun m -> m.verdict, m.margin.worst_gap, m.margin.guard) d.margins
           | _ -> d.margins = []))
     (all_fixtures ());
-  (* The last fixture: checked legs with refused inputs are never scored
+  (* Fixture 13: checked legs with refused inputs are never scored
      (F3_stress.certify_check), and the inputs are still reported. *)
   let d = diagnose (List.nth (all_fixtures ()) 13) in
   expect
@@ -827,6 +932,7 @@ let () =
   test_checked ();
   test_combined ();
   test_refusals ();
+  test_failed_checks_never_count ();
   test_never_changes_verdict ();
   test_summary ();
   test_ceiling ();
