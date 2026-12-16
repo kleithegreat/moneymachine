@@ -451,6 +451,38 @@ let () =
     (run_stream [ warm; first; retx ] = both)
 ;;
 
+(* PR 19's print rules: the window flow is an exact sum, so offsetting $1e22 prints in the
+   burst's own block cancel and leave exactly $3.2M; a print whose value overflows is
+   refused (zero or negative prices are already rejected by the parser as malformed). *)
+let () =
+  let u = u_slow in
+  let huge =
+    fills
+      ~k:u
+      ~e:(u - 30)
+      [ "B", 1e17, next_tid (), 100_000.
+      ; "B", 32., next_tid (), 100_000.
+      ; "A", 1e17, next_tid (), 100_000.
+      ]
+  in
+  let items = List.mapi (fun i x -> if i = 2 then huge else x) (episode u) in
+  let r = run_batch items in
+  check
+    "exact flow: offsetting $1e22 prints cancel, the shock's flow is exactly $3.2M"
+    (valid r
+     && n_signals r = 1
+     && Float.equal (List.hd r.signals).shock.H.signed_usd 3_200_000.);
+  let bad = fills ~k:(u + 20_000) ~e:(u + 19_970) [ "B", 1e200, next_tid (), 1e200 ] in
+  let r = run_batch (episode u @ [ bad ]) in
+  let bt = List.fold_left (fun a (d : day) -> a + d.dtally.bad_trade) 0 r.days in
+  let tt =
+    List.fold_left (fun a (d : day) -> a + d.registered_tally.bad_trade) 0 r.days
+  in
+  check
+    "bad print: an overflowing fill is refused by the detector and the trace alike"
+    (valid r && n_signals r = 1 && bt = 1 && tt = 1)
+;;
+
 (* ---- UTC midnight reset and final flush ---- *)
 
 let () =
