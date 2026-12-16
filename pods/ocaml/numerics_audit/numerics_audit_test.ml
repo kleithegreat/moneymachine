@@ -118,6 +118,57 @@ let evicted_trade_changes_window () =
     (Printf.sprintf "same window, different gate: with evicted trade %d, without %d" a b)
 ;;
 
+(* Binary-exact depth: p is dyadic and o = fl(0.8 p), so in exact arithmetic
+   on these floats 5o < 4p: strictly below 80%, depleted (S). The detector
+   compares against the rounded 0.8 *. p, which equals o, and reads R; PR 33's
+   shadow label uses the exact sign and reads Depleted. Each book is one large
+   level at 1024 plus four exact levels worth 2053 in all, so the five-level
+   fold reproduces p and o exactly. *)
+let book_worth total =
+  let small = [| lv 1025. 0.5; lv 1026. 0.5; lv 1027. 0.5; lv 1028. 0.5 |] in
+  Array.append [| lv 1024. ((total -. 2053.) /. 1024.) |] small
+;;
+
+let strictly_below_080_rounds_to_r () =
+  let p = 375313.9052734375 in
+  let o = 0.8 *. p in
+  let usd a = Array.fold_left (fun s l -> s +. (l.H.lpx *. l.H.lsz)) 0. a in
+  let bids = Array.init 5 (fun i -> lv (999. -. float i) 1000.) in
+  let _, t =
+    H.detect
+      h1
+      [ book 0 bids (book_worth p)
+      ; buy 60_000 1 100000. 80.
+      ; book 70_000 bids (book_worth o)
+      ]
+  in
+  let shadow =
+    Ibit_match.label
+      { sid = 1
+      ; u = 60_000
+      ; d = 70_000
+      ; ssign = Up
+      ; flow_usd = 8e6
+      ; ratio = 8e6 /. p
+      ; opp_prior = p
+      ; opp_now = o
+      ; fresh = true
+      ; aligned = true
+      }
+  in
+  if usd (book_worth p) <> p || usd (book_worth o) <> o || Float.fma 5. o (-4. *. p) >= 0.
+  then Fail "fixture is not exact"
+  else
+    holds
+      (t.shocks = 1 && shadow = Ibit_match.Depleted)
+      (Printf.sprintf
+         "depth ratio strictly below 0.80: detector shocks %d refilled %d, shadow label \
+          %s"
+         t.shocks
+         t.refilled
+         (if shadow = Ibit_match.Depleted then "depleted" else "replenished"))
+;;
+
 let ratio_exactly_16_float_inputs () =
   (* Prior ask depth $187,500 = 5 levels of $37,500, flow exactly 16x. All values
      are binary-exact, so the ratio is exactly 16 and must pass ">= 16". *)
@@ -352,6 +403,10 @@ let cases =
     , "PR19"
     , "evicted trade cannot change the flow gate"
     , evicted_trade_changes_window )
+  ; ( "D12"
+    , "PR19"
+    , "depth strictly below 0.80 is depleted, as PR 33 labels it"
+    , strictly_below_080_rounds_to_r )
   ; "S1", "PR19", "binary-exact ratio 16 passes >= 16", ratio_exactly_16_float_inputs
   ; ( "D3"
     , "PR18"
@@ -376,7 +431,7 @@ let cases =
   ]
 ;;
 
-let known_defects = [ "D1"; "D2"; "D3"; "D4"; "D5"; "D6"; "D7" ]
+let known_defects = [ "D1"; "D2"; "D12"; "D3"; "D4"; "D5"; "D6"; "D7" ]
 
 let () =
   let bad = ref [] in
