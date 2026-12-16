@@ -164,6 +164,13 @@ type dedup
     Documentation is applied before admission, so it never waives a conflict. *)
 val new_dedup : ?reuse:trade_key list -> unit -> dedup
 
+(** Number of (coin, tid) entries held. The table is never evicted by time: the spec
+    (§2.1) deduplicates by [tid] with no horizon, and a copy dropped from the table could
+    later be readmitted and counted twice. Its size is bounded by one replay's distinct
+    trades; a caller bounds memory by starting a new table at the spec's daily reset
+    (§3.1, UTC midnight). A shorter dedup horizon would be a spec decision. *)
+val dedup_size : dedup -> int
+
 type admitted =
   { fresh : trade list (** first copy of a new identity whose copies all agree *)
   ; conflicted : trade list
@@ -250,6 +257,11 @@ type dtally =
   ; mutable refilled : int
   ; mutable not_aligned : int
   ; mutable no_check_book : int
+    (** a pending check expired: its first confirmation book was stale, or none was
+        known by [trigger + refill_ms + stale_ms] *)
+  ; mutable pending_at_end : int
+    (** a check still pending at {!finish}: counted as expired, apart from
+        [no_check_book], since the replay ended before any check book could arrive *)
   ; mutable shocks : int
   ; mutable groups : int (** complete known-time groups evaluated *)
   ; mutable dup_tid : int (** copies matching an identity's known content, dropped *)
@@ -280,7 +292,16 @@ type dtally =
     triggers for one [window_ms] and drops a pending trigger, since the flow it contributes
     is unknown. A conflict that arrives after a confirmation cannot recall the shock: the
     replay is then invalid through {!replay_check}. The identity table lives as long as
-    the detector (the spec resets daily). Phase 2 spec §2.1-2.3. *)
+    the detector (the spec resets daily; see {!dedup_size}).
+
+    Within one known-time group, books are ordered as spec §2.1 orders records: event time,
+    then source order. The first valid book known at or after [trigger + refill_ms] is the
+    check, and its freshness is a requirement on that check, not a condition for being the
+    check (§2.3: "first eligible check is definitive"; validity is what makes a book
+    eligible). So a stale book ends the pending check even when a fresher valid book shares
+    its known time, because the stale one has the earlier event time. Whether "eligible"
+    should also include freshness is an open spec question; this is the reading used.
+    Phase 2 spec §2.1-2.3. *)
 type detector
 
 (** [reuse] as in {!new_dedup}. *)
@@ -293,14 +314,22 @@ val detector : ?reuse:trade_key list -> config -> detector
     dropped. *)
 val step : detector -> record -> shock option
 
-(** End of stream: evaluate the open group, if any, and return its shock. Afterwards
-    records known at or before that group's time are [out_of_order]; later ones continue
-    normally. *)
+(** End of a chunk: evaluate the open group, if any, and return its shock. A pending
+    check is kept. Afterwards records known at or before that group's time are
+    [out_of_order]; later ones continue normally. *)
 val flush : detector -> shock option
+
+(** End of replay (end of stream or the spec's daily reset): {!flush}, then drop a check
+    still pending and count it in [pending_at_end]. Records fed afterwards continue as after
+    {!flush}, with no pending check. *)
+val finish : detector -> shock option
+
+(** Number of (coin, tid) entries the detector's identity table holds ({!dedup_size}). *)
+val identities : detector -> int
 
 val dtally : detector -> dtally
 
-(** [order_by_known], [step] over all records, then [flush]. *)
+(** [order_by_known], [step] over all records, then {!finish}. *)
 val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
 
 (** Phase 2 spec §3.4 (Gate 1A): a replay is valid only with no conflicting duplicate in

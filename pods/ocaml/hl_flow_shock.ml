@@ -576,6 +576,8 @@ let new_dedup ?(reuse = []) () =
   { copies_of = Hashtbl.create 4096; reuse = r }
 ;;
 
+let dedup_size dd = Hashtbl.length dd.copies_of
+
 (* Two distinct copies of one (coin, tid) may coexist only as documented reuse: different
    event times, both composite identities documented. Same event time with different
    content is always a conflict. *)
@@ -840,6 +842,7 @@ type dtally =
   ; mutable refilled : int
   ; mutable not_aligned : int
   ; mutable no_check_book : int
+  ; mutable pending_at_end : int
   ; mutable shocks : int
   ; mutable groups : int
   ; mutable dup_tid : int
@@ -977,6 +980,7 @@ let detector ?(reuse = []) cfg =
       ; refilled = 0
       ; not_aligned = 0
       ; no_check_book = 0
+      ; pending_at_end = 0
       ; shocks = 0
       ; groups = 0
       ; dup_tid = 0
@@ -1224,6 +1228,20 @@ let step d r =
 
 let flush d = close_group d
 
+(* End of replay: the open group first (it can still confirm or raise a check). A check
+   left pending then can never confirm, so it is counted apart from [no_check_book] and
+   dropped. [flush] alone is a chunk boundary and keeps it. *)
+let finish d =
+  let shock = close_group d in
+  if d.pending <> None
+  then (
+    d.pending <- None;
+    d.t.pending_at_end <- d.t.pending_at_end + 1);
+  shock
+;;
+
+let identities d = dedup_size d.dedup
+
 let replay_check (it : tally) (dt : dtally) =
   match it.conflicts @ dt.conflicts with
   | [] -> Ok ()
@@ -1235,7 +1253,7 @@ let detect ?reuse cfg rs =
   let n_never = List.length (List.filter (fun r -> known_ms ~lag_ms:0 r = None) rs) in
   d.t.never_known <- n_never;
   let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
-  let last = Option.to_list (flush d) in
+  let last = Option.to_list (finish d) in
   shocks @ last, d.t
 ;;
 

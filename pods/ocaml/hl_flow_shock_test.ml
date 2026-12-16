@@ -729,11 +729,11 @@ let shuffle seed xs =
   Array.to_list a
 ;;
 
-(* Stream records one at a time in known order, flushing at the end. *)
+(* Stream records one at a time in known order, finishing at the end. *)
 let stream cfg rs =
   let d = detector cfg in
   let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
-  shocks @ Option.to_list (flush d), dtally d
+  shocks @ Option.to_list (finish d), dtally d
 ;;
 
 let () =
@@ -1318,6 +1318,120 @@ let () =
   check
     "same ms: a confirmed shock starts the cooldown before the new trades"
     (List.length shocks = 1 && t.candidates = 1)
+;;
+
+(* ---- Integration-review open points on 075a9a4 ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let trig = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let _, t = detect p2 (books @ [ trig ]) in
+  check
+    "R4 repro: a check pending at end of stream is accounted for"
+    (t.candidates = 1
+     && t.refilled + t.not_aligned + t.no_check_book + t.shocks + t.pending_at_end = 1);
+  check
+    "a check pending at the end is counted apart from no_check_book"
+    (t.pending_at_end = 1 && t.no_check_book = 0);
+  (* Streaming: finish drops the pending check, so a later book cannot confirm it. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (books @ [ trig ]));
+  ignore (finish d);
+  let late = step d (mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4) in
+  let late =
+    match late with
+    | None -> flush d
+    | s -> s
+  in
+  check
+    "after finish a pending check cannot be confirmed by a later book"
+    (late = None && (dtally d).pending_at_end = 1 && (dtally d).shocks = 0);
+  (* Flush is only a chunk boundary: the pending check survives it and is confirmed. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (books @ [ trig ]));
+  ignore (flush d);
+  let confirm = step d (mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4) in
+  let confirm =
+    match confirm with
+    | None -> finish d
+    | s -> s
+  in
+  check
+    "flush keeps a pending check; a later book confirms it"
+    (Option.is_some confirm && (dtally d).pending_at_end = 0);
+  (* No pending at the end: nothing counted. *)
+  let _, t = detect p2 books in
+  check "no pending at the end, nothing counted" (t.pending_at_end = 0);
+  (* A pending check expired before the end is no_check_book, not pending_at_end. *)
+  let _, t = detect p2 (books @ [ trig; mk_trade ~rcv:20 (u + 70_001) Sell 1. ]) in
+  check
+    "a check past its deadline before the end is no_check_book"
+    (t.candidates = 1 && t.no_check_book = 1 && t.pending_at_end = 0)
+;;
+
+(* Same known time, two books: a stale one and a fresh depleted one. Spec §2.1 orders by
+   event time, so the stale book is the check whatever the source order. Pinned reading
+   (see the [detector] doc): freshness is a requirement on the first check. *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let trig = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let k = u + 10_000 in
+  let stale = mk_book ~rcv:7_000 (k - 7_000) ~bid_usd:1e5 ~ask_usd:5e4 in
+  let fresh = mk_book ~rcv:100 (k - 100) ~bid_usd:1e5 ~ask_usd:5e4 in
+  let run order =
+    let d = detector p2 in
+    let out =
+      List.filter_map (step d) (order_by_known ~lag_ms:0 (books @ [ trig ]) @ order)
+    in
+    out @ Option.to_list (flush d), dtally d
+  in
+  let a, ta = run [ fresh; stale ] in
+  let b, tb = run [ stale; fresh ] in
+  check
+    "same ms: a stale first check ends the pending check before a fresher book"
+    (a = [] && ta.no_check_book = 1 && ta.shocks = 0);
+  check "same ms: source order does not change the stale-first result" (a = b && ta = tb);
+  let c, _ = run [ fresh ] in
+  check "control: the fresh book alone confirms" (List.length c = 1)
+;;
+
+(* Identity lifetime: no time eviction. A copy repeated long after the window is still a
+   repeat; a new detector (the daily reset) starts empty. *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let first =
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = 100.
+    ; aggressor = Buy
+    ; event_ms = u - 20
+    ; receipt_ms = Some u
+    ; tid = 777_777
+    ; tsource = Archive_fills
+    }
+  in
+  let late = { first with receipt_ms = Some (u + 7_200_000) } in
+  let d = detector p2 in
+  List.iter
+    (fun r -> ignore (step d r))
+    (order_by_known ~lag_ms:0 (books @ [ Trade first; Trade late ]));
+  ignore (flush d);
+  let t = dtally d in
+  check
+    "a copy repeated two hours later is still dropped (no time eviction)"
+    (t.dup_tid = 1 && identities d = 1);
+  check "a new detector starts with an empty identity table" (identities (detector p2) = 0);
+  let dd = new_dedup () in
+  ignore (admit_trades dd [ first; late ]);
+  check "dedup_size counts (coin, tid) entries" (dedup_size dd = 1)
 ;;
 
 (* ---- Sessions and cadence ---- *)
