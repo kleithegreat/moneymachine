@@ -179,7 +179,8 @@ type reason =
   (** the filer's CIK had more than one label at that instant *)
   | Unmapped_cusip
   | Filing_day_unconvertible
-  (** [Filing_day] clock, filing date not a valid [YYYY-MM-DD] *)
+  (** the filing date is not a real calendar date written as [YYYY-MM-DD] (for example ["2025-09-31"]), on either
+      clock, since both the [Filing_day] clock and [filing_day] read it; it is never rolled to a later day *)
 
 val reason_code : reason -> string
 
@@ -295,6 +296,7 @@ val percent : int -> int -> string
 
 (** [consistent_numerators ~percent ~denominator]: every integer [m] in [[0, denominator]] whose exact percentage
     rounds to the decimal string [percent] under any rounding of its last digit (within half a unit, both ends
-    included). Empty means no count out of [denominator] can be reported as [percent]. Raises [Invalid_argument]
-    for a malformed [percent] or a non-positive [denominator]. *)
+    included). Empty means no count out of [denominator] can be reported as [percent]; a percent above 100 has
+    none. Raises [Invalid_argument] for a malformed [percent] (more than six whole or nine decimal digits) or a
+    [denominator] outside [[1, 10_000_000]], so the integer check cannot overflow. *)
 val consistent_numerators : percent:string -> denominator:int -> int list

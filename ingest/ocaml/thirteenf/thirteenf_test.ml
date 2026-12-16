@@ -658,6 +658,30 @@ let () =
        (List.mem
           "value"
           (String.split_on_char '\t' (String.lowercase_ascii holding_header))));
+  (* --- Regression (numerics review D10): an amendment number too long for an int is a typed exclusion, not a
+     crash. A zero-padded small number still reads. --------------------------------------------------------- *)
+  let amend ano a =
+    sub ~ty:"13F-HR/A" ~isa:"Y" ~ano ~aty:"RESTATEMENT" ~fd:"18-FEB-2025" a
+  in
+  let s, _, xs, _ =
+    run
+      [ sub a1
+      ; amend "99999999999999999999" a2
+      ; amend "0000000000000000000002" a3
+      ; amend "1000000000" "0009999999-25-000004"
+      ]
+      []
+  in
+  expect
+    "amendment number: oversized values excluded with a typed reason"
+    (reasons xs = [ "amendment_number_out_of_range"; "amendment_number_out_of_range" ]
+     && find s a2 = None
+     && find s "0009999999-25-000004" = None);
+  expect
+    "amendment number: zero padding is not size"
+    (match (Option.get (find s a3)).amendment with
+     | Amendment { number = Some 2; _ } -> true
+     | _ -> false);
   (* --- Regression: a realistic batch of filing-date-only filings must not all be tied. The desktop run of the
      first head flagged every row of a real data set; this batch reproduced that on 89f9103. -------------------- *)
   let n = 1200 in
