@@ -118,18 +118,18 @@ let evicted_trade_changes_window () =
     (Printf.sprintf "same window, different gate: with evicted trade %d, without %d" a b)
 ;;
 
-(* Binary-exact depth: p is dyadic and o = fl(0.8 p), so in exact arithmetic
-   on these floats 5o < 4p: strictly below 80%, depleted (S). The detector
-   compares against the rounded 0.8 *. p, which equals o, and reads R; PR 33's
-   shadow label uses the exact sign and reads Depleted. Each book is one large
-   level at 1024 plus four exact levels worth 2053 in all, so the five-level
-   fold reproduces p and o exactly. *)
+(* Binary-exact depth: p is dyadic and o = fl(0.8 p), so on these floats
+   5o < 4p. The rule reads the exchange's decimals (each price and size as its
+   shortest round-trip decimal), and on those the depth ratio is exactly 0.80,
+   which is replenished (R): PR 19 4321aca and PR 33 2472f89 both read R. Each
+   book is one large level at 1024 plus four exact levels worth 2053 in all, so
+   the five-level fold reproduces p and o exactly. *)
 let book_worth total =
   let small = [| lv 1025. 0.5; lv 1026. 0.5; lv 1027. 0.5; lv 1028. 0.5 |] in
   Array.append [| lv 1024. ((total -. 2053.) /. 1024.) |] small
 ;;
 
-let strictly_below_080_rounds_to_r () =
+let decimal_080_is_r () =
   let p = 375313.9052734375 in
   let o = 0.8 *. p in
   let usd a = Array.fold_left (fun s l -> s +. (l.H.lpx *. l.H.lsz)) 0. a in
@@ -150,8 +150,14 @@ let strictly_below_080_rounds_to_r () =
       ; ssign = Up
       ; flow_usd = 8e6
       ; ratio = 8e6 /. p
-      ; opp_prior = p
-      ; opp_now = o
+      ; opp_prior =
+          Array.map
+            (fun (l : H.level) -> { Ibit_match.lpx = l.lpx; lsz = l.lsz })
+            (book_worth p)
+      ; opp_now =
+          Array.map
+            (fun (l : H.level) -> { Ibit_match.lpx = l.lpx; lsz = l.lsz })
+            (book_worth o)
       ; fresh = true
       ; aligned = true
       }
@@ -160,10 +166,10 @@ let strictly_below_080_rounds_to_r () =
   then Fail "fixture is not exact"
   else
     holds
-      (t.shocks = 1 && shadow = Ibit_match.Depleted)
+      (t.shocks = 0 && t.refilled = 1 && shadow = Ibit_match.Replenished)
       (Printf.sprintf
-         "depth ratio strictly below 0.80: detector shocks %d refilled %d, shadow label \
-          %s"
+         "depth ratio exactly 0.80 on decimals: detector shocks %d refilled %d, shadow \
+          label %s"
          t.shocks
          t.refilled
          (if shadow = Ibit_match.Depleted then "depleted" else "replenished"))
@@ -443,8 +449,8 @@ let cases =
     , evicted_trade_changes_window )
   ; ( "D12"
     , "PR19"
-    , "depth strictly below 0.80 is depleted, as PR 33 labels it"
-    , strictly_below_080_rounds_to_r )
+    , "depth exactly 0.80 on the exchange's decimals is replenished"
+    , decimal_080_is_r )
   ; "S1", "PR19", "binary-exact ratio 16 passes >= 16", ratio_exactly_16_float_inputs
   ; ( "D3"
     , "PR18"
@@ -469,7 +475,9 @@ let cases =
   ]
 ;;
 
-let known_defects = [ "D12" ]
+(* D12 left: its fixture is exactly 0.80 on the exchange's decimals, which is
+   replenished under the registered rule; PR 19 4321aca and PR 33 2472f89 agree. *)
+let known_defects = []
 
 let () =
   let bad = ref [] in
