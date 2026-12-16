@@ -204,12 +204,28 @@ type built =
   ; exclusions : exclusion list (** sorted, so independent of input order *)
   }
 
-(** [build config ~families disclosures]. [families] gives each filer CIK's (ten digits) family as known at an
+(** [build ?family_changes config ~families disclosures].
+
+    [family_changes] lists the instants (on the configured clock) at which the lookup's answers may change. With
+    it, {!build} asks each filer's family once per stretch between listed instants and keeps a running breadth,
+    starting it again at each listed instant, so one issuer costs O(n log n) in its filings plus O(n) per change
+    instant crossed. Without it, every instant is its own stretch: correct for any lookup, but quadratic in the
+    filings of one issuer. A lookup from {!families_known_since} never changes after its snapshot, so [[]] is
+    right for it; a family graph would list the instants its facts become known. An instant missing from the list
+    leaves an earlier answer in use until the next listed instant (a stale answer, never a later one): answers are
+    reused only at instants no earlier than the one they were asked at.
+
+    [families] gives each filer CIK's (ten digits) family as known at an
     instant ({!families}); a filer without a family at an instant does not vote at it. Raises what the lookup
     raises, [Invalid_argument] for a threshold below one, an empty or inverted window, a negative span or disclosures from more than one report period, and {!Thirteenf.Fatal} for
     any filing, availability or window reaching the protected forward window (from the earliest instant of
     {!Thirteenf.embargo_start} in any time zone). *)
-val build : config -> families:families -> disclosure list -> built
+val build
+  :  ?family_changes:int list
+  -> config
+  -> families:families
+  -> disclosure list
+  -> built
 
 val event_to_json : event -> Yojson.Safe.t
 val exclusion_to_json : exclusion -> Yojson.Safe.t
