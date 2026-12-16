@@ -252,6 +252,9 @@ type dtally =
     (** fewer than five levels on a side, crossed, or one of the best five levels not
         finite and positive or out of price order: dropped, so never a prior or a
         confirmation *)
+  ; mutable bad_trade : int
+    (** price or size not finite and positive, or [px * sz] overflows: dropped before
+        deduplication, so never flow *)
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
@@ -384,6 +387,11 @@ val traces : detector -> trace list
 
 (** [order_by_known], [step] over all records, then {!finish}. *)
 val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
+
+(** Exact sum of floats, rounded once at the end (Shewchuk's partials): offsetting
+    values cancel exactly in any order. The window flow is this sum of the trades still in
+    the window. *)
+val fsum : float list -> float
 
 (** {!detect} plus {!traces}: the same shocks and counters. *)
 val detect_traced

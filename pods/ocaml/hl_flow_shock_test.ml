@@ -1715,6 +1715,123 @@ let () =
     (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
 ;;
 
+(* ---- Hostile trade values (PR 43 adversarial suite) ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let world =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let base, _ = detect p2 world in
+  let raw ?(side = Buy) ev rcv tid px sz =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz
+      ; aggressor = side
+      ; event_ms = ev
+      ; receipt_ms = Some (ev + rcv)
+      ; tid
+      ; tsource = Archive_fills
+      }
+  in
+  let finite_shock (x : shock) =
+    Float.is_finite x.signed_usd && Float.is_finite x.ratio
+  in
+  List.iter
+    (fun (name, px, sz) ->
+       let shocks, _ = detect p2 (world @ [ raw (u - 21) 20 910_001 px sz ]) in
+       check
+         (Printf.sprintf
+            "R8 repro: a %s print leaves the shock unchanged and finite"
+            name)
+         (List.for_all finite_shock shocks && shocks = base))
+    [ "NaN price", nan, 1.
+    ; "NaN size", 100., nan
+    ; "infinite size", 100., infinity
+    ; "negative size", 100., -1e9
+    ; "zero price", 0., 1e9
+    ; "overflowing", 1e10, 1e300
+    ];
+  (* A NaN print five minutes earlier must not hide the shock. *)
+  let shocks, _ = detect p2 (raw (u - 300_000) 0 910_002 nan 1. :: world) in
+  check "R8 repro: a NaN print 5 min earlier does not hide a later shock" (shocks = base);
+  List.iter
+    (fun x ->
+       let pair =
+         (* event after the trigger's trade, so the canonical order sums it last *)
+         [ raw (u - 10) 10 910_003 1. x; raw ~side:Sell (u - 10) 10 910_004 1. x ]
+       in
+       let shocks, _ = detect p2 (world @ pair) in
+       check
+         (Printf.sprintf
+            "R8 repro: an offsetting $%g pair in the trigger block changes no shock"
+            x)
+         (shocks = base))
+    [ 1e9; 1e12; 1e22; 1e300 ]
+;;
+
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let raw ?(side = Buy) ev rcv tid px sz =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz
+      ; aggressor = side
+      ; event_ms = ev
+      ; receipt_ms = Some (ev + rcv)
+      ; tid
+      ; tsource = Archive_fills
+      }
+  in
+  let world =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let base, _ = detect p2 world in
+  let _, t =
+    detect
+      p2
+      (world
+       @ [ raw (u - 21) 20 920_001 nan 1.
+         ; raw (u - 21) 20 920_002 100. infinity
+         ; raw (u - 21) 20 920_003 100. (-1.)
+         ; raw (u - 21) 20 920_004 0. 1.
+         ; raw (u - 21) 20 920_005 1e10 1e300
+         ])
+  in
+  check
+    "refused prints are counted as bad_trade, not flow"
+    (t.bad_trade = 5 && t.dup_tid = 0);
+  (* Offsetting $1e22 prints in two different groups inside the window. *)
+  let shocks, _ =
+    detect
+      p2
+      (world
+       @ [ raw (u - 30_000) 0 920_011 1. 1e22
+         ; raw ~side:Sell (u - 29_000) 0 920_012 1. 1e22
+         ])
+  in
+  check "offsetting $1e22 prints in separate groups change no shock" (shocks = base);
+  check
+    "fsum is exact on cancelling values in any order"
+    (fsum [ 3.1e6; 1e22; -1e22 ] = 3.1e6
+     && fsum [ 1e22; 3.1e6; -1e22 ] = 3.1e6
+     && fsum [ 0.1; 0.2; -0.3 ] = 2.7755575615628914e-17
+     && fsum [] = 0.)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed
