@@ -244,7 +244,13 @@ type report =
   }
 
 let latest_exit d = d + horizon_latency_ms + horizon_ms
-let fits_before_close ~close_ms d = latest_exit d < close_ms
+
+(* Compared as [d < close_ms - span] so a decision near [max_int] cannot wrap [d + span]
+   negative and pass; the subtraction cannot wrap once [close_ms >= min_int + span]. *)
+let fits_before_close ~close_ms d =
+  let span = horizon_latency_ms + horizon_ms in
+  close_ms >= min_int + span && d < close_ms - span
+;;
 
 let validate confs =
   let rec go prev = function

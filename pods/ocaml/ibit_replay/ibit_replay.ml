@@ -99,6 +99,8 @@ type depth =
   ; ask : float
   ; dmid : float
   ; dspread : float
+  ; dbids : H.level array (* levels as parsed, for PR 19's exact refill test *)
+  ; dasks : H.level array
   }
 
 (* Validity and five-level depth are PR 19's own ({!H.book_depth}); freshness and the
@@ -117,6 +119,8 @@ let depth_of (b : H.book) ~known =
       ; ask = au
       ; dmid = m
       ; dspread = (ba -. bb) /. m *. 1e4
+      ; dbids = b.bids
+      ; dasks = b.asks
       }
 ;;
 
@@ -126,6 +130,7 @@ type pend =
   ; pflow : float
   ; pratio : float
   ; popp : float
+  ; popp_levels : H.level array (* prior book's opposite side *)
   ; pb0 : depth
   ; mutable pinter : int list (* newest first *)
   }
@@ -223,8 +228,11 @@ let classify tr p k (b : depth) =
     ; spread_bps = b.dspread
     }
   in
-  (* PR 19's test, 0.80 tie band included: not depleted means refilled, or R. *)
-  let depleted = H.depleted c ~opp ~prior:p.popp in
+  (* PR 19's exact decimal test: strictly below 4/5 of the prior depth is depleted;
+     exactly 4/5 is replenished, refilled or R. *)
+  let depleted =
+    H.depleted c ~opp:(if p.psign > 0 then b.dasks else b.dbids) ~prior:p.popp_levels
+  in
   let outcome =
     if not (same_utc_day b ~known:b.known p.pu)
     then Cross_day_check
@@ -331,6 +339,7 @@ let try_trigger tr k =
                ; pflow = tr.flow_sum
                ; pratio = ratio
                ; popp = opp
+               ; popp_levels = (if sign > 0 then b0.dasks else b0.dbids)
                ; pb0 = b0
                ; pinter = []
                })
