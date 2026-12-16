@@ -191,17 +191,10 @@ type refusal =
   | Outside_universe
   | Outside_blocks
   | Crosses_close
-  | Overlaps_admitted
   | Block_filled
 
 let all_refusals =
-  [ Not_buy
-  ; Outside_universe
-  ; Outside_blocks
-  ; Crosses_close
-  ; Overlaps_admitted
-  ; Block_filled
-  ]
+  [ Not_buy; Outside_universe; Outside_blocks; Crosses_close; Block_filled ]
 ;;
 
 let refusal_name = function
@@ -209,14 +202,12 @@ let refusal_name = function
   | Outside_universe -> "outside_universe"
   | Outside_blocks -> "outside_blocks"
   | Crosses_close -> "crosses_close"
-  | Overlaps_admitted -> "overlaps_admitted"
   | Block_filled -> "block_filled"
 ;;
 
 let removed_by_cap = function
   | Block_filled -> true
-  | Not_buy | Outside_universe | Outside_blocks | Crosses_close | Overlaps_admitted ->
-    false
+  | Not_buy | Outside_universe | Outside_blocks | Crosses_close -> false
 ;;
 
 type input_error =
@@ -227,6 +218,11 @@ let input_error_name = function
   | Unsorted c -> Printf.sprintf "unsorted cid=%d" c
   | Embargoed_decision c -> Printf.sprintf "embargoed_decision cid=%d" c
 ;;
+
+type overlap =
+  { earlier : confirmation
+  ; later : confirmation
+  }
 
 type admission =
   { conf : confirmation
@@ -244,6 +240,7 @@ type report =
   ; removed_by_cap : int
   ; per_session : (int * int) list
   ; zero_event_sessions : int
+  ; overlaps : overlap list
   }
 
 let latest_exit d = d + horizon_latency_ms + horizon_ms
@@ -283,8 +280,6 @@ let admit u confs =
         then refuse Crosses_close
         else if List.exists (fun a -> a.session = d && a.block = b) adm
         then refuse Block_filled
-        else if List.exists (fun a -> c.decision_ms <= latest_exit a.conf.decision_ms) adm
-        then refuse Overlaps_admitted
         else (
           let a =
             { conf = c
@@ -299,6 +294,25 @@ let admit u confs =
     let admitted = List.rev adm
     and refused = List.rev refd in
     let count r = List.length (List.filter (fun (_, r') -> r' = r) refused) in
+    (* Overlap is reported, not enforced: it never changes [admitted]. *)
+    let overlaps =
+      let rec go acc = function
+        | [] -> List.rev acc
+        | a :: tl ->
+          let hits =
+            List.filter_map
+              (fun e ->
+                 if
+                   e.conf.decision_ms < a.conf.decision_ms
+                   && a.conf.decision_ms <= latest_exit e.conf.decision_ms
+                 then Some { earlier = e.conf; later = a.conf }
+                 else None)
+              admitted
+          in
+          go (List.rev_append hits acc) tl
+      in
+      go [] admitted
+    in
     let per_session =
       List.map (fun d -> d, List.length (List.filter (fun a -> a.session = d) admitted)) u
     in
@@ -311,5 +325,6 @@ let admit u confs =
       ; removed_by_cap = count Block_filled
       ; per_session
       ; zero_event_sessions = List.length (List.filter (fun (_, n) -> n = 0) per_session)
+      ; overlaps
       }
 ;;
