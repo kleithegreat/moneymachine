@@ -142,6 +142,86 @@ let test_div_underflow () =
     (sign scaled <> Negative)
 ;;
 
+(* Numerics audit (PR 39, D5): a sum of rows must not depend on their order.
+   sum_exact rounds the exact sum once, so every order gives the same bits. *)
+let test_sum_exact () =
+  let bits (x : t) = Int64.bits_of_float x.value, Int64.bits_of_float x.err in
+  let state = ref 12345 in
+  let next bound =
+    state := ((!state * 1103515245) + 12345) land 0x3fffffff;
+    (!state lsr 7) mod bound
+  in
+  (* Integers m * 2^k with |m| < 2^20, k <= 35: each float is exact and the
+     exact sum of up to 8 fits in an int, so Float.of_int gives the correctly
+     rounded (nearest-even) sum to compare against. *)
+  let case () =
+    List.init
+      (1 + next 8)
+      (fun _ ->
+         let m = next (1 lsl 20) - (1 lsl 19) in
+         m lsl next 36)
+  in
+  let ok_rounded = ref true
+  and ok_sound = ref true
+  and ok_order = ref true in
+  for _ = 1 to 20_000 do
+    let ints = case () in
+    let xs = List.map (fun n -> exact (float_of_int n)) ints in
+    let total = List.fold_left ( + ) 0 ints in
+    let r = sum_exact xs in
+    if not (Float.equal r.value (float_of_int total)) then ok_rounded := false;
+    (* Exact soundness: |total - value| <= err, compared in integers when the
+       value is an integer that fits. *)
+    let v = r.value in
+    if Float.abs v < 4e18
+    then (
+      let dist = Float.abs (float_of_int (total - int_of_float v)) in
+      if dist > r.err then ok_sound := false);
+    let rev = sum_exact (List.rev xs) in
+    let rot = sum_exact (List.tl xs @ [ List.hd xs ]) in
+    if bits rev <> bits r || bits rot <> bits r then ok_order := false
+  done;
+  expect "sum_exact equals the correctly rounded exact sum (20,000 cases)" !ok_rounded;
+  expect "sum_exact's bound contains the exact sum" !ok_sound;
+  expect "sum_exact gives identical bits in reversed and rotated order" !ok_order;
+  (* The audit's rows: [1e16; 1; -1e16] and [1e16; -1e16; 1] after 1e9. *)
+  let rows l = sum_exact (List.map input (1e9 :: l)) in
+  let perms =
+    [ [ 1e16; 1.; -1e16 ]
+    ; [ 1e16; -1e16; 1. ]
+    ; [ 1.; 1e16; -1e16 ]
+    ; [ 1.; -1e16; 1e16 ]
+    ; [ -1e16; 1e16; 1. ]
+    ; [ -1e16; 1.; 1e16 ]
+    ]
+  in
+  expect
+    "audit rows: every order gives 1e9 + 1 with the same bound"
+    (List.for_all (fun l -> bits (rows l) = bits (rows (List.hd perms))) perms
+     && Float.equal (rows (List.hd perms)).value (1e9 +. 1.));
+  expect
+    "plain sum depends on order here (the defect)"
+    ((sum (List.map input [ 1e9; 1e16; 1.; -1e16 ])).value
+     <> (sum (List.map input [ 1e9; 1e16; -1e16; 1. ])).value);
+  expect
+    "halfway case rounds once: 1e16 + 1 + 1e-16 = 10000000000000002"
+    (Float.equal
+       (sum_exact (List.map exact [ 1e16; 1.; 1e-16 ])).value
+       10000000000000002.);
+  expect
+    "empty sum_exact is exact 0"
+    (let z = sum_exact [] in
+     Float.equal z.value 0. && Float.equal z.err 0.);
+  expect
+    "input bounds are carried"
+    ((sum_exact [ with_error ~value:1. ~err:0.25; with_error ~value:2. ~err:0.5 ]).err
+     >= 0.75);
+  expect
+    "overflowing sum_exact is never certified"
+    (sign (sum_exact (List.map exact [ max_float; max_float; -.max_float ]))
+     = Within_guard)
+;;
+
 let test_away_from_zero () =
   expect "1 is away from zero" (away_from_zero (i 1.));
   expect "exact 0 is not" (not (away_from_zero (exact 0.)));
@@ -210,6 +290,7 @@ let () =
   test_soundness ();
   test_away_from_zero ();
   test_div_underflow ();
+  test_sum_exact ();
   test_mean ();
   test_edges ()
 ;;
