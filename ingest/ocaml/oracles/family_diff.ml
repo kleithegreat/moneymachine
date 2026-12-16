@@ -417,6 +417,204 @@ let query_times st (facts : F.fact list) =
     t, v)
 ;;
 
+(* {1 Label epochs and Thirteenf_pairs stretches (PR 30 at 7d3d04e, PR 23 at 8087e1d)} *)
+
+module P = Thirteenf_pairs
+module FP = Thirteenf_family_pairs
+
+(* The interface's list: each fact's certain known time, its valid bounds and an end's time. *)
+let oracle_change_instants (facts : F.fact list) =
+  sort_uniq
+    (List.concat_map
+       (fun (f : F.fact) ->
+          f.known.hi
+          ::
+          (match f.relation with
+           | F.End { at; _ } -> [ at ]
+           | _ -> f.valid_from :: Option.to_list f.valid_until))
+       facts)
+;;
+
+(* The oracle's label at [t] (valid at [t]): only a family with no error, issue or collision has one. *)
+let oracle_label facts t c =
+  let s = O.snapshot facts ~t ~v:t in
+  let e = O.expect s c in
+  if e.errors = [] && e.issues = [] && e.collisions = []
+  then Some (List.hd e.members)
+  else None
+;;
+
+let shuffle st l =
+  List.map (fun x -> Random.State.bits st, x) l |> List.sort compare |> List.map snd
+;;
+
+let epoch_diff st facts =
+  let universe = Array.to_list ciks in
+  let g = F.build facts in
+  let got = F.label_change_instants g in
+  let want = oracle_change_instants facts in
+  let listed =
+    if got = want
+    then []
+    else
+      [ Printf.sprintf
+          "label_change_instants: oracle [%s], module [%s]"
+          (String.concat " " (List.map string_of_int want))
+          (String.concat " " (List.map string_of_int got))
+      ]
+  in
+  if FP.change_instants g <> got
+  then failwith "change_instants differs from label_change_instants";
+  (* Ask one graph at many instants in a random order, so cached epochs are reused out of order; check each
+     answer against the oracle and against family_at on a separately built graph. *)
+  let probes =
+    List.concat_map (fun x -> [ x - 1; x; x + 1 ]) want
+    @ List.init 4 (fun _ -> day (range st 0 14) + range st 0 3)
+    |> List.filter (fun x -> x > 0 && x < O.embargo_instant)
+    |> sort_uniq
+    |> shuffle st
+  in
+  let g_fresh = F.build facts in
+  let answers =
+    List.concat_map
+      (fun t ->
+         List.filter_map
+           (fun c ->
+              let fam = F.family_at g_fresh ~known_at:t c in
+              match F.label_lookup g ~known_at:t c, oracle_label facts t c with
+              | F.Label l, Some l' when l = l' -> None
+              | F.Unlabeled f, None when f = fam -> None
+              | got, want ->
+                Some
+                  (Printf.sprintf
+                     "label_lookup at %d for %s: oracle %s, module %s"
+                     t
+                     c
+                     (Option.value want ~default:"unlabeled")
+                     (match got with
+                      | F.Label l -> l
+                      | F.Unlabeled _ -> "unlabeled")))
+           universe)
+      probes
+  in
+  bump "13F label epochs probed";
+  (* The interface's claim itself: labels are constant from one listed instant up to the next. *)
+  let stretches =
+    List.filter_map
+      (fun (a, b) ->
+         if b - a < 2
+         then None
+         else (
+           let mid = a + 1 + Random.State.int st (b - a - 1) in
+           if
+             List.for_all
+               (fun c -> oracle_label facts a c = oracle_label facts mid c)
+               universe
+           then None
+           else
+             Some
+               (Printf.sprintf
+                  "oracle label changes inside the stretch [%d, %d) at %d"
+                  a
+                  b
+                  mid)))
+      (let rec consecutive = function
+         | a :: (b :: _ as rest) -> (a, b) :: consecutive rest
+         | _ -> []
+       in
+       consecutive want)
+  in
+  listed @ answers @ stretches
+;;
+
+let gen_disclosures st =
+  List.init (range st 1 14) (fun i ->
+    let d = range st 0 14 in
+    let t = day d + range st 0 50_000 in
+    let proxy = chance st 0.3 in
+    let cusip = pick st [| "000000AA1"; "000000BB2"; "000000AA1"; "000000CC3" |] in
+    let availability =
+      if proxy
+      then { Thirteenf.basis = Thirteenf.Filing_date_proxy; lo = t - (2 * 86400); hi = t }
+      else { Thirteenf.basis = Thirteenf.Local_receipt; lo = t; hi = t }
+    in
+    let sub =
+      { Thirteenf.accession = Printf.sprintf "0000000000-25-%06d" i
+      ; cik = pick st ciks
+      ; submission_type = "13F-HR"
+      ; period = "2024-12-31"
+      ; filing_date = Printf.sprintf "2025-01-%02d" (d + 1)
+      ; report_type = Thirteenf.Holdings_report
+      ; amendment =
+          (if chance st 0.1
+           then Thirteenf.Amendment { number = Some 1; kind = Thirteenf.New_holdings }
+           else Thirteenf.Original)
+      ; file_number = ""
+      ; crd = ""
+      ; availability
+      ; edgar_accepted = None
+      ; local_received = (if proxy then None else Some t)
+      ; s_flags = (if proxy then [ Thirteenf.Unknown_receipt ] else [])
+      }
+    in
+    { P.sub
+    ; cusip
+    ; issuer =
+        (if chance st 0.03
+         then None
+         else Some (if cusip = "000000CC3" then "I2" else "I1"))
+    ; direction =
+        pick st [| P.Increase; P.Increase; P.Increase; P.Decrease; P.Unchanged |]
+    })
+;;
+
+let pairs_result ?family_changes facts config ds =
+  (* A fresh graph each time, so no lookup cache is shared between the two builds. *)
+  let g = F.build facts in
+  match P.build ?family_changes config ~families:(FP.families g) ds with
+  | b -> Ok b
+  | exception e -> Error (Printexc.to_string e)
+;;
+
+let pairs_diff st facts =
+  let ds = gen_disclosures st in
+  let config =
+    { P.clock = (if chance st 0.7 then P.Known_at else P.Filing_day)
+    ; threshold = (if chance st 0.2 then 1 else range st 2 3)
+    ; decide_from = day 0
+    ; decide_until = day 14
+    ; outcome_span = range st 1 4 * 86400
+    }
+  in
+  let plain = pairs_result facts config ds in
+  (* Mutant p_stale passes no change instants, so the module reuses stale answers: the comparison must notice. *)
+  let changes = if O.is "p_stale" then [] else FP.change_instants (F.build facts) in
+  let staged = pairs_result ~family_changes:changes facts config ds in
+  if (not (O.is "p_stale")) && pairs_result ~family_changes:[] facts config ds <> plain
+  then bump "13F pairs build stale change list would differ";
+  (match plain with
+   | Ok b ->
+     bump (Printf.sprintf "13F pairs build %d event(s)" (min 3 (List.length b.events)))
+   | Error _ -> bump "13F pairs build raised");
+  if plain = staged
+  then []
+  else
+    [ Printf.sprintf
+        "Thirteenf_pairs.build differs with ~family_changes (%s clock, threshold %d): %s"
+        (if config.clock = P.Known_at then "known-at" else "filing-day")
+        config.threshold
+        (match plain, staged with
+         | Ok a, Ok b ->
+           Printf.sprintf
+             "%d vs %d events, %d vs %d exclusions"
+             (List.length a.events)
+             (List.length b.events)
+             (List.length a.exclusions)
+             (List.length b.exclusions)
+         | Error e, _ | _, Error e -> e)
+    ]
+;;
+
 let case_diff facts queries =
   let want = O.build_verdict facts in
   match want, refusal facts with
@@ -432,56 +630,62 @@ let case_diff facts queries =
     bump "13F built";
     let g = F.build facts in
     let g_rev = F.build (List.rev facts) in
-    List.concat_map
-      (fun (t, v) ->
-         let g_late = F.build (facts @ later facts t) in
-         let universe = Array.to_list ciks in
-         let per =
-           List.concat_map
-             (fun c ->
-                let fam = F.family_at g ~known_at:t ~valid_at:v c in
-                family_diff facts ~t ~v c fam
-                @ name_diff g facts ~t ~v c
-                @ (if F.family_at g_rev ~known_at:t ~valid_at:v c <> fam
-                   then [ "family of " ^ c ^ " depends on input order" ]
-                   else [])
-                @ (if F.family_at g_late ~known_at:t ~valid_at:v c <> fam
-                   then [ "facts known after the decision change the family of " ^ c ]
-                   else [])
-                @
-                let now = F.family_at g ~known_at:t c in
-                match F.label_lookup g ~known_at:t c, now with
-                | F.Label l, F.Assigned m when l = m.label -> []
-                | F.Unlabeled f, (F.Ambiguous _ | F.Invalid _) when f = now -> []
-                | _ -> [ "label_lookup disagrees with family_at for " ^ c ])
-             universe
-         in
-         let all = F.families_at g ~known_at:t ~valid_at:v (List.rev universe) in
-         let each =
-           List.map (fun c -> c, F.family_at g ~known_at:t ~valid_at:v c) universe
-         in
-         let labeled, rest = F.labels_at g ~known_at:t ~valid_at:v universe in
-         per
-         @ (if all <> each then [ "families_at disagrees with family_at" ] else [])
-         @
-         if
-           labeled
-           = List.filter_map
-               (fun (c, f) ->
-                  match f with
-                  | F.Assigned m -> Some (c, m.label)
-                  | _ -> None)
-               each
-           && rest
-              = List.filter
-                  (fun (_, f) ->
-                     match f with
-                     | F.Assigned _ -> false
-                     | _ -> true)
-                  each
-         then []
-         else [ "labels_at disagrees with family_at" ])
-      queries
+    let st =
+      Random.State.make
+        [| 0x7d3; List.length facts; List.length queries; fst (List.hd queries) |]
+    in
+    epoch_diff st facts
+    @ pairs_diff st facts
+    @ List.concat_map
+        (fun (t, v) ->
+           let g_late = F.build (facts @ later facts t) in
+           let universe = Array.to_list ciks in
+           let per =
+             List.concat_map
+               (fun c ->
+                  let fam = F.family_at g ~known_at:t ~valid_at:v c in
+                  family_diff facts ~t ~v c fam
+                  @ name_diff g facts ~t ~v c
+                  @ (if F.family_at g_rev ~known_at:t ~valid_at:v c <> fam
+                     then [ "family of " ^ c ^ " depends on input order" ]
+                     else [])
+                  @ (if F.family_at g_late ~known_at:t ~valid_at:v c <> fam
+                     then [ "facts known after the decision change the family of " ^ c ]
+                     else [])
+                  @
+                  let now = F.family_at g ~known_at:t c in
+                  match F.label_lookup g ~known_at:t c, now with
+                  | F.Label l, F.Assigned m when l = m.label -> []
+                  | F.Unlabeled f, (F.Ambiguous _ | F.Invalid _) when f = now -> []
+                  | _ -> [ "label_lookup disagrees with family_at for " ^ c ])
+               universe
+           in
+           let all = F.families_at g ~known_at:t ~valid_at:v (List.rev universe) in
+           let each =
+             List.map (fun c -> c, F.family_at g ~known_at:t ~valid_at:v c) universe
+           in
+           let labeled, rest = F.labels_at g ~known_at:t ~valid_at:v universe in
+           per
+           @ (if all <> each then [ "families_at disagrees with family_at" ] else [])
+           @
+           if
+             labeled
+             = List.filter_map
+                 (fun (c, f) ->
+                    match f with
+                    | F.Assigned m -> Some (c, m.label)
+                    | _ -> None)
+                 each
+             && rest
+                = List.filter
+                    (fun (_, f) ->
+                       match f with
+                       | F.Assigned _ -> false
+                       | _ -> true)
+                    each
+           then []
+           else [ "labels_at disagrees with family_at" ])
+        queries
   | _, got ->
     let name = function
       | O.Fatal -> "protected-window refusal"
@@ -597,6 +801,6 @@ let () =
          Printf.printf "mutant %-10s %s\n" m (if caught then "caught" else "NOT CAUGHT");
          if not caught then ok := false;
          O.mutant := "")
-      [ "k_lo"; "m_retract"; "m_end"; "m_fileno"; "m_sep" ];
+      [ "k_lo"; "m_retract"; "m_end"; "m_fileno"; "m_sep"; "p_stale" ];
   if not !ok then exit 1
 ;;

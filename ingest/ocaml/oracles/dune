@@ -6,4 +6,8 @@
  (modules family_oracle family_diff)
  (action
   (run %{test} --self-test))
- (libraries thirteenf thirteenf_family))
+ (libraries
+  thirteenf
+  thirteenf_family
+  thirteenf_pairs
+  thirteenf_family_pairs))
