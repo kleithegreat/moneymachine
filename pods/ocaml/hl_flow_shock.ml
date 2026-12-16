@@ -904,6 +904,10 @@ let summarize b ~known =
         }))
 ;;
 
+(* Exported for replays that must judge books exactly as the detector does. *)
+let book_depth b = Option.map (fun s -> s.bid_usd, s.ask_usd) (summarize b ~known:0)
+let book_valid b = Option.is_some (book_depth b)
+
 (* Growable FIFO with random access from the front. *)
 module Fifo = struct
   type 'a t =
