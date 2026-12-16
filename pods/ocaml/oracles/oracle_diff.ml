@@ -1,7 +1,7 @@
 (* Differential checks: the production H-1 modules against the independent oracles in
    oracle.ml, on deterministic generated synthetic cases. Every mismatch is shrunk to a
    minimal case and printed. Usage: oracle_diff [--cases N] [--seed S] [--only NAME]
-   [--heavy], NAME one of detector, replay, admit, support, session. The default run is
+   [--heavy], NAME one of detector, replay, admit, support, session, quotes. The default run is
    small enough for the pod build; --heavy multiplies the case counts and adds
    full-session grid comparisons. *)
 
@@ -1709,11 +1709,708 @@ let run_session n =
   done
 ;;
 
+(* {1 Quote labels (PR 29)} *)
+
+module QT = Ibit_quotes
+module C = Ibit_cost
+
+let price m =
+  match
+    C.price_of_string (Printf.sprintf "%d.%06d" (m / 1_000_000) (m mod 1_000_000))
+  with
+  | Ok p -> p
+  | Error _ -> invalid_arg "price"
+;;
+
+let to_mquote (q : O.qquote) : QT.quote =
+  { bid = price q.bid
+  ; ask = price q.ask
+  ; bid_size = q.bid_size
+  ; ask_size = q.ask_size
+  ; executable = q.firm
+  }
+;;
+
+let of_mquote (q : QT.quote) : O.qquote =
+  { bid = C.micros q.bid
+  ; ask = C.micros q.ask
+  ; bid_size = q.bid_size
+  ; ask_size = q.ask_size
+  ; firm = q.executable
+  }
+;;
+
+let to_mevent (e : O.qevent) : QT.event =
+  { seq = e.seq
+  ; event_ms = e.ev
+  ; avail_ms = e.av
+  ; kind =
+      (match e.qk with
+       | O.Q_quote q -> QT.Quote (to_mquote q)
+       | O.Q_withdrawal -> QT.Withdrawal
+       | O.Q_halt -> QT.Halt
+       | O.Q_resume -> QT.Resume
+       | O.Q_correction (target, r) ->
+         QT.Correction { target; replacement = Option.map to_mquote r })
+  }
+;;
+
+let to_mclock = function
+  | O.Receipt -> QT.Receipt_causal
+  | O.Proxy -> QT.Exchange_time_proxy
+;;
+
+let of_refusal : QT.refusal -> O.qrefusal = function
+  | QT.No_quote_known -> O.R_none_known
+  | QT.Availability_unknown s -> O.R_availability s
+  | QT.Withdrawn -> O.R_withdrawn
+  | QT.Halted -> O.R_halted
+  | QT.Awaiting_quote -> O.R_awaiting
+  | QT.Invalidated s -> O.R_invalidated s
+  | QT.Stale a -> O.R_stale a
+  | QT.Not_two_sided -> O.R_crossed
+  | QT.Not_executable -> O.R_not_firm
+  | QT.Size_unknown s -> O.R_size_unknown (s = QT.Ask)
+  | QT.Insufficient_size { side; shown } -> O.R_short (side = QT.Ask, shown)
+;;
+
+let show_refusal = function
+  | O.R_none_known -> "no quote known"
+  | O.R_availability s -> Printf.sprintf "availability unknown (seq %d)" s
+  | O.R_withdrawn -> "withdrawn"
+  | O.R_halted -> "halted"
+  | O.R_awaiting -> "awaiting quote"
+  | O.R_invalidated s -> Printf.sprintf "invalidated by %d" s
+  | O.R_stale a -> Printf.sprintf "stale %d ms" a
+  | O.R_crossed -> "not two-sided"
+  | O.R_not_firm -> "not executable"
+  | O.R_size_unknown a -> Printf.sprintf "%s size unknown" (if a then "ask" else "bid")
+  | O.R_short (a, n) -> Printf.sprintf "%s size %d" (if a then "ask" else "bid") n
+;;
+
+let show_mark (m : O.qmark) =
+  Printf.sprintf
+    "quote seq %d (%d/%d) corrected %s known %d age %d"
+    m.m_seq
+    m.m_quote.bid
+    m.m_quote.ask
+    (match m.m_corrected with
+     | Some c -> string_of_int c
+     | None -> "-")
+    m.m_known
+    m.m_age
+;;
+
+let of_mmark clock x (m : QT.mark) =
+  if m.clock <> to_mclock clock || m.at_ms <> x
+  then Error "mark carries the wrong clock or instant"
+  else
+    Ok
+      { O.m_quote = of_mquote m.quote
+      ; m_seq = m.quote_seq
+      ; m_corrected = m.corrected_by
+      ; m_known = m.known_ms
+      ; m_known_alt = m.known_ms
+      ; m_age = m.age_ms
+      }
+;;
+
+(* [known_ms] is either convention: when both the quote and its correction were known, or
+   the correction's own known time (the module's documented choice). *)
+let same_mark (o : O.qmark) (m : O.qmark) =
+  { o with m_known = m.m_known; m_known_alt = m.m_known } = m
+  && (m.m_known = o.m_known || m.m_known = o.m_known_alt)
+;;
+
+(* Two known divergences, tallied rather than failed (see the PR 29 comment):
+   - a refusal named [Availability_unknown s] for an unavailable event [s] dated by the
+     mark, where the oracle refuses for another rule: only the reason differs;
+   - [Availability_unknown s] for an unavailable halt or resume that could not change the
+     mark (a resume with no halt in force), where the oracle accepts: an over-refusal that
+     costs coverage, never a leak. *)
+let unavailable events x s ~halt_only =
+  List.exists
+    (fun (e : O.qevent) ->
+       e.seq = s
+       && e.av = None
+       && e.ev <= x
+       &&
+       match e.qk with
+       | O.Q_halt | O.Q_resume -> true
+       | _ -> not halt_only)
+    events
+;;
+
+let tolerated events x ~accepted (r : QT.refusal) =
+  match r with
+  | QT.Availability_unknown s when unavailable events x s ~halt_only:accepted ->
+    bump
+      (if accepted
+       then "quotes known over-refusal (hidden halt/resume)"
+       else "quotes known reason (availability named)");
+    true
+  | _ -> false
+;;
+
+(* Agreement of one mark: the same quote state when the oracle accepts, and otherwise a
+   refusal that names one of the rules the oracle found failing. *)
+let mark_agree events clock x oracle (got : (QT.mark, QT.refusal) result) =
+  match oracle, got with
+  | Ok om, Ok mm ->
+    (match of_mmark clock x mm with
+     | Error e -> Some e
+     | Ok mm when same_mark om mm -> None
+     | Ok mm -> Some (Printf.sprintf "oracle %s, module %s" (show_mark om) (show_mark mm)))
+  | Ok _, Error r when tolerated events x ~accepted:true r -> None
+  | Ok om, Error r ->
+    Some
+      (Printf.sprintf
+         "oracle accepts %s, module refuses: %s"
+         (show_mark om)
+         (show_refusal (of_refusal r)))
+  | Error rs, Ok mm ->
+    Some
+      (Printf.sprintf
+         "oracle refuses (%s), module accepts %s"
+         (String.concat "; " (List.map show_refusal rs))
+         (match of_mmark clock x mm with
+          | Ok m -> show_mark m
+          | Error e -> e))
+  | Error rs, Error r ->
+    if List.mem (of_refusal r) rs || tolerated events x ~accepted:false r
+    then None
+    else
+      Some
+        (Printf.sprintf
+           "oracle refuses (%s), module refuses with %s"
+           (String.concat "; " (List.map show_refusal rs))
+           (show_refusal (of_refusal r)))
+;;
+
+let show_qevent t0 (e : O.qevent) =
+  let av =
+    match e.av with
+    | Some a -> Printf.sprintf "%+d" (a - t0)
+    | None -> "none"
+  in
+  let q (q : O.qquote) =
+    let sz = function
+      | Some n -> string_of_int n
+      | None -> "?"
+    in
+    Printf.sprintf
+      "%d x %s / %d x %s%s"
+      q.bid
+      (sz q.bid_size)
+      q.ask
+      (sz q.ask_size)
+      (if q.firm then "" else " not firm")
+  in
+  Printf.sprintf
+    "seq %d event %+d avail %s: %s"
+    e.seq
+    (e.ev - t0)
+    av
+    (match e.qk with
+     | O.Q_quote x -> "quote " ^ q x
+     | O.Q_withdrawal -> "withdrawal"
+     | O.Q_halt -> "halt"
+     | O.Q_resume -> "resume"
+     | O.Q_correction (t, None) -> Printf.sprintf "cancel %d" t
+     | O.Q_correction (t, Some x) -> Printf.sprintf "correct %d to %s" t (q x))
+;;
+
+let gen_qquote st : O.qquote =
+  let bid =
+    40_000_000 + (range st (-300) 300 * 10_000) + if chance st 0.05 then 5_000 else 0
+  in
+  let spread = pick st [| 1; 1; 1; 1; 2; 3; 0; -1 |] * 10_000 in
+  let size () =
+    pick st [| Some 100; Some 100; Some 300; Some 1_000; Some 99; Some 0; None |]
+  in
+  { bid
+  ; ask = bid + spread
+  ; bid_size = size ()
+  ; ask_size = size ()
+  ; firm = chance st 0.92
+  }
+;;
+
+(* A valid feed: strictly increasing [seq], times near [t0], corrections of earlier quotes. *)
+let gen_qfeed st ~seq0 t0 =
+  let n = range st 1 22 in
+  let rec go i seq t acc =
+    if i = n
+    then List.rev acc
+    else (
+      let step =
+        pick st [| 0; 0; 1; 300; 999; 1_000; 1_001; 1_999; 2_000; 2_001; 2_500; 4_000 |]
+      in
+      let t = if chance st 0.1 then max 0 (t - range st 0 1_500) else t + step in
+      let av =
+        if chance st 0.12
+        then None
+        else if chance st 0.08
+        then Some (t - range st 0 1_000)
+        else Some (t + pick st [| 0; 0; 1; 50; 500; 1_999; 2_000; 2_001; 3_000 |])
+      in
+      let quotes =
+        List.filter_map
+          (fun (e : O.qevent) ->
+             match e.qk with
+             | O.Q_quote _ -> Some e.seq
+             | _ -> None)
+          acc
+      in
+      let r = Random.State.float st 1. in
+      let qk =
+        if r < 0.55 || quotes = []
+        then O.Q_quote (gen_qquote st)
+        else if r < 0.63
+        then O.Q_withdrawal
+        else if r < 0.7
+        then O.Q_halt
+        else if r < 0.77
+        then O.Q_resume
+        else
+          O.Q_correction
+            ( pick st (Array.of_list quotes)
+            , if chance st 0.3 then None else Some (gen_qquote st) )
+      in
+      go (i + 1) (seq + range st 1 3) t ({ O.seq; ev = t; av; qk } :: acc))
+  in
+  go 0 seq0 t0 []
+;;
+
+(* Marks that sit on the rules' edges: known times, the staleness edge, and either side. *)
+let gen_marks st (events : O.qevent list) =
+  let arr = Array.of_list events in
+  List.init 12 (fun _ ->
+    if Array.length arr = 0 || chance st 0.15
+    then (if Array.length arr = 0 then 0 else arr.(0).ev) + range st (-100) 6_000
+    else (
+      let e = pick st arr in
+      let d = range st (-1) 1 in
+      match Random.State.int st 3 with
+      | 0 ->
+        (match e.av with
+         | Some a -> max e.ev a
+         | None -> e.ev)
+        + d
+      | 1 -> e.ev + O.q_stale_ms + d
+      | _ -> e.ev + range st 0 3_000))
+;;
+
+let quote_day st =
+  let d0 = O.days_of_civil 2026 4 3
+  and d1 = O.days_of_civil 2026 10 28 in
+  (range st d0 d1 * O.day_ms) + range st (13 * O.hour_ms) (20 * O.hour_ms)
+;;
+
+let marks_diff events marks =
+  match QT.feed (List.map to_mevent events) with
+  | Error es ->
+    [ Printf.sprintf
+        "valid feed refused: %s"
+        (String.concat "; " (List.map QT.feed_error_name es))
+    ]
+  | Ok feed ->
+    List.concat_map
+      (fun (clock, ask, x) ->
+         match
+           mark_agree
+             events
+             clock
+             x
+             (O.q_mark clock events ~ask x)
+             (QT.mark_at (to_mclock clock) feed ~side:(if ask then QT.Ask else QT.Bid) x)
+         with
+         | None -> []
+         | Some m ->
+           [ Printf.sprintf
+               "%s %s mark at %d: %s"
+               (if clock = O.Receipt then "receipt" else "proxy")
+               (if ask then "ask" else "bid")
+               x
+               m
+           ])
+      marks
+;;
+
+let cost_agree (o : O.qcost) (m : C.breakdown) =
+  Q.equal o.gross m.gross_mid
+  && Q.equal o.touch m.touch
+  && Q.equal o.spread m.spread
+  && Q.equal o.slip m.slippage
+  && Q.equal o.reg m.regulatory
+  && Q.equal o.extra m.additional
+  && Q.equal o.net m.net
+;;
+
+let show_label = function
+  | O.L_bad_schedule -> "bad schedule"
+  | O.L_embargoed t -> Printf.sprintf "embargoed mark %d" t
+  | O.L_negative_addition -> "negative addition"
+  | O.L_no_fill rs -> "no fill: " ^ String.concat "; " (List.map show_refusal rs)
+  | O.L_unresolved (m, rs) ->
+    Printf.sprintf
+      "unresolved exit after %s: %s"
+      (show_mark m)
+      (String.concat "; " (List.map show_refusal rs))
+  | O.L_complete (e, x, c, _) ->
+    Printf.sprintf
+      "complete %s -> %s net %s"
+      (show_mark e)
+      (show_mark x)
+      (C.to_decimal ~digits:4 c.net)
+;;
+
+let label_agree events clock ~d ~l ~h oracle got =
+  let entry = d + l
+  and exit = d + l + h in
+  let mark x om mm =
+    match of_mmark clock x mm with
+    | Ok m -> same_mark om m
+    | Error _ -> false
+  in
+  let tol = ref false in
+  let refused rs x r =
+    List.mem (of_refusal r) rs || tolerated events x ~accepted:false r
+  in
+  let over x r =
+    let t = tolerated events x ~accepted:true r in
+    if t then tol := true;
+    t
+  in
+  let ok =
+    match oracle, (got : (QT.label, QT.label_error) result) with
+    | O.L_bad_schedule, Error QT.Bad_schedule -> true
+    | O.L_embargoed t, Error (QT.Embargoed_mark t') -> t = t'
+    | O.L_negative_addition, Error (QT.Cost (C.Negative_addition _)) -> true
+    | O.L_no_fill rs, Ok (QT.No_fill r) -> refused rs entry r
+    | O.L_unresolved (om, rs), Ok (QT.Unresolved_exit { entry = mm; refusal }) ->
+      mark entry om mm && refused rs exit refusal
+    | ( O.L_complete (oe, ox, op, ot)
+      , Ok (QT.Complete { entry = me; exit = mx; primary; touch_only }) ) ->
+      mark entry oe me
+      && mark exit ox mx
+      && cost_agree op primary
+      && cost_agree ot touch_only
+    | (O.L_unresolved _ | O.L_complete _), Ok (QT.No_fill r) -> over entry r
+    | O.L_complete (oe, _, _, _), Ok (QT.Unresolved_exit { entry = mm; refusal }) ->
+      mark entry oe mm && over exit refusal
+    | _ -> false
+  in
+  let opp =
+    match O.q_opportunity oracle, got with
+    | Some o, Ok lab -> o = QT.opportunity_bp lab
+    | None, Error _ -> true
+    | _ -> false
+  in
+  if ok && (opp || !tol)
+  then None
+  else
+    Some
+      (Printf.sprintf
+         "label d=%d l=%d h=%d: oracle %s; module %s"
+         d
+         l
+         h
+         (show_label oracle)
+         (match got with
+          | Error e -> QT.label_error_name e
+          | Ok (QT.No_fill r) -> "no fill: " ^ show_refusal (of_refusal r)
+          | Ok (QT.Unresolved_exit { refusal; _ }) ->
+            "unresolved exit: " ^ show_refusal (of_refusal refusal)
+          | Ok (QT.Complete { primary; _ }) ->
+            "complete net " ^ C.to_decimal ~digits:4 primary.net))
+;;
+
+let to_additions = List.mapi (fun i bp -> { C.label = Printf.sprintf "a%d" i; bp })
+
+let labels_diff clock events ~additions schedules ~ladder_at =
+  match QT.feed (List.map to_mevent events) with
+  | Error _ -> [ "valid feed refused" ]
+  | Ok feed ->
+    let madd = to_additions additions in
+    let one (d, l, h) =
+      label_agree
+        events
+        clock
+        ~d
+        ~l
+        ~h
+        (O.q_label clock events ~additions ~d ~l ~h)
+        (QT.label
+           (to_mclock clock)
+           feed
+           ~additions:madd
+           { QT.decision_ms = d; latency_ms = l; horizon_ms = h })
+    in
+    let ladder =
+      match ladder_at with
+      | None -> []
+      | Some d ->
+        let got = QT.ladder (to_mclock clock) feed ~additions:madd ~decision_ms:d in
+        let keys = List.sort compare (List.map fst got) in
+        let want =
+          List.sort
+            compare
+            (List.concat_map (fun l -> List.map (fun h -> l, h) O.horizons) O.latencies)
+        in
+        if keys <> want
+        then [ "ladder pairs differ from the latency x horizon ladders" ]
+        else
+          List.filter_map
+            (fun ((l, h), r) ->
+               label_agree
+                 events
+                 clock
+                 ~d
+                 ~l
+                 ~h
+                 (O.q_label clock events ~additions ~d ~l ~h)
+                 r)
+            got
+    in
+    List.filter_map one schedules @ ladder
+;;
+
+(* Single injected feed faults, each with the one error it must produce. *)
+let gen_fault st (events : O.qevent list) =
+  let last = List.nth events (List.length events - 1) in
+  let next = last.seq + 1 in
+  let base = List.filteri (fun i _ -> i < List.length events - 1) events in
+  match Random.State.int st 7 with
+  | 0 when base <> [] ->
+    let prev = List.nth base (List.length base - 1) in
+    let targeted =
+      List.exists
+        (fun (e : O.qevent) ->
+           match e.qk with
+           | O.Q_correction (t, _) -> t = last.seq
+           | _ -> false)
+        events
+    in
+    if targeted
+    then None
+    else
+      Some (base @ [ { last with seq = prev.seq } ], Printf.sprintf "unsorted %d" prev.seq)
+  | 1 ->
+    Some
+      ( events @ [ { last with seq = next; ev = -1; av = None } ]
+      , Printf.sprintf "negative %d" next )
+  | 2 ->
+    Some
+      ( events @ [ { last with seq = next; av = Some (-1) } ]
+      , Printf.sprintf "negative %d" next )
+  | 3 ->
+    Some
+      ( events @ [ { last with seq = next; ev = O.embargo_ms; av = None } ]
+      , Printf.sprintf "embargoed %d" next )
+  | 4 ->
+    Some
+      ( events @ [ { last with seq = next; av = Some O.embargo_ms } ]
+      , Printf.sprintf "embargoed %d" next )
+  | 5 ->
+    let non_quotes =
+      List.filter_map
+        (fun (e : O.qevent) ->
+           match e.qk with
+           | O.Q_quote _ -> None
+           | _ -> Some e.seq)
+        events
+    in
+    let target =
+      if non_quotes <> [] && chance st 0.5
+      then pick st (Array.of_list non_quotes)
+      else next + 5
+    in
+    Some
+      ( events @ [ { last with seq = next; qk = O.Q_correction (target, None) } ]
+      , Printf.sprintf "target %d->%d" next target )
+  | _ ->
+    let q = gen_qquote st in
+    Some
+      ( events
+        @ [ { last with seq = next; qk = O.Q_quote { q with ask_size = Some (-1) } } ]
+      , Printf.sprintf "size %d" next )
+;;
+
+let name_feed_error = function
+  | QT.Unsorted_seq s -> Printf.sprintf "unsorted %d" s
+  | QT.Negative_time s -> Printf.sprintf "negative %d" s
+  | QT.Embargoed_event s -> Printf.sprintf "embargoed %d" s
+  | QT.Unknown_target { seq; target } -> Printf.sprintf "target %d->%d" seq target
+  | QT.Negative_size s -> Printf.sprintf "size %d" s
+;;
+
+let run_quotes n =
+  let feeds = ref 0 in
+  for i = 0 to n - 1 do
+    let s = !seed + i in
+    let st = Random.State.make [| 0x9407e; s |] in
+    let t0 = quote_day st in
+    let events = gen_qfeed st ~seq0:(range st 0 5) t0 in
+    incr feeds;
+    (* Marks on either clock and side. *)
+    let marks =
+      List.map
+        (fun x -> pick st [| O.Receipt; O.Receipt; O.Proxy |], chance st 0.5, x)
+        (gen_marks st events)
+    in
+    List.iter
+      (fun (clock, ask, x) ->
+         match O.q_mark clock events ~ask x with
+         | Ok _ -> bump "quotes mark accepted"
+         | Error rs ->
+           List.iter
+             (fun r ->
+                bump
+                  ("quotes refused "
+                   ^
+                   match r with
+                   | O.R_availability _ -> "availability"
+                   | O.R_invalidated _ -> "invalidated"
+                   | O.R_stale _ -> "stale"
+                   | O.R_short _ -> "short"
+                   | r -> show_refusal r))
+             rs)
+      marks;
+    (match marks_diff events marks with
+     | [] -> ()
+     | d ->
+       let small =
+         shrink (fun e -> O.q_feed_errors e = [] && marks_diff e marks <> []) events
+       in
+       report
+         "quotes"
+         s
+         (List.map (show_qevent t0) small
+          @ List.map (Printf.sprintf "(t0 %d) %s" t0) (marks_diff small marks)
+          @ ("(full case:)" :: d)));
+    (* Labels: a second cluster near the exit, decisions placed so the entry sits on an
+       edge, and occasional schedule and embargo edges. *)
+    let l = pick st (Array.of_list O.latencies)
+    and h = pick st (Array.of_list O.horizons) in
+    let last_seq = List.fold_left (fun a (e : O.qevent) -> max a e.seq) 0 events in
+    let events2 = events @ gen_qfeed st ~seq0:(last_seq + 1) (t0 + l + h - 2_500) in
+    let entry_x = List.hd (gen_marks st events) in
+    let d = entry_x - l in
+    (* A third of the cases replace the clusters with one clean quote at each leg, so that
+       complete round trips (and the cost key) are exercised. *)
+    let events2, d =
+      if chance st 0.35
+      then (
+        let r = range st 0 2_100 in
+        let clean () =
+          let q = gen_qquote st in
+          let q = if q.ask <= q.bid then { q with ask = q.bid + 10_000 } else q in
+          O.Q_quote
+            { q with
+              firm = true
+            ; bid_size = Some 100
+            ; ask_size = Some (range st 100 400)
+            }
+        in
+        let leg seq ev = { O.seq; ev; av = Some (ev + range st 0 50); qk = clean () } in
+        let a = t0 + r - range st 0 2_100
+        and b = t0 + r + h - range st 0 2_100 in
+        [ leg 1 (min a (t0 + r)); leg 2 (min b (t0 + r + h)) ], t0 + r - l)
+      else events2, d
+    in
+    let schedules =
+      [ d, l, h; d + range st (-3) 3, l, h ]
+      @ (if chance st 0.1
+         then [ pick st [| -1; d |], pick st [| -1; l; O.embargo_ms + 1 |], h ]
+         else [])
+      @
+      if chance st 0.1
+      then [ O.embargo_ms - l - h - range st 0 1, l, h; O.embargo_ms, l, h ]
+      else []
+    in
+    let additions =
+      if chance st 0.3
+      then [ Q.of_ints (range st 0 100) 100 ]
+      else if chance st 0.03
+      then [ Q.of_ints (-1) 100 ]
+      else []
+    in
+    let clock = if chance st 0.8 then O.Receipt else O.Proxy in
+    List.iter
+      (fun (d, l, h) ->
+         bump
+           ("quotes label "
+            ^
+            match O.q_label clock events2 ~additions ~d ~l ~h with
+            | O.L_complete _ -> "complete"
+            | O.L_no_fill _ -> "no fill"
+            | O.L_unresolved _ -> "unresolved"
+            | O.L_embargoed _ -> "embargoed"
+            | O.L_bad_schedule -> "bad schedule"
+            | O.L_negative_addition -> "negative addition"))
+      schedules;
+    let ladder_at = if chance st 0.2 then Some d else None in
+    (match labels_diff clock events2 ~additions schedules ~ladder_at with
+     | [] -> ()
+     | dd ->
+       let small =
+         shrink
+           (fun e ->
+              O.q_feed_errors e = []
+              && labels_diff clock e ~additions schedules ~ladder_at <> [])
+           events2
+       in
+       report
+         "quote labels"
+         s
+         (List.map (show_qevent t0) small
+          @ List.map
+              (Printf.sprintf "(t0 %d) %s" t0)
+              (labels_diff clock small ~additions schedules ~ladder_at)
+          @ ("(full case:)" :: dd)));
+    (* Feed validation: one injected fault, one expected error. *)
+    match gen_fault st events with
+    | None -> ()
+    | Some (bad, want) ->
+      bump "quotes feed fault";
+      (match QT.feed (List.map to_mevent bad) with
+       | Error [ e ] when name_feed_error e = want && O.q_feed_errors bad = [ want ] -> ()
+       | got ->
+         report
+           "quote feed"
+           s
+           (List.map (show_qevent t0) bad
+            @ [ Printf.sprintf
+                  "want [%s], module %s"
+                  want
+                  (match got with
+                   | Ok _ -> "accepts"
+                   | Error es ->
+                     "[" ^ String.concat "; " (List.map name_feed_error es) ^ "]")
+              ]))
+  done;
+  (* The H-1 worked example, computed by the oracle alone: 10 bp touch, 5.76 bp net. *)
+  let q b a : O.qquote =
+    { bid = b; ask = a; bid_size = Some 100; ask_size = Some 100; firm = true }
+  in
+  let c =
+    O.q_cost
+      ~primary:true
+      ~additions:[]
+      (q 99_990_000 100_010_000)
+      (q 100_110_000 100_130_000)
+  in
+  if not (Q.equal c.touch (Q.of_int 10) && Q.equal c.net (Q.of_ints 576 100))
+  then report "quote cost example" 0 [ "oracle cost key misses the H-1 worked example" ];
+  Printf.printf "quotes: %d feeds through Ibit_quotes\n" !feeds
+;;
+
 let () =
   Arg.parse
     [ "--cases", Arg.Set_int cases, "N  case multiplier (default 1)"
     ; "--seed", Arg.Set_int seed, "S  first seed (default 1)"
-    ; "--only", Arg.Set_string only, "NAME  detector|replay|admit|support|session"
+    ; "--only", Arg.Set_string only, "NAME  detector|replay|admit|support|session|quotes"
     ; "--heavy", Arg.Set heavy, " larger counts and full-session grids every case"
     ; "--self-test", Arg.Set self_test, " check each oracle boundary mutant is caught"
     ]
@@ -1754,6 +2451,16 @@ let () =
         ; "tie", run_session, 5
         ; "shadow", run_session, 5
         ; "policy", run_session, 5
+        ; "q_stale", run_quotes, 300
+        ; "q_settle", run_quotes, 300
+        ; "q_halt", run_quotes, 300
+        ; "q_resume", run_quotes, 300
+        ; "q_corr_time", run_quotes, 300
+        ; "q_hidden", run_quotes, 300
+        ; "q_size", run_quotes, 300
+        ; "q_cross", run_quotes, 300
+        ; "q_cost", run_quotes, 300
+        ; "q_embargo", run_quotes, 300
         ]
     in
     Oracle.mutant := "";
@@ -1764,6 +2471,7 @@ let () =
   run "admit" run_admit (300 * k);
   run "support" run_support (300 * k);
   run "session" run_session (3 * k);
+  run "quotes" run_quotes (300 * k);
   Hashtbl.fold (fun k v acc -> (k, v) :: acc) tally []
   |> List.sort compare
   |> List.iter (fun (k, v) -> Printf.printf "coverage %-28s %d\n" k v);

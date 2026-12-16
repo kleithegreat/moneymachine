@@ -16,9 +16,11 @@
   ibit_admit
   ibit_support
   ibit_match
-  ibit_replay))
+  ibit_replay
+  ibit_quotes
+  ibit_cost))
 
-; Default differential run (about 16 s) and the boundary-mutant self-test (about 30 s).
+; Default differential run (about 20 s) and the boundary-mutant self-test (about 30 s).
 ; Heavier runs: oracle_diff.exe --heavy [--seed S] [--only NAME] (see oracle_diff.ml).
 
 (rule

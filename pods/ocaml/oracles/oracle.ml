@@ -913,3 +913,320 @@ let match_session ~all_s tape ~s ~b0 ~b1 ~r =
          ev, pb0, pb1, pr)
     s
 ;;
+
+(* {1 Quote labels (PR 29)}
+
+   Phase 2 sections 4.3-4.5, 5.1-5.5 and 5.8 with the H-1 QUOTE LABELS override. A mark at
+   [x] may use only events known by [x], where known means [max(event, availability)] (or
+   the event time under the exchange-time proxy) and settlement grace is zero. The latest
+   known state event in documented order is the state; a correction counts from its own
+   known time. A missing availability is never imputed: if letting any one such event,
+   dated by [x], be known would change the mark, the mark is refused. Prices are integer
+   micro-dollars; refusals are returned as the set of every rule that fails, so that this
+   reference fixes no precedence among them. *)
+
+type qquote =
+  { bid : int
+  ; ask : int
+  ; bid_size : int option
+  ; ask_size : int option
+  ; firm : bool
+  }
+
+type qkind =
+  | Q_quote of qquote
+  | Q_withdrawal
+  | Q_halt
+  | Q_resume
+  | Q_correction of int * qquote option
+
+type qevent =
+  { seq : int
+  ; ev : int
+  ; av : int option
+  ; qk : qkind
+  }
+
+type qclock =
+  | Receipt
+  | Proxy
+
+type qrefusal =
+  | R_none_known
+  | R_availability of int
+  | R_withdrawn
+  | R_halted
+  | R_awaiting
+  | R_invalidated of int
+  | R_stale of int
+  | R_crossed
+  | R_not_firm
+  | R_size_unknown of bool (** true for the ask side *)
+  | R_short of bool * int
+
+type qmark =
+  { m_quote : qquote
+  ; m_seq : int
+  ; m_corrected : int option
+  ; m_known : int (** when both the quote and any applied correction were known *)
+  ; m_known_alt : int (** the applied correction's own known time, else the quote's *)
+  ; m_age : int
+  }
+
+let q_stale_ms = 2_000
+let q_shares = 100
+let latencies = [ 500; 2_000; 5_000 ]
+let horizons = [ 300_000; 720_000; 1_800_000 ]
+
+(* Feed validation, every error in feed order (an event's own errors in the order below). *)
+let q_feed_errors events =
+  let rec go prev seen acc = function
+    | [] -> List.rev acc
+    | e :: rest ->
+      let errs =
+        (match prev with
+         | Some p when e.seq <= p -> [ Printf.sprintf "unsorted %d" e.seq ]
+         | _ -> [])
+        @ (if e.ev < 0 || Option.fold ~none:false ~some:(fun a -> a < 0) e.av
+           then [ Printf.sprintf "negative %d" e.seq ]
+           else [])
+        @ (if
+             e.ev >= embargo_ms
+             || Option.fold ~none:false ~some:(fun a -> a >= embargo_ms) e.av
+           then [ Printf.sprintf "embargoed %d" e.seq ]
+           else [])
+        @
+        match e.qk with
+        | Q_correction (t, r) ->
+          (if List.mem t seen then [] else [ Printf.sprintf "target %d->%d" e.seq t ])
+          @
+            (match r with
+            | Some q when neg q -> [ Printf.sprintf "size %d" e.seq ]
+            | _ -> [])
+        | Q_quote q when neg q -> [ Printf.sprintf "size %d" e.seq ]
+        | _ -> []
+      in
+      let seen =
+        match e.qk with
+        | Q_quote _ -> e.seq :: seen
+        | _ -> seen
+      in
+      go (Some e.seq) seen (List.rev_append errs acc) rest
+  and neg q =
+    Option.fold ~none:false ~some:(fun n -> n < 0) q.bid_size
+    || Option.fold ~none:false ~some:(fun n -> n < 0) q.ask_size
+  in
+  go None [] [] events
+;;
+
+(* One evaluation with a fixed knowledge rule [known : qevent -> int option]. *)
+let q_eval known events ~ask x =
+  let by_x =
+    List.filter
+      (fun e ->
+         match known e with
+         | Some k -> if is "q_corr_time" then e.ev <= x else k <= x - off "q_settle"
+         | None -> false)
+      events
+  in
+  let latest l =
+    List.fold_left (fun b e -> if e.seq > b.seq then e else b) (List.hd l) l
+  in
+  let states =
+    List.filter
+      (fun e ->
+         match e.qk with
+         | Q_correction _ -> false
+         | _ -> true)
+      by_x
+  in
+  if states = []
+  then Error [ R_none_known ]
+  else (
+    let halts =
+      List.filter
+        (fun e ->
+           match e.qk with
+           | Q_halt | Q_resume -> true
+           | _ -> false)
+        by_x
+    in
+    let halted = halts <> [] && (latest halts).qk = Q_halt && not (is "q_halt") in
+    let st =
+      let s = latest states in
+      if is "q_resume" && s.qk = Q_resume
+      then (
+        match
+          List.filter
+            (fun e ->
+               match e.qk with
+               | Q_quote _ -> true
+               | _ -> false)
+            states
+        with
+        | [] -> s
+        | qs -> latest qs)
+      else s
+    in
+    let own =
+      match st.qk with
+      | Q_halt -> Error [ R_halted ]
+      | Q_resume -> Error [ R_awaiting ]
+      | Q_withdrawal -> Error [ R_withdrawn ]
+      | Q_correction _ -> assert false
+      | Q_quote q0 ->
+        let fixes =
+          List.filter
+            (fun e ->
+               match e.qk with
+               | Q_correction (t, _) -> t = st.seq
+               | _ -> false)
+            by_x
+        in
+        let content =
+          match fixes with
+          | [] -> Ok (q0, None, Option.get (known st), Option.get (known st))
+          | _ ->
+            let c = latest fixes in
+            (match c.qk with
+             | Q_correction (_, None) -> Error [ R_invalidated c.seq ]
+             | Q_correction (_, Some q) ->
+               let kc = Option.get (known c) in
+               Ok (q, Some c.seq, max (Option.get (known st)) kc, kc)
+             | _ -> assert false)
+        in
+        (match content with
+         | Error r -> Error r
+         | Ok (q, corrected, k, k_alt) ->
+           let age = x - st.ev in
+           let size need =
+             match need with
+             | None -> [ R_size_unknown ask ]
+             | Some n when n < q_shares - off "q_size" -> [ R_short (ask, n) ]
+             | Some _ -> []
+           in
+           let r =
+             (if age > q_stale_ms + off "q_stale" then [ R_stale age ] else [])
+             @ (if if is "q_cross" then q.ask < q.bid else q.ask <= q.bid
+                then [ R_crossed ]
+                else [])
+             @ (if q.firm then [] else [ R_not_firm ])
+             @ size (if ask then q.ask_size else q.bid_size)
+           in
+           if r = []
+           then
+             Ok
+               { m_quote = q
+               ; m_seq = st.seq
+               ; m_corrected = corrected
+               ; m_known = k
+               ; m_known_alt = k_alt
+               ; m_age = age
+               }
+           else Error r)
+    in
+    if halted
+    then (
+      match own with
+      | Ok _ -> Error [ R_halted ]
+      | Error r -> Error (R_halted :: r))
+    else own)
+;;
+
+(* The mark at [x] for a purchase ([ask]) or a sale. *)
+let q_mark clock events ~ask x =
+  let known e =
+    match clock, e.av with
+    | Proxy, _ -> Some e.ev
+    | Receipt, Some a -> Some (max e.ev a)
+    | Receipt, None -> None
+  in
+  let base = q_eval known events ~ask x in
+  let hidden =
+    if clock = Proxy || is "q_hidden"
+    then []
+    else List.filter (fun e -> e.av = None && e.ev <= x) events
+  in
+  let changers =
+    List.filter_map
+      (fun h ->
+         let known' e = if e.seq = h.seq then Some e.ev else known e in
+         if q_eval known' events ~ask x <> base then Some (R_availability h.seq) else None)
+      hidden
+  in
+  match base, changers with
+  | Ok m, [] -> Ok m
+  | Ok _, c -> Error c
+  | Error r, c -> Error (r @ c)
+;;
+
+type qcost =
+  { gross : Q.t
+  ; touch : Q.t
+  ; spread : Q.t
+  ; slip : Q.t
+  ; reg : Q.t
+  ; extra : Q.t
+  ; net : Q.t
+  }
+
+(* Long round trip in bp of entry midpoint: buy the entry ask, sell the exit bid. *)
+let q_cost ~primary ~additions (e : qquote) (x : qquote) =
+  let q = Q.of_int in
+  let mid a b = Q.div (Q.add (q a) (q b)) (q 2) in
+  let em = mid e.bid e.ask in
+  let bp v = Q.div (Q.mul (q 10_000) v) em in
+  let gross = bp (Q.sub (mid x.bid x.ask) em) in
+  let touch = bp (q (x.bid - e.ask)) in
+  let slip = if primary then Q.add (q 4) (Q.of_ints (off "q_cost") 100) else Q.zero in
+  let reg = Q.of_ints 24 100 in
+  let extra = List.fold_left Q.add Q.zero additions in
+  { gross
+  ; touch
+  ; spread = Q.sub gross touch
+  ; slip
+  ; reg
+  ; extra
+  ; net = Q.sub (Q.sub (Q.sub touch slip) reg) extra
+  }
+;;
+
+type qlabel =
+  | L_bad_schedule
+  | L_embargoed of int
+  | L_negative_addition
+  | L_no_fill of qrefusal list
+  | L_unresolved of qmark * qrefusal list
+  | L_complete of qmark * qmark * qcost * qcost
+
+(* The label for one decision at latency [l] and horizon [h]. *)
+let q_label clock events ~additions ~d ~l ~h =
+  if d < 0 || l < 0 || h < 0 || l > embargo_ms || h > embargo_ms
+  then L_bad_schedule
+  else if d >= embargo_ms
+  then L_embargoed d
+  else if d + l + h >= embargo_ms + off "q_embargo"
+  then L_embargoed (d + l + h)
+  else (
+    match q_mark clock events ~ask:true (d + l) with
+    | Error r -> L_no_fill r
+    | Ok entry ->
+      (match q_mark clock events ~ask:false (d + l + h) with
+       | Error r -> L_unresolved (entry, r)
+       | Ok exit ->
+         if List.exists (fun a -> Q.lt a Q.zero) additions
+         then L_negative_addition
+         else
+           L_complete
+             ( entry
+             , exit
+             , q_cost ~primary:true ~additions entry.m_quote exit.m_quote
+             , q_cost ~primary:false ~additions entry.m_quote exit.m_quote )))
+;;
+
+let q_opportunity = function
+  | L_complete (_, _, c, _) -> Some (Some c.net)
+  | L_no_fill _ -> Some (Some Q.zero)
+  | L_unresolved _ -> Some None
+  | L_bad_schedule | L_embargoed _ | L_negative_addition -> None
+;;
