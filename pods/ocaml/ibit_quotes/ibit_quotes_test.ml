@@ -145,7 +145,52 @@ let test_withdrawal_halt () =
   check
     "pre-halt quote never reused after resume"
     (is_err (mark_at rc f ~side:Bid (at 5_999)) Awaiting_quote);
-  check "post-resume quote used" (mark_seq (mark_at rc f ~side:Bid (at 6_000)) = Ok 6)
+  check "post-resume quote used" (mark_seq (mark_at rc f ~side:Bid (at 6_000)) = Ok 6);
+  (* Review counterexample: a firm quote after a halt with no resume was used. *)
+  let halted =
+    mk
+      [ ev 1 0 (Quote (q "99.99" "100.01"))
+      ; ev 2 500 Halt
+      ; ev 3 1_000 (Quote (q "99.98" "100.00"))
+      ]
+  in
+  check
+    "quote, halt, quote: refused as halted until a resume"
+    (is_err (mark_at rc halted ~side:Ask (at 1_100)) Halted);
+  let resumed =
+    mk
+      [ ev 1 0 (Quote (q "99.99" "100.01"))
+      ; ev 2 500 Halt
+      ; ev 3 800 Resume
+      ; ev 4 1_000 (Quote (q "99.98" "100.00"))
+      ]
+  in
+  check
+    "quote, halt, resume, quote: the post-resume quote marks"
+    (mark_seq (mark_at rc resumed ~side:Ask (at 1_100)) = Ok 4);
+  let late_resume =
+    mk
+      [ ev 1 0 (Quote (q "99.99" "100.01"))
+      ; ev 2 500 Halt
+      ; ev ~avail:(Some 400) 3 800 Resume
+      ; ev 4 1_000 (Quote (q "99.98" "100.00"))
+      ]
+  in
+  check
+    "a resume counts only once known"
+    (is_err (mark_at rc late_resume ~side:Ask (at 1_100)) Halted
+     && mark_seq (mark_at rc late_resume ~side:Ask (at 1_200)) = Ok 4);
+  let undated_resume =
+    mk
+      [ ev 1 0 (Quote (q "99.99" "100.01"))
+      ; ev 2 500 Halt
+      ; ev ~avail:None 3 800 Resume
+      ; ev 4 1_000 (Quote (q "99.98" "100.00"))
+      ]
+  in
+  check
+    "an undated resume after a known halt refuses, never imputed"
+    (is_err (mark_at rc undated_resume ~side:Ask (at 1_100)) (Availability_unknown 3))
 ;;
 
 let test_corrections () =
@@ -447,9 +492,22 @@ let reference clock evs ~side x =
   let sel = last (fun e -> is_state e && known e) in
   let und = last (fun e -> is_state e && undated e) in
   let seq_of = Option.map (fun e -> e.seq) in
+  let is_status e =
+    match e.kind with
+    | Halt | Resume -> true
+    | _ -> false
+  in
+  let status = last (fun e -> is_status e && known e) in
+  let und_status = last (fun e -> is_status e && undated e) in
   match und, sel with
   | Some u, _ when seq_of (Some u) > seq_of sel -> Error (Availability_unknown u.seq)
+  | _ when und_status <> None && seq_of und_status > seq_of status ->
+    Error (Availability_unknown (Option.get und_status).seq)
   | _, None -> Error No_quote_known
+  | _
+    when match status with
+         | Some { kind = Halt; _ } -> true
+         | _ -> false -> Error Halted
   | _, Some e ->
     (match e.kind with
      | Withdrawal -> Error Withdrawn
