@@ -41,7 +41,12 @@ val add : t -> t -> t
 val sub : t -> t -> t
 val mul : t -> t -> t
 
-(** Raises [Invalid_argument] when the divisor's bound reaches zero. *)
+(** [|value| - err > 0]: the exact value cannot be zero. {!div} accepts a
+    divisor exactly when this holds, so validating with it first means the
+    division never raises. *)
+val away_from_zero : t -> bool
+
+(** Raises [Invalid_argument] unless [away_from_zero] holds for the divisor. *)
 val div : t -> t -> t
 
 val neg : t -> t

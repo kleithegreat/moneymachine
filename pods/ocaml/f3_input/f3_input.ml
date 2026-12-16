@@ -365,6 +365,81 @@ let valid_date d =
   d.year >= 1 && d.day >= 1 && d.day <= days
 ;;
 
+(* ---- Decision instant and protected window ---- *)
+
+(* Days since 1970-01-01 (H. Hinnant's days_from_civil). *)
+let days_of d =
+  let y = if d.month <= 2 then d.year - 1 else d.year in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - (era * 400) in
+  let mp = (d.month + 9) mod 12 in
+  let doy = (((153 * mp) + 2) / 5) + d.day - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  (era * 146_097) + doe - 719_468
+;;
+
+(* Day number of the [n]th Sunday of [month]; Sunday = 0, 1970-01-01 a Thursday.
+   Only called for years from 2007, where day numbers are positive. *)
+let nth_sunday year month n =
+  let first = days_of { year; month; day = 1 } in
+  let weekday = ((first mod 7) + 11) mod 7 in
+  first + ((7 - weekday) mod 7) + (7 * (n - 1))
+;;
+
+let protected_start = { year = 2026; month = 11; day = 1 }
+let protected_end = { year = 2027; month = 1; day = 31 }
+
+let in_protected_window d =
+  compare_date protected_start d <= 0 && compare_date d protected_end < 0
+;;
+
+(* US rule since 2007: EDT from the second Sunday of March to the first Sunday of
+   November. 15:25 is never in a transition hour, so the session date decides. *)
+let instant_1525_et session =
+  let d = days_of session in
+  let edt = d >= nth_sunday session.year 3 2 && d < nth_sunday session.year 11 1 in
+  (d * 86_400) + (((if edt then 19 else 20) * 3600) + (25 * 60))
+;;
+
+(* Problems with a decision's dates, in a fixed order; [at] is checked when given.
+   The window refusal covers any decision whose [prior_close, session] span meets
+   [2026-11-01, 2027-01-31): its rows would reflect or be received in the window. *)
+let decision_problems ~session ~prior_close at =
+  let ok_session = valid_date session
+  and ok_prior = valid_date prior_close in
+  let both = ok_session && ok_prior in
+  List.filter_map
+    (fun (bad, msg) -> if Lazy.force bad then Some (Lazy.force msg) else None)
+    [ lazy (not ok_session), lazy "session is not a calendar date"
+    ; lazy (not ok_prior), lazy "prior_close is not a calendar date"
+    ; ( lazy (both && compare_date prior_close session >= 0)
+      , lazy "prior_close is not before session" )
+    ; ( lazy
+          (both
+           && compare_date prior_close protected_end < 0
+           && compare_date session protected_start >= 0)
+      , lazy "session or prior close is in the protected window [2026-11-01, 2027-01-31)"
+      )
+    ; ( lazy (ok_session && session.year < 2007)
+      , lazy "daylight-saving rule before 2007 not implemented" )
+    ; ( lazy
+          (match at with
+           | Some t -> ok_session && session.year >= 2007 && t <> instant_1525_et session
+           | None -> false)
+      , lazy
+          (Printf.sprintf
+             "at=%d is not 15:25 ET on session (expected %d)"
+             (Option.get at)
+             (instant_1525_et session)) )
+    ]
+;;
+
+let decision_at_1525_et ~session ~prior_close =
+  match decision_problems ~session ~prior_close None with
+  | [] -> Ok { session; prior_close; at = instant_1525_et session }
+  | m :: _ -> Error m
+;;
+
 (* Issuer-specific meaning of each field (reconciliation section 3 and row 3).
    Ok means the amount is signed underlying exposure in USD. *)
 let field_status issuer field =
@@ -399,6 +474,22 @@ let exposure_of f =
     (F3_guard.sum (List.map (fun s -> F3_guard.input s.amount) f.swaps))
 ;;
 
+(* Positive, finite and bounded away from zero by its own conversion bound, so
+   the guarded division by it ([beta0], every score's / ADV) cannot raise. A
+   subnormal value is positive but fails this. *)
+let positive_amount v =
+  Float.is_finite v && v > 0. && F3_guard.away_from_zero (F3_guard.input v)
+;;
+
+(* The guarded ADV a checked roster stores: the float's conversion bound plus
+   any supplied bound. Shared by validation and construction so they agree. *)
+let guarded_adv adv supplied =
+  let conversion = F3_guard.input adv in
+  match supplied with
+  | None -> conversion
+  | Some e -> F3_guard.with_error ~value:adv ~err:(conversion.err +. e)
+;;
+
 let check_fund d add (e : roster_entry) f =
   let t = f.f_ticker in
   if f.f_issuer <> e.issuer
@@ -408,7 +499,7 @@ let check_fund d add (e : roster_entry) f =
     add (Wrong_underlying { ticker = t; expected = e.underlying; got = f.f_underlying });
   if not (Float.equal f.f_lev e.lev)
   then add (Wrong_leverage { ticker = t; expected = e.lev; got = f.f_lev });
-  if not (Float.is_finite f.net_assets && f.net_assets > 0.)
+  if not (positive_amount f.net_assets)
   then add (Invalid_net_assets { ticker = t; value = f.net_assets });
   let finite = ref true
   and accepted = ref true in
@@ -469,7 +560,7 @@ let check_adv d add a =
   if not (List.mem u roster_underlyings)
   then add (Unknown_adv_underlying u)
   else (
-    if not (Float.is_finite a.adv && a.adv > 0.)
+    if not (positive_amount a.adv)
     then add (Invalid_adv { underlying = u; value = a.adv });
     let subject = "ADV " ^ u in
     if not (valid_date a.adv_window_end)
@@ -497,8 +588,9 @@ let header_notes =
   @ [ Adv_window_length_unspecified ]
 ;;
 
-(* A supplied ADV error bound must be finite, nonnegative and smaller than the
-   ADV itself, or the ADV could not be divided by. *)
+(* A supplied ADV error bound must be finite and nonnegative, and the ADV must
+   stay bounded away from zero with it added, or the guarded division by the
+   ADV would raise at scoring time. An invalid ADV is reported on its own. *)
 let check_adv_errors add advs adv_errors =
   let errs = counts fst adv_errors in
   Hashtbl.iter (fun u n -> if n > 1 then add (Duplicate_adv_error u)) errs;
@@ -507,7 +599,12 @@ let check_adv_errors add advs adv_errors =
        match List.filter (fun a -> a.adv_underlying = u) advs with
        | [] -> add (Unknown_adv_error u)
        | a :: _ ->
-         if not (Float.is_finite e && e >= 0. && e < Float.abs a.adv)
+         if
+           positive_amount a.adv
+           && not
+                (Float.is_finite e
+                 && e >= 0.
+                 && F3_guard.away_from_zero (guarded_adv a.adv (Some e)))
          then add (Invalid_adv_error { underlying = u; value = e }))
     adv_errors
 ;;
@@ -515,12 +612,9 @@ let check_adv_errors add advs adv_errors =
 let check ?(adv_errors = []) d funds advs =
   let issues = ref [] in
   let add i = issues := i :: !issues in
-  let ok_session = valid_date d.session
-  and ok_prior = valid_date d.prior_close in
-  if not ok_session then add (Invalid_decision "session is not a calendar date");
-  if not ok_prior then add (Invalid_decision "prior_close is not a calendar date");
-  if ok_session && ok_prior && compare_date d.prior_close d.session >= 0
-  then add (Invalid_decision "prior_close is not before session");
+  List.iter
+    (fun m -> add (Invalid_decision m))
+    (decision_problems ~session:d.session ~prior_close:d.prior_close (Some d.at));
   let tickers = counts (fun f -> f.f_ticker) funds in
   Hashtbl.iter (fun t n -> if n > 1 then add (Duplicate_ticker t)) tickers;
   List.iter
@@ -577,13 +671,7 @@ let check ?(adv_errors = []) d funds advs =
       List.map
         (fun u ->
            let a = List.find (fun a -> a.adv_underlying = u) advs in
-           (* The supplied bound adds to the conversion bound of the float. *)
-           let conversion = F3_guard.input a.adv in
-           let dollar_adv =
-             match List.assoc_opt u adv_errors with
-             | None -> conversion
-             | Some e -> F3_guard.with_error ~value:a.adv ~err:(conversion.err +. e)
-           in
+           let dollar_adv = guarded_adv a.adv (List.assoc_opt u adv_errors) in
            { ca_underlying = u
            ; ca_dollar_adv = dollar_adv
            ; ca_window_end = a.adv_window_end

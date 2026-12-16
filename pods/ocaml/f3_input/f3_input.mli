@@ -117,6 +117,15 @@ type decision =
   ; at : instant
   }
 
+(** Whether a date lies in the protected forward window [2026-11-01, 2027-01-31). *)
+val in_protected_window : date -> bool
+
+(** The decision at 15:25 America/New_York on [session] (US DST rule since 2007),
+    as [at] seconds since the Unix epoch. [Error] with the reason {!check} would give
+    as [invalid_decision]: an invalid or misordered date, a session before 2007, or a
+    [prior_close, session] span that meets the protected window. *)
+val decision_at_1525_et : session:date -> prior_close:date -> (decision, string) result
+
 type field_problem =
   | Fair_value (** Direxion N-PORT valUSD *)
   | Inception_notional (** GraniteShares N-PORT notionalAmt *)
@@ -252,15 +261,23 @@ type checked
 (** Every issue is reported, sorted by {!issue_to_tsv}, so the result does not
     depend on input order. [Ok] only when there are none.
 
+    The decision itself must be the one {!decision_at_1525_et} builds: [at]
+    exactly 15:25 ET on [session], and its [prior_close, session] span clear of the protected
+    window. Otherwise each problem is an [invalid_decision] issue, so a decision
+    dated a day late cannot admit rows received after the real 15:25 ET.
+
     [adv_errors] gives, per underlying, an absolute bound on the distance
     between the ADV float and the exact ADV it stands for, for example the
     rounding bound of a mean of daily dollar volumes ({!F3_guard.mean}). It is
     added to the conversion bound of the float itself. Without an entry an ADV
     carries only that conversion bound, which understates the error of a
     computed mean and can let a near-tie read as strict. Each bound must be
-    finite, nonnegative and smaller than the ADV ([invalid_adv_error]), name
-    an underlying with an ADV row ([unknown_adv_error]) and appear once
-    ([duplicate_adv_error]). *)
+    finite and nonnegative, and leave the ADV bounded away from zero once
+    added ({!F3_guard.away_from_zero}; [invalid_adv_error]), so scoring never
+    raises. It must also name an underlying with an ADV row
+    ([unknown_adv_error]) and appear once ([duplicate_adv_error]). A positive
+    ADV or net assets too small to be bounded away from zero (a subnormal) is
+    [invalid_adv] or [invalid_net_assets]. *)
 val check
   :  ?adv_errors:(string * float) list
   -> decision

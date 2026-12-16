@@ -123,6 +123,31 @@ let test_soundness () =
   expect "the guard still decides most random comparisons" (!decided > 19_000)
 ;;
 
+let test_away_from_zero () =
+  expect "1 is away from zero" (away_from_zero (i 1.));
+  expect "exact 0 is not" (not (away_from_zero (exact 0.)));
+  expect "a subnormal input is not" (not (away_from_zero (i (Float.succ 0.))));
+  expect
+    "a value equal to its bound is not"
+    (not (away_from_zero (with_error ~value:1. ~err:1.)));
+  (* div accepts exactly the divisors away_from_zero accepts. *)
+  List.iter
+    (fun b ->
+       let raises =
+         match div (i 1.) b with
+         | _ -> false
+         | exception Invalid_argument _ -> true
+       in
+       expect
+         (Printf.sprintf "div agrees with away_from_zero at err %g" b.err)
+         (raises = not (away_from_zero b)))
+    [ i 1.
+    ; with_error ~value:1. ~err:(Float.pred 1.)
+    ; with_error ~value:1. ~err:1.
+    ; i (Float.succ 0.)
+    ]
+;;
+
 let test_mean () =
   let xs = [ 1e9 +. 0.37; 1e9 -. 0.11; 9.5e8; 1.05e9 ] in
   let m = mean (List.map i xs) in
@@ -164,6 +189,7 @@ let () =
   test_operation_rounding ();
   test_values_unchanged ();
   test_soundness ();
+  test_away_from_zero ();
   test_mean ();
   test_edges ()
 ;;
