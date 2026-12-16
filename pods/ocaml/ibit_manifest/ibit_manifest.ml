@@ -87,11 +87,12 @@ let is_lower_hex n s =
   && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
 ;;
 
-(* A Git-filtered flake reference: ".#attr" with no path component. *)
+(* A Git-filtered flake reference: ".#attr" with no path component, in visible ASCII with
+   no backslash, so the rendered row needs no escape and cannot hide a line break. *)
 let good_target t =
   String.length t > 2
   && String.sub t 0 2 = ".#"
-  && String.for_all (fun c -> c <> '/' && c <> ' ' && c <> ':') t
+  && String.for_all (fun c -> c > ' ' && c <= '~' && c <> '/' && c <> ':' && c <> '\\') t
 ;;
 
 let code_errors c =
@@ -280,7 +281,13 @@ let parse_row line =
   else Error ("not a row: " ^ line)
 ;;
 
-let int_of s = Option.to_result ~none:("not an integer: " ^ s) (int_of_string_opt s)
+(* Canonical decimal only: the spelling {!int_cell} renders, so no two texts parse to the
+   same manifest. Rejects [0x1], [+1], [01], [-0] and [1_0]. *)
+let int_of s =
+  match int_of_string_opt s with
+  | Some v when int_cell v = s -> Ok v
+  | _ -> Error ("not a canonical decimal integer: " ^ s)
+;;
 
 let parse text =
   match String.split_on_char '\n' text with
