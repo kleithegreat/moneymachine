@@ -123,6 +123,50 @@ let test_soundness () =
   expect "the guard still decides most random comparisons" (!decided > 19_000)
 ;;
 
+(* Lean review (PR 40): when the quotient underflows, |a/b| can exceed the
+   rounded |value| by up to eta/2, so propagating with |value| alone could
+   understate the bound. Here a = eta and b may be as small as 0.125, so the
+   exact quotient may be 8 eta while the rounded one is 0. *)
+let test_div_underflow () =
+  let eta = Float.succ 0. in
+  let q = div (exact eta) (with_error ~value:2. ~err:1.875) in
+  expect "underflowed quotient rounds to 0" (q.value = 0.);
+  expect
+    "underflowed quotient's bound covers the largest consistent quotient (8 eta)"
+    (q.value +. q.err >= 8. *. eta);
+  let scaled =
+    sub (mul q (exact (Float.ldexp 1. 1000))) (exact (3. *. Float.ldexp 1. (-73)))
+  in
+  expect
+    "scaled-up underflowed quotient is not certified negative"
+    (sign scaled <> Negative)
+;;
+
+let test_away_from_zero () =
+  expect "1 is away from zero" (away_from_zero (i 1.));
+  expect "exact 0 is not" (not (away_from_zero (exact 0.)));
+  expect "a subnormal input is not" (not (away_from_zero (i (Float.succ 0.))));
+  expect
+    "a value equal to its bound is not"
+    (not (away_from_zero (with_error ~value:1. ~err:1.)));
+  (* div accepts exactly the divisors away_from_zero accepts. *)
+  List.iter
+    (fun b ->
+       let raises =
+         match div (i 1.) b with
+         | _ -> false
+         | exception Invalid_argument _ -> true
+       in
+       expect
+         (Printf.sprintf "div agrees with away_from_zero at err %g" b.err)
+         (raises = not (away_from_zero b)))
+    [ i 1.
+    ; with_error ~value:1. ~err:(Float.pred 1.)
+    ; with_error ~value:1. ~err:1.
+    ; i (Float.succ 0.)
+    ]
+;;
+
 let test_mean () =
   let xs = [ 1e9 +. 0.37; 1e9 -. 0.11; 9.5e8; 1.05e9 ] in
   let m = mean (List.map i xs) in
@@ -164,6 +208,8 @@ let () =
   test_operation_rounding ();
   test_values_unchanged ();
   test_soundness ();
+  test_away_from_zero ();
+  test_div_underflow ();
   test_mean ();
   test_edges ()
 ;;
