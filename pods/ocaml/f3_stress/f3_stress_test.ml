@@ -76,14 +76,11 @@ let test_raw_hazards () =
      structural orders differ, so q_rank counts full disagreement, but the
      worst-case gap is exactly zero. *)
   let x, y = pair 1.1e6 in
-  expect "raw: naive ranks Y above X" (Option.get (naive y) > Option.get (naive x));
+  expect "raw: naive ranks Y above X" (naive y > naive x);
   expect "raw: structural ranks X above Y" (delta_s x > delta_s y);
   expect
     "raw: q_rank counts the pair as full disagreement"
-    (F3_reset.q_rank
-       [ Option.get (naive x); Option.get (naive y) ]
-       [ delta_s x; delta_s y ]
-     = 1.);
+    (F3_reset.q_rank [ naive x; naive y ] [ delta_s x; delta_s y ] = 1.);
   expect
     "raw: worst-case gap at +/-$1.1M is exactly zero"
     (delta_s x -. delta_s y -. (stress_radius x +. stress_radius y) = 0.);
@@ -124,7 +121,7 @@ let test_brief_pair () =
   expect "1.5M: J = 20 bp ADV per leg" (close (stress_radius x) (20. *. bp));
   expect
     "1.5M: naive X = -2 bp, Y = +2 bp"
-    (close (Option.get (naive x)) (-2. *. bp) && close (Option.get (naive y)) (2. *. bp));
+    (close (naive x) (-2. *. bp) && close (naive y) (2. *. bp));
   let c = certify (Some x_over_y) [ x; y ] in
   let o = only_outcome c in
   expect "1.5M: worst-case gap = 16 bp ADV" (close o.worst_gap (16. *. bp));
@@ -438,9 +435,17 @@ let test_checked_path () =
      arithmetic 16 bp + 34 bp = 30 bp + 20 bp, a tie. *)
   let aapl = { F3_input.leg_underlying = "AAPL"; r_a = 0.; r_late = 40. *. bp }
   and coin = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = -170. *. bp } in
+  let raw l = F3_input.delta_s c l.F3_input.leg_underlying ~r_a:l.r_a ~r_late:l.r_late in
   expect
-    "checked: F3_input.rank_survives certifies the exact tie (hazard reproduced)"
-    (F3_input.rank_survives c ~x:aapl ~y:coin);
+    "checked: raw float comparison certifies the exact tie (hazard reproduced)"
+    (F3_reset.rank_survives
+       ~ds_x:(raw aapl)
+       ~j_x:(F3_input.stress_radius c "AAPL")
+       ~ds_y:(raw coin)
+       ~j_y:(F3_input.stress_radius c "COIN"));
+  expect
+    "checked: PR 18's guarded rank_survives rejects it"
+    (not (F3_input.rank_survives c ~x:aapl ~y:coin));
   let legs = [ of_checked c aapl; of_checked c coin ] in
   let sel =
     { frozen = false
@@ -453,24 +458,23 @@ let test_checked_path () =
   let o = only_outcome cert in
   expect_eq "checked: tie is within guard" verdict_code o.verdict Within_guard;
   expect "checked: tie does not pass" (not (all_survive cert));
-  expect_eq "checked: naive unavailable" rank_change_code o.rank_change Naive_unavailable;
+  expect
+    "checked: guard equals F3_input.rank_gap's bound"
+    (o.guard = (F3_input.rank_gap c ~x:aapl ~y:coin).err
+     && o.worst_gap = (F3_input.rank_gap c ~x:aapl ~y:coin).value);
   expect "checked: provenance is checked" (cert.provenance = Checked);
   expect
-    "checked: no-innovation gap is noted"
-    (List.mem
-       "checked legs carry no AP-flow innovations (F3_input.delta_s contract)"
-       cert.notes);
+    "checked: legs without innovations are noted"
+    (List.mem "checked legs scored without any non-zero AP-flow innovation" cert.notes);
   expect
     "checked: missing selector unresolved"
     ((certify None legs).status = Unresolved Missing_selector);
-  (* A clear margin survives but is never a rank disagreement without
-     a naive score. *)
+  (* A clear margin survives; naive agrees, so it is no rank disagreement. *)
   let coin' = { coin with r_late = -190. *. bp } in
   let o = only_outcome (certify (Some sel) [ of_checked c aapl; of_checked c coin' ]) in
   expect_eq "checked: 4 bp margin survives" verdict_code o.verdict Survives;
-  expect
-    "checked: survivor is not a rank disagreement without naive"
-    (not o.rank_disagreement);
+  expect_eq "checked: naive agrees" rank_change_code o.rank_change No_rank_change;
+  expect "checked: agreement is not a rank disagreement" (not o.rank_disagreement);
   (* Mixed legs fall back to synthetic provenance. *)
   let z = synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:bp [ fund "ZU" 2. 1e8 ] in
   expect
@@ -483,6 +487,82 @@ let test_checked_path () =
     (match of_checked c { aapl with leg_underlying = "SPY" } with
      | _ -> false
      | exception Invalid_argument _ -> true)
+;;
+
+(* Checked AUM/ADV give naive scores and validated innovations. *)
+let test_checked_innovations () =
+  let c = checked ~a0:1e8 ~adv:1e9 in
+  let flow f = { F3_reset.dm = 0.; df = f; dk = 0. } in
+  (* Cross-check against the synthetic path on the same funds. *)
+  let innov =
+    [ "AAPU", flow 1.5e6; "AAPD", { F3_reset.dm = 2e4; df = -5e5; dk = 3e4 } ]
+  in
+  let leg = { F3_input.leg_underlying = "AAPL"; r_a = -0.002; r_late = 7. *. bp } in
+  let k = of_checked c ~innov leg in
+  let s =
+    synthetic
+      ~underlying:"AAPL"
+      ~adv:1e9
+      ~r_a:leg.r_a
+      ~r_late:leg.r_late
+      ~innov
+      [ fund "AAPU" 2. 1e8; fund "AAPD" (-1.) 1e8 ]
+  in
+  expect "checked innovations: dS matches synthetic" (close (delta_s k) (delta_s s));
+  expect
+    "checked innovations: J matches synthetic"
+    (close (stress_radius k) (stress_radius s));
+  expect "checked innovations: naive matches synthetic" (close (naive k) (naive s));
+  expect
+    "checked innovations: naive is F3_input.naive"
+    (naive k = F3_input.naive c "AAPL" ~r_late:leg.r_late);
+  expect
+    "checked innovations: no innovation reproduces F3_input.delta_s"
+    (delta_s (of_checked c leg)
+     = F3_input.delta_s c "AAPL" ~r_a:leg.r_a ~r_late:leg.r_late);
+  (* The brief's mechanism on the checked roster: COIN late -10 bp with a
+     +$3M CONL flow against AAPL late +10 bp. dS: 58 bp vs 4 bp; J: 20 + 30
+     bp; worst gap 4 bp; naive -2 bp vs +4 bp, so a rank disagreement. *)
+  let coin = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = -10. *. bp }
+  and aapl = { F3_input.leg_underlying = "AAPL"; r_a = 0.; r_late = 10. *. bp } in
+  let sel =
+    { frozen = false
+    ; positions = None
+    ; selector = "fixture"
+    ; comparisons = [ { above = "COIN"; below = "AAPL" } ]
+    }
+  in
+  let run f =
+    let cert =
+      certify
+        (Some sel)
+        [ of_checked c ~innov:[ "CONL", flow f ] coin; of_checked c aapl ]
+    in
+    cert, only_outcome cert
+  in
+  let cert, o = run 3e6 in
+  expect "checked $3M: worst gap = 4 bp ADV" (close o.worst_gap (4. *. bp));
+  expect_eq "checked $3M: survives" verdict_code o.verdict Survives;
+  expect_eq "checked $3M: naive disagrees" rank_change_code o.rank_change Rank_change;
+  expect "checked $3M: rank disagreement" (rank_disagreements cert = 1);
+  expect
+    "checked $3M: still not executable without a frozen selector"
+    (cert.execution = Execution_unresolved [ Selector_not_frozen; No_positions ]);
+  let _, o = run 2.8e6 in
+  expect_eq "checked $2.8M: exact tie within guard" verdict_code o.verdict Within_guard;
+  expect "checked $2.8M: tie is no rank disagreement" (not o.rank_disagreement);
+  (* Innovations are validated against the checked funds of the leg. *)
+  let rejects name innov =
+    expect
+      name
+      (match of_checked c ~innov coin with
+       | _ -> false
+       | exception Invalid_argument _ -> true)
+  in
+  rejects "checked innovation for another underlying's fund" [ "AAPU", flow 1. ];
+  rejects "checked innovation for unknown ticker" [ "SPYU", flow 1. ];
+  rejects "checked duplicate innovation" [ "CONL", flow 1.; "CONL", flow 2. ];
+  rejects "checked non-finite innovation" [ "CONL", flow Float.nan ]
 ;;
 
 (* Every exact tie on a decimal grid lands within the guard: none survives
@@ -538,7 +618,8 @@ let test_tie_grid () =
   (* Same on the checked path: AAPL late r versus COIN late 2r - 250 bp. *)
   let survives = ref 0
   and fails = ref 0
-  and raw_passes = ref 0 in
+  and raw_passes = ref 0
+  and guarded_passes = ref 0 in
   List.iter
     (fun (a0, adv) ->
        let c = checked ~a0 ~adv in
@@ -547,7 +628,17 @@ let test_tie_grid () =
          let rc = float_of_string (Printf.sprintf "%.6f" ((2. *. ra) -. 0.025)) in
          let x = { F3_input.leg_underlying = "AAPL"; r_a = 0.; r_late = ra }
          and y = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = rc } in
-         if F3_input.rank_survives c ~x ~y then incr raw_passes;
+         let raw l =
+           F3_input.delta_s c l.F3_input.leg_underlying ~r_a:l.r_a ~r_late:l.r_late
+         in
+         if
+           F3_reset.rank_survives
+             ~ds_x:(raw x)
+             ~j_x:(F3_input.stress_radius c "AAPL")
+             ~ds_y:(raw y)
+             ~j_y:(F3_input.stress_radius c "COIN")
+         then incr raw_passes;
+         if F3_input.rank_survives c ~x ~y then incr guarded_passes;
          let sel =
            { frozen = false
            ; positions = None
@@ -567,6 +658,7 @@ let test_tie_grid () =
     (Printf.sprintf "checked tie grid: raw comparison passes %d of 600 ties" !raw_passes)
     (!raw_passes > 0);
   expect "checked tie grid: no tie survives" (!survives = 0);
+  expect "checked tie grid: F3_input.rank_survives agrees" (!guarded_passes = 0);
   expect "checked tie grid: no tie fails by rounding" (!fails = 0)
 ;;
 
@@ -660,6 +752,7 @@ let () =
   test_synthetic_validation ();
   test_independent_funds ();
   test_checked_path ();
+  test_checked_innovations ();
   test_tie_grid ();
   test_execution ();
   test_render ();

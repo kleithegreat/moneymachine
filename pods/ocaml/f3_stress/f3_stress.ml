@@ -1,70 +1,86 @@
 (* Independent AP-flow stress certificate; see f3_stress.mli for the contract.
    Invariants kept here: only comparisons named by a selection contract are
-   evaluated; a worst-case gap counts as surviving only when it exceeds its own
-      floating-point error bound; a rank disagreement needs both a strict naive
+   evaluated; a worst-case gap counts as surviving only when the shared
+   F3_guard bound excludes zero; a rank disagreement needs both a strict naive
    rank change and a surviving structural gap; execution additionally needs a
    frozen selector with differing positions and every comparison surviving. *)
+
+module G = F3_guard
 
 type provenance =
   | Checked
   | Synthetic
 
-(* [scale] bounds the sum of absolute values of every summand behind
-   [ds] and [j] (normalized by ADV); [terms] counts those summands. Both feed
-   the error bound in [guard_of]. [naive_scale] does the same for [naive]. *)
+(* Scores carry their F3_guard rounding bound; comparisons use only those. *)
 type scored =
   { s_underlying : string
   ; s_provenance : provenance
-  ; ds : float
-  ; j : float
-  ; naive : (float * float) option (* score, scale *)
-  ; scale : float
-  ; terms : int
+  ; ds : G.t
+  ; j : G.t
+  ; naive : G.t
+  ; innovations : bool (* any non-zero innovation was applied *)
   }
 
 let underlying s = s.s_underlying
 let provenance (s : scored) = s.s_provenance
-let delta_s s = s.ds
-let stress_radius s = s.j
-let naive s = Option.map fst s.naive
+let delta_s s = s.ds.value
+let stress_radius s = s.j.value
+let naive s = s.naive.value
 let finite = Float.is_finite
+let nonzero (i : F3_reset.innovation) = i.dm <> 0. || i.df <> 0. || i.dk <> 0.
 
-(* Rounding bound for a sum of [n] products, each with at most 16 rounded
-   multiplications, divisions or decimal-to-binary input conversions:
-   |fl(x) - x| <= gamma_m * S with m = n + 16 and gamma_m = m u / (1 - m u)
-   <= m * epsilon_float while m u <= 1/2 (u = epsilon_float / 2). The factor 2
-   absorbs the rounding of [S] itself and of the final subtractions. This is a
-   property of the arithmetic, not a research threshold. *)
-let guard_of ~terms ~scale = 2. *. float_of_int (terms + 16) *. epsilon_float *. scale
-let sum_by xs g = List.fold_left (fun acc x -> acc +. g x) 0. xs
+(* Shared innovation checks: every ticker belongs to [tickers], appears once
+   and carries finite amounts. Returns the per-ticker lookup. *)
+let innovation_lookup ~who ~tickers innov =
+  let bad msg = invalid_arg ("F3_stress." ^ who ^ ": " ^ msg) in
+  List.iter
+    (fun (t, (i : F3_reset.innovation)) ->
+       if not (List.mem t tickers) then bad ("innovation for unknown ticker " ^ t);
+       if not (finite i.dm && finite i.df && finite i.dk)
+       then bad ("non-finite innovation for " ^ t))
+    innov;
+  fun t ->
+    match List.filter (fun (t', _) -> t' = t) innov with
+    | [] -> F3_reset.no_innovation
+    | [ (_, i) ] -> i
+    | _ -> bad ("duplicate innovation for " ^ t)
+;;
 
-let of_checked c (leg : F3_input.leg) =
+(* L (dM + dF) - dK for one fund, inputs treated as decimal conversions. *)
+let innovation_term ~lev (i : F3_reset.innovation) =
+  G.sub (G.mul (G.exact lev) (G.add (G.input i.dm) (G.input i.df))) (G.input i.dk)
+;;
+
+let of_checked c ?(innov = []) (leg : F3_input.leg) =
   let u = leg.leg_underlying in
-  let ds = F3_input.delta_s c u ~r_a:leg.r_a ~r_late:leg.r_late in
-  let j = F3_input.stress_radius c u in
-  let funds = List.filter (fun e -> e.F3_input.underlying = u) F3_input.frozen_roster in
-  (* F3_input hides net assets, so bound sum A0 |beta0 (L - 1)| / ADV through
-     J = 0.01 sum |L| A0 / ADV: each fund's |beta0 (L - 1)| <= rho |L| with rho
-     the largest ratio over the underlying's funds. *)
-  let rho =
-    List.fold_left
-      (fun acc (e : F3_input.roster_entry) ->
-         let b = F3_input.beta0 c e.ticker in
-         Float.max acc (Float.abs (b *. (e.lev -. 1.)) /. Float.abs e.lev))
-      0.
-      funds
+  let funds = F3_input.funds_of c u in
+  let tickers = List.map (fun (f : F3_input.checked_fund) -> f.cf_ticker) funds in
+  let lookup = innovation_lookup ~who:"of_checked" ~tickers innov in
+  List.iter (fun t -> ignore (lookup t)) tickers;
+  let base = F3_input.delta_s_guarded c u ~r_a:leg.r_a ~r_late:leg.r_late in
+  let adv = (F3_input.adv_of c u).ca_dollar_adv in
+  let applied = List.exists (fun t -> nonzero (lookup t)) tickers in
+  (* dS = reset part (F3_input, unchanged) + sum (L (dM + dF) - dK) / ADV. *)
+  let ds =
+    if applied
+    then
+      G.add
+        base
+        (G.div
+           (G.sum
+              (List.map
+                 (fun (f : F3_input.checked_fund) ->
+                    innovation_term ~lev:f.cf_lev (lookup f.cf_ticker))
+                 funds))
+           adv)
+    else base
   in
-  let reset_scale =
-    100. *. j *. rho *. Float.abs (1. +. leg.r_a) *. Float.abs leg.r_late
-  in
-  let n = List.length funds in
   { s_underlying = u
   ; s_provenance = Checked
   ; ds
-  ; j
-  ; naive = None
-  ; scale = reset_scale +. j
-  ; terms = 2 * n
+  ; j = F3_input.stress_radius_guarded c u
+  ; naive = F3_input.naive_guarded c u ~r_late:leg.r_late
+  ; innovations = applied
   }
 ;;
 
@@ -81,40 +97,61 @@ let synthetic ~underlying ~adv ~r_a ~r_late ?(innov = []) (funds : F3_reset.fund
        if not (finite f.a0 && f.a0 > 0.) then bad ("net assets of " ^ f.ticker);
        if not (finite f.lev && finite f.beta0) then bad ("leverage of " ^ f.ticker))
     funds;
-  List.iter
-    (fun (t, (i : F3_reset.innovation)) ->
-       if not (List.mem t tickers) then bad ("innovation for unknown ticker " ^ t);
-       if not (finite i.dm && finite i.df && finite i.dk)
-       then bad ("non-finite innovation for " ^ t))
-    innov;
-  let innov_of (f : F3_reset.fund) =
-    match List.filter (fun (t, _) -> t = f.ticker) innov with
-    | [] -> F3_reset.no_innovation
-    | [ (_, i) ] -> i
-    | _ -> bad ("duplicate innovation for " ^ f.ticker)
+  let lookup = innovation_lookup ~who:"synthetic" ~tickers innov in
+  List.iter (fun t -> ignore (lookup t)) tickers;
+  let adv_g = G.input adv
+  and one_plus_ra = G.add (G.exact 1.) (G.input r_a)
+  and rl = G.input r_late in
+  let lev1 (f : F3_reset.fund) = G.sub (G.exact f.lev) (G.exact 1.) in
+  (* Same operations, in the same order, as F3_reset.delta_s / naive /
+     stress_radius, so [.value] matches the float functions. *)
+  let ds =
+    G.div
+      (G.sum
+         (List.map
+            (fun (f : F3_reset.fund) ->
+               G.sub
+                 (G.add
+                    (G.mul
+                       (G.mul
+                          (G.mul (G.mul (G.input f.a0) (G.input f.beta0)) (lev1 f))
+                          one_plus_ra)
+                       rl)
+                    (G.mul
+                       (G.exact f.lev)
+                       (G.add
+                          (G.input (lookup f.ticker).dm)
+                          (G.input (lookup f.ticker).df))))
+                 (G.input (lookup f.ticker).dk))
+            funds))
+      adv_g
   in
-  let ds = F3_reset.delta_s ~adv ~r_a ~r_late ~innov:innov_of funds in
-  let j = F3_reset.stress_radius ~adv funds in
-  let naive = F3_reset.naive ~adv ~r_late funds in
-  let reset_abs =
-    sum_by funds (fun f ->
-      let i = innov_of f in
-      Float.abs (f.a0 *. f.beta0 *. (f.lev -. 1.) *. (1. +. r_a) *. r_late)
-      +. Float.abs (f.lev *. i.dm)
-      +. Float.abs (f.lev *. i.df)
-      +. Float.abs i.dk)
-    /. adv
+  let naive =
+    G.div
+      (G.sum
+         (List.map
+            (fun (f : F3_reset.fund) ->
+               G.mul (G.mul (G.mul (G.input f.a0) (G.exact f.lev)) (lev1 f)) rl)
+            funds))
+      adv_g
   in
-  let naive_scale =
-    sum_by funds (fun f -> Float.abs (f.a0 *. f.lev *. (f.lev -. 1.) *. r_late)) /. adv
+  let j =
+    G.div
+      (G.mul
+         (G.input F3_reset.shock_fraction)
+         (G.sum
+            (List.map
+               (fun (f : F3_reset.fund) ->
+                  G.mul (G.exact (Float.abs f.lev)) (G.input f.a0))
+               funds)))
+      adv_g
   in
   { s_underlying = underlying
   ; s_provenance = Synthetic
   ; ds
   ; j
-  ; naive = Some (naive, naive_scale)
-  ; scale = reset_abs +. j
-  ; terms = 5 * List.length funds
+  ; naive
+  ; innovations = List.exists (fun t -> nonzero (lookup t)) tickers
   }
 ;;
 
@@ -159,7 +196,6 @@ type rank_change =
   | Rank_change
   | No_rank_change
   | Naive_tie
-  | Naive_unavailable
 
 type outcome =
   { comparison : comparison
@@ -209,7 +245,6 @@ let rank_change_code = function
   | Rank_change -> "rank_change"
   | No_rank_change -> "no_rank_change"
   | Naive_tie -> "naive_tie"
-  | Naive_unavailable -> "naive_unavailable"
 ;;
 
 let clean s = String.map (fun c -> if c = '\t' || c = '\n' || c = '\r' then ' ' else c) s
@@ -246,40 +281,32 @@ let outcome_to_tsv o =
 
 (* ---- Certificate ---- *)
 
-let classify ~gap ~guard =
-  if not (finite gap && finite guard)
-  then Within_guard (* fail closed; unreachable for validated legs *)
-  else if gap > guard
-  then Survives
-  else if gap < -.guard
-  then Fails
-  else Within_guard
+let verdict_of (x : G.t) =
+  match G.sign x with
+  | G.Positive -> Survives
+  | G.Negative -> Fails
+  | G.Within_guard -> Within_guard
 ;;
 
 let evaluate legs c =
   let leg u = List.find (fun s -> s.s_underlying = u) legs in
   let a = leg c.above
   and b = leg c.below in
-  let separation = a.ds -. b.ds
-  and radius = a.j +. b.j in
-  let worst_gap = separation -. radius in
-  let guard = guard_of ~terms:(a.terms + b.terms) ~scale:(a.scale +. b.scale) in
-  let verdict = classify ~gap:worst_gap ~guard in
+  let separation = G.sub a.ds b.ds
+  and radius = G.add a.j b.j in
+  let gap = G.sub separation radius in
+  let verdict = verdict_of gap in
   let rank_change =
-    match a.naive, b.naive with
-    | Some (na, sa), Some (nb, sb) ->
-      let ng = guard_of ~terms:(a.terms + b.terms) ~scale:(sa +. sb) in
-      (match classify ~gap:(na -. nb) ~guard:ng with
-       | Fails -> Rank_change
-       | Survives -> No_rank_change
-       | Within_guard -> Naive_tie)
-    | _ -> Naive_unavailable
+    match verdict_of (G.sub a.naive b.naive) with
+    | Fails -> Rank_change
+    | Survives -> No_rank_change
+    | Within_guard -> Naive_tie
   in
   { comparison = c
-  ; separation
-  ; radius
-  ; worst_gap
-  ; guard
+  ; separation = separation.value
+  ; radius = radius.value
+  ; worst_gap = gap.value
+  ; guard = gap.err
   ; verdict
   ; rank_change
   ; rank_disagreement = verdict = Survives && rank_change = Rank_change
@@ -323,15 +350,14 @@ let issues sel legs =
 ;;
 
 let notes_for legs =
-  let checked = List.exists (fun s -> s.s_provenance = Checked) legs in
   let synthetic = List.exists (fun s -> s.s_provenance = Synthetic) legs in
+  let bare_checked =
+    List.exists (fun s -> s.s_provenance = Checked && not s.innovations) legs
+  in
   List.concat
     [ (if synthetic then [ "synthetic legs: not evidence of a real pass" ] else [])
-    ; (if checked
-       then
-         [ "checked legs carry no AP-flow innovations (F3_input.delta_s contract)"
-         ; "checked legs have no naive score: rank change not assessed"
-         ]
+    ; (if bare_checked
+       then [ "checked legs scored without any non-zero AP-flow innovation" ]
        else [])
     ]
 ;;

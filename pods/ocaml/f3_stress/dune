@@ -3,9 +3,9 @@
 (library
  (name f3_stress)
  (modules f3_stress)
- (libraries f3_input f3_reset))
+ (libraries f3_guard f3_input f3_reset))
 
 (test
  (name f3_stress_test)
  (modules f3_stress_test)
- (libraries f3_stress f3_input f3_reset))
+ (libraries f3_guard f3_stress f3_input f3_reset))

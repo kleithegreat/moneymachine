@@ -23,8 +23,9 @@
     - Synthetic legs are labelled synthetic, so a synthetic certificate can
       never be read as a real pass.
 
-    No thresholds are chosen here: the only tolerance is a floating-point
-    error bound on the computation itself ({!outcome.guard}). Synthetic
+    No thresholds are chosen here: every comparison uses the shared
+    scale-aware rounding bound of [F3_guard] (PR 18), the same one
+    [F3_input.rank_survives] uses ({!outcome.guard}). Synthetic
     fixtures only; this module reads no files and no market data. *)
 
 (** Where a scored leg came from. *)
@@ -32,8 +33,8 @@ type provenance =
   | Checked (** built through [F3_input.check] *)
   | Synthetic (** built from raw synthetic funds; never a real pass *)
 
-(** One underlying's structural score, stress radius and naive score, with
-    what the numerical guard needs. Abstract: build it with {!of_checked} or
+(** One underlying's structural score, stress radius and naive score, each
+    carrying its [F3_guard] rounding bound. Abstract: build it with {!of_checked} or
     {!synthetic}. *)
 type scored
 
@@ -46,16 +47,22 @@ val delta_s : scored -> float
 (** J for the leg, in units of underlying dollar ADV. *)
 val stress_radius : scored -> float
 
-(** Naive L(L-1) score, when the source can compute it. *)
-val naive : scored -> float option
+(** Naive L(L-1) score, the unchanged baseline. *)
+val naive : scored -> float
 
-(** A leg from a checked roster. Scores come from [F3_input.delta_s] and
-    [F3_input.stress_radius], so they inherit that contract: no AP-flow
-    innovations (dM = dF = dK = 0). The naive score is not available on this
-    path because [F3_input] does not expose net assets; the outcome reports
-    {!Naive_unavailable} rather than guessing. Raises [Invalid_argument] for
-    an underlying outside the roster or a non-finite return. *)
-val of_checked : F3_input.checked -> F3_input.leg -> scored
+(** A leg from a checked roster. The reset part, J and the naive score come
+    from [F3_input.delta_s_guarded], [stress_radius_guarded] and
+    [naive_guarded] over the checked AUM and ADV. [innov] adds each fund's
+    AP-flow innovations, sum (L (dM + dF) - dK) / checked ADV, looked up by
+    ticker; every ticker must be a checked fund of this underlying and appear
+    once, with finite amounts. Missing tickers get none. Raises
+    [Invalid_argument] for an underlying outside the roster, a non-finite
+    return or an invalid innovation. *)
+val of_checked
+  :  F3_input.checked
+  -> ?innov:(string * F3_reset.innovation) list
+  -> F3_input.leg
+  -> scored
 
 (** A synthetic leg: the funds of one underlying, its dollar ADV, the 15:25
     return [r_a], the late return [r_late] and each fund's innovations
@@ -126,7 +133,6 @@ type rank_change =
   | Rank_change (** naive strictly ranks [below] above [above] *)
   | No_rank_change (** naive strictly agrees with the selection *)
   | Naive_tie (** naive gap within its numerical guard *)
-  | Naive_unavailable (** a leg came from {!of_checked} *)
 
 type outcome =
   { comparison : comparison
@@ -135,7 +141,7 @@ type outcome =
   ; worst_gap : float
     (** separation - radius: the minimum structural gap over every
       independent adverse +/-1% AUM flow, attained at a corner of the box *)
-  ; guard : float (** floating-point error bound on [worst_gap] *)
+  ; guard : float (** [F3_guard] error bound on [worst_gap] *)
   ; verdict : verdict
   ; rank_change : rank_change
   ; rank_disagreement : bool
