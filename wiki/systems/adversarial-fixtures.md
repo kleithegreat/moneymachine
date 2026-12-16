@@ -1,0 +1,25 @@
+# Generated adversarial fixtures (`pods/ocaml/adversarial/`)
+
+Seeded random inputs that try to break the F3 and IBIT pod libraries from outside. The suites only call each module's public interface; they change none of it. Every value is invented, so no suite reads archive, market or protected-window data.
+
+## How a suite works
+
+- **Fixed seeds.** `Adv.rng name` seeds one `Random.State` per suite from the suite name, so every case reproduces from the code alone.
+- **Metamorphic checks.** Most checks compare a module with itself on an input that should not change the answer: rows permuted, exact copies added, later-known retransmissions, never-known copies, chunked streaming against batch, whole days or weeks translated, signs mirrored, prices rescaled.
+- **Hostile values.** Truncated and byte-damaged lines, NaN, infinities, `-0`, subnormals, values past `max_float` or `max_int`, decimal and ISO clock carries, DST and embargo boundaries. A refusal must be a typed error, never an exception.
+- **Known defects.** `Adv.known ~pr` marks a confirmed defect owned by another pull request. It prints `XFAIL` and does not fail the build, so a fix shows as `XPASS`. Set `ADV_STRICT=1` to make every open defect fail; the owner then turns the case into an ordinary regression check.
+
+## Suites
+
+| Suite | Module under test | Main properties |
+|---|---|---|
+| `adv_hl_parse_test` | `Hl_flow_shock` parsers, ISO clock, embargo guard | truncation refused, damaged bytes never raise, embargo by event, receipt and local time |
+| `adv_detector_test` | `Hl_flow_shock` detector on 60 random worlds | permutation, copies, retransmissions, chunked flush, day translation, hostile prints |
+| `adv_ibit_test` | `Ibit_cost`, `Ibit_quotes`, `Ibit_admit` | exact decimal micros, staleness edges, equal-time feeds, session boundary streams |
+| `adv_infer_test` | `Ibit_infer`, `Ibit_support` | permutation, shift, scale, rank deficiency, gate edges |
+| `adv_match_test` | `Ibit_match` | aggressor and price mirror symmetry, week translation, exact label thresholds |
+| `adv_witness_test` | `Ibit_witness` | permutation of generated legs, planted faults hold, malformed fields |
+| `adv_replay_test` | `Ibit_replay` on random worlds written as hour files | streaming equals batch under random interleaving, damaged and duplicated lines, file and clock errors |
+| `adv_f3_test` | `F3_input` | permuted and faulted rosters, guarded equals float bit for bit, hostile returns, receipt edges |
+
+Run them with `nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune build @adversarial/runtest'`; the `pod-experiments` check runs them too. Mutation leakage, numerical error bounds, reference oracles and Lean proofs have their own workers and are not repeated here.

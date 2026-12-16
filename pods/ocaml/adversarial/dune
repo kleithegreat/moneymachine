@@ -1,0 +1,51 @@
+; 21B generated adversarial fixtures over other workers' modules; see adv.ml. Each test
+; draws from a fixed seed. Known defects report XFAIL and fail only with ADV_STRICT set.
+
+(library
+ (name adv)
+ (modules adv))
+
+(test
+ (name adv_hl_parse_test)
+ (modules adv_hl_parse_test)
+ (libraries adv hl_flow_shock))
+
+(test
+ (name adv_detector_test)
+ (modules adv_detector_test)
+ (libraries adv adv_hl hl_flow_shock ibit_replay))
+
+(library
+ (name adv_hl)
+ (modules adv_hl)
+ (libraries adv hl_flow_shock ibit_replay))
+
+(test
+ (name adv_ibit_test)
+ (modules adv_ibit_test)
+ (libraries adv hl_flow_shock ibit_admit ibit_cost ibit_quotes zarith))
+
+(test
+ (name adv_infer_test)
+ (modules adv_infer_test)
+ (libraries adv hl_flow_shock ibit_infer ibit_support))
+
+(test
+ (name adv_match_test)
+ (modules adv_match_test)
+ (libraries adv hl_flow_shock ibit_admit ibit_match zarith))
+
+(test
+ (name adv_witness_test)
+ (modules adv_witness_test)
+ (libraries adv ibit_witness))
+
+(test
+ (name adv_replay_test)
+ (modules adv_replay_test)
+ (libraries adv adv_hl hl_flow_shock ibit_replay))
+
+(test
+ (name adv_f3_test)
+ (modules adv_f3_test)
+ (libraries adv f3_guard f3_input))
