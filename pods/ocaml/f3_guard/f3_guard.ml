@@ -47,13 +47,18 @@ let mul a b =
   { value; err = up (prop +. rounding value) }
 ;;
 
+let away_from_zero x = Float.abs x.value -. x.err > 0.
+
 (* |a/b - x/y| <= (ea + |x/y| eb) / (|y| - eb) when |y| > eb. *)
 let div a b =
+  if not (away_from_zero b)
+  then invalid_arg "F3_guard.div: divisor not bounded away from zero";
   let d = Float.abs b.value -. b.err in
-  if not (d > 0.) then invalid_arg "F3_guard.div: divisor not bounded away from zero";
   let value = a.value /. b.value in
+  (* |a/b| <= |value| + eta even when the quotient underflows (Lean review,
+     PR 40), so the propagated term uses that bound, not |value| alone. *)
   let prop =
-    (a.err +. (Float.abs value *. b.err)) /. (d *. (1. -. (4. *. epsilon_float)))
+    (a.err +. ((Float.abs value +. eta) *. b.err)) /. (d *. (1. -. (4. *. epsilon_float)))
   in
   { value; err = up (prop +. rounding value) }
 ;;
