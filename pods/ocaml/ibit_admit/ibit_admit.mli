@@ -27,7 +27,8 @@ val horizon_ms : int
 
 (** [decision + horizon_latency_ms + horizon_ms < close_ms], strictly. On a full session
     (16:00 close) every in-block decision fits, so in {!admit} this guard is defensive:
-    shortened sessions are excluded from the universe rather than admitted with it. *)
+    shortened sessions are excluded from the universe rather than admitted with it. Exact
+    for every [int]: no sum is formed, so a decision near [max_int] is refused, not wrapped. *)
 val fits_before_close : close_ms:int -> int -> bool
 
 (** {1 Universe} *)
