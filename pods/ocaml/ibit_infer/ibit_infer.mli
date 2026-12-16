@@ -271,5 +271,15 @@ val best_week_removed : obs list -> (int * float) option
 val concentration_gate : string -> obs list -> status
 
 (** Holm step-down adjusted p-values, in input order: [(name, p, adjusted)]. The family
-    level is the caller's; the specification does not fix it. *)
+    level is the caller's; the specification does not fix it. A p-value that is NaN,
+    infinite or outside [[0, 1]] is machinery failure: its adjusted value is [None]
+    (unmeasurable). It still counts in the family size and ranks after every valid
+    p-value, so valid hypotheses are adjusted as if it were 1, never more leniently. *)
+val holm_checked : (string * float) list -> (string * float * float option) list
+
+(** Names whose p-value [holm_checked] refuses, in input order. *)
+val holm_invalid : (string * float) list -> string list
+
+(** [holm_checked] with each refused p-value's adjusted value set to 1, so it is never
+    rejected; use [holm_checked] or [holm_invalid] to see which were refused. *)
 val holm : (string * float) list -> (string * float * float) list

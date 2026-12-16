@@ -681,7 +681,39 @@ let () =
     "holm caps at 1"
     (match holm [ "x", 0.6; "y", 0.7 ] with
      | [ (_, _, a); (_, _, b) ] -> a = 1. && b = 1.
-     | _ -> false)
+     | _ -> false);
+  (* PR 43 adversarial repro: one NaN made every adjusted p NaN. A refused p is
+     unmeasurable, counts in m = 3 and ranks last, so a gets 3 * 0.01 and c gets
+     max(0.03, 2 * 0.03), exactly as with b's p set to 1. *)
+  let bad = [ "a", 0.01; "b", nan; "c", 0.03 ] in
+  (match holm_checked bad with
+   | [ ("a", _, Some a); ("b", _, None); ("c", _, Some c) ] ->
+     close "holm with NaN: a" a 0.03;
+     close "holm with NaN: c" c 0.06
+   | _ -> check "holm with NaN flags only b" false);
+  List.iter2
+    (fun (_, _, x) (_, _, y) -> close "refused p adjusts like p = 1" x y)
+    (List.filter (fun (n, _, _) -> n <> "b") (holm bad))
+    (List.filter (fun (n, _, _) -> n <> "b") (holm [ "a", 0.01; "b", 1.; "c", 0.03 ]));
+  check
+    "holm never rejects a refused p"
+    (List.for_all (fun (n, _, a) -> n <> "b" || a = 1.) (holm bad));
+  let odd =
+    [ "n", -0.5; "i", infinity; "j", neg_infinity; "o", 1.5; "v", 0.04; "z", 0. ]
+  in
+  check "holm_invalid lists every refused p" (holm_invalid odd = [ "n"; "i"; "j"; "o" ]);
+  check "boundary p-values 0 and 1 are valid" (holm_invalid [ "z", 0.; "u", 1. ] = []);
+  check
+    "every valid adjusted p is finite and in [0, 1]"
+    (List.for_all
+       (fun (_, _, a) ->
+          match a with
+          | None -> true
+          | Some a -> Float.is_finite a && a >= 0. && a <= 1.)
+       (holm_checked odd));
+  check
+    "all refused gives all None"
+    (List.for_all (fun (_, _, a) -> a = None) (holm_checked [ "x", nan; "y", nan ]))
 ;;
 
 let () =

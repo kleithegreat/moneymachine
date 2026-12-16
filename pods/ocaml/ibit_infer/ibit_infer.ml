@@ -1146,17 +1146,32 @@ let concentration_gate name (os : obs list) =
   all [ slow_r; week_r ]
 ;;
 
-let holm ps =
+let valid_p p = Float.is_finite p && p >= 0. && p <= 1.
+
+let holm_checked ps =
   let a = Array.of_list (List.mapi (fun i (name, p) -> i, name, p) ps) in
   let m = Array.length a in
+  (* Refused p-values sort after every valid one (polymorphic [compare] would put NaN
+     first and the running max would carry it to every hypothesis). *)
+  let key p = if valid_p p then 0, p else 1, 0. in
   let sorted = Array.copy a in
-  Array.stable_sort (fun (_, _, p) (_, _, q) -> compare p q) sorted;
-  let adj = Array.make m 0. in
+  Array.stable_sort (fun (_, _, p) (_, _, q) -> compare (key p) (key q)) sorted;
+  let adj = Array.make m None in
   let run = ref 0. in
   Array.iteri
     (fun j (i, _, p) ->
-       run := Float.max !run (Float.min 1. (float (m - j) *. p));
-       adj.(i) <- !run)
+       if valid_p p
+       then (
+         run := Float.max !run (Float.min 1. (float (m - j) *. p));
+         adj.(i) <- Some !run))
     sorted;
   Array.to_list (Array.map (fun (i, name, p) -> name, p, adj.(i)) a)
+;;
+
+let holm_invalid ps =
+  List.filter_map (fun (name, p) -> if valid_p p then None else Some name) ps
+;;
+
+let holm ps =
+  List.map (fun (name, p, a) -> name, p, Option.value ~default:1. a) (holm_checked ps)
 ;;
