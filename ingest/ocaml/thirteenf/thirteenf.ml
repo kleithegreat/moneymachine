@@ -415,6 +415,7 @@ type reason =
   | Put_call_malformed
   | Discretion_malformed
   | Split_malformed
+  | Amendment_number_out_of_range
 
 let reason_code = function
   | Malformed_row -> "malformed_row"
@@ -436,6 +437,7 @@ let reason_code = function
   | Put_call_malformed -> "put_call_malformed"
   | Discretion_malformed -> "discretion_malformed"
   | Split_malformed -> "split_malformed"
+  | Amendment_number_out_of_range -> "amendment_number_out_of_range"
 ;;
 
 type exclusion =
@@ -610,7 +612,20 @@ let parse_submission line get =
   let is_a = String.ends_with ~suffix:"/A" ty in
   let marker = String.uppercase_ascii (get "ISAMENDMENT") in
   let number_raw = get "AMENDMENTNO" in
-  let number = if all_digits number_raw then Some (int_of_string number_raw) else None in
+  (* Bounded before conversion: an all-digit field longer than an int would make [int_of_string] raise. Leading
+     zeros are padding, not size. *)
+  let* number =
+    if not (all_digits number_raw)
+    then Ok None
+    else (
+      let n = String.length number_raw in
+      let rec first i = if i < n - 1 && number_raw.[i] = '0' then first (i + 1) else i in
+      let i = first 0 in
+      if n - i > 9
+      then
+        err Amendment_number_out_of_range "AMENDMENTNO has %d significant digits" (n - i)
+      else Ok (Some (int_of_string (String.sub number_raw i (n - i)))))
+  in
   let kind_raw = String.uppercase_ascii (get "AMENDMENTTYPE") in
   let marker_conflict =
     match marker with
