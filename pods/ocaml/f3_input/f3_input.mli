@@ -201,6 +201,12 @@ type issue =
       ; window_end : date
       ; expected : date
       }
+  | Invalid_adv_error of
+      { underlying : string
+      ; value : float
+      }
+  | Unknown_adv_error of string
+  | Duplicate_adv_error of string
 
 (** Known gaps carried with a checked roster for human review. *)
 type note =
@@ -244,8 +250,23 @@ type checked_adv = private
 type checked
 
 (** Every issue is reported, sorted by {!issue_to_tsv}, so the result does not
-    depend on input order. [Ok] only when there are none. *)
-val check : decision -> fund_input list -> adv_input list -> (checked, issue list) result
+    depend on input order. [Ok] only when there are none.
+
+    [adv_errors] gives, per underlying, an absolute bound on the distance
+    between the ADV float and the exact ADV it stands for, for example the
+    rounding bound of a mean of daily dollar volumes ({!F3_guard.mean}). It is
+    added to the conversion bound of the float itself. Without an entry an ADV
+    carries only that conversion bound, which understates the error of a
+    computed mean and can let a near-tie read as strict. Each bound must be
+    finite, nonnegative and smaller than the ADV ([invalid_adv_error]), name
+    an underlying with an ADV row ([unknown_adv_error]) and appear once
+    ([duplicate_adv_error]). *)
+val check
+  :  ?adv_errors:(string * float) list
+  -> decision
+  -> fund_input list
+  -> adv_input list
+  -> (checked, issue list) result
 
 val unresolved : checked -> note list
 

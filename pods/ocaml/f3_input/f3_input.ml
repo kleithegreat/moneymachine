@@ -183,6 +183,12 @@ type issue =
       ; window_end : date
       ; expected : date
       }
+  | Invalid_adv_error of
+      { underlying : string
+      ; value : float
+      }
+  | Unknown_adv_error of string
+  | Duplicate_adv_error of string
 
 type note =
   | Header_underlying_count_mismatch of
@@ -268,6 +274,9 @@ let issue_code = function
   | Missing_adv _ -> "missing_adv"
   | Invalid_adv _ -> "invalid_adv"
   | Adv_window_mismatch _ -> "adv_window_mismatch"
+  | Invalid_adv_error _ -> "invalid_adv_error"
+  | Unknown_adv_error _ -> "unknown_adv_error"
+  | Duplicate_adv_error _ -> "duplicate_adv_error"
 ;;
 
 let subject_detail = function
@@ -304,6 +313,8 @@ let subject_detail = function
     subject, Printf.sprintf "received=%d decision=%d" received decision
   | Unknown_adv_underlying u | Duplicate_adv u | Missing_adv u -> u, ""
   | Invalid_adv { underlying; value } -> underlying, "value=" ^ g value
+  | Invalid_adv_error { underlying; value } -> underlying, "err=" ^ g value
+  | Unknown_adv_error u | Duplicate_adv_error u -> u, ""
   | Adv_window_mismatch { underlying; window_end; expected } ->
     ( underlying
     , Printf.sprintf
@@ -486,7 +497,22 @@ let header_notes =
   @ [ Adv_window_length_unspecified ]
 ;;
 
-let check d funds advs =
+(* A supplied ADV error bound must be finite, nonnegative and smaller than the
+   ADV itself, or the ADV could not be divided by. *)
+let check_adv_errors add advs adv_errors =
+  let errs = counts fst adv_errors in
+  Hashtbl.iter (fun u n -> if n > 1 then add (Duplicate_adv_error u)) errs;
+  List.iter
+    (fun (u, e) ->
+       match List.filter (fun a -> a.adv_underlying = u) advs with
+       | [] -> add (Unknown_adv_error u)
+       | a :: _ ->
+         if not (Float.is_finite e && e >= 0. && e < Float.abs a.adv)
+         then add (Invalid_adv_error { underlying = u; value = e }))
+    adv_errors
+;;
+
+let check ?(adv_errors = []) d funds advs =
   let issues = ref [] in
   let add i = issues := i :: !issues in
   let ok_session = valid_date d.session
@@ -514,6 +540,7 @@ let check d funds advs =
     (fun u -> if not (Hashtbl.mem underlyings u) then add (Missing_adv u))
     roster_underlyings;
   List.iter (check_adv d add) advs;
+  check_adv_errors add advs adv_errors;
   match !issues with
   | [] ->
     (* No issue means every field below is known: dated rows match the
@@ -550,8 +577,15 @@ let check d funds advs =
       List.map
         (fun u ->
            let a = List.find (fun a -> a.adv_underlying = u) advs in
+           (* The supplied bound adds to the conversion bound of the float. *)
+           let conversion = F3_guard.input a.adv in
+           let dollar_adv =
+             match List.assoc_opt u adv_errors with
+             | None -> conversion
+             | Some e -> F3_guard.with_error ~value:a.adv ~err:(conversion.err +. e)
+           in
            { ca_underlying = u
-           ; ca_dollar_adv = F3_guard.input a.adv
+           ; ca_dollar_adv = dollar_adv
            ; ca_window_end = a.adv_window_end
            ; ca_received = known a.adv_received
            })
