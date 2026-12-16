@@ -196,6 +196,12 @@ let () =
   let midnight = H.days_of_civil 2026 6 2 * day_ms in
   let t = midnight - 75_000 in
   let shocks, _ = H.detect h1 (planted t) in
+  check
+    "hl: no shock confirmed after UTC midnight from a trigger raised before it"
+    (not
+       (List.exists
+          (fun (s : H.shock) -> s.trigger_ms < midnight && s.decision_ms >= midnight)
+          shocks));
   gap
     "hl/19B: one detector over two UTC days confirms a trigger raised before midnight \
      with a prior book from the previous day (no reset)"
@@ -500,7 +506,10 @@ let () =
     [ date 2026 3 6, date 2026 3 5, 20 (* EST, Friday before the switch *)
     ; date 2026 3 9, date 2026 3 6, 19 (* EDT, first session after 2026-03-08 *)
     ; date 2026 10 30, date 2026 10 29, 19
-    ; date 2026 11 2, date 2026 10 30, 20 (* EST after 2026-11-01 *)
+    ; ( date 2024 11 4
+      , date 2024 11 1
+      , 20 (* EST after 2024-11-03; 2026-11-02 is protected *) )
+    ; date 2024 11 1, date 2024 10 31, 19 (* EDT, Friday before the switch *)
     ; date 2025 10 31, date 2025 10 30, 19
     ; date 2025 11 3, date 2025 10 31, 20
     ]
@@ -551,7 +560,10 @@ let () =
   gap
     "f3_input/PR18: decision.at is not checked against decision.session, so a decision \
      instant on the next day admits rows received after the 15:25 ET decision"
-    (not (List.exists late_issue (issues shifted [ row ])))
+    (not (List.exists late_issue (issues shifted [ row ])));
+  check
+    "f3_input: a decision instant a day after its session is refused"
+    (List.exists late_issue (issues shifted []))
 ;;
 
 let rec_ ?(dating = F3_pit.As_of prior) id known body =
@@ -593,6 +605,9 @@ let () =
      decision selects holdings and AUM received after 15:25 ET"
     ((not (selected_fund (select good ~h ~a ~v:[])))
      && selected_fund (select shifted ~h ~a ~v:[]));
+  check
+    "f3_pit: a decision instant a day after its session selects nothing"
+    (not (selected_fund (select shifted ~h ~a ~v:[])));
   (* Future mutation at the real decision: revisions, retractions, conflicting versions
      and unverified-dated records known from [at + 1] change nothing. *)
   let h0 = [ rec_ "h1" early (F3_pit.Value (holdings ())) ] in
@@ -635,8 +650,14 @@ let () =
          ("f3_pit: " ^ name ^ " known at decision+1s changes nothing")
          (select good ~h:(h0 @ h) ~a:(a0 @ a) ~v:(v0 @ v) = base))
     futures;
-  (* No embargo refusal anywhere on the F3 path, unlike Hl_flow_shock, Ibit_admit,
-     Ibit_quotes and Thirteenf: a decision inside [2026-11-01, 2027-01-31) is built. *)
+  (* The F3 path had no embargo refusal, unlike Hl_flow_shock, Ibit_admit, Ibit_quotes and
+     Thirteenf: a decision inside [2026-11-01, 2027-01-31) was built. *)
+  check
+    "f3: a decision whose span meets the protected window is refused"
+    (Result.is_error
+       (F3_pit.decision_at_1525_et
+          ~session:(date 2026 11 2)
+          ~prior_close:(date 2026 10 30)));
   gap
     "f3_pit/PR18/PR27: a 15:25 ET decision inside the protected window is built and \
      checked without any embargo refusal"

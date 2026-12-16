@@ -94,26 +94,50 @@ let () =
   in
   let universe = [ cik 1; cik 2; cik 3 ] in
   let labels known_at = fst (F.labels_at g ~known_at universe) in
-  let at_decision = decided_at (labels t2) disclosures in
-  let at_period_end = decided_at (labels (et "2025-02-28" 0)) disclosures in
+  (* The lookup PR 23 now asks for: the family graph read at each instant [build] asks about. *)
+  let as_known ~known_at c =
+    match List.assoc_opt c (labels known_at) with
+    | Some l -> P.Family l
+    | None -> P.Unlabeled
+  in
+  let at_decision = decided_at as_known disclosures in
+  let snapshot_at = et "2025-02-28" 0 in
+  let late_snapshot =
+    match
+      decided_at
+        (P.families_known_since ~known_at:snapshot_at (labels snapshot_at))
+        disclosures
+    with
+    | exception Invalid_argument _ -> `Refused
+    | d -> `Decided d
+  in
   check
     "families: the link is not applied before it is known"
     (List.assoc (cik 1) (labels t2) <> List.assoc (cik 2) (labels t2));
   check
-    "pairs: with families as known at the crossing, the decision is 2025-02-11"
+    "pairs: with families as known at each instant, the decision is 2025-02-11"
     (at_decision = Some t2);
+  check
+    "pairs: a static map snapshotted after the link was disclosed is refused for the \
+     earlier decision"
+    (late_snapshot = `Refused);
   gap
-    "pairs/PR23+family/PR30: Thirteenf_pairs.build takes one family map for every \
-     decision, so a snapshot taken after a link was disclosed moves the 2025-02-11 \
-     decision to 2025-02-12 (breadth counted with a relationship nobody knew at the \
-     decision); no field records the snapshot time"
-    (at_period_end <> at_decision)
+    "pairs/PR23+family/PR30: a family snapshot taken after a link was disclosed moves \
+     the 2025-02-11 decision to 2025-02-12 (breadth counted with a relationship nobody \
+     knew at the decision)"
+    (match late_snapshot with
+     | `Decided d -> d <> at_decision
+     | `Refused -> false)
 ;;
 
 (* --- Later filings and Thirteenf_pairs' own invariance -------------------------------------------------------- *)
 
 let () =
-  let families = [ cik 1, "F1"; cik 2, "F2"; cik 3, "F3"; cik 4, "F4" ] in
+  let families =
+    P.families_known_since
+      ~known_at:0
+      [ cik 1, "F1"; cik 2, "F2"; cik 3, "F3"; cik 4, "F4" ]
+  in
   let base = [ dis (sub ~manager:1 t1) P.Increase; dis (sub ~manager:2 t2) P.Increase ] in
   let decision_fields disclosures =
     List.map

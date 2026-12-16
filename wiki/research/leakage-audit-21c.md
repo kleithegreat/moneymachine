@@ -11,21 +11,25 @@ Each test is one of three kinds. A `check` is an invariant the module claims; a 
 
 ## Method
 
-Every module that takes a decision, label, admission or match at a time was given a fixture with a known answer, then a stream of later records: corrections, retractions, conflicting versions, amendments, restatements, new family links, late-documented halts, duplicate and reordered events, and records known one millisecond or one second after the decision. The decision at the original instant must not move. Boundaries were probed at equality (a record known exactly at the decision), at DST changes for 15:25 ET, at UTC midnight and at year end.
+Every module that takes a decision, label, admission or match at a time was given a fixture with a known answer, then a stream of later records: corrections, retractions, conflicting versions, amendments, restatements, new family links, late-documented halts, duplicate and reordered events, and records known one millisecond or one second after the decision. The decision at the original instant must not move. Boundaries were probed at equality (a record known exactly at the decision), at DST changes for 15:25 ET (outside the protected window), at UTC midnight and at year end.
 
 ## Findings
 
-| # | Gap | Owning PR | Severity |
-|---|-----|-----------|----------|
-| 1 | `Thirteenf_pairs.build` takes one time-free family map for every decision. A family link that becomes known after a decision, passed in through `Thirteenf_family.labels_at` at a later instant, merges two managers and moves the decision itself. No snapshot time is recorded with the map, and PR 32's `Supplied_families` input has the same shape. | 23, 30, 32 | Medium-high |
-| 2 | `F3_input.check` and `F3_pit.select` never tie `decision.at` to `decision.session`. A decision whose instant is a day later than its session admits rows received after 15:25 ET. | 18, 27 | Medium |
-| 3 | The F3 path builds and checks a decision inside `[2026-11-01, 2027-01-31)` with no embargo refusal. | 18, 27 | Low-medium |
-| 4 | One `Hl_flow_shock` detector fed two UTC days confirms a trigger raised before midnight using the previous day's book. The registered analysis resets daily, so the reset is left to the caller (PR 19 replay work). | 19 | Low |
-| 5 | Judgment: in `Ibit_quotes` a halt dated before a mark but documented as disseminated after it is ignored at that mark, so a fill is labelled during a halt, while the same halt with unknown availability refuses the mark. Not leakage, since using the halt would be; it is an executable-fill question. | 29 | Medium (specification) |
-| 6 | Judgment: `Ibit_admit` breaks equal `decision_ms` ties by input order. | 24 | Info |
+Status on 2026-12-16, on the heads merged into `duet/w21-leakage-audit`.
+
+| # | Gap | Owning PR | Severity | Status |
+|---|-----|-----------|----------|--------|
+| 1 | `Thirteenf_pairs.build` took one time-free family map for every decision. A family link that becomes known after a decision, passed in through `Thirteenf_family.labels_at` at a later instant, merged two managers and moved the decision itself. | 23, 30, 32 | Medium-high | Fixed in PR 23 (1c3c65e): `build` takes `~families:(known_at:int -> string -> family_label)`, and a static list goes only through `families_known_since`, which refuses earlier instants. PR 32 still passes its static `family_labels` list and no longer compiles against PR 23's head, so it waits on PR 32. |
+| 2 | `F3_input.check` and `F3_pit.select` never tied `decision.at` to `decision.session`. A decision whose instant is a day later than its session admitted rows received after 15:25 ET. | 18, 27 | Medium | Fixed in PR 18 (1722467) and PR 27 (2389b46). |
+| 3 | The F3 path built and checked a decision inside `[2026-11-01, 2027-01-31)` with no embargo refusal. | 18, 27 | Low-medium | Fixed in PR 18 (1722467); PR 27 delegates to it. |
+| 4 | One `Hl_flow_shock` detector fed two UTC days confirmed a trigger raised before midnight using the previous day's book. | 19 | Low | Fixed in PR 19 (4bd1997). |
+| 5 | Judgment: in `Ibit_quotes` a halt dated before a mark but documented as disseminated after it is ignored at that mark, so a fill is labelled during a halt, while the same halt with unknown availability refuses the mark. Not leakage, since using the halt would be; it is an executable-fill question. | 29 | Medium (specification) | Open specification question. |
+| 6 | Judgment: `Ibit_admit` breaks equal `decision_ms` ties by input order. | 24 | Info | Open specification question. |
+
+Each fixed finding keeps its `gap` line, which now prints `fixed`, and gains a `check` so a regression fails the suite.
 
 ## Verified clean
 
 These held under every mutation tried: detector decisions under 200 random future streams (late trades, reused trade ids, duplicate copies, crossed and stale books, conflicts known after the decision); `Ibit_admit` decisions under 100 random suffixes; `Ibit_quotes` marks under 200 random feeds mutated after the mark (corrections and withdrawals known 1 ms late are not backdated, known time is the later of event and availability, stale at 2,000 ms but not 2,001); `Ibit_support` strict-J boundaries; `F3_pit` selection under seven kinds of revision known one second after the decision; `Thirteenf_family` families and names under facts known one second after the instant; `Thirteenf_pairs` decisions under later originals, restatements and new filers; `Thirteenf.view_at` restatements filed one second late.
 
-PR 32 fixed a case where a later-filed report changed an earlier decision. In PR 23 the direction is supplied by the caller, so that path does not exist inside `Thirteenf_pairs` itself; it lives in whichever caller computes the direction, which is now PR 32's reconcile module. Finding 1 is the remaining path in PR 23.
+PR 32 fixed a case where a later-filed report changed an earlier decision. In PR 23 the direction is supplied by the caller, so that path does not exist inside `Thirteenf_pairs` itself; it lives in whichever caller computes the direction, which is now PR 32's reconcile module.
