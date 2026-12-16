@@ -44,6 +44,9 @@ type feed =
   ; receipt : index (* state events with availability, by [max(event, avail)] *)
   ; unknown : index (* state events without availability, by [event_ms] *)
   ; proxy : index (* every state event, by [event_ms] *)
+  ; halt_receipt : index (* the same three over [Halt] and [Resume] only *)
+  ; halt_unknown : index
+  ; halt_proxy : index
   ; corrections : (int, int list) Hashtbl.t (* target seq -> feed positions *)
   }
 
@@ -106,6 +109,12 @@ let is_state e =
   | Quote _ | Withdrawal | Halt | Resume -> true
 ;;
 
+let is_halt_status e =
+  match e.kind with
+  | Halt | Resume -> true
+  | Quote _ | Withdrawal | Correction _ -> false
+;;
+
 let quote_sizes_ok q =
   let ok = function
     | None -> true
@@ -154,6 +163,13 @@ let feed events =
             (fun e -> is_state e && e.avail_ms = None)
             (fun e -> Some e.event_ms)
       ; proxy = build_index events is_state (fun e -> Some e.event_ms)
+      ; halt_receipt = build_index events is_halt_status receipt_known
+      ; halt_unknown =
+          build_index
+            events
+            (fun e -> is_halt_status e && e.avail_ms = None)
+            (fun e -> Some e.event_ms)
+      ; halt_proxy = build_index events is_halt_status (fun e -> Some e.event_ms)
       ; corrections
       }
 ;;
@@ -226,14 +242,14 @@ type mark =
 
 let ( let* ) = Result.bind
 
-(* Under [Receipt_causal], an event dated at or before [x] without availability may
-   already have been known; if it is later in feed order than [selected] it could have
-   superseded it, so the state cannot be determined. *)
-let check_unknown clock feed x selected =
+(* Under [Receipt_causal], an event of [unknown] dated at or before [x] without
+   availability may already have been known; if it is later in feed order than [selected]
+   it could have superseded it, so the state cannot be determined. *)
+let check_unknown clock feed unknown x selected =
   match clock with
   | Exchange_time_proxy -> Ok ()
   | Receipt_causal ->
-    (match latest_at feed.unknown x with
+    (match latest_at unknown x with
      | Some u when Option.fold ~none:true ~some:(fun s -> u > s) selected ->
        Error (Availability_unknown feed.events.(u).seq)
      | _ -> Ok ())
@@ -285,9 +301,20 @@ let mark_at clock feed ~side x =
     | Exchange_time_proxy -> feed.proxy
   in
   let selected = latest_at idx x in
-  let* () = check_unknown clock feed x selected in
+  let* () = check_unknown clock feed feed.unknown x selected in
+  (* A halt lasts until a known [Resume], whatever quotes arrive in between. *)
+  let halt_idx =
+    match clock with
+    | Receipt_causal -> feed.halt_receipt
+    | Exchange_time_proxy -> feed.halt_proxy
+  in
+  let status = latest_at halt_idx x in
+  let* () = check_unknown clock feed feed.halt_unknown x status in
   match selected with
   | None -> Error No_quote_known
+  | Some _
+    when Option.fold ~none:false ~some:(fun h -> feed.events.(h).kind = Halt) status ->
+    Error Halted
   | Some pos ->
     let e = feed.events.(pos) in
     (match e.kind with

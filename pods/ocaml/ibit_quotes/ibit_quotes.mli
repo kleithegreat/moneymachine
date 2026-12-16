@@ -6,7 +6,8 @@
     The rule: a mark at instant [x] is a pure function of the events known by [x]. An event
     is known at [K = max(event_ms, avail_ms)] ({!Receipt_causal}); a correction counts from
     its own known time and is never backdated. Of the known state events, the latest in
-    documented order ([seq]) is the state. If that state is a withdrawal, a halt, a quote
+    documented order ([seq]) is the state. While the latest known [Halt]/[Resume] is a
+    [Halt], every mark is refused. If the state is a withdrawal, a halt, a quote
     cancelled by a known correction, an invalid or under-sized quote, or a quote older than
     2 s, the mark is refused: the engine never falls back to an earlier quote. Quotes are
     labels, never signal inputs. Synthetic quote events only: nothing here has seen target
@@ -49,7 +50,7 @@ type quote =
 type kind =
   | Quote of quote
   | Withdrawal (** both sides withdrawn: no quote until the next [Quote] *)
-  | Halt
+  | Halt (** refuses every mark until a [Resume] is known, whatever quotes follow it *)
   | Resume (** ends a halt; a quote from before the halt is never used again *)
   | Correction of
       { target : int (** [seq] of an earlier [Quote] event *)
