@@ -177,6 +177,64 @@ let () =
       | _ -> false)
 ;;
 
+(* Numerics audit D7: every day and week holds {0.1, 0.3}, so each cluster's deviations
+   cancel exactly and the clustered SE is zero. Float sums leave a ~6e-17 residue that
+   used to read as a positive SE and a finite N_eff. *)
+let d7 =
+  List.concat_map
+    (fun w ->
+       List.concat_map
+         (fun dd ->
+            let day = monday + (7 * w) + dd in
+            let era = if w mod 2 = 0 then Fast else Slow in
+            [ ob ~era 0.1 day; ob ~era 0.3 day ])
+         [ 0; 1 ])
+    (List.init 30 Fun.id)
+;;
+
+let () =
+  (match mean_inference d7 with
+   | Error (Degenerate_se _) -> ()
+   | Error f -> check ("D7 mean: " ^ failure_to_string f) false
+   | Ok m -> check (Printf.sprintf "D7 mean accepted with SE %g" m.se_star) false);
+  (match
+     structural_regression
+       (List.map
+          (fun o -> { d = o.z; dx = [||]; pday = o.day; pweek = o.week; pera = o.era })
+          d7)
+   with
+   | Error (Degenerate_se _) -> ()
+   | Error f -> check ("D7 regression: " ^ failure_to_string f) false
+   | Ok r ->
+     check (Printf.sprintf "D7 regression accepted with SE %g" r.reg_week.se) false);
+  (* Cluster means equal across sides: buy-minus-sell SE is zero too. *)
+  (match
+     difference_inference ~a:d7 ~b:(List.map (fun o -> { o with z = o.z +. 1. }) d7)
+   with
+   | Error (Degenerate_se _) -> ()
+   | Error f -> check ("D7 difference: " ^ failure_to_string f) false
+   | Ok r ->
+     check (Printf.sprintf "D7 difference accepted with SE %g" r.diff_day.se) false);
+  (* A tiny but genuine SE is still measured. *)
+  let nudged =
+    List.mapi (fun i o -> if i = 0 then { o with z = o.z +. 1e-9 } else o) d7
+  in
+  check "tiny genuine SE kept" (Result.is_ok (mean_inference nudged))
+;;
+
+(* d exactly linear in one control: residuals are rounding noise. *)
+let () =
+  let ps =
+    List.init 40 (fun i ->
+      let x = float (i mod 7) -. 3.25 in
+      pr (0.5 +. (0.1 *. x)) [| x |] (monday + (7 * (i / 5)) + (i mod 5)))
+  in
+  match structural_regression ps with
+  | Error (Degenerate_se _) -> ()
+  | Error f -> check ("exact fit: " ^ failure_to_string f) false
+  | Ok r -> check (Printf.sprintf "exact fit accepted with SE %g" r.reg_week.se) false
+;;
+
 (* --- Wrong-sign difference -------------------------------------------------- *)
 
 let () =
