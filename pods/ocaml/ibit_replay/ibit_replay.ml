@@ -246,7 +246,12 @@ let classify tr p k (b : depth) =
     ; spread_bps = b.dspread
     }
   in
-  let depleted = opp < c.refill_frac *. p.popp in
+  (* PR 19's comparison: a depth within float rounding (64 epsilon relative) of
+     [refill_frac] of the prior is on the bound, so not depleted (refilled, or R). *)
+  let depleted =
+    let bound = c.refill_frac *. p.popp in
+    opp < bound && bound -. opp > 64. *. epsilon_float *. Float.abs bound
+  in
   let outcome =
     if not (same_utc_day b ~known:b.known p.pu)
     then Cross_day_check
@@ -296,12 +301,16 @@ let prior_at tr p =
 ;;
 
 let evict_flow tr k =
+  let dropped = ref false in
   while
     (not (Queue.is_empty tr.flow)) && fst (Queue.peek tr.flow) <= k - tr.cfg.window_ms
   do
-    tr.flow_sum <- tr.flow_sum -. snd (Queue.take tr.flow)
+    ignore (Queue.take tr.flow);
+    dropped := true
   done;
-  if Queue.is_empty tr.flow then tr.flow_sum <- 0.
+  (* As in PR 19: after an eviction the sum is refolded oldest first, so it depends only
+     on the entries still in the window. *)
+  if !dropped then tr.flow_sum <- Queue.fold (fun acc (_, x) -> acc +. x) 0. tr.flow
 ;;
 
 let bump tr f = tr.tl <- f tr.tl
@@ -716,7 +725,9 @@ type state =
   ; reuse : H.trade_key list
   ; tally : H.tally
   ; mutable dedup_date : int
-  ; mutable dedup : H.dedup
+  ; mutable dedup : H.dedup (* identities from the previous and current file dates *)
+  ; mutable dedup_today : H.dedup (* identities from the current file date only *)
+  ; scratch : H.tally (* absorbs [dedup_today]'s second ingest; never reported *)
   ; mutable never_known : int
   ; mutable cross_midnight : int
   ; mutable max_buffered : int
@@ -728,6 +739,8 @@ let new_state ~reuse ~cfg =
   ; tally = H.new_tally ()
   ; dedup_date = min_int
   ; dedup = H.new_dedup ~reuse ()
+  ; dedup_today = H.new_dedup ~reuse ()
+  ; scratch = H.new_tally ()
   ; never_known = 0
   ; cross_midnight = 0
   ; max_buffered = 0
@@ -744,14 +757,22 @@ let ingest_hour st (files : (file * string list) list) =
   let rec go acc = function
     | [] -> Ok acc
     | ((f : file), lines) :: rest ->
+      (* The identity table spans two file dates, so a retransmission filed just after
+         midnight still meets the copy filed just before it (PR 43); memory stays
+         bounded by two days of identities. *)
       if f.date <> st.dedup_date
       then (
-        st.dedup_date <- f.date;
-        st.dedup <- H.new_dedup ~reuse:st.reuse ());
+        st.dedup
+        <- (if f.date = st.dedup_date + 1
+            then st.dedup_today
+            else H.new_dedup ~reuse:st.reuse ());
+        st.dedup_today <- H.new_dedup ~reuse:st.reuse ();
+        st.dedup_date <- f.date);
       let rec lines_go acc i = function
         | [] -> Ok acc
         | line :: more ->
           let rs = H.ingest ~coin:"BTC" st.tally ~dedup:st.dedup line in
+          ignore (H.ingest ~coin:"BTC" st.scratch ~dedup:st.dedup_today line);
           let rec recs acc j = function
             | [] -> Ok acc
             | r :: tl ->

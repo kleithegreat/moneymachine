@@ -183,8 +183,9 @@ type report =
     hour; an hour closes when a line of a later hour arrives, or at {!finish}. A closed
     hour is ingested in canonical order (fills, then books), so the order in which files
     or chunks were pushed changes nothing. Memory holds one hour of lines plus records
-    known after their hour. The ingest identity table restarts with each UTC file date;
-    each UTC known-time date gets fresh detector and trace state. *)
+    known after their hour. The ingest identity table holds the current and previous UTC
+    file dates, so a retransmission just across midnight is still recognised; each UTC
+    known-time date gets fresh detector and trace state. *)
 type t
 
 (** [reuse] documents composite identities as distinct fills sharing a [tid]
