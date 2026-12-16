@@ -1,0 +1,11 @@
+; Denominator waterfall for the 13F disclosure-cascade screen (thirteenf_reconcile.mli), on Thirteenf_pairs.
+
+(library
+ (name thirteenf_reconcile)
+ (modules thirteenf_reconcile)
+ (libraries thirteenf thirteenf_pairs yojson))
+
+(test
+ (name thirteenf_reconcile_test)
+ (modules thirteenf_reconcile_test)
+ (libraries thirteenf thirteenf_pairs thirteenf_reconcile support yojson))

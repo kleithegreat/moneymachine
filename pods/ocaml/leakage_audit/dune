@@ -1,0 +1,13 @@
+; Wave 21C point-in-time leakage audit over the overnight pods; see leakage_audit_test.ml.
+
+(test
+ (name leakage_audit_test)
+ (modules leakage_audit_test)
+ (libraries
+  hl_flow_shock
+  ibit_admit
+  ibit_cost
+  ibit_quotes
+  ibit_support
+  f3_input
+  f3_pit))

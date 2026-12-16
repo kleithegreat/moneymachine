@@ -38,6 +38,19 @@ An OCaml port of `ingest/terms.py`, `live.py`, `datalayer.py`, `archive.py` and 
 
 A kill is not a power cut: the page cache survives it, so these tests show the order of the writes, not that `fsync` reached the disk. Kill times are random and the seed is printed.
 
+## Handoff rehearsal
+
+[`handoff/handoff_test.ml`](../../ingest/ocaml/handoff/handoff_test.ml) (added 2026-12-15) rehearses the cutover's store handoff offline, in one disposable directory: the deployed Python recorder (`datalayer.main` itself, over synthetic feeds and `httpx.MockTransport`), then `mmingest datalayer-record` and `datalayer_crash_child`, then the Python again, as the cut and its way back would. Each side is killed with SIGKILL inside its body writes and leaves a torn tail. After every phase:
+
+- every log byte and stored body either side wrote is kept;
+- every row names a body both readers decompress to its sha256 and length;
+- both readers skip and name the same torn lines, and the other side's next row starts on its own line;
+- each side schedules from the other's rows (a feed polled within its period is not polled again);
+- the writer lock refuses the other language's recorder, and a SIGKILL releases it;
+- both readers give the same rows and last polls.
+
+It runs in the `ingest-ocaml` check, which carries the image's Python (`pythonFor`) and `ingest/{__init__,live,datalayer}.py` for it. Locally it needs `python3` with httpx, or `$MM_PYTHON`. The kill schedule's seed is printed; `HANDOFF_SEED=<seed>` reruns it (the schedule, not the processes' exact timing). It shows the store crossing the cut, not the cut itself: no image, StatefulSet, mirror or live endpoint is involved, so the plan's rehearsal Job and `accept` remain.
+
 ## Form 4 (`form4.ml`)
 
 [`form4.mli`](../../ingest/ocaml/form4.mli) parses previously fetched EDGAR full submissions and daily `form.*.idx` bodies offline. The [buying test](../../audit/context/2026-12-15-rank5-form4-blind-audit.md) compares gross non-plan open-market purchases and reporting-person counts with a structural rule that collapses duplicates, offerings, financing, bundled clusters, same-group sales and derivative hedges. Both use the same entry threshold.

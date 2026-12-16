@@ -1,0 +1,11 @@
+; Historical IBIT block admissions over detector confirmations; see ibit_admit.mli.
+
+(library
+ (name ibit_admit)
+ (modules ibit_admit)
+ (libraries hl_flow_shock))
+
+(test
+ (name ibit_admit_test)
+ (modules ibit_admit_test)
+ (libraries ibit_admit hl_flow_shock))

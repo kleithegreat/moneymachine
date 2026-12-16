@@ -445,7 +445,8 @@ let fills_of_json ~coin j =
         (Ok [])
     in
     let* () = guard_all times in
-    let seen = Hashtbl.create 16 in
+    (* Every crossed copy is kept in source order: deduplication and conflict reporting
+       happen once, on the (coin, event time, tid) identity, in {!admit_trades}. *)
     let* out =
       List.fold_left
         (fun acc f ->
@@ -453,29 +454,25 @@ let fills_of_json ~coin j =
            match member "coin" f, member "crossed" f with
            | Some (`String c), Some (`Bool true) when c = coin ->
              let* tid = req_int "fill" "tid" f in
-             if Hashtbl.mem seen tid
-             then Ok acc
-             else (
-               Hashtbl.replace seen tid ();
-               let* aggressor = parse_side "fill" f in
-               let* px = req_num "fill" "px" f in
-               let* sz = req_num "fill" "sz" f in
-               let* t = req_int "fill" "time" f in
-               if px <= 0. || sz <= 0.
-               then malformed "fill px/sz out of range"
-               else
-                 Ok
-                   (Trade
-                      { coin = c
-                      ; px
-                      ; sz
-                      ; aggressor
-                      ; event_ms = t
-                      ; receipt_ms = Some local
-                      ; tid
-                      ; tsource = Archive_fills
-                      }
-                    :: acc))
+             let* aggressor = parse_side "fill" f in
+             let* px = req_num "fill" "px" f in
+             let* sz = req_num "fill" "sz" f in
+             let* t = req_int "fill" "time" f in
+             if px <= 0. || sz <= 0.
+             then malformed "fill px/sz out of range"
+             else
+               Ok
+                 (Trade
+                    { coin = c
+                    ; px
+                    ; sz
+                    ; aggressor
+                    ; event_ms = t
+                    ; receipt_ms = Some local
+                    ; tid
+                    ; tsource = Archive_fills
+                    }
+                  :: acc)
            | Some (`String _), Some (`Bool _) -> Ok acc
            | _ -> malformed "fill: coin/crossed")
         (Ok [])
@@ -528,6 +525,190 @@ let order_by_known ~lag_ms rs =
   |> List.map snd
 ;;
 
+(* ---- Trade identity ---- *)
+
+type trade_key =
+  { kcoin : string
+  ; kevent_ms : int
+  ; ktid : int
+  }
+
+type conflict_kind =
+  | Content
+  | Event_time
+
+type conflict =
+  { key : trade_key
+  ; kind : conflict_kind
+  ; copies : trade list
+  }
+
+let trade_key tr = { kcoin = tr.coin; kevent_ms = tr.event_ms; ktid = tr.tid }
+
+(* Receipt and source are neither identity nor content: one fill may reach us from two
+   feeds. *)
+let same_copy a b =
+  a.event_ms = b.event_ms
+  && Float.equal a.px b.px
+  && Float.equal a.sz b.sz
+  && a.aggressor = b.aggressor
+;;
+
+let known0 tr =
+  match tr.receipt_ms with
+  | Some r -> max tr.event_ms r
+  | None -> max_int
+;;
+
+(* Indexed by (coin, tid), so a tid seen under a second event time is caught too. Per
+   index, one copy of each distinct (event time, content), oldest first: the copy known
+   earliest among its exact repeats. [reuse] holds composite identities documented as
+   distinct fills that share a tid: two of them may coexist under different event times.
+   Nothing else is waived. *)
+type dedup =
+  { copies_of : (string * int, trade list) Hashtbl.t
+  ; reuse : (trade_key, unit) Hashtbl.t
+  }
+
+let new_dedup ?(reuse = []) () =
+  let r = Hashtbl.create 16 in
+  List.iter (fun k -> Hashtbl.replace r k ()) reuse;
+  { copies_of = Hashtbl.create 4096; reuse = r }
+;;
+
+let dedup_size dd = Hashtbl.length dd.copies_of
+
+(* Two distinct copies of one (coin, tid) may coexist only as documented reuse: different
+   event times, both composite identities documented. Same event time with different
+   content is always a conflict. *)
+let clash dd a b =
+  if a.event_ms = b.event_ms
+  then Some Content
+  else if Hashtbl.mem dd.reuse (trade_key a) && Hashtbl.mem dd.reuse (trade_key b)
+  then None
+  else Some Event_time
+;;
+
+type admitted =
+  { fresh : trade list
+  ; conflicted : trade list
+  ; earlier : trade list
+  ; repeats : int
+  ; conflicts : conflict list
+  }
+
+(* (coin, tid) in order of first appearance, each with its copies in batch order. *)
+let by_key ts =
+  let order = ref [] in
+  let tbl = Hashtbl.create 16 in
+  List.iter
+    (fun tr ->
+       let k = tr.coin, tr.tid in
+       match Hashtbl.find_opt tbl k with
+       | Some l -> Hashtbl.replace tbl k (tr :: l)
+       | None ->
+         order := k :: !order;
+         Hashtbl.replace tbl k [ tr ])
+    ts;
+  List.rev_map (fun k -> k, List.rev (Hashtbl.find tbl k)) !order
+;;
+
+(* [l] without its first element physically equal to [x], if any. *)
+let rec remove_first x = function
+  | [] -> None
+  | y :: rest when y == x -> Some rest
+  | y :: rest -> Option.map (fun r -> y :: r) (remove_first x rest)
+;;
+
+(* Elements of [xs] that are in [keep], in [xs] order, each kept element taken once even
+   if the same value appears twice in [xs]. *)
+let take_in_order keep xs ~elt =
+  let _, out =
+    List.fold_left
+      (fun (keep, out) x ->
+         match elt x with
+         | None -> keep, x :: out
+         | Some e ->
+           (match remove_first e keep with
+            | Some keep -> keep, x :: out
+            | None -> keep, out))
+      (keep, [])
+      xs
+  in
+  List.rev out
+;;
+
+let admit_trades (dd : dedup) ts =
+  let fresh = ref []
+  and conflicted = ref []
+  and earlier = ref []
+  and repeats = ref 0
+  and conflicts = ref [] in
+  List.iter
+    (fun (k, copies) ->
+       let prior = Option.value (Hashtbl.find_opt dd.copies_of k) ~default:[] in
+       let n_prior = List.length prior in
+       (* An exact repeat known earlier than the stored copy replaces it; when the stored
+          copy came from an earlier batch, the repeat is reported in [earlier]. *)
+       let known =
+         List.fold_left
+           (fun known tr ->
+              match List.find_index (same_copy tr) known with
+              | Some i ->
+                let old = List.nth known i in
+                if known0 tr < known0 old
+                then (
+                  if i < n_prior then earlier := tr :: !earlier else incr repeats;
+                  List.mapi (fun j x -> if j = i then tr else x) known)
+                else (
+                  incr repeats;
+                  known)
+              | None -> known @ [ tr ])
+           prior
+           copies
+       in
+       Hashtbl.replace dd.copies_of k known;
+       let added = List.filteri (fun i _ -> i >= n_prior) known in
+       (* Every clash that involves a newly added copy, by kind. *)
+       let clashes_of x =
+         List.filter_map
+           (fun y -> if y == x then None else Option.map (fun c -> c, y) (clash dd x y))
+           known
+       in
+       let report kind =
+         let involved =
+           List.filter
+             (fun x ->
+                List.exists
+                  (fun a ->
+                     List.exists
+                       (fun (c, y) -> c = kind && (x == a || x == y))
+                       (clashes_of a))
+                  added)
+             known
+         in
+         match involved with
+         | first :: _ ->
+           conflicts := { key = trade_key first; kind; copies = involved } :: !conflicts
+         | [] -> ()
+       in
+       List.iter
+         (fun x ->
+            if clashes_of x = []
+            then fresh := x :: !fresh
+            else conflicted := x :: !conflicted)
+         added;
+       report Content;
+       report Event_time)
+    (by_key ts);
+  { fresh = take_in_order !fresh ts ~elt:Option.some
+  ; conflicted = take_in_order !conflicted ts ~elt:Option.some
+  ; earlier = take_in_order !earlier ts ~elt:Option.some
+  ; repeats = !repeats
+  ; conflicts = List.rev !conflicts
+  }
+;;
+
 (* ---- Ingest ---- *)
 
 type tally =
@@ -537,13 +718,26 @@ type tally =
   ; mutable malformed : int
   ; mutable ignored : int
   ; mutable dup_tid : int
+  ; mutable conflicts : conflict list
   }
 
 let new_tally () =
-  { lines = 0; records = 0; embargoed = 0; malformed = 0; ignored = 0; dup_tid = 0 }
+  { lines = 0
+  ; records = 0
+  ; embargoed = 0
+  ; malformed = 0
+  ; ignored = 0
+  ; dup_tid = 0
+  ; conflicts = []
+  }
 ;;
 
-let ingest ~coin t ~seen line =
+(* Exact repeats are dropped, unless known earlier than the copy already passed: that one
+   is passed on too, so the detector (which sees known order) keeps the earliest and the
+   read order of sources cannot delay a fill. Conflicting copies are recorded first and
+   then passed on, so the detector sees the conflict and can block on it; the replay is
+   invalid ({!replay_check}). *)
+let ingest ~coin t ~dedup line =
   t.lines <- t.lines + 1;
   match parse_line ~coin line with
   | Error (Embargoed _) ->
@@ -556,19 +750,27 @@ let ingest ~coin t ~seen line =
     t.ignored <- t.ignored + 1;
     []
   | Ok rs ->
-    List.filter
-      (function
-        | Trade tr when Hashtbl.mem seen tr.tid ->
-          t.dup_tid <- t.dup_tid + 1;
-          false
-        | Trade tr ->
-          Hashtbl.replace seen tr.tid ();
-          t.records <- t.records + 1;
-          true
-        | Book _ ->
-          t.records <- t.records + 1;
-          true)
-      rs
+    let a =
+      admit_trades
+        dedup
+        (List.filter_map
+           (function
+             | Trade tr -> Some tr
+             | Book _ -> None)
+           rs)
+    in
+    t.conflicts <- t.conflicts @ a.conflicts;
+    t.dup_tid <- t.dup_tid + a.repeats;
+    let keep =
+      take_in_order
+        (a.fresh @ a.conflicted @ a.earlier)
+        rs
+        ~elt:(function
+          | Trade tr -> Some tr
+          | Book _ -> None)
+    in
+    t.records <- t.records + List.length keep;
+    keep
 ;;
 
 (* ---- Detector ---- *)
@@ -635,12 +837,22 @@ type dtally =
   ; mutable never_known : int
   ; mutable out_of_order : int
   ; mutable bad_book : int
+  ; mutable bad_trade : int
   ; mutable stale_prior : int
   ; mutable candidates : int
   ; mutable refilled : int
   ; mutable not_aligned : int
   ; mutable no_check_book : int
+  ; mutable pending_at_end : int
+  ; mutable cross_day_prior : int
+  ; mutable cross_day_check : int
+  ; mutable day_resets : int
   ; mutable shocks : int
+  ; mutable groups : int
+  ; mutable dup_tid : int
+  ; mutable dup_conflict : int
+  ; mutable ambiguous : int
+  ; mutable conflicts : conflict list
   }
 
 type summary =
@@ -650,12 +862,31 @@ type summary =
   ; ask_usd : float
   ; s_mid : float
   ; s_spread_bps : float
+  ; s_bids : level array (* the best five, for the exact refill test *)
+  ; s_asks : level array
   }
 
-let usd side = Array.fold_left (fun a l -> a +. (l.lpx *. l.lsz)) 0. side
+(* Depth is the best [keep_levels] (five) levels, as the parser keeps them. *)
+let top side = Array.sub side 0 (min keep_levels (Array.length side))
+let usd side = Array.fold_left (fun a l -> a +. (l.lpx *. l.lsz)) 0. (top side)
+
+(* Spec §2.2-2.3: five levels per side, each finite and positive, prices strictly better
+   toward the touch (bids descending, asks ascending). Levels past the fifth are not
+   used. A book failing this is not eligible. *)
+let valid_side ~better side =
+  let side = top side in
+  let ok l = Float.is_finite l.lpx && Float.is_finite l.lsz && l.lpx > 0. && l.lsz > 0. in
+  Array.length side = keep_levels
+  && Array.for_all ok side
+  &&
+  let rec ordered i =
+    i + 1 >= Array.length side || (better side.(i).lpx side.(i + 1).lpx && ordered (i + 1))
+  in
+  ordered 0
+;;
 
 let summarize b ~known =
-  if Array.length b.bids = 0 || Array.length b.asks = 0
+  if not (valid_side ~better:( > ) b.bids && valid_side ~better:( < ) b.asks)
   then None
   else (
     let bb = b.bids.(0).lpx
@@ -673,8 +904,14 @@ let summarize b ~known =
         ; ask_usd = au
         ; s_mid = mid
         ; s_spread_bps = (ba -. bb) /. mid *. 1e4
+        ; s_bids = top b.bids
+        ; s_asks = top b.asks
         }))
 ;;
+
+(* Exported for replays that must judge books exactly as the detector does. *)
+let book_depth b = Option.map (fun s -> s.bid_usd, s.ask_usd) (summarize b ~known:0)
+let book_valid b = Option.is_some (book_depth b)
 
 (* Growable FIFO with random access from the front. *)
 module Fifo = struct
@@ -719,21 +956,109 @@ type pending =
   ; p_usd : float
   ; p_ratio : float
   ; p_opp_prior : float
+  ; p_opp_levels : level array (* prior's opposite side, for the exact refill test *)
+  ; p_prior_known : int
+  ; p_prior_event : int
   }
 
+type check_result =
+  | Confirmed
+  | Refilled
+  | Not_aligned
+  | Stale_check
+  | Cross_day_check
+  | No_book_by_deadline
+  | Cancelled_by_conflict
+  | Open_at_end
+
+type trace =
+  { trigger_ms : int
+  ; trigger_sign : int
+  ; prior_known_ms : int
+  ; prior_event_ms : int
+  ; check_known_ms : int option
+  ; check_event_ms : int option
+  ; result : check_result
+  }
+
+(* Exact sliding-window sum. The partials (Shewchuk's, non-overlapping, increasing
+   magnitude) always hold the exact sum of the entries still in the window: an entry is
+   added on push and its negation on eviction, both exactly, so an evicted trade leaves no
+   residue. Each change costs O(partials), not O(window). [total] rounds once, correctly
+   (math.fsum's final step with its half-way correction), so the result depends only on
+   the window's contents. *)
+module Exact_sum = struct
+  type t = float list
+
+  let empty = []
+
+  let add ps x0 =
+    let x, keep =
+      List.fold_left
+        (fun (x, keep) y ->
+           let a, b = if Float.abs x < Float.abs y then y, x else x, y in
+           let hi = a +. b in
+           let lo = b -. (hi -. a) in
+           hi, if lo <> 0. then lo :: keep else keep)
+        (x0, [])
+        ps
+    in
+    List.rev (if x <> 0. then x :: keep else keep)
+  ;;
+
+  let of_list xs = List.fold_left add empty xs
+
+  (* An intermediate sum overflows only with entries near [max_float]; it leaves a
+     non-finite partial, and the caller rebuilds from the window's entries. *)
+  let finite ps = List.for_all Float.is_finite ps
+
+  let total ps =
+    match List.rev ps with
+    | [] -> 0.
+    | hi :: rest ->
+      let rec go hi = function
+        | [] -> hi, 0., []
+        | y :: more ->
+          let x = hi in
+          let hi = x +. y in
+          let lo = y -. (hi -. x) in
+          if lo <> 0. then hi, lo, more else go hi more
+      in
+      let hi, lo, more = go hi rest in
+      (match more with
+       | p :: _ when (lo < 0. && p < 0.) || (lo > 0. && p > 0.) ->
+         let y = lo *. 2. in
+         let x = hi +. y in
+         if y = x -. hi then x else hi
+       | _ -> hi)
+  ;;
+end
+
+(* Records arrive one at a time but are evaluated per known-time group: every record with
+   the same known time [k] (typically one fills block) is buffered until a record known
+   later, or [flush], shows the group is complete. [sealed] is the latest completed group's
+   known time; nothing known at or before it may be added. *)
 type detector =
   { cfg : config
   ; t : dtally
   ; flow : (int * float) Fifo.t
   ; mutable flow_sum : float
+  ; mutable flow_ps : Exact_sum.t (* exact partials of [flow]'s values *)
   ; hist : summary Fifo.t
-  ; mutable last_known : int
+  ; mutable group_k : int option
+  ; mutable group : record list (* newest first *)
+  ; mutable sealed : int
   ; mutable first_known : int option
   ; mutable pending : pending option
   ; mutable cooldown_until : int
+  ; dedup : dedup
+  ; mutable ambiguous_until : int
+    (* no trigger before this: a conflicting duplicate is in the flow window *)
+  ; mutable traces : trace list (* newest first; observation only *)
+  ; mutable day : int option (* UTC day of the latest group's known time *)
   }
 
-let detector cfg =
+let detector ?(reuse = []) cfg =
   { cfg
   ; t =
       { trades = 0
@@ -741,30 +1066,70 @@ let detector cfg =
       ; never_known = 0
       ; out_of_order = 0
       ; bad_book = 0
+      ; bad_trade = 0
       ; stale_prior = 0
       ; candidates = 0
       ; refilled = 0
       ; not_aligned = 0
       ; no_check_book = 0
+      ; pending_at_end = 0
+      ; cross_day_prior = 0
+      ; cross_day_check = 0
+      ; day_resets = 0
       ; shocks = 0
+      ; groups = 0
+      ; dup_tid = 0
+      ; dup_conflict = 0
+      ; ambiguous = 0
+      ; conflicts = []
       }
   ; flow = Fifo.create ()
   ; flow_sum = 0.
+  ; flow_ps = Exact_sum.empty
   ; hist = Fifo.create ()
-  ; last_known = min_int
+  ; group_k = None
+  ; group = []
+  ; sealed = min_int
   ; first_known = None
   ; pending = None
   ; cooldown_until = min_int
+  ; dedup = new_dedup ~reuse ()
+  ; ambiguous_until = min_int
+  ; traces = []
+  ; day = None
   }
 ;;
 
 let dtally d = d.t
+let traces d = List.rev d.traces
+
+(* Record how a pending check ended. Called exactly where its counter is bumped. *)
+let note d p ?check result =
+  d.traces
+  <- { trigger_ms = p.p_trigger
+     ; trigger_sign = p.p_sign
+     ; prior_known_ms = p.p_prior_known
+     ; prior_event_ms = p.p_prior_event
+     ; check_known_ms = Option.map (fun s -> s.s_known) check
+     ; check_event_ms = Option.map (fun s -> s.s_event) check
+     ; result
+     }
+     :: d.traces
+;;
 
 (* Keep only the latest summary known by [p] and those after it: [p] never decreases. *)
 let evict_hist d p =
   while Fifo.length d.hist >= 2 && (Fifo.get d.hist 1).s_known <= p do
     Fifo.drop d.hist
   done
+;;
+
+(* A book belongs to trigger [u]'s UTC day only if both its event and known times do. The
+   detector itself never resets at midnight (see the mli); this guard only removes
+   confirmations, so behaviour within one day is unchanged. *)
+let same_utc_day s u =
+  let day t = floor_div t day_ms in
+  day s.s_event = day u && day s.s_known = day u
 ;;
 
 let prior d p =
@@ -775,12 +1140,43 @@ let prior d p =
     if s.s_known <= p && p - s.s_event <= d.cfg.stale_ms then Some s else None)
 ;;
 
+(* Sum of floats with no intermediate rounding (Shewchuk's partials, as in Python's
+   math.fsum), rounded once and correctly at the end: offsetting values cancel exactly
+   whatever their size or order. Same rule as the window total. *)
+let fsum xs = Exact_sum.total (Exact_sum.of_list xs)
+
+(* [flow_sum] is always the correctly rounded exact sum of the entries still in the
+   window, updated whenever the window changes. A plain running sum would keep an evicted
+   entry's rounding residue, so a trade that has left the window could still move the
+   [min_usd] gate; the exact partials keep none. *)
+let refold_flow d =
+  if not (Exact_sum.finite d.flow_ps)
+  then
+    d.flow_ps
+    <- Exact_sum.of_list
+         (List.init (Fifo.length d.flow) (fun i -> snd (Fifo.get d.flow i)));
+  d.flow_sum <- Exact_sum.total d.flow_ps
+;;
+
 let evict_flow d k =
+  let dropped = ref false in
   while Fifo.length d.flow > 0 && fst (Fifo.get d.flow 0) <= k - d.cfg.window_ms do
-    d.flow_sum <- d.flow_sum -. snd (Fifo.get d.flow 0);
-    Fifo.drop d.flow
+    d.flow_ps <- Exact_sum.add d.flow_ps (-.snd (Fifo.get d.flow 0));
+    Fifo.drop d.flow;
+    dropped := true
   done;
-  if Fifo.length d.flow = 0 then d.flow_sum <- 0.
+  if !dropped then refold_flow d
+;;
+
+(* Spec §2.1 values are [px * sz] of real prints: a price or size that is not finite and
+   positive, or a value that overflows, is not one and is refused before deduplication.
+   No size cap: an absurd but finite print is summed exactly ({!fsum}). *)
+let trade_ok tr =
+  Float.is_finite tr.px
+  && Float.is_finite tr.sz
+  && tr.px > 0.
+  && tr.sz > 0.
+  && Float.is_finite (tr.px *. tr.sz)
 ;;
 
 let maybe_trigger d k =
@@ -794,12 +1190,16 @@ let maybe_trigger d k =
     d.pending = None
     && k >= d.cooldown_until
     && warm
+    && Float.is_finite d.flow_sum
     && Float.abs d.flow_sum >= c.min_usd
     && d.flow_sum <> 0.
   then (
     let sign = if d.flow_sum > 0. then 1 else -1 in
     match prior d (k - c.window_ms) with
+    | _ when k < d.ambiguous_until -> d.t.ambiguous <- d.t.ambiguous + 1
     | None -> d.t.stale_prior <- d.t.stale_prior + 1
+    | Some pr when not (same_utc_day pr k) ->
+      d.t.cross_day_prior <- d.t.cross_day_prior + 1
     | Some pr ->
       let opp = if sign > 0 then pr.ask_usd else pr.bid_usd in
       let ratio = Float.abs d.flow_sum /. opp in
@@ -813,7 +1213,51 @@ let maybe_trigger d k =
              ; p_usd = d.flow_sum
              ; p_ratio = ratio
              ; p_opp_prior = opp
+             ; p_opp_levels = (if sign > 0 then pr.s_asks else pr.s_bids)
+             ; p_prior_known = pr.s_known
+             ; p_prior_event = pr.s_event
              }))
+;;
+
+(* Spec §2.3 and Kevin's ruling: a check confirms only if D_opp(b1) < 0.80 D_opp(b0),
+   strictly; exactly 0.80 is replenished. Depths are sums of decimal exchange quantities,
+   so the test is decided on those decimals exactly, with no tolerance: each price and size
+   is read back as the shortest decimal that parses to the same float (the exchange's own
+   string whenever it has at most 15 significant digits), and the products, sums and the
+   comparison are exact rationals. [refill_frac] is read the same way (0.8 is 4/5). *)
+let decimal x =
+  let rec go p =
+    let s = Printf.sprintf "%.*e" (p - 1) x in
+    if p >= 17 || Float.equal (float_of_string s) x then s else go (p + 1)
+  in
+  let s = go 1 in
+  let i = String.index s 'e' in
+  let mant = String.sub s 0 i in
+  let ex = String.sub s (i + 1) (String.length s - i - 1) in
+  let ex =
+    int_of_string (if ex.[0] = '+' then String.sub ex 1 (String.length ex - 1) else ex)
+  in
+  let frac =
+    match String.index_opt mant '.' with
+    | Some j -> String.length mant - j - 1
+    | None -> 0
+  in
+  let z = Z.of_string (String.concat "" (String.split_on_char '.' mant)) in
+  let e = ex - frac in
+  if e >= 0
+  then Q.of_bigint (Z.mul z (Z.pow (Z.of_int 10) e))
+  else Q.make z (Z.pow (Z.of_int 10) (-e))
+;;
+
+let exact_depth side =
+  Array.fold_left
+    (fun a l -> Q.add a (Q.mul (decimal l.lpx) (decimal l.lsz)))
+    Q.zero
+    (top side)
+;;
+
+let depleted c ~opp ~prior =
+  Q.lt (exact_depth opp) (Q.mul (decimal c.refill_frac) (exact_depth prior))
 ;;
 
 let resolve d k s =
@@ -821,25 +1265,35 @@ let resolve d k s =
   match d.pending with
   | Some p when k >= p.p_trigger + c.refill_ms ->
     d.pending <- None;
-    if k - s.s_event > c.stale_ms
+    if not (same_utc_day s p.p_trigger)
+    then (
+      d.t.cross_day_check <- d.t.cross_day_check + 1;
+      note d p ~check:s Cross_day_check;
+      None)
+    else if k - s.s_event > c.stale_ms
     then (
       d.t.no_check_book <- d.t.no_check_book + 1;
+      note d p ~check:s Stale_check;
       None)
     else (
       let opp, same =
         if p.p_sign > 0 then s.ask_usd, s.bid_usd else s.bid_usd, s.ask_usd
       in
       let imb = (same -. opp) /. (same +. opp) in
-      if not (opp < c.refill_frac *. p.p_opp_prior)
+      let opp_levels = if p.p_sign > 0 then s.s_asks else s.s_bids in
+      if not (depleted c ~opp:opp_levels ~prior:p.p_opp_levels)
       then (
         d.t.refilled <- d.t.refilled + 1;
+        note d p ~check:s Refilled;
         None)
       else if imb < c.imbalance_min
       then (
         d.t.not_aligned <- d.t.not_aligned + 1;
+        note d p ~check:s Not_aligned;
         None)
       else (
         d.t.shocks <- d.t.shocks + 1;
+        note d p ~check:s Confirmed;
         d.cooldown_until <- k + c.cooldown_ms;
         Some
           { decision_ms = k
@@ -856,54 +1310,221 @@ let resolve d k s =
   | _ -> None
 ;;
 
+let signed_usd tr =
+  let sgn =
+    match tr.aggressor with
+    | Buy -> 1.
+    | Sell -> -1.
+  in
+  sgn *. tr.px *. tr.sz
+;;
+
+(* Books keep their chronological source order: by event time, ties in arrival order
+   (never by content). Trades are put in a canonical order (identity, then content) so
+   input order cannot change which copy is kept or the float sum order. *)
+let order_books bs = List.stable_sort (fun a b -> compare a.bevent_ms b.bevent_ms) bs
+
+let order_trades ts =
+  List.stable_sort (fun a b -> compare (trade_key a, a) (trade_key b, b)) ts
+;;
+
+(* {!admit_trades} on one group. Exact repeats, here or earlier, are dropped. A conflict
+   is recorded, then every copy not already admitted is dropped and the whole flow window
+   becomes ambiguous: no copy can be chosen without guessing, and dropping one side could
+   manufacture a one-sided flow. An admitted copy stays (the past is not rewritten).
+   Returns the admitted trades and whether a conflict was seen. *)
+let admit d ts =
+  let a = admit_trades d.dedup ts in
+  d.t.conflicts <- d.t.conflicts @ a.conflicts;
+  (* Groups arrive in known order, so an [earlier] copy is just another repeat here. *)
+  d.t.dup_tid <- d.t.dup_tid + a.repeats + List.length a.earlier;
+  d.t.dup_conflict <- d.t.dup_conflict + List.length a.conflicted;
+  a.fresh, a.conflicts <> []
+;;
+
+(* One complete known-time group. Books first: a confirmation answers a trigger from an
+   earlier group (it needs [k >= trigger + refill_ms]), never one raised at [k]. Then the
+   group's trades enter the flow as one entry and the trigger is evaluated once, on the
+   net flow of everything known by [k]. *)
+(* Spec §3.1, reset at UTC midnight, on known time (what the detector can know): when a
+   group is known on a later UTC day, a pending check is dropped as at {!finish}, and the
+   flow window, book history, warm-up, cooldown and conflict block start over, exactly as
+   a fresh detector per UTC day would. Deduplication alone carries over: identities with
+   an event time on the previous UTC date or later are kept, so a late copy of a
+   pre-midnight print is still caught, and older ones are dropped to bound memory. *)
+let new_day d today =
+  (match d.pending with
+   | Some p ->
+     d.pending <- None;
+     d.t.pending_at_end <- d.t.pending_at_end + 1;
+     note d p Open_at_end
+   | None -> ());
+  while Fifo.length d.flow > 0 do
+    Fifo.drop d.flow
+  done;
+  d.flow_ps <- Exact_sum.empty;
+  d.flow_sum <- 0.;
+  while Fifo.length d.hist > 0 do
+    Fifo.drop d.hist
+  done;
+  d.first_known <- None;
+  d.cooldown_until <- min_int;
+  d.ambiguous_until <- min_int;
+  d.t.day_resets <- d.t.day_resets + 1;
+  let keep_from = (today - 1) * day_ms in
+  Hashtbl.filter_map_inplace
+    (fun _ ts ->
+       match List.filter (fun t -> t.event_ms >= keep_from) ts with
+       | [] -> None
+       | l -> Some l)
+    d.dedup.copies_of
+;;
+
+let process_group d k rs =
+  let today = floor_div k day_ms in
+  (match d.day with
+   | Some dy when today > dy -> new_day d today
+   | _ -> ());
+  d.day <- Some today;
+  d.t.groups <- d.t.groups + 1;
+  if d.first_known = None then d.first_known <- Some k;
+  (match d.pending with
+   | Some p when k > p.p_trigger + d.cfg.refill_ms + d.cfg.stale_ms ->
+     d.pending <- None;
+     d.t.no_check_book <- d.t.no_check_book + 1;
+     note d p No_book_by_deadline
+   | _ -> ());
+  evict_hist d (k - d.cfg.window_ms);
+  evict_flow d k;
+  let books, trades =
+    List.partition_map
+      (function
+        | Book b -> Left b
+        | Trade t -> Right t)
+      rs
+  in
+  let shock =
+    List.fold_left
+      (fun acc b ->
+         d.t.books <- d.t.books + 1;
+         match summarize b ~known:k with
+         | None ->
+           d.t.bad_book <- d.t.bad_book + 1;
+           acc
+         | Some s ->
+           Fifo.push d.hist s;
+           let r = resolve d k s in
+           if acc = None then r else acc)
+      None
+      (order_books books)
+  in
+  d.t.trades <- d.t.trades + List.length trades;
+  let trades, bad = List.partition trade_ok trades in
+  d.t.bad_trade <- d.t.bad_trade + List.length bad;
+  let kept, conflict = admit d (order_trades trades) in
+  if conflict
+  then (
+    d.ambiguous_until <- max d.ambiguous_until (k + d.cfg.window_ms);
+    match d.pending with
+    | Some p ->
+      d.pending <- None;
+      d.t.ambiguous <- d.t.ambiguous + 1;
+      note d p Cancelled_by_conflict
+    | None -> ());
+  (match kept with
+   | [] -> ()
+   | ts ->
+     (* one entry per trade, so the window total is exact across groups too *)
+     List.iter
+       (fun tr ->
+          let v = signed_usd tr in
+          Fifo.push d.flow (k, v);
+          d.flow_ps <- Exact_sum.add d.flow_ps v)
+       ts;
+     refold_flow d;
+     maybe_trigger d k);
+  shock
+;;
+
+let close_group d =
+  match d.group_k with
+  | None -> None
+  | Some k ->
+    let rs = List.rev d.group in
+    d.group_k <- None;
+    d.group <- [];
+    d.sealed <- k;
+    process_group d k rs
+;;
+
 let step d r =
   match known_ms ~lag_ms:d.cfg.lag_ms r with
   | None ->
     d.t.never_known <- d.t.never_known + 1;
     None
-  | Some k when k < d.last_known ->
-    d.t.out_of_order <- d.t.out_of_order + 1;
-    None
   | Some k ->
-    d.last_known <- k;
-    if d.first_known = None then d.first_known <- Some k;
-    (match d.pending with
-     | Some p when k > p.p_trigger + d.cfg.refill_ms + d.cfg.stale_ms ->
-       d.pending <- None;
-       d.t.no_check_book <- d.t.no_check_book + 1
-     | _ -> ());
-    evict_hist d (k - d.cfg.window_ms);
-    evict_flow d k;
-    (match r with
-     | Book b ->
-       d.t.books <- d.t.books + 1;
-       (match summarize b ~known:k with
-        | None ->
-          d.t.bad_book <- d.t.bad_book + 1;
-          None
-        | Some s ->
-          Fifo.push d.hist s;
-          resolve d k s)
-     | Trade tr ->
-       d.t.trades <- d.t.trades + 1;
-       let sgn =
-         match tr.aggressor with
-         | Buy -> 1.
-         | Sell -> -1.
-       in
-       let v = sgn *. tr.px *. tr.sz in
-       Fifo.push d.flow (k, v);
-       d.flow_sum <- d.flow_sum +. v;
-       maybe_trigger d k;
+    (match d.group_k with
+     | _ when k <= d.sealed ->
+       d.t.out_of_order <- d.t.out_of_order + 1;
+       None
+     | Some g when k < g ->
+       d.t.out_of_order <- d.t.out_of_order + 1;
+       None
+     | Some g when k = g ->
+       d.group <- r :: d.group;
+       None
+     | Some _ ->
+       let shock = close_group d in
+       d.group_k <- Some k;
+       d.group <- [ r ];
+       shock
+     | None ->
+       d.group_k <- Some k;
+       d.group <- [ r ];
        None)
 ;;
 
-let detect cfg rs =
-  let d = detector cfg in
+let flush d = close_group d
+
+(* End of replay: the open group first (it can still confirm or raise a check). A check
+   left pending then can never confirm, so it is counted apart from [no_check_book] and
+   dropped. [flush] alone is a chunk boundary and keeps it. *)
+let finish d =
+  let shock = close_group d in
+  (match d.pending with
+   | Some p ->
+     d.pending <- None;
+     d.t.pending_at_end <- d.t.pending_at_end + 1;
+     note d p Open_at_end
+   | None -> ());
+  shock
+;;
+
+let identities d = dedup_size d.dedup
+
+let replay_check (it : tally) (dt : dtally) =
+  match it.conflicts @ dt.conflicts with
+  | [] -> Ok ()
+  | cs -> Error cs
+;;
+
+let run ?reuse cfg rs =
+  let d = detector ?reuse cfg in
   let n_never = List.length (List.filter (fun r -> known_ms ~lag_ms:0 r = None) rs) in
   d.t.never_known <- n_never;
   let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
+  let last = Option.to_list (finish d) in
+  shocks @ last, d
+;;
+
+let detect ?reuse cfg rs =
+  let shocks, d = run ?reuse cfg rs in
   shocks, d.t
+;;
+
+let detect_traced ?reuse cfg rs =
+  let shocks, d = run ?reuse cfg rs in
+  shocks, d.t, traces d
 ;;
 
 (* ---- Sessions and cadence ---- *)

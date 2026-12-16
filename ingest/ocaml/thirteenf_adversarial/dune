@@ -1,0 +1,26 @@
+; Generated adversarial fixtures for the 13F libraries (wiki/systems/adversarial-fixtures.md). Synthetic only;
+; known open defects print XFAIL and fail the run only with ADV_STRICT set.
+
+(library
+ (name adv13f)
+ (modules adv13f))
+
+(test
+ (name adv_13f_ingest_test)
+ (modules adv_13f_ingest_test)
+ (libraries adv13f thirteenf))
+
+(test
+ (name adv_13f_pairs_test)
+ (modules adv_13f_pairs_test)
+ (libraries adv13f thirteenf thirteenf_pairs))
+
+(test
+ (name adv_13f_family_test)
+ (modules adv_13f_family_test)
+ (libraries adv13f thirteenf thirteenf_family))
+
+(test
+ (name adv_13f_reconcile_test)
+ (modules adv_13f_reconcile_test)
+ (libraries adv13f thirteenf thirteenf_pairs thirteenf_reconcile))

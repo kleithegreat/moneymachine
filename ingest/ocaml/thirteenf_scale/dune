@@ -1,0 +1,28 @@
+; Synthetic scale, streaming and equivalence checks for ../thirteenf (20G). Synthetic inputs only.
+; bench13f is a benchmark and never runs in @runtest; scale_test stays at test-suite sizes.
+
+(library
+ (name thirteenf_scale)
+ (wrapped false)
+ (modules synth13f pipeline13f)
+ (libraries thirteenf yojson))
+
+(executable
+ (name gen13f)
+ (public_name gen13f)
+ (package mmingest)
+ (modules gen13f)
+ (libraries thirteenf_scale))
+
+(executable
+ (name bench13f)
+ (public_name bench13f)
+ (package mmingest)
+ (modules bench13f)
+ (libraries thirteenf_scale thirteenf digestif.c unix yojson))
+
+(test
+ (name scale_test)
+ (modules scale_test)
+ (deps ../thirteenf/mm13f.exe bench13f.exe)
+ (libraries thirteenf_scale thirteenf support digestif.c unix yojson))
