@@ -168,16 +168,26 @@ let embargo_utc =
 ;;
 
 (* The [Filing_day] clock's time for a [YYYY-MM-DD] date: its day number times 86,400, a date label rather than
-   an instant, so that [n * 86400] is exactly [n] calendar days whatever the daylight-saving changes between. *)
+   an instant, so that [n * 86400] is exactly [n] calendar days whatever the daylight-saving changes between.
+   Only a real calendar date written exactly as [YYYY-MM-DD] is read: "2025-09-31" is [None], never 2025-10-01. *)
 let filing_day_label s =
-  try
-    Scanf.sscanf s "%4d-%2d-%2d%!" (fun y m d -> Some (days_from_civil y m d * 86400))
-  with
-  | Scanf.Scan_failure _ | Failure _ | End_of_file -> None
+  match T.parse_date s with
+  | Some iso when iso = s ->
+    Scanf.sscanf iso "%4d-%2d-%2d" (fun y m d -> Some (days_from_civil y m d * 86400))
+  | _ -> None
 ;;
 
+let embargo_label = Option.get (filing_day_label T.embargo_start)
+
+(* The filing date is compared as a parsed day, in any spelling {!T.parse_date} reads, never as a string ("30-SEP-2025"
+   sorts after "2026-11-01"). A date no spelling reads is excluded by [build] and never read. *)
 let refuse_protected (d : disclosure) =
-  if d.sub.filing_date >= T.embargo_start || d.sub.availability.hi >= embargo_utc
+  let date_protected =
+    match T.parse_date d.sub.filing_date with
+    | Some iso -> Option.get (filing_day_label iso) >= embargo_label
+    | None -> false
+  in
+  if date_protected || d.sub.availability.hi >= embargo_utc
   then
     raise
       (T.Fatal
@@ -481,16 +491,14 @@ let build config ~(families : families) disclosures =
   let placed =
     List.filter_map
       (fun (d : disclosure) ->
-         match d.issuer with
-         | None -> exclude d Unmapped_cusip
-         | Some issuer ->
+         match d.issuer, filing_day_label d.sub.filing_date with
+         | None, _ -> exclude d Unmapped_cusip
+         | Some _, None -> exclude d Filing_day_unconvertible
+         | Some issuer, Some label ->
            (match config.clock with
             | Known_at ->
               Some (issuer, { d; lo = d.sub.availability.lo; hi = d.sub.availability.hi })
-            | Filing_day ->
-              (match filing_day_label d.sub.filing_date with
-               | Some t -> Some (issuer, { d; lo = t; hi = t })
-               | None -> exclude d Filing_day_unconvertible)))
+            | Filing_day -> Some (issuer, { d; lo = label; hi = label })))
       disclosures
   in
   let by_issuer =
@@ -809,15 +817,23 @@ let parse_percent s =
   | _ -> bad ()
 ;;
 
+let max_denominator = 10_000_000
+
 let consistent_numerators ~percent ~denominator =
-  if denominator <= 0
+  if denominator <= 0 || denominator > max_denominator
   then invalid_arg "Thirteenf_pairs.consistent_numerators: denominator";
   let p, d = parse_percent percent in
   let scale = int_of_float (10. ** float_of_int d) in
-  (* |100 m / n - p / scale| <= 1 / (2 scale)  <=>  |200 scale m - 2 p n| <= n *)
-  List.filter
-    (fun m -> abs ((200 * scale * m) - (2 * p * denominator)) <= denominator)
-    (List.init (denominator + 1) Fun.id)
+  (* No count out of [n] is more than 100%, and rounding within half a unit cannot carry a percentage above 100 at
+     the string's own precision (m = n gives [n (2p - 200 scale)], even and so > n once p > 100 scale). Checking
+     this first keeps [p <= 100 scale <= 10^11], so both products below stay under 2 * 10^18. *)
+  if p > 100 * scale
+  then []
+  else
+    (* |100 m / n - p / scale| <= 1 / (2 scale)  <=>  |200 scale m - 2 p n| <= n *)
+    List.filter
+      (fun m -> abs ((200 * scale * m) - (2 * p * denominator)) <= denominator)
+      (List.init (denominator + 1) Fun.id)
 ;;
 
 (* --- Report JSON --------------------------------------------------------------------------------------- *)
