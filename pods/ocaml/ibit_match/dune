@@ -3,7 +3,7 @@
 (library
  (name ibit_match)
  (modules ibit_match)
- (libraries hl_flow_shock ibit_admit ibit_support))
+ (libraries hl_flow_shock ibit_admit ibit_support zarith))
 
 (test
  (name ibit_match_test)

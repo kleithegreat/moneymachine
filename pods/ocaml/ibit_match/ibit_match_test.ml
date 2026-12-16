@@ -16,6 +16,10 @@ let check name ok =
     Printf.printf "FAIL %s\n" name)
 ;;
 
+(* One-level book side worth [x] USD, and a five-level one at price [x], size 1 each. *)
+let side x = [| { lpx = x; lsz = 1. } |]
+let side5 x = Array.init 5 (fun _ -> { lpx = x; lsz = 1. })
+
 let get = function
   | Ok x -> x
   | Error _ -> failwith "unexpected Error"
@@ -60,8 +64,8 @@ let test_exact () =
     ; ssign = A.Up
     ; flow_usd = 1.
     ; ratio = 1.
-    ; opp_prior = 100.
-    ; opp_now = 80.
+    ; opp_prior = side 100.
+    ; opp_now = side 80.
     ; fresh = true
     ; aligned = true
     }
@@ -69,40 +73,90 @@ let test_exact () =
   check "ratio exactly 0.80 is replenished" (label s = Replenished);
   check
     "ratio just under 0.80 is depleted"
-    (label { s with opp_now = Float.pred 80. } = Depleted);
+    (label { s with opp_now = side (Float.pred 80.) } = Depleted);
   check
     "ratio one rounding step above 0.80 is replenished"
-    (label { s with opp_now = Float.succ 80. } = Replenished);
+    (label { s with opp_now = side (Float.succ 80.) } = Replenished);
   check
     "non-integer depths at exactly 0.80 are replenished"
-    (label { s with opp_now = 0.5; opp_prior = 0.625 } = Replenished);
-  (* The boundary is the exact rational 4/5, with no tolerance band. Here the rounded
-     product 0.8 x prior is itself just below 4/5 x prior, so a rule that compares against
-     that product would call this depth replenished; the exact rule calls it depleted. *)
+    (label { s with opp_now = side 0.5; opp_prior = side 0.625 } = Replenished);
+  (* The rounded product 0.8 x prior is just below 4/5 x prior here, so a rule that
+     compares against that product would call this depth replenished; the exact rule, and
+     PR 19's detector on the same case, call it depleted. *)
   let b = 0x1.43d70a3d70a26p+1 in
-  let a = 0.8 *. b in
   check
     "label uses exact 4/5, not the rounded product 0.8 x prior"
-    (label { s with opp_now = a; opp_prior = b } = Depleted && not (a < 0.8 *. b));
-  check "zero refill is depleted" (label { s with opp_now = 0. } = Depleted);
-  (* Exact rational cross-check near the 0.80 boundary. *)
+    (label { s with opp_now = side5 (0.8 *. b); opp_prior = side5 b } = Depleted);
+  check "zero refill is depleted" (label { s with opp_now = [||] } = Depleted);
+  (* PR 19's own fixture (hl_flow_shock_test, asks_prior/asks_check at 4321aca): every
+     check size is 0.80 of the prior size in decimal, so the depths are exactly 4/5, but
+     the float sums land just below 4/5. The detector calls this replenished; so must the
+     label. *)
+  let lv lpx lsz = { lpx; lsz } in
+  let asks_prior =
+    [| lv 1018.53 9.720
+     ; lv 1026.15 8.740
+     ; lv 1041.45 6.365
+     ; lv 1079.74 6.250
+     ; lv 1091.42 0.110
+    |]
+  and asks_check =
+    [| lv 1018.53 7.776
+     ; lv 1026.15 6.992
+     ; lv 1041.45 5.092
+     ; lv 1079.74 5.000
+     ; lv 1091.42 0.088
+    |]
+  in
+  let fsum = Array.fold_left (fun a l -> a +. (l.lpx *. l.lsz)) 0. in
+  check
+    "decimal 4/5 book whose float sums fall below 4/5 is replenished (as PR 19)"
+    (Float.fma 5. (fsum asks_check) (-4. *. fsum asks_prior) < 0.
+     && label { s with opp_now = asks_check; opp_prior = asks_prior } = Replenished);
+  let scale f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
+  let first_pred =
+    Array.mapi
+      (fun i l -> if i = 0 then { l with lsz = Float.pred l.lsz } else l)
+      asks_check
+  in
+  let lab now = label { s with opp_now = now; opp_prior = asks_prior } in
+  check
+    "PR 19 cases: 0.79 and one size step below depleted, 0.81 and equal replenished"
+    (lab (scale 0.79) = Depleted
+     && lab first_pred = Depleted
+     && lab (scale 0.81) = Replenished
+     && lab asks_prior = Replenished);
+  check
+    "depth uses the best five levels only"
+    (label
+       { s with
+         opp_now = Array.append asks_check [| lv 2000. 100. |]
+       ; opp_prior = Array.append asks_prior [| lv 1. 1. |]
+       }
+     = Replenished
+     && label { s with opp_now = Array.sub asks_check 0 4; opp_prior = asks_prior }
+        = Depleted);
+  (* Exact decimal cross-check: random two-decimal prices and three-decimal sizes, with the
+     check at 0.80 of the prior in decimal (size x 4/5 exact in thousandths), or one
+     thousandth either side. *)
   Random.init 19;
   let agree = ref true in
-  for _ = 1 to 20_000 do
-    let b = Random.float 1e7 +. 1e-3 in
-    let a =
-      match Random.int 3 with
-      | 0 -> 0.8 *. b
-      | 1 -> Float.succ (0.8 *. b)
-      | _ -> Float.pred (0.8 *. b)
+  for _ = 1 to 2_000 do
+    let px () =
+      float_of_string (Printf.sprintf "%d.%02d" (1000 + Random.int 200) (Random.int 100))
     in
-    let exact =
-      Q.lt (Q.mul (Q.of_int 5) (Q.of_float a)) (Q.mul (Q.of_int 4) (Q.of_float b))
+    let pxs = Array.init 5 (fun _ -> px ()) in
+    let k = Array.init 5 (fun _ -> 5 * (1 + Random.int 2000)) in
+    let shift = Random.int 3 - 1 in
+    let th n = float_of_string (Printf.sprintf "%d.%03d" (n / 1000) (n mod 1000)) in
+    let prior = Array.mapi (fun i p -> lv p (th k.(i))) pxs in
+    let now =
+      Array.mapi (fun i p -> lv p (th ((k.(i) * 4 / 5) + if i = 0 then shift else 0))) pxs
     in
-    let l = label { s with opp_now = a; opp_prior = b } in
-    if exact <> (l = Depleted) then agree := false
+    let l = label { s with opp_now = now; opp_prior = prior } in
+    if l <> if shift < 0 then Depleted else Replenished then agree := false
   done;
-  check "label agrees with exact rationals on 20,000 near-boundary pairs" !agree
+  check "label decides 2,000 decimal books at and beside 0.80 exactly" !agree
 ;;
 
 let test_features () =
@@ -171,8 +225,8 @@ let test_features () =
     ; ssign = A.Up
     ; flow_usd = 4e6
     ; ratio = 32.
-    ; opp_prior = 10.
-    ; opp_now = 1.
+    ; opp_prior = side 10.
+    ; opp_now = side 1.
     ; fresh = true
     ; aligned = true
     }
@@ -231,8 +285,8 @@ let test_decision_time_bin () =
     ; ssign = A.Up
     ; flow_usd = 4e6
     ; ratio = 20.
-    ; opp_prior = 100.
-    ; opp_now = 10.
+    ; opp_prior = side 100.
+    ; opp_now = side 10.
     ; fresh = true
     ; aligned = true
     }
@@ -321,8 +375,8 @@ let trig ?(fresh = true) ?(aligned = true) ?(flow = 4e6) ?(ratio = 20.) ?(now = 
   ; ssign = A.Up
   ; flow_usd = flow
   ; ratio
-  ; opp_prior = 100.
-  ; opp_now = now
+  ; opp_prior = side 100.
+  ; opp_now = side now
   ; fresh
   ; aligned
   }
@@ -368,7 +422,11 @@ let test_shadow () =
     (shadow Anchor_check [ trig 1 t0; trig 2 (t0 - 1) ] = Error (Shadow_unsorted 2));
   check
     "nonpositive depth is an error"
-    (shadow Anchor_check [ { (trig 1 t0) with opp_prior = 0. } ]
+    (shadow Anchor_check [ { (trig 1 t0) with opp_prior = side 0. } ]
+     = Error (Bad_structural 1));
+  check
+    "empty prior side is an error"
+    (shadow Anchor_check [ { (trig 1 t0) with opp_prior = [||] } ]
      = Error (Bad_structural 1))
 ;;
 
@@ -379,15 +437,15 @@ let s_ev ?(ratio = 20.) ?(flow = 4e6) sid d =
   ; ssign = A.Up
   ; flow_usd = flow
   ; ratio
-  ; opp_prior = 100.
-  ; opp_now = 40.
+  ; opp_prior = side 100.
+  ; opp_now = side 40.
   ; fresh = true
   ; aligned = true
   }
 ;;
 
 let r_ev ?(ratio = 20.) ?(flow = 4e6) sid d =
-  { (s_ev ~ratio ~flow sid d) with opp_now = 95. }
+  { (s_ev ~ratio ~flow sid d) with opp_now = side 95. }
 ;;
 
 let pt t = { t; sign = A.Up; bin = Some 3 }
@@ -577,7 +635,9 @@ let test_isolation () =
   let r = [ r_ev 10 r10 ~ratio:20.; r_ev 11 r11 ~ratio:39. ] in
   let one s = List.hd (run ~b0 ~b1 ~r [ s ]).results in
   let a = one (s_ev 1 d) in
-  let z = one { (s_ev 1 d ~ratio:38. ~flow:3.1e6) with opp_prior = 9e9; opp_now = 1. } in
+  let z =
+    one { (s_ev 1 d ~ratio:38. ~flow:3.1e6) with opp_prior = side 9e9; opp_now = side 1. }
+  in
   check "baseline matches ignore S depth, ratio and flow" (a.b0 = z.b0 && a.b1 = z.b1);
   check
     "R matching uses flow and ratio"

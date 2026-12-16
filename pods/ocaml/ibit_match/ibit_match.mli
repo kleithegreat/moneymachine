@@ -153,9 +153,16 @@ val policy
 
 (** {1 Structural checks and the shadow cohort (19E)} *)
 
+(** One price level of a book side, as the exchange reports it (PR 19's
+    [Hl_flow_shock.level]). *)
+type level =
+  { lpx : float
+  ; lsz : float
+  }
+
 (** One detector trigger and its definitive first check, from the registered detector's
-    check stage. [flow_usd] is [|F(u)|], [ratio] is [Q(u)], depths are top-5 opposing USD
-    at [b_0] and [b_1]. [fresh]: a structurally valid check known in [\[u+10 s, u+16 s\]]
+    check stage. [flow_usd] is [|F(u)|], [ratio] is [Q(u)], [opp_prior] and [opp_now] are the opposing
+    side's levels, best first, at [b_0] and [b_1]; depth is the best five levels' USD. [fresh]: a structurally valid check known in [\[u+10 s, u+16 s\]]
     aged at most 6 s; [aligned]: its aligned imbalance is at least 0.20. *)
 type structural =
   { sid : int
@@ -164,21 +171,21 @@ type structural =
   ; ssign : Ibit_admit.sign
   ; flow_usd : float
   ; ratio : float
-  ; opp_prior : float
-  ; opp_now : float
+  ; opp_prior : level array
+  ; opp_now : level array
   ; fresh : bool
   ; aligned : bool
   }
 
 type label =
-  | Depleted (** [opp_now < 0.80 opp_prior]: S-like *)
-  | Replenished (** [opp_now >= 0.80 opp_prior], equality included: R *)
+  | Depleted (** depth of [opp_now] < 0.80 depth of [opp_prior]: S-like *)
+  | Replenished (** depth of [opp_now] >= 0.80 depth of [opp_prior], equality: R *)
 
-(** Exact: the sign of [5 opp_now - 4 opp_prior] with one rounding (fused multiply-add),
-    so the boundary is the rational 4/5 of the given depths, with no tolerance band.
-    Strictly below is [Depleted]; exactly 0.80 is [Replenished]. This is not the same as
-    comparing against the rounded product [0.8 *. opp_prior], which can sit one rounding
-    step either side of 4/5. *)
+(** Exact on the exchange's decimals, the same rule as PR 19's [Hl_flow_shock.depleted]:
+    each price and size is read as the shortest decimal that parses to the same float,
+    and the best-five depths and the 4/5 comparison are exact rationals, with no
+    tolerance. Strictly below 0.80 is [Depleted]; exactly 0.80 is [Replenished], even
+    where the float sums of an exactly-4/5 book land just below. *)
 val label : structural -> label
 
 val shadow_cooldown_ms : int
