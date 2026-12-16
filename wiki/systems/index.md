@@ -9,6 +9,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Research reserves | [Wikimedia attention density falsifier (22E)](wiki-attention.md) |
 | Source contracts | [Source manifests](manifests.md) |
 | Ingest in OCaml | [Port of the data layer, terms and archive reader](ingest-ocaml.md) · [13F ingest at scale](thirteenf-scale.md) |
+| Adversarial tests | [Generated pod fixtures](adversarial-fixtures.md) |
 | Forecasts | [Ledger, clocks, and cross-runtime hashes](ledger.md) |
 | Historical IBIT (H-1) | [Desktop source-only handoff](ibit-handoff.md) |
 | Historical IBIT (H-1) | [Offline rehearsal and verdict precedence](ibit-rehearsal.md) |
