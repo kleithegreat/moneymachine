@@ -1,5 +1,5 @@
 (* Synthetic checks for Ibit_admit: block bounds, first-eligible admission without
-   replacement, the strict close guard, overlap, universe validation, DST and causal
+   replacement, the strict close guard, the overlap diagnostic, universe validation, DST and causal
    prefix invariance. No real data: every timestamp is constructed here. *)
 
 open Ibit_admit
@@ -145,12 +145,19 @@ let test_close () =
 let test_overlap () =
   let am = at mon 12 39 0 0 in
   let edge = am + 725_000 in
+  let pair o = o.earlier.cid, o.later.cid in
+  (* Section 5 registers no overlap rule: the PM buy at the AM latest exit is admitted
+     and only reported. *)
   let r = run [ up 1 am; up 2 edge; up 3 (edge + 1) ] in
-  check
-    "PM decision at the AM latest exit refused"
-    (refusal_of r 2 = Some Overlaps_admitted);
-  check "PM decision 1 ms later admitted" (cids r = [ 1; 3 ]);
-  check "overlap is ineligibility, not cap" (not (removed_by_cap Overlaps_admitted))
+  check "PM decision at the AM latest exit admitted" (cids r = [ 1; 2 ]);
+  check "overlap at the latest exit reported" (List.map pair r.overlaps = [ 1, 2 ]);
+  check "later PM buy is block_filled" (refusal_of r 3 = Some Block_filled);
+  check "overlap is not a refusal kind" (List.length r.refusal_counts = 5);
+  let r = run [ up 1 am; up 3 (edge + 1) ] in
+  check "PM decision 1 ms after the latest exit admitted" (cids r = [ 1; 3 ]);
+  check "no overlap 1 ms after the latest exit" (r.overlaps = []);
+  let r = run [ up 1 (at mon 9 40 0 0); up 2 (at mon 12 50 0 0) ] in
+  check "separated admissions report no overlap" (r.overlaps = [])
 ;;
 
 let test_universe () =
