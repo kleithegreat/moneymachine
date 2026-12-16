@@ -276,6 +276,11 @@ let policy pc u points =
 
 (* Structural checks and the shadow *)
 
+type level =
+  { lpx : float
+  ; lsz : float
+  }
+
 type structural =
   { sid : int
   ; u : int
@@ -283,8 +288,8 @@ type structural =
   ; ssign : A.sign
   ; flow_usd : float
   ; ratio : float
-  ; opp_prior : float
-  ; opp_now : float
+  ; opp_prior : level array
+  ; opp_now : level array
   ; fresh : bool
   ; aligned : bool
   }
@@ -293,10 +298,50 @@ type label =
   | Depleted
   | Replenished
 
-(* 4 x opp_prior is exact (power of two); fma rounds 5 x opp_now - 4 x opp_prior once,
-   which preserves its sign. *)
+(* Matching copy of PR 19's [Hl_flow_shock.decimal]/[exact_depth]/[depleted] (4321aca),
+   so this label and the registered detector decide the same books the same way. Each
+   price and size is read back as the shortest decimal that parses to the same float (the
+   exchange's own string when it has at most 15 significant digits); products, sums and
+   the 4/5 comparison are exact rationals. No tolerance. *)
+let decimal x =
+  let rec go p =
+    let s = Printf.sprintf "%.*e" (p - 1) x in
+    if p >= 17 || Float.equal (float_of_string s) x then s else go (p + 1)
+  in
+  let s = go 1 in
+  let i = String.index s 'e' in
+  let mant = String.sub s 0 i in
+  let ex = String.sub s (i + 1) (String.length s - i - 1) in
+  let ex =
+    int_of_string (if ex.[0] = '+' then String.sub ex 1 (String.length ex - 1) else ex)
+  in
+  let frac =
+    match String.index_opt mant '.' with
+    | Some j -> String.length mant - j - 1
+    | None -> 0
+  in
+  let z = Z.of_string (String.concat "" (String.split_on_char '.' mant)) in
+  let e = ex - frac in
+  if e >= 0
+  then Q.of_bigint (Z.mul z (Z.pow (Z.of_int 10) e))
+  else Q.make z (Z.pow (Z.of_int 10) (-e))
+;;
+
+let depth_levels = 5
+
+let exact_depth side =
+  Array.fold_left
+    (fun a l -> Q.add a (Q.mul (decimal l.lpx) (decimal l.lsz)))
+    Q.zero
+    (Array.sub side 0 (min depth_levels (Array.length side)))
+;;
+
+let refill_frac = Q.of_ints 4 5
+
 let label s =
-  if Float.fma 5. s.opp_now (-4. *. s.opp_prior) < 0. then Depleted else Replenished
+  if Q.lt (exact_depth s.opp_now) (Q.mul refill_frac (exact_depth s.opp_prior))
+  then Depleted
+  else Replenished
 ;;
 
 let shadow_cooldown_ms = 60_000
@@ -327,12 +372,14 @@ let shadow_error_name = function
   | Bad_structural i -> Printf.sprintf "bad_structural sid=%d" i
 ;;
 
+let level_ok l = positive l.lpx && positive l.lsz
+
 let valid_structural s =
   positive s.flow_usd
   && positive s.ratio
-  && positive s.opp_prior
-  && Float.is_finite s.opp_now
-  && s.opp_now >= 0.
+  && Array.length s.opp_prior > 0
+  && Array.for_all level_ok s.opp_prior
+  && Array.for_all level_ok s.opp_now
   && s.d > s.u
 ;;
 
