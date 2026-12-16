@@ -35,11 +35,10 @@ type date = F3_input.date =
 
 type instant = F3_input.instant
 
-(** The 15:25 America/New_York decision for [session], as UTC seconds, under
-    the US daylight-saving rule in force since 2007 (second Sunday of March to
-    first Sunday of November). [prior_close] is the caller's previous session:
-    no exchange calendar is assumed. [Error] for an invalid date, a year
-    before 2007, or [prior_close] not before [session]. *)
+(** [F3_input.decision_at_1525_et]: the 15:25 America/New_York decision for
+    [session] (US DST rule since 2007), refused for invalid or misordered
+    dates, sessions before 2007 and spans meeting the protected window.
+    {!select} and {!check} accept only a decision equal to what this builds. *)
 val decision_at_1525_et
   :  session:date
   -> prior_close:date
@@ -167,17 +166,18 @@ type selection =
     (** roster order, only funds with holdings and AUM selected *)
   ; advs : F3_input.adv_input list (** roster underlying order, only complete windows *)
   ; adv_guarded : (string * F3_guard.t) list
-    (** each ADV with the rounding bound of its mean over decimal inputs.
-        [.value] equals the [adv] passed on bit for bit. [F3_input.check]
-        re-wraps that float as one decimal input (err = u|x|), which can
-        understate this bound by the mean's accumulation. *)
+    (** each ADV as {!F3_guard.mean} of its daily volumes read as decimal
+        inputs; [.value] equals the [adv] passed on bit for bit. {!check}
+        passes [.err] to [F3_input.check] as that underlying's ADV error. *)
   ; provenance : provenance list
   ; gaps : gap list (** sorted by {!gap_to_tsv} *)
   ; issues : issue list (** sorted by {!issue_to_tsv} *)
   }
 
-(** Select the knowable inputs. The result does not depend on input order
-    or on any record whose receipt is after [decision.at]. [adv_window] is
+(** Select the knowable inputs. A decision that {!decision_at_1525_et} would
+    refuse, or whose [at] is not 15:25 ET on its session, selects nothing and
+    is reported as [Invalid_decision]. The result does not depend on input
+    order or on any record whose receipt is after [decision.at]. [adv_window] is
     the full list of sessions averaged, strictly increasing and ending at
     [decision.prior_close]; its length is the caller's convention. *)
 val select
@@ -194,8 +194,10 @@ type failure =
   ; check_issues : F3_input.issue list (** [F3_input.check] on the selection *)
   }
 
-(** {!select}, then [F3_input.check] on the rows it built. [Ok] only when
-    there are no gaps, no issues and no check issues. *)
+(** {!select}, then [F3_input.check] on the rows it built, with each ADV's
+    mean bound from [adv_guarded] as its [adv_errors] entry, so a near-tie
+    caused by averaging is not read as strict. [Ok] only when there are no
+    gaps, no issues and no check issues. *)
 val check
   :  F3_input.decision
   -> adv_window:date list
