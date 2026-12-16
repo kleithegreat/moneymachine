@@ -1,8 +1,9 @@
 (* Differential checks: the production H-1 modules against the independent oracles in
    oracle.ml, on deterministic generated synthetic cases. Every mismatch is shrunk to a
    minimal case and printed. Usage: oracle_diff [--cases N] [--seed S] [--only NAME]
-   [--heavy]. The default run is small enough for the pod build; --heavy multiplies the
-   case counts and adds full-session grid comparisons. *)
+   [--heavy], NAME one of detector, replay, admit, support, session. The default run is
+   small enough for the pod build; --heavy multiplies the case counts and adds
+   full-session grid comparisons. *)
 
 module O = Oracle
 module H = Hl_flow_shock
@@ -220,6 +221,28 @@ let gen_tape st =
     (List.rev !recs)
 ;;
 
+let fmt_o (s : O.shock) =
+  Printf.sprintf
+    "d=%d u=%d %s F=%.4f opp0=%.5f opp1=%.5f"
+    s.decision
+    s.trigger
+    (if s.up then "+" else "-")
+    (Q.to_float s.flow)
+    (Q.to_float s.opp0)
+    (Q.to_float s.opp1)
+;;
+
+let fmt_m (s : H.shock) =
+  Printf.sprintf
+    "d=%d u=%d %s F=%.4f opp0=%.5f opp1=%.5f"
+    s.decision_ms
+    s.trigger_ms
+    (if s.sign > 0 then "+" else "-")
+    s.signed_usd
+    s.opp_prior_usd
+    s.opp_now_usd
+;;
+
 let detector_diff records =
   let oshocks, oc = O.detect records in
   let mshocks, mt = H.detect primary (List.map to_module records) in
@@ -230,26 +253,6 @@ let detector_diff records =
   else (
     if mt.conflicts <> []
     then note "module reports %d conflicts; oracle none" (List.length mt.conflicts);
-    let fmt_o (s : O.shock) =
-      Printf.sprintf
-        "d=%d u=%d %s F=%.4f opp0=%.5f opp1=%.5f"
-        s.decision
-        s.trigger
-        (if s.up then "+" else "-")
-        (Q.to_float s.flow)
-        (Q.to_float s.opp0)
-        (Q.to_float s.opp1)
-    in
-    let fmt_m (s : H.shock) =
-      Printf.sprintf
-        "d=%d u=%d %s F=%.4f opp0=%.5f opp1=%.5f"
-        s.decision_ms
-        s.trigger_ms
-        (if s.sign > 0 then "+" else "-")
-        s.signed_usd
-        s.opp_prior_usd
-        s.opp_now_usd
-    in
     let os = List.map fmt_o oshocks
     and ms = List.map fmt_m mshocks in
     if os <> ms
@@ -441,6 +444,234 @@ let run_detector n =
     tot.(4)
     tot.(5)
     tot.(6)
+;;
+
+(* {1 Hourly archive replay (PR 34)} *)
+
+(* The same tapes rendered as archive hour files ([l2Book] book lines and
+   [node_fills_by_block] lines, one line per block) and replayed by [Ibit_replay.batch].
+   Its registered signals and per-trigger outcomes are compared with [O.detect], and its
+   shadow trace with [O.detect ~policy:Shadow]. Records the archive cannot carry (no
+   receipt, a non-finite level) are left out of both sides. *)
+
+module RP = Ibit_replay
+
+let iso t =
+  let z = t / O.day_ms in
+  let y, m, d = O.civil_of_days z in
+  let r = t - (z * O.day_ms) in
+  Printf.sprintf
+    "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+    y
+    m
+    d
+    (r / 3_600_000)
+    (r / 60_000 mod 60)
+    (r / 1000 mod 60)
+    (r mod 1000)
+;;
+
+let file_of kind e = { RP.kind; date = e / O.day_ms; hour = e mod O.day_ms / O.hour_ms }
+
+let render_levels a =
+  String.concat
+    ","
+    (Array.to_list
+       (Array.map
+          (fun (p, s) -> Printf.sprintf {|{"px":"%.4f","sz":"%.6f","n":1}|} p s)
+          a))
+;;
+
+let fill_json ~side ~crossed ~t ~tid ~px ~sz =
+  Printf.sprintf
+    {|["0xuser",{"coin":"BTC","px":"%.4f","sz":"%.6f","side":"%s","time":%d,"startPosition":"0.0","dir":"Open Long","closedPnl":"0.0","hash":"0x1","oid":1,"crossed":%b,"fee":"0.01","tid":%d,"feeToken":"USDC","twapId":null}]|}
+    px
+    sz
+    side
+    t
+    crossed
+    tid
+;;
+
+(* Archive-representable records, in source order. *)
+let archivable recs =
+  List.filter
+    (function
+      | O.Trade t -> t.t_receipt <> None
+      | O.Book b ->
+        let fin a =
+          Array.for_all (fun (p, s) -> Float.is_finite p && Float.is_finite s) a
+        in
+        b.b_receipt <> None && fin b.bids && fin b.asks)
+    recs
+;;
+
+(* One line per book; one fills line per (event, receipt) block, taker leg first. *)
+let render recs =
+  let lines = ref [] in
+  let add f l = lines := (f, l) :: !lines in
+  let rec go = function
+    | [] -> ()
+    | O.Book b :: rest ->
+      let k = Option.get b.b_receipt in
+      add
+        (file_of RP.Books b.b_event)
+        (Printf.sprintf
+           {|{"time":"%s","ver_num":1,"raw":{"channel":"l2Book","data":{"coin":"BTC","time":%d,"levels":[[%s],[%s]]}}}|}
+           (iso k)
+           b.b_event
+           (render_levels b.bids)
+           (render_levels b.asks));
+      go rest
+    | O.Trade t :: _ as l ->
+      let same = function
+        | O.Trade u -> u.t_event = t.t_event && u.t_receipt = t.t_receipt
+        | O.Book _ -> false
+      in
+      let rec split acc = function
+        | x :: r when same x -> split (x :: acc) r
+        | r -> List.rev acc, r
+      in
+      let block, rest = split [] l in
+      let evs =
+        List.concat_map
+          (function
+            | O.Trade u ->
+              let side, other = if u.buy then "B", "A" else "A", "B" in
+              [ fill_json ~side ~crossed:true ~t:u.t_event ~tid:u.tid ~px:u.px ~sz:u.sz
+              ; fill_json
+                  ~side:other
+                  ~crossed:false
+                  ~t:u.t_event
+                  ~tid:u.tid
+                  ~px:u.px
+                  ~sz:u.sz
+              ]
+            | O.Book _ -> [])
+          block
+      in
+      add
+        (file_of RP.Fills t.t_event)
+        (Printf.sprintf
+           {|{"local_time":"%s","block_time":"%s","block_number":1,"events":[%s]}|}
+           (iso (Option.get t.t_receipt))
+           (iso t.t_event)
+           (String.concat "," evs));
+      go rest
+  in
+  go recs;
+  let files = Hashtbl.create 8 in
+  List.iter
+    (fun (f, l) ->
+       Hashtbl.replace files f (l :: Option.value ~default:[] (Hashtbl.find_opt files f)))
+    !lines;
+  Hashtbl.fold (fun f ls acc -> (f, ls) :: acc) files [] |> List.sort compare
+;;
+
+let outcome_name = function
+  | RP.Event RP.S -> "S"
+  | RP.Event RP.R -> "R"
+  | RP.Refilled -> "refilled"
+  | RP.Misaligned -> "misaligned"
+  | RP.Stale_check -> "stale"
+  | RP.Expired | RP.Day_reset _ -> "expired"
+  | RP.Cross_day_check -> "cross_day"
+  | RP.Conflict_dropped -> "conflict"
+;;
+
+let show_outcome (u, up, how) =
+  Printf.sprintf "u=%d %s %s" u (if up then "+" else "-") how
+;;
+
+let replay_diff recs =
+  let diffs = ref [] in
+  let note fmt = Printf.ksprintf (fun s -> diffs := s :: !diffs) fmt in
+  let oshocks, oc = O.detect recs in
+  let _, osh = O.detect ~policy:O.Shadow recs in
+  (match RP.batch ~config:primary (render recs) with
+   | Error e -> note "replay refused the input: %s" (RP.error_name e)
+   | Ok r ->
+     (match r.validity, oc.conflict with
+      | Ok (), true -> note "oracle sees a tid conflict; replay is valid"
+      | Error issues, false ->
+        note "replay invalid: %s" (String.concat ", " (List.map RP.issue_name issues))
+      | _ -> ());
+     if not oc.conflict
+     then (
+       let os = List.map fmt_o oshocks
+       and ms = List.map (fun (s : RP.signal) -> fmt_m s.shock) r.signals in
+       if os <> ms
+       then (
+         note "signals differ";
+         List.iter (note "  oracle %s") os;
+         List.iter (note "  replay %s") ms);
+       let outcomes pick =
+         List.concat_map
+           (fun (d : RP.day) ->
+              List.map
+                (fun (t : RP.trigger) -> t.u, t.sign > 0, outcome_name t.outcome)
+                (pick d))
+           r.days
+       in
+       let cmp name o m =
+         if o <> m
+         then (
+           note "%s triggers differ" name;
+           List.iter (fun x -> note "  oracle %s" (show_outcome x)) o;
+           List.iter (fun x -> note "  replay %s" (show_outcome x)) m)
+       in
+       cmp "registered" oc.outcomes (outcomes (fun d -> d.registered));
+       cmp "shadow" osh.outcomes (outcomes (fun d -> d.shadow))));
+  List.rev !diffs
+;;
+
+let run_replay n =
+  let tapes = ref 0 in
+  for i = 0 to n - 1 do
+    let s = !seed + i in
+    let st = Random.State.make [| 0xde7; s |] in
+    let recs = gen_tape st in
+    let recs = if i mod 2 = 1 then sharpen st recs else recs in
+    let recs = archivable recs in
+    let day =
+      match recs with
+      | (O.Trade { t_event = e; _ } | O.Book { b_event = e; _ }) :: _ -> e / O.day_ms
+      | [] -> 0
+    in
+    (* The archive interval of the registration: 2026-04-03 to 2026-10-31. *)
+    if day >= O.days_of_civil 2026 4 3 && day <= O.days_of_civil 2026 10 31
+    then (
+      incr tapes;
+      let _, osh = O.detect ~policy:O.Shadow recs in
+      List.iter (fun (_, _, how) -> bump ("replay shadow " ^ how)) osh.outcomes;
+      match replay_diff recs with
+      | [] -> ()
+      | d ->
+        let small = shrink (fun r -> replay_diff r <> []) recs in
+        let t0 =
+          List.fold_left
+            (fun a r ->
+               min
+                 a
+                 (match r with
+                  | O.Trade t -> t.t_event
+                  | O.Book b -> b.b_event))
+            max_int
+            small
+        in
+        report
+          "replay"
+          s
+          ((Printf.sprintf
+              "%d records -> %d; times relative to %d"
+              (List.length recs)
+              (List.length small)
+              t0
+            :: List.map (show_record t0) small)
+           @ replay_diff small
+           @ ("(full case:)" :: d)))
+  done;
+  Printf.printf "replay: %d tapes through Ibit_replay.batch\n" !tapes
 ;;
 
 (* {1 Admissions, universe and inventory} *)
@@ -1482,7 +1713,7 @@ let () =
   Arg.parse
     [ "--cases", Arg.Set_int cases, "N  case multiplier (default 1)"
     ; "--seed", Arg.Set_int seed, "S  first seed (default 1)"
-    ; "--only", Arg.Set_string only, "NAME  detector|admit|support|session"
+    ; "--only", Arg.Set_string only, "NAME  detector|replay|admit|support|session"
     ; "--heavy", Arg.Set heavy, " larger counts and full-session grids every case"
     ; "--self-test", Arg.Set self_test, " check each oracle boundary mutant is caught"
     ]
@@ -1514,6 +1745,8 @@ let () =
         ; "cooldown", run_detector, 300
         ; "prior_age", run_detector, 300
         ; "warm", run_detector, 300
+        ; "shadow_label", run_replay, 40
+        ; "shadow_cd", run_replay, 40
         ; "block", run_admit, 300
         ; "share", run_support, 300
         ; "j", run_support, 300
@@ -1527,6 +1760,7 @@ let () =
     exit (if survived = [] then 0 else 1));
   let run name f n = if !only = "" || !only = name then f n in
   run "detector" run_detector (150 * k);
+  run "replay" run_replay (40 * k);
   run "admit" run_admit (300 * k);
   run "support" run_support (300 * k);
   run "session" run_session (3 * k);

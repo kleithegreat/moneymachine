@@ -138,9 +138,25 @@ type dcounts =
   ; mutable conflict : bool (** a tid seen with two contents or event times *)
   ; mutable trigger_list : (int * bool) list
     (** candidate trigger times and directions, latest first *)
+  ; mutable outcomes : (int * bool * string) list
+    (** (trigger, direction, how its check ended), oldest first once [detect] returns:
+        "S", "R" (shadow only), "refilled" (registered only), "misaligned", "stale",
+        "expired" *)
   }
 
+(* Spec 7.2: the shadow detector uses the primary rules and differs only in the label:
+   a fresh aligned check is S below 0.80 of prior opposing depth and R at or above it.
+   Either label is retained and starts the 60 s shadow cooldown, from its check. *)
+type policy =
+  | Registered
+  | Shadow
+
 let q = Q.of_float
+
+(* Exchange prices and sizes are decimal quantities with at most six decimals (the
+   spec's 0.80 boundary is decimal), so read them as that decimal, not as the binary
+   value of the float. *)
+let qd x = Q.of_string (Printf.sprintf "%.6f" x)
 let qsum = List.fold_left Q.add Q.zero
 let finite_pos x = Float.is_finite x && x > 0.
 
@@ -162,7 +178,7 @@ let valid_book b =
   && fst b.bids.(0) < fst b.asks.(0)
 ;;
 
-let depth lv = qsum (List.init 5 (fun k -> Q.mul (q (fst lv.(k))) (q (snd lv.(k)))))
+let depth lv = qsum (List.init 5 (fun k -> Q.mul (qd (fst lv.(k))) (qd (snd lv.(k)))))
 let known ev rc = Option.map (fun r -> max ev r) rc
 
 (* Canonical order: known time, event time, fills before books, input position. *)
@@ -196,7 +212,7 @@ type pending =
   }
 
 (* Whole-tape replay of one UTC day. Returns shocks in decision order. *)
-let detect records =
+let detect ?(policy = Registered) records =
   let c =
     { stale_prior = 0
     ; candidates = 0
@@ -206,6 +222,7 @@ let detect records =
     ; shocks = 0
     ; conflict = false
     ; trigger_list = []
+    ; outcomes = []
     }
   in
   let ordered = canonical records in
@@ -249,11 +266,13 @@ let detect records =
   let pending = ref None in
   let last_shock = ref None in
   let shocks = ref [] in
+  let ended p how = c.outcomes <- (p.pu, p.pup, how) :: c.outcomes in
   let resolve k =
     match !pending with
     | None -> ()
     | Some p when k > p.pu + deadline_ms - off "deadline" ->
       c.expired <- c.expired + 1;
+      ended p "expired";
       pending := None
     | Some p when k >= p.pu + refill_ms ->
       (* First valid book at this known time, by event time then input order. *)
@@ -262,7 +281,27 @@ let detect records =
        | (_, b) :: _ ->
          pending := None;
          if k - b.b_event > stale_ms - off "check_age"
-         then c.expired <- c.expired + 1
+         then (
+           c.expired <- c.expired + 1;
+           ended p "stale")
+         else if policy = Shadow
+         then (
+           let opp, same =
+             if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
+           in
+           if Q.lt (Q.mul (Q.of_int 2) same) (Q.mul (Q.of_int 3) opp)
+           then (
+             c.not_aligned <- c.not_aligned + 1;
+             ended p "misaligned")
+           else (
+             let depleted =
+               (if is "shadow_label" then Q.leq else Q.lt)
+                 (Q.mul (Q.of_int 5) opp)
+                 (Q.mul (Q.of_int 4) p.popp)
+             in
+             ended p (if depleted then "S" else "R");
+             c.shocks <- c.shocks + 1;
+             last_shock := Some k))
          else (
            let opp, same =
              if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
@@ -272,13 +311,18 @@ let detect records =
              (if is "refill" then Q.gt else Q.geq)
                (Q.mul (Q.of_int 5) opp)
                (Q.mul (Q.of_int 4) p.popp)
-           then c.refilled <- c.refilled + 1
+           then (
+             c.refilled <- c.refilled + 1;
+             ended p "refilled")
            else if
              (* (same - opp)/(same + opp) >= 0.2  <=>  2 same >= 3 opp. *)
              Q.lt (Q.mul (Q.of_int 2) same) (Q.mul (Q.of_int 3) opp)
-           then c.not_aligned <- c.not_aligned + 1
+           then (
+             c.not_aligned <- c.not_aligned + 1;
+             ended p "misaligned")
            else (
              c.shocks <- c.shocks + 1;
+             ended p "S";
              last_shock := Some k;
              shocks
              := { decision = k
@@ -294,7 +338,10 @@ let detect records =
   let evaluate k =
     let cooling =
       match !last_shock with
-      | Some d -> k - d < cooldown_ms + off "cooldown"
+      | Some d ->
+        if policy = Shadow
+        then k - d < 60_000 + off "shadow_cd"
+        else k - d < cooldown_ms + off "cooldown"
       | None -> false
     in
     (* Spec 3.1: "Require 60 seconds of flow warm-up". Read here as 60 s since the
@@ -312,7 +359,7 @@ let detect records =
              (fun (k', t) ->
                 if k' > k - window_ms && k' <= k
                 then (
-                  let v = Q.mul (q t.px) (q t.sz) in
+                  let v = Q.mul (qd t.px) (qd t.sz) in
                   Some (if t.buy then v else Q.neg v))
                 else None)
              trades)
@@ -336,7 +383,12 @@ let detect records =
        resolve k;
        if List.exists (fun (k', _) -> k' = k) trades then evaluate k)
     times;
-  if !pending <> None then c.expired <- c.expired + 1;
+  (match !pending with
+   | Some p ->
+     c.expired <- c.expired + 1;
+     ended p "expired"
+   | None -> ());
+  c.outcomes <- List.rev c.outcomes;
   List.rev !shocks, c
 ;;
 
