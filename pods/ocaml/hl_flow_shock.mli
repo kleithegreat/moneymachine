@@ -124,6 +124,62 @@ val known_ms : lag_ms:int -> record -> int option
 (** Stable sort by known time, then event time; records never known are dropped. *)
 val order_by_known : lag_ms:int -> record list -> record list
 
+(** {1 Trade identity}
+
+    One fill is identified by [(coin, event time, tid)], never by [tid] alone; its content
+    is price, size and aggressor. Receipt time and source are neither: the same fill may
+    reach us from two feeds. Copies are also indexed by [(coin, tid)], so one [tid] under
+    two event times is a conflict, not two fills. Parsers keep every copy; {!ingest} and
+    the detector share {!admit_trades}, so both deduplicate and report conflicts the same
+    way. *)
+
+type trade_key =
+  { kcoin : string
+  ; kevent_ms : int
+  ; ktid : int
+  }
+
+type conflict_kind =
+  | Content (** same identity, different price, size or aggressor *)
+  | Event_time (** same coin and [tid] under two or more event times *)
+
+(** Copies of one coin and [tid] that disagree: one copy of each distinct (event time,
+    content), in the order first seen. [key] is the first copy's identity. *)
+type conflict =
+  { key : trade_key
+  ; kind : conflict_kind
+  ; copies : trade list
+  }
+
+val trade_key : trade -> trade_key
+
+(** Coins and [tid]s seen so far, with each distinct (event time, content) passed for
+    them: the earliest known copy of each. *)
+type dedup
+
+(** [reuse] lists composite identities documented as distinct fills sharing a [tid].
+    Two copies of one coin and [tid] under different event times are both admitted only
+    when both identities are listed; any other second event time is an [Event_time]
+    conflict, and differing content at one identity is always a [Content] conflict.
+    Documentation is applied before admission, so it never waives a conflict. *)
+val new_dedup : ?reuse:trade_key list -> unit -> dedup
+
+type admitted =
+  { fresh : trade list (** first copy of a new identity whose copies all agree *)
+  ; conflicted : trade list
+    (** first copy of each content new to an identity that now has two or more contents
+        (whether its earlier copies came in this batch or before) *)
+  ; earlier : trade list
+    (** exact repeats known earlier (max of event and receipt) than the copy kept from an
+        earlier batch; they replace it as the kept copy *)
+  ; repeats : int (** other copies matching an identity and content already seen *)
+  ; conflicts : conflict list (** one per identity that gained a content in conflict *)
+  }
+
+(** Admit one batch (a line, or a known-time group). [fresh] and [conflicted] keep batch
+    order; conflicts are recorded in [dedup] before any copy is dropped by a caller. *)
+val admit_trades : dedup -> trade list -> admitted
+
 (** {1 Ingest tally} *)
 
 type tally =
@@ -132,14 +188,19 @@ type tally =
   ; mutable embargoed : int
   ; mutable malformed : int
   ; mutable ignored : int
-  ; mutable dup_tid : int (** taker fills of an already-seen [tid], dropped *)
+  ; mutable dup_tid : int (** copies matching a fill already passed on, dropped *)
+  ; mutable conflicts : conflict list
+    (** recorded before passing on: any entry invalidates the replay ({!replay_check}) *)
   }
 
 val new_tally : unit -> tally
 
-(** Parse one line of any schema, count it, and drop trades whose [tid] the given table
-    has already seen. *)
-val ingest : coin:string -> tally -> seen:(int, unit) Hashtbl.t -> string -> record list
+(** Parse one line of any schema and count it. Trades go through {!admit_trades}: exact
+    repeats are dropped unless known earlier than the copy already passed (then passed on
+    too, so the detector, which sees known order, keeps the earliest whatever order the
+    sources are read in), and conflicting copies are recorded in the tally and then passed
+    on, so the detector sees the conflict and blocks on it. *)
+val ingest : coin:string -> tally -> dedup:dedup -> string -> record list
 
 (** {1 Shock detector} *)
 
@@ -180,26 +241,72 @@ type dtally =
   ; mutable books : int
   ; mutable never_known : int
   ; mutable out_of_order : int (** known earlier than an already-fed record: dropped *)
-  ; mutable bad_book : int (** empty side, crossed or nonpositive depth: dropped *)
+  ; mutable bad_book : int
+    (** fewer than five levels on a side, crossed, or one of the best five levels not
+        finite and positive or out of price order: dropped, so never a prior or a
+        confirmation *)
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
   ; mutable not_aligned : int
   ; mutable no_check_book : int
   ; mutable shocks : int
+  ; mutable groups : int (** complete known-time groups evaluated *)
+  ; mutable dup_tid : int (** copies matching an identity's known content, dropped *)
+  ; mutable dup_conflict : int
+    (** copies that put an identity in conflict (new content for a known identity, or
+        disagreeing copies of a new one): dropped. A copy admitted in an earlier group
+        stays. *)
+  ; mutable ambiguous : int
+    (** flow passed [min_usd] while a conflicting duplicate was inside the window, or a
+        conflict dropped a pending trigger *)
+  ; mutable conflicts : conflict list
+    (** recorded before dropping: any entry invalidates the replay ({!replay_check}) *)
   }
 
+(** A streaming detector. Records are evaluated per {e known-time group}: all records with
+    the same known time [k] (typically one fills block, whose fills share the node's
+    receipt) form one observation. Within a group, books are applied first (a confirmation
+    answers a trigger raised at least [refill_ms] earlier), then the group's trades enter
+    the flow window together and the trigger is evaluated once, on the net flow of every
+    trade known by [k]. Books with the same event time keep their source (arrival) order,
+    never an order by content: the first eligible confirmation is the one received first.
+    Trades inside a group are put in a canonical order (identity, then content), so their
+    input order cannot change any result, and a group is evaluated only once it is
+    complete. Counters cover completed groups only. Trades are deduplicated by identity
+    (coin, event time, tid; spec §2.1) through {!admit_trades}, also when fed without
+    {!ingest}; an identity whose copies disagree, or a [tid] seen under a second event
+    time, is recorded in [conflicts], blocks
+    triggers for one [window_ms] and drops a pending trigger, since the flow it contributes
+    is unknown. A conflict that arrives after a confirmation cannot recall the shock: the
+    replay is then invalid through {!replay_check}. The identity table lives as long as
+    the detector (the spec resets daily). Phase 2 spec §2.1-2.3. *)
 type detector
 
-val detector : config -> detector
+(** [reuse] as in {!new_dedup}. *)
+val detector : ?reuse:trade_key list -> config -> detector
 
-(** Feed one record, in known order. Returns a shock when this record confirms one. *)
+(** Feed one record, in nondecreasing known order. A record known later than the open group
+    completes it; the result is the shock that group confirmed, if any (its [decision_ms]
+    is the group's known time, not the new record's). A record known before the open
+    group, or at or before an already completed group, is counted [out_of_order] and
+    dropped. *)
 val step : detector -> record -> shock option
+
+(** End of stream: evaluate the open group, if any, and return its shock. Afterwards
+    records known at or before that group's time are [out_of_order]; later ones continue
+    normally. *)
+val flush : detector -> shock option
 
 val dtally : detector -> dtally
 
-(** [order_by_known] then [step] over all records. *)
-val detect : config -> record list -> shock list * dtally
+(** [order_by_known], [step] over all records, then [flush]. *)
+val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
+
+(** Phase 2 spec §3.4 (Gate 1A): a replay is valid only with no conflicting duplicate in
+    either the ingest tally or the detector tally. [Error] lists them all, ingest first.
+    Documented reuse is resolved before admission ({!new_dedup}), never here. *)
+val replay_check : tally -> dtally -> (unit, conflict list) result
 
 (** {1 Sessions and cadence} *)
 
