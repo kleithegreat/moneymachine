@@ -1,0 +1,11 @@
+; Historical IBIT B0/B1 baselines and replenishment-control matching; see ibit_match.mli.
+
+(library
+ (name ibit_match)
+ (modules ibit_match)
+ (libraries hl_flow_shock ibit_admit ibit_support))
+
+(test
+ (name ibit_match_test)
+ (modules ibit_match_test)
+ (libraries ibit_match ibit_admit ibit_support hl_flow_shock zarith))
