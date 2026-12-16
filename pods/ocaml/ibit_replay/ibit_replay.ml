@@ -86,6 +86,7 @@ type trace_tally =
   ; trades : int
   ; dup_tid : int
   ; dup_conflict : int
+  ; bad_trade : int
   ; stale_prior : int
   ; cross_day_prior : int
   ; ambiguous_blocked : int
@@ -100,50 +101,23 @@ type depth =
   ; dspread : float
   }
 
-(* Five levels per side, finite and positive, strictly better toward the touch. *)
-let side_ok ~better (side : H.level array) =
-  Array.length side >= H.keep_levels
-  &&
-  let ok i =
-    let l = side.(i) in
-    Float.is_finite l.H.lpx && Float.is_finite l.lsz && l.lpx > 0. && l.lsz > 0.
-  in
-  let rec go i =
-    i >= H.keep_levels
-    || (ok i && (i = 0 || better side.(i - 1).H.lpx side.(i).H.lpx) && go (i + 1))
-  in
-  go 0
-;;
-
-(* Left fold over the best five levels, from the touch: the detector's summation order. *)
-let depth_usd (side : H.level array) =
-  let acc = ref 0. in
-  for i = 0 to H.keep_levels - 1 do
-    acc := !acc +. (side.(i).H.lpx *. side.(i).lsz)
-  done;
-  !acc
-;;
-
+(* Validity and five-level depth are PR 19's own ({!H.book_depth}); freshness and the
+   UTC-day rule are applied here. *)
 let depth_of (b : H.book) ~known =
-  if not (side_ok ~better:( > ) b.bids && side_ok ~better:( < ) b.asks)
-  then None
-  else (
+  match H.book_depth b with
+  | None -> None
+  | Some (bu, au) ->
     let bb = b.bids.(0).lpx
     and ba = b.asks.(0).lpx in
-    let bu = depth_usd b.bids
-    and au = depth_usd b.asks in
-    if bb >= ba || bu <= 0. || au <= 0. || not (Float.is_finite (bu +. au))
-    then None
-    else (
-      let m = (bb +. ba) /. 2. in
-      Some
-        { known
-        ; event = b.bevent_ms
-        ; bid = bu
-        ; ask = au
-        ; dmid = m
-        ; dspread = (ba -. bb) /. m *. 1e4
-        }))
+    let m = (bb +. ba) /. 2. in
+    Some
+      { known
+      ; event = b.bevent_ms
+      ; bid = bu
+      ; ask = au
+      ; dmid = m
+      ; dspread = (ba -. bb) /. m *. 1e4
+      }
 ;;
 
 type pend =
@@ -198,6 +172,7 @@ let trace ?(reuse = []) pol cfg =
       ; trades = 0
       ; dup_tid = 0
       ; dup_conflict = 0
+      ; bad_trade = 0
       ; stale_prior = 0
       ; cross_day_prior = 0
       ; ambiguous_blocked = 0
@@ -246,12 +221,8 @@ let classify tr p k (b : depth) =
     ; spread_bps = b.dspread
     }
   in
-  (* PR 19's comparison: a depth within float rounding (64 epsilon relative) of
-     [refill_frac] of the prior is on the bound, so not depleted (refilled, or R). *)
-  let depleted =
-    let bound = c.refill_frac *. p.popp in
-    opp < bound && bound -. opp > 64. *. epsilon_float *. Float.abs bound
-  in
+  (* PR 19's test, 0.80 tie band included: not depleted means refilled, or R. *)
+  let depleted = H.depleted c ~opp ~prior:p.popp in
   let outcome =
     if not (same_utc_day b ~known:b.known p.pu)
     then Cross_day_check
@@ -300,6 +271,10 @@ let prior_at tr p =
   | _ -> None
 ;;
 
+let refold tr =
+  tr.flow_sum <- H.fsum (List.rev (Queue.fold (fun acc (_, x) -> x :: acc) [] tr.flow))
+;;
+
 let evict_flow tr k =
   let dropped = ref false in
   while
@@ -308,9 +283,9 @@ let evict_flow tr k =
     ignore (Queue.take tr.flow);
     dropped := true
   done;
-  (* As in PR 19: after an eviction the sum is refolded oldest first, so it depends only
-     on the entries still in the window. *)
-  if !dropped then tr.flow_sum <- Queue.fold (fun acc (_, x) -> acc +. x) 0. tr.flow
+  (* As in PR 19: the window sum is recomputed exactly ({!H.fsum}) whenever the window
+     changes, so it depends only on the entries still in it. *)
+  if !dropped then refold tr
 ;;
 
 let bump tr f = tr.tl <- f tr.tl
@@ -326,6 +301,7 @@ let try_trigger tr k =
     tr.pending = None
     && k >= tr.cool_until
     && warm
+    && Float.is_finite tr.flow_sum
     && Float.abs tr.flow_sum >= c.min_usd
     && tr.flow_sum <> 0.
   then
@@ -391,6 +367,9 @@ let process tr k rs =
     (List.stable_sort (fun (a : H.book) b -> compare a.bevent_ms b.bevent_ms) books);
   let n = List.length trades in
   bump tr (fun t -> { t with trades = t.trades + n });
+  let trades, bad = List.partition H.trade_ok trades in
+  let nb = List.length bad in
+  bump tr (fun t -> { t with bad_trade = t.bad_trade + nb });
   let a =
     H.admit_trades
       tr.dedup
@@ -410,9 +389,9 @@ let process tr k rs =
   match a.fresh with
   | [] -> ()
   | ts ->
-    let v = List.fold_left (fun acc t -> acc +. signed_usd t) 0. ts in
-    Queue.add (k, v) tr.flow;
-    tr.flow_sum <- tr.flow_sum +. v;
+    (* one entry per trade, as in PR 19 *)
+    List.iter (fun t -> Queue.add (k, signed_usd t) tr.flow) ts;
+    refold tr;
     try_trigger tr k
 ;;
 
@@ -499,6 +478,19 @@ let same_trace (h : H.trace) t =
   && h.result = result
 ;;
 
+let outcome_of_check ~(cfg : H.config) ~reset_ms (h : H.trace) =
+  match h.result with
+  | Confirmed -> Event S
+  | Refilled -> Refilled
+  | Not_aligned -> Misaligned
+  | Stale_check -> Stale_check
+  | Cross_day_check -> Cross_day_check
+  | No_book_by_deadline -> Expired
+  | Cancelled_by_conflict -> Conflict_dropped
+  | Open_at_end ->
+    Day_reset { deadline_passed = h.trigger_ms + cfg.refill_ms + cfg.stale_ms < reset_ms }
+;;
+
 let agrees (dt : H.dtally) shocks htraces triggers (tt : trace_tally) =
   let is o t = t.outcome = o in
   let events = List.filter (is (Event S)) triggers in
@@ -525,6 +517,7 @@ let agrees (dt : H.dtally) shocks htraces triggers (tt : trace_tally) =
   && dt.groups = tt.groups
   && dt.books = tt.books
   && dt.bad_book = tt.bad_book
+  && dt.bad_trade = tt.bad_trade
   && dt.trades = tt.trades
   && dt.dup_tid = tt.dup_tid
   && dt.dup_conflict = tt.dup_conflict
@@ -686,10 +679,22 @@ let end_day dv =
     let reset_ms = (t.tdate + 1) * day_ms in
     let shocks = List.rev (Option.to_list (H.finish t.det) @ t.got_rev) in
     let registered = trace_end t.reg ~reset_ms in
+    let htraces = H.traces t.det in
     let shadow = trace_end t.sh ~reset_ms in
     let dtally = H.dtally t.det in
-    if not (agrees dtally shocks (H.traces t.det) registered t.reg.tl)
-    then dv.mismatched_rev <- t.tdate :: dv.mismatched_rev;
+    let ok = agrees dtally shocks htraces registered t.reg.tl in
+    if not ok then dv.mismatched_rev <- t.tdate :: dv.mismatched_rev;
+    (* Each registered trigger's outcome is PR 19's own; the trace adds only the check
+       book's depth and imbalance and the books between trigger and check. *)
+    let registered =
+      if List.length htraces = List.length registered
+      then
+        List.map2
+          (fun h tr -> { tr with outcome = outcome_of_check ~cfg:dv.dcfg ~reset_ms h })
+          htraces
+          registered
+      else registered
+    in
     dv.days_rev
     <- { date = t.tdate
        ; shocks

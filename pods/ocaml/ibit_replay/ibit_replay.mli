@@ -8,17 +8,20 @@
     before books), UTC date, hour, line and within-line sequence; one pending trigger; the
     first structurally valid book known in [\[u+10 s, u+16 s\]] is the definitive check.
 
-    The registered signal S is {!Hl_flow_shock}'s detector, unchanged. Beside it run two
-    {e traces}, independent re-implementations of the same rules that also record what the
-    detector does not expose: the check book's depth and imbalance, books known between
-    trigger and check, and the shadow labels. The registered trace must reproduce the
-    detector's shocks, counters and per-trigger record ({!Hl_flow_shock.traces}: prior and
-    check book times and how the check ended) exactly on every day, or the replay is
-    invalid ({!Detector_mismatch}). The shadow detector stays outside
-    {!Hl_flow_shock}: that detector ends a trigger whose check is not depleted as refilled,
-    while the shadow must label such a check R. The shadow trace
-    applies the same rules, keeps the first fresh aligned check whatever its depletion and
-    labels it S or R, then waits 60 s (§7.2).
+    The registered signal S and every registered trigger's outcome come from
+    {!Hl_flow_shock}'s detector, unchanged ({!Hl_flow_shock.traces}). Beside it runs a
+    {e trace} of the same rules, used only for what the detector does not expose: the
+    check book's depth and imbalance, the books known between trigger and check, and the
+    shadow labels. It calls PR 19's own rules (dedup and admission,
+    {!Hl_flow_shock.fsum}, {!Hl_flow_shock.trade_ok}, {!Hl_flow_shock.book_depth},
+    {!Hl_flow_shock.depleted}) and keeps only the flow window, freshness, cross-day and
+    pending-check logic as its own. In registered mode it must
+    reproduce the detector's shocks, counters and per-trigger record exactly on every day,
+    or the replay is invalid ({!Detector_mismatch}), so any drift from PR 19 is caught
+    rather than reported. The shadow detector stays outside {!Hl_flow_shock}: that detector
+    ends a trigger whose check is not depleted as refilled, while the shadow keeps the
+    first fresh aligned check whatever its depletion, labels it S or R, and then waits
+    60 s (§7.2).
 
     Pure library over lines already read: no file, network or clock access. Synthetic
     fixtures only; nothing here has seen archive or target data, and no output of it is
@@ -103,6 +106,7 @@ type trace_tally =
   ; trades : int
   ; dup_tid : int
   ; dup_conflict : int
+  ; bad_trade : int (** price or size not finite and positive, or overflowing product *)
   ; stale_prior : int
   ; cross_day_prior : int
     (** prior book's event or known time on another UTC day than the trigger: no candidate *)
@@ -152,7 +156,8 @@ type day =
   { date : int (** UTC date of known time *)
   ; shocks : Hl_flow_shock.shock list
   ; dtally : Hl_flow_shock.dtally
-  ; registered : trigger list (** in trigger order *)
+  ; registered : trigger list
+    (** in trigger order; each outcome is {!Hl_flow_shock.traces}' own result *)
   ; registered_tally : trace_tally
   ; shadow : trigger list
   ; shadow_tally : trace_tally
