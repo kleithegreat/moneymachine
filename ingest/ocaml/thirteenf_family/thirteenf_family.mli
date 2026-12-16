@@ -92,7 +92,9 @@ type t
 
 (** Validates and indexes facts. Raises {!Invalid_fact}, and {!Thirteenf.Fatal} when any time (known, valid or an
     end) reaches the protected forward window: from the earliest instant of {!Thirteenf.embargo_start} in any time
-    zone, as [Thirteenf_pairs] does. Input order does not matter. *)
+    zone, as [Thirteenf_pairs] does. Input order does not matter, also for refusals: facts are checked in one
+    canonical order (by id), every protected-window time first, so the same facts raise the same error naming the
+    same fact whatever their order. *)
 val build : fact list -> t
 
 (** {1 Queries} *)

@@ -115,6 +115,19 @@ type t =
 
 let build facts =
   let bad id fmt = Printf.ksprintf (fun m -> raise (Invalid_fact (id ^ ": " ^ m))) fmt in
+  (* Checked in one canonical order (by id, then the whole fact), protected-window times before anything else,
+     so the error raised, and the fact it names, never depend on input order. *)
+  let facts = List.sort compare facts in
+  List.iter
+    (fun f ->
+       let what = "fact " ^ f.id in
+       refuse_protected what f.known.hi;
+       refuse_protected what f.valid_from;
+       Option.iter (refuse_protected what) f.valid_until;
+       match f.relation with
+       | End { at; _ } -> refuse_protected what at
+       | _ -> ())
+    facts;
   let by_id =
     List.fold_left
       (fun m f ->
@@ -127,10 +140,6 @@ let build facts =
   List.iter
     (fun f ->
        let id = f.id in
-       let what = "fact " ^ id in
-       refuse_protected what f.known.hi;
-       refuse_protected what f.valid_from;
-       Option.iter (refuse_protected what) f.valid_until;
        if f.known.lo > f.known.hi then bad id "known interval inverted";
        (match f.valid_until with
         | Some u when u <= f.valid_from -> bad id "empty valid interval"
@@ -146,9 +155,6 @@ let build facts =
        | (Shared_discretion { a; b } | Separate { a; b }) when a = b -> bad id "self-link"
        | Merger { absorbed; successor } when absorbed = successor -> bad id "self-link"
        | Retract { target } | End { target; _ } ->
-         (match f.relation with
-          | End { at; _ } -> refuse_protected what at
-          | _ -> ());
          (match M.find_opt target by_id with
           | None -> bad id "target %S missing" target
           | Some g when is_meta g.relation ->
