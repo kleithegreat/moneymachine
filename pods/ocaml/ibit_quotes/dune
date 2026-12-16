@@ -1,0 +1,11 @@
+; IBIT quote-label engine over synthetic SIP quote events; see ibit_quotes.mli.
+
+(library
+ (name ibit_quotes)
+ (modules ibit_quotes)
+ (libraries ibit_cost hl_flow_shock zarith))
+
+(test
+ (name ibit_quotes_test)
+ (modules ibit_quotes_test)
+ (libraries ibit_quotes ibit_cost zarith))
