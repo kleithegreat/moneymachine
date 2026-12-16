@@ -123,6 +123,20 @@ let test_soundness () =
   expect "the guard still decides most random comparisons" (!decided > 19_000)
 ;;
 
+let test_mean () =
+  let xs = [ 1e9 +. 0.37; 1e9 -. 0.11; 9.5e8; 1.05e9 ] in
+  let m = mean (List.map i xs) in
+  expect
+    "mean value is sum / n in float order"
+    (Float.equal m.value (List.fold_left ( +. ) 0. xs /. 4.));
+  expect "mean bound is positive" (m.err > 0.);
+  expect
+    "mean of an empty list raises"
+    (match mean [] with
+     | _ -> false
+     | exception Invalid_argument _ -> true)
+;;
+
 let test_edges () =
   expect "NaN is never positive" (sign (i nan) = Within_guard);
   expect "infinity is never positive" (sign (i infinity) = Within_guard);
@@ -150,5 +164,6 @@ let () =
   test_operation_rounding ();
   test_values_unchanged ();
   test_soundness ();
+  test_mean ();
   test_edges ()
 ;;
