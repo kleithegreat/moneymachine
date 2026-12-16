@@ -85,6 +85,17 @@ let all =
             let b = pairs_build i in
             fun () -> built_lines b)
     }
+  ; { name = "pairs_hot_minimal_increase_slow"
+    ; base = 1000
+    ; unit_ = "as pairs_hot_minimal_increase, without ?family_changes (per-instant path)"
+    ; perm_of = None
+    ; prepare =
+        (fun n ->
+          let i = hot_minimal ~direction:P.Increase n in
+          fun () ->
+            let b = pairs_build ~slow:true i in
+            fun () -> built_lines b)
+    }
   ; { name = "pairs_hot_minimal_unchanged"
     ; base = 1000
     ; unit_ = "disclosures of ONE issuer, all Unchanged (never crosses)"
@@ -99,6 +110,22 @@ let all =
   ; { name = "pairs_graph_lookup"
     ; base = 1000
     ; unit_ = "disclosures, families from Thirteenf_family_pairs.families (n/8 CIK graph)"
+    ; perm_of = None
+    ; prepare =
+        (fun n ->
+          let i, g = graph_input n in
+          fun () ->
+            let b =
+              pairs_build
+                ~families:(Thirteenf_family_pairs.families g)
+                ~family_changes:(Thirteenf_family_pairs.change_instants g)
+                i
+            in
+            fun () -> built_lines b)
+    }
+  ; { name = "pairs_graph_lookup_slow"
+    ; base = 1000
+    ; unit_ = "as pairs_graph_lookup, without ?family_changes (per-instant path)"
     ; perm_of = None
     ; prepare =
         (fun n ->

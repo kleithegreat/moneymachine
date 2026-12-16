@@ -35,6 +35,15 @@ let () =
          (Printf.sprintf "%s n=%d: same output as %s" perm n base)
          (digest perm n = digest base n))
     [ "family_families_at_perm", 2000; "gates_evaluate_perm", 2000 ];
+  (* The ?family_changes fast path must give the per-instant path's output. *)
+  List.iter
+    (fun (fast, slow, n) ->
+       expect
+         (Printf.sprintf "%s n=%d: same output as %s" fast n slow)
+         (digest fast n = digest slow n))
+    [ "pairs_hot_minimal_increase", "pairs_hot_minimal_increase_slow", 500
+    ; "pairs_graph_lookup", "pairs_graph_lookup_slow", 2000
+    ];
   let i = W.pairs_spread_input 4000 in
   let shuffled =
     { Gen.disclosures = Gen.shuffle 11 i.disclosures; labels = Gen.shuffle 12 i.labels }
@@ -71,6 +80,7 @@ let growth name n =
 
 let () =
   growth "pairs_spread" 16000;
+  growth "pairs_hot_minimal_increase" 32000;
   growth "family_families_at" 16000;
   growth "family_label_lookup_one_instant" 16000;
   growth "gates_evaluate" 8000;

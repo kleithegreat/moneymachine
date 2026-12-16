@@ -165,6 +165,53 @@ let replay_live lines =
   Printf.sprintf "input_live_MB=%.0f state_live_MB=%s" base s, s
 ;;
 
+(* PR 22 F3 stress: n synthetic underlyings (one +2 fund each, $100M AUM, $1B ADV) and
+   every ordered comparison i above j for i < j, so n(n-1)/2 comparisons, then certify. *)
+let f3_legs n =
+  let st = Random.State.make [| 21_005; 17 |] in
+  List.init n (fun i ->
+    let u = Printf.sprintf "U%04d" i in
+    let t = u ^ "X" in
+    F3_stress.synthetic
+      ~underlying:u
+      ~adv:1e9
+      ~r_a:0.
+      ~r_late:(Random.State.float st 2e-3 -. 1e-3)
+      ~innov:[ t, { F3_reset.dm = 0.; df = Random.State.float st 2e6 -. 1e6; dk = 0. } ]
+      [ { F3_reset.ticker = t; lev = 2.; a0 = 1e8; beta0 = 2. } ])
+;;
+
+let f3_selection n =
+  { F3_stress.selector = "bench"
+  ; frozen = true
+  ; positions = None
+  ; comparisons =
+      List.concat
+        (List.init n (fun i ->
+           List.init
+             (n - i - 1)
+             (fun k ->
+                { F3_stress.above = Printf.sprintf "U%04d" i
+                ; below = Printf.sprintf "U%04d" (i + k + 1)
+                })))
+  }
+;;
+
+let f3 (sel, legs) =
+  let c = F3_stress.certify (Some sel) legs in
+  let ev =
+    match c.status with
+    | F3_stress.Evaluated os -> List.length os
+    | _ -> -1
+  in
+  ( Printf.sprintf
+      "comparisons=%d evaluated=%d disagreements=%d"
+      (List.length sel.comparisons)
+      ev
+      (F3_stress.rank_disagreements c)
+  , F3_stress.certificate_execution_to_tsv c ^ string_of_int ev )
+;;
+
 (* n reconciled trades (two legs each), one per 100 ms from day0, both signs. *)
 let witness_legs n =
   let st = Random.State.make [| 21_005; 7 |] in
@@ -302,6 +349,9 @@ let run name n =
     fun () ->
       let k = List.length recs in
       Printf.sprintf "records=%d" k, string_of_int k
+  | "f3_stress" ->
+    let x = f3_selection n, f3_legs n in
+    fun () -> f3 x
   | "replay_live" ->
     let lines = G.busy_lines (busy (float_of_int n)) in
     fun () -> replay_live lines

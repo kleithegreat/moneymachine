@@ -123,13 +123,19 @@ let pairs_input ?(cik_base = 1_000_000) ?direction ~seed ~managers ~rows ~issuer
   { labels; disclosures }
 ;;
 
-let pairs_build ?families (i : pairs_input) =
-  let families =
+(* [family_changes] as for [Thirteenf_pairs.build]. The default snapshot never changes,
+   so it gets [[]] (the fast path) unless [~slow:true] asks for the per-instant path, kept
+   to compare digests and times. *)
+let pairs_build ?(slow = false) ?families ?family_changes (i : pairs_input) =
+  let families, family_changes =
     match families with
-    | Some f -> f
-    | None -> P.families_known_since ~known_at:min_int i.labels
+    | Some f -> f, family_changes
+    | None ->
+      ( P.families_known_since ~known_at:min_int i.labels
+      , if slow then None else Some (Option.value family_changes ~default:[]) )
   in
-  P.build pairs_config ~families i.disclosures
+  let family_changes = if slow then None else family_changes in
+  P.build ?family_changes pairs_config ~families i.disclosures
 ;;
 
 let built_lines (b : P.built) =
@@ -356,6 +362,7 @@ let reconcile_input ~seed ~managers ~issuers ~positions =
            else Some (Printf.sprintf "%08dR" i, Printf.sprintf "ISS-%07d" i))
         (List.init issuers Fun.id)
   ; family_at = None
+  ; family_changes = None
   }
 ;;
 
@@ -543,6 +550,7 @@ let reconcile_minimal n =
   ; managers = ms
   ; issuers = [ "00000001H", "HOT" ]
   ; family_at = None
+  ; family_changes = None
   }
 ;;
 

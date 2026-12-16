@@ -18,6 +18,8 @@
   ibit_witness
   ibit_infer
   ibit_match
+  f3_stress
+  f3_reset
   unix))
 
 (test

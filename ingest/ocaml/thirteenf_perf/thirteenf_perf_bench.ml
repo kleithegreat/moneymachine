@@ -124,18 +124,24 @@ let () =
       (fun (name, direction) ->
          let i = Thirteenf_perf_gen.hot_minimal ~direction n in
          let inner = Thirteenf_pairs.families_known_since ~known_at:min_int i.labels in
-         let calls = ref 0 in
-         let families ~known_at c =
-           incr calls;
-           inner ~known_at c
+         let count family_changes =
+           let calls = ref 0 in
+           let families ~known_at c =
+             incr calls;
+             inner ~known_at c
+           in
+           ignore (Thirteenf_perf_gen.pairs_build ~families ?family_changes i);
+           !calls
          in
-         ignore (Thirteenf_perf_gen.pairs_build ~families i);
          Printf.printf
-           "%s n=%d: %d family lookups (n*(n+1)/2 = %d)\n%!"
+           "%s n=%d: %d family lookups without ?family_changes (n*(n+1)/2 = %d), %d with \
+            []\n\
+            %!"
            name
            n
-           !calls
-           (n * (n + 1) / 2))
+           (count None)
+           (n * (n + 1) / 2)
+           (count (Some [])))
       [ "increase", Thirteenf_pairs.Increase; "unchanged", Thirteenf_pairs.Unchanged ]
   | _ :: rest ->
     let scale, rest =
