@@ -177,6 +177,7 @@ type selection =
 type unresolved =
   | Missing_selector
   | Empty_selection of string
+  | Input_refused of string list
 
 type issue =
   | Duplicate_leg of string
@@ -263,6 +264,7 @@ let issue_to_tsv = function
 let unresolved_to_tsv = function
   | Missing_selector -> "missing_selector"
   | Empty_selection s -> "empty_selection\t" ^ clean s
+  | Input_refused is -> String.concat "\t" ("input_refused" :: List.map clean is)
 ;;
 
 let g = Printf.sprintf "%.17g"
@@ -433,6 +435,18 @@ let certify sel legs =
          else Evaluated (List.map (evaluate legs) sel.comparisons))
   in
   { status; execution = execution_of sel status; provenance; notes = notes_for legs }
+;;
+
+let certify_check sel input builders =
+  match input with
+  | Ok c -> certify sel (List.map (fun build -> build c) builders)
+  | Error issues ->
+    let status = Unresolved (Input_refused (List.map F3_input.issue_to_tsv issues)) in
+    { status
+    ; execution = execution_of sel status
+    ; provenance = Synthetic
+    ; notes = [ "checked input refused: no leg scored" ]
+    }
 ;;
 
 let all_survive c =
