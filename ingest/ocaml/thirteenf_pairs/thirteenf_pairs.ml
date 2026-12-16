@@ -297,25 +297,111 @@ type issuer_result =
   | Before_window
   | No_crossing
 
+(* Running family breadth over originals added one at a time: rows -> manager vote -> family vote, as
+   [family_votes] computes it from scratch. Vote kinds index 0 up, 1 down, 2 zero, 3 split. *)
+type sweep =
+  { fams : (string, (string, int array) Hashtbl.t * int array * int ref) Hashtbl.t
+    (* family -> (manager -> row counts by kind, manager votes by kind, family vote or -1) *)
+  ; tally : int array
+  }
+
+let kind_of_vote = function
+  | V_up -> 0
+  | V_down -> 1
+  | V_zero -> 2
+  | V_split -> 3
+;;
+
+(* Unanimous kind, or split (3) when more than one kind is present. *)
+let unanimous counts =
+  let present = ref [] in
+  Array.iteri (fun k c -> if c > 0 then present := k :: !present) counts;
+  match !present with
+  | [ k ] -> k
+  | _ -> 3
+;;
+
+let sweep_reset sw =
+  Hashtbl.reset sw.fams;
+  Array.fill sw.tally 0 4 0
+;;
+
+let sweep_add sw fam p =
+  let mgrs, mvk, fv =
+    match Hashtbl.find_opt sw.fams fam with
+    | Some x -> x
+    | None ->
+      let x = Hashtbl.create 4, Array.make 4 0, ref (-1) in
+      Hashtbl.add sw.fams fam x;
+      x
+  in
+  if !fv >= 0 then sw.tally.(!fv) <- sw.tally.(!fv) - 1;
+  let rows =
+    match Hashtbl.find_opt mgrs p.d.sub.cik with
+    | Some r -> r
+    | None ->
+      let r = Array.make 4 0 in
+      Hashtbl.add mgrs p.d.sub.cik r;
+      r
+  in
+  if Array.exists (fun c -> c > 0) rows
+  then (
+    let old = unanimous rows in
+    mvk.(old) <- mvk.(old) - 1);
+  let k = kind_of_vote (vote_of_direction p.d.direction) in
+  rows.(k) <- rows.(k) + 1;
+  let mv = unanimous rows in
+  mvk.(mv) <- mvk.(mv) + 1;
+  fv := unanimous mvk;
+  sw.tally.(!fv) <- sw.tally.(!fv) + 1
+;;
+
 (* [label_at t p] is [p]'s family as known at [t], or [None] when the lookup gave none (recorded by the caller).
    Every family used for a decision at [t] is asked at [t]; labels are compared only within one instant. *)
-let decide config ~label_at issuer (ps : placed list) =
+let decide config ~label_at ~segment issuer (ps : placed list) =
   let originals = List.filter is_original ps in
   let amendments = List.filter (fun p -> not (is_original p)) ps in
   let labelled t l =
     List.filter_map (fun p -> Option.map (fun f -> f, p) (label_at t p)) l
   in
   let known_by t = labelled t (List.filter (fun p -> p.hi <= t) originals) in
-  let net_at t = net (tally_votes (family_votes (known_by t))) in
-  let crosses t = abs (net_at t) >= config.threshold in
+  (* Net breadth at ascending instants, in one sweep: originals sorted by [hi] are added as they become known,
+     labelled at that instant. The sweep starts again, relabelling every known original, whenever [segment]
+     changes, so the result equals labelling every known original afresh at each instant whenever answers are
+     constant within a segment (see [build]'s [family_changes]; without it every instant is its own segment). *)
+  let by_hi = Array.of_list (List.stable_sort (fun a b -> compare a.hi b.hi) originals) in
+  let sw = { fams = Hashtbl.create 16; tally = Array.make 4 0 } in
+  let next = ref 0 in
+  let seg = ref None in
+  let net_at t =
+    let s = segment t in
+    if !seg <> Some s
+    then (
+      sweep_reset sw;
+      next := 0;
+      seg := Some s);
+    while !next < Array.length by_hi && by_hi.(!next).hi <= t do
+      let p = by_hi.(!next) in
+      (match label_at t p with
+       | Some f -> sweep_add sw f p
+       | None -> ());
+      incr next
+    done;
+    sw.tally.(0) - sw.tally.(1)
+  in
   (* Breadth is evaluated when a filing becomes certainly known, so the candidate instants are the [hi]s; a
      family change between them takes effect at the next one. *)
   let times = sort_uniq_ints (List.map (fun p -> p.hi) originals) in
-  match List.find_opt crosses times with
+  let rec first_crossing = function
+    | [] -> None
+    | t :: rest ->
+      if abs (net_at t) >= config.threshold then Some (t, rest) else first_crossing rest
+  in
+  match first_crossing times with
   | None -> No_crossing
-  | Some t when t < config.decide_from -> Before_window
-  | Some t when t > config.decide_until -> No_crossing
-  | Some t ->
+  | Some (t, _) when t < config.decide_from -> Before_window
+  | Some (t, _) when t > config.decide_until -> No_crossing
+  | Some (t, after_t) ->
     let known = known_by t in
     let detail = family_votes_detail known in
     let fv = SM.map (fun (v, _, _) -> v) detail in
@@ -385,7 +471,7 @@ let decide config ~label_at issuer (ps : placed list) =
           let s = state u in
           if s <> 0 && s <> prev then true else go s rest
       in
-      go (if side = Up then 1 else -1) (List.filter (fun u -> u > t) times)
+      go (if side = Up then 1 else -1) after_t
     in
     let at_instant = List.filter (fun (_, p) -> p.hi = t) known in
     let instant_accessions =
@@ -434,7 +520,7 @@ let decide config ~label_at issuer (ps : placed list) =
       }
 ;;
 
-let build config ~(families : families) disclosures =
+let build ?family_changes config ~(families : families) disclosures =
   if config.threshold < 1 then invalid_arg "Thirteenf_pairs.build: threshold below one";
   if config.decide_until < config.decide_from
   then invalid_arg "Thirteenf_pairs.build: inverted window";
@@ -461,16 +547,38 @@ let build config ~(families : families) disclosures =
        :: !exclusions;
     None
   in
+  (* An instant's segment: itself without [family_changes]; with them, the number of change instants at or
+     before it, so answers are reused between changes. *)
+  let segment =
+    match family_changes with
+    | None -> fun t -> t
+    | Some cs ->
+      let cs = Array.of_list (List.sort_uniq compare cs) in
+      fun t ->
+        (* count of cs.(i) <= t *)
+        let lo = ref 0
+        and hi = ref (Array.length cs) in
+        while !lo < !hi do
+          let mid = (!lo + !hi) / 2 in
+          if cs.(mid) <= t then lo := mid + 1 else hi := mid
+        done;
+        !lo
+  in
+  (* Answers are cached by segment and reused only at an instant no earlier than the one they were asked at, so
+     a cached answer never carries later knowledge to an earlier instant. *)
   let cache = Hashtbl.create 64 in
   let unlabelled = Hashtbl.create 16 in
   let label_at t p =
     let cik = p.d.sub.cik in
+    let key = segment t, cik in
     let l =
-      match Hashtbl.find_opt cache (t, cik) with
-      | Some l -> l
-      | None ->
+      match Hashtbl.find_opt cache key with
+      | Some (asked, l) when asked <= t -> l
+      | _ ->
         let l = families ~known_at:t cik in
-        Hashtbl.add cache (t, cik) l;
+        (match Hashtbl.find_opt cache key with
+         | Some (asked, _) when asked <= t -> ()
+         | _ -> Hashtbl.replace cache key (t, l));
         l
     in
     let record reason =
@@ -510,7 +618,7 @@ let build config ~(families : families) disclosures =
   let events, before, none =
     SM.fold
       (fun issuer ps (ev, bw, nc) ->
-         match decide config ~label_at issuer (List.rev ps) with
+         match decide config ~label_at ~segment issuer (List.rev ps) with
          | Decision e -> e :: ev, bw, nc
          | Before_window -> ev, issuer :: bw, nc
          | No_crossing -> ev, bw, issuer :: nc)
