@@ -35,3 +35,20 @@ grant access to that feed. Verify account type, classification, agreements
 and permission for automated historical SIP research and retention before
 [H-1](2026-12-15-hl-ibit-archive-h1.md) target requests. No account login,
 entitlement test, coverage claim or change in authorization.
+
+## Follow-up · Alpaca support
+
+2026-12-16 17:58 UTC (12:58 EST). The account holder relayed an
+automated support reply specific to Paper Only on Basic. It confirms
+historical US stock and ETF SIP trades and quotes older than 15 minutes
+may be retrieved and stored locally for personal, non-commercial
+backtesting, within plan limits. Specify `feed=sip` explicitly; IEX is
+the real-time Basic feed. No redistribution or customer-facing use.
+Brokerage approval or funding alone does not expand market data rights.
+
+This supports H4 for that narrow use. It is not the signed agreement,
+a technical entitlement test or evidence of historical IBIT coverage.
+Verify account classification, accepted terms and any retention limits.
+Keep raw quotes out of public artifacts. Check timestamp semantics,
+corrections and sequencing before the blind coverage audit. H12 and
+the inclusive pre-cutoff bounds still apply; no target request made.
