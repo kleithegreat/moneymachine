@@ -1,7 +1,7 @@
 /-!
 # `F3_guard` enclosure soundness
 
-Model of `pods/ocaml/f3_guard/f3_guard.ml` on `duet/w18-f3-input` (PR 18, 238da67).
+Model of `pods/ocaml/f3_guard/f3_guard.ml` on `duet/w18-f3-input` (PR 18, fa9ba6f).
 Finite doubles are rationals, so every quantity here is a `Rat`.
 
 `Expr` mirrors the constructors `exact`, `input`, `with_error`, `add`, `sub`, `neg`,
@@ -16,16 +16,21 @@ the returned `err` is at least the exact propagation formula plus that rounding 
 `sign_positive_sound` / `sign_negative_sound` that `sign` can only return `Positive`
 (`Negative`) when the exact value is positive (negative).
 
-Not covered: that the rounded arithmetic of `up` and of each bound formula really
-produces an `err` meeting (2) (the `1 + 8 epsilon_float` inflation is meant to ensure
-it), non-finite floats, and OCaml's own float semantics.
+For `div`, `div_code_valid` proves (2) from (1): the `err` formula of fa9ba6f, which
+multiplies the divisor's error by `|value| + eta`, evaluated in exact arithmetic,
+dominates the exact-quotient formula, including when the quotient underflows.
+`div_code_sound` is the resulting enclosure for one `div` node.
 
-`div` is the exception to (2). The code divides by `|value|`, the rounded quotient,
-where soundness needs `|a/b|`. `div_code_formula_sound_without_underflow` shows this is
-harmless when the quotient has no underflow error, and `div_code_formula_gap` is a
-concrete counterexample in the subnormal range: `div (exact eta) (with_error 2. 1.875)`
-returns `value = 0., err = 2 eta` (also run in OCaml), while an admissible exact
-quotient is `eta / 0.125 = 8 eta`.
+Not covered: that the rounded arithmetic of `up` and of each bound formula (including
+the rounded `|b.value| - b.err` divisor, which the `1 - 4 epsilon_float` factor is meant
+to absorb) really produces an `err` meeting (2), non-finite floats, and OCaml's own
+float semantics.
+
+History: at 238da67 `div` multiplied by `|value|` alone. `div_prior_formula_gap` keeps
+the counterexample that led to the fix: `div (exact eta) (with_error 2. 1.875)` returned
+`value = 0., err = 2 eta` (also run in OCaml), while an admissible exact quotient is
+`eta / 0.125 = 8 eta`. `div_code_formula_sound_without_underflow` shows that the old
+formula was only wrong when the quotient had an underflow error.
 -/
 
 namespace Fabric.Pods.F3Guard
@@ -242,9 +247,14 @@ theorem sign_negative_sound {u eta : Rat} {t : Expr} (ht : t.Valid u eta)
 /-- `up` in exact arithmetic: `x (1 + 8 epsilon_float) + eta`, `epsilon_float = 2u`. -/
 def upExact (u eta z : Rat) : Rat := z * (1 + 16 * u) + eta
 
-/-- The `err` that `F3_guard.div` computes, in exact arithmetic (rounding of the bound
-computation itself ignored, which only lowers it further in the counterexample). -/
+/-- The `err` that `F3_guard.div` computes at fa9ba6f, in exact arithmetic (rounding of
+the bound computation itself ignored). -/
 def codeDivErr (u eta ea eb bv v : Rat) : Rat :=
+  upExact u eta ((ea + (Rat.abs v + eta) * eb) / ((Rat.abs bv - eb) * (1 - 8 * u)) +
+    (u * Rat.abs v + eta))
+
+/-- The `err` that `F3_guard.div` computed at 238da67, before the fix. -/
+def priorDivErr (u eta ea eb bv v : Rat) : Rat :=
   upExact u eta ((ea + Rat.abs v * eb) / ((Rat.abs bv - eb) * (1 - 8 * u)) +
     (u * Rat.abs v + eta))
 
@@ -254,13 +264,13 @@ def unitRoundoff : Rat := 1 / 2 ^ 53
 def minSubnormal : Rat := 1 / 2 ^ 1074
 
 /-- Inputs valid under the model and a rounding-model result `0` (IEEE ties-to-even
-gives exactly this for `eta / 2`), yet the code's bound misses the exact quotient. -/
-theorem div_code_formula_gap :
+gives exactly this for `eta / 2`), yet the 238da67 bound misses the exact quotient. -/
+theorem div_prior_formula_gap :
     let u := unitRoundoff
     let eta := minSubnormal
     let a := Expr.exact eta
     let b := Expr.withError (1 / 8) 2 (15 / 8)
-    let e := codeDivErr u eta a.err b.err b.value 0
+    let e := priorDivErr u eta a.err b.err b.value 0
     a.Valid u eta ∧ b.Valid u eta ∧ b.err < Rat.abs b.value ∧
     Rounded u eta (a.value / b.value) 0 ∧
     ¬ Encl (Expr.div a b 0 e).real (Expr.div a b 0 e).value (Expr.div a b 0 e).err := by
@@ -268,8 +278,19 @@ theorem div_code_formula_gap :
   · simp only [Expr.Valid, Encl]; constructor <;> decide +kernel
   · simp only [Expr.err, Expr.value]; decide +kernel
   · simp only [Rounded, Encl, Expr.value]; constructor <;> decide +kernel
-  · simp only [Expr.real, Expr.value, Expr.err, Encl, codeDivErr, upExact]
+  · simp only [Expr.real, Expr.value, Expr.err, Encl, priorDivErr, upExact]
     decide +kernel
+
+/-- The fa9ba6f bound on the same inputs does enclose that quotient. -/
+theorem div_code_formula_closes_gap :
+    let u := unitRoundoff
+    let eta := minSubnormal
+    let a := Expr.exact eta
+    let b := Expr.withError (1 / 8) 2 (15 / 8)
+    let e := codeDivErr u eta a.err b.err b.value 0
+    Encl (Expr.div a b 0 e).real (Expr.div a b 0 e).value (Expr.div a b 0 e).err := by
+  simp only [Expr.real, Expr.value, Expr.err, Encl, codeDivErr, upExact]
+  constructor <;> decide +kernel
 
 theorem div_le_div_of_cross {L R d k : Rat} (hd : 0 < d) (hk : 0 < k)
     (h : L * k ≤ R) : L / d ≤ R / (d * k) := by
@@ -310,5 +331,80 @@ theorem div_code_formula_sound_without_underflow {u ea eb av bv v : Rat}
   apply div_le_div_of_cross (by grind) (by grind)
   have h8 := Rat.mul_le_mul_of_nonneg_left h1 (c := 1 - 8 * u) (by grind)
   grind
+
+/-- `N / d >= 0` for `N >= 0 < d`. -/
+theorem div_nonneg' {N d : Rat} (hN : 0 ≤ N) (hd : 0 < d) : 0 ≤ N / d := by
+  rw [Rat.div_def]
+  exact Rat.mul_nonneg hN (Rat.le_of_lt (Rat.inv_pos.mpr hd))
+
+/-- If `|a/b| <= w (1 + u)` and `u <= 1/16`, the formula with `w` in place of `|a/b|`,
+divided by `1 - 8u`, dominates the exact-quotient formula. -/
+theorem div_formula_dominated {u ea eb av bv w : Rat}
+    (hu0 : 0 ≤ u) (hu : u ≤ 1 / 16) (hea : 0 ≤ ea) (heb : 0 ≤ eb) (hw : 0 ≤ w)
+    (hd : eb < Rat.abs bv) (hr : Rat.abs (av / bv) ≤ w * (1 + u)) :
+    (ea + Rat.abs (av / bv) * eb) / (Rat.abs bv - eb) ≤
+      (ea + w * eb) / ((Rat.abs bv - eb) * (1 - 8 * u)) := by
+  have h1 := Rat.mul_le_mul_of_nonneg_left hr heb
+  have h2 := Rat.mul_nonneg (Rat.mul_nonneg hu0 hw) heb
+  have h3 := Rat.mul_nonneg (Rat.mul_nonneg hu0 hu0) (Rat.mul_nonneg hw heb)
+  have h4 := Rat.mul_nonneg hu0 hea
+  have h7 := Rat.mul_nonneg hw heb
+  apply div_le_div_of_cross (by grind) (by grind)
+  have h8 := Rat.mul_le_mul_of_nonneg_left h1 (c := 1 - 8 * u) (by grind)
+  grind
+
+/-- Under the rounding model, `|a/b| <= (|value| + eta)(1 + u)`, so the fa9ba6f formula
+dominates the exact-quotient formula, with or without underflow. -/
+theorem div_code_formula_sound {u eta ea eb av bv v : Rat}
+    (hu0 : 0 ≤ u) (hu : u ≤ 1 / 16) (heta : 0 ≤ eta) (hea : 0 ≤ ea) (heb : 0 ≤ eb)
+    (hd : eb < Rat.abs bv) (hr : Rounded u eta (av / bv) v) :
+    (ea + Rat.abs (av / bv) * eb) / (Rat.abs bv - eb) ≤
+      (ea + (Rat.abs v + eta) * eb) / ((Rat.abs bv - eb) * (1 - 8 * u)) := by
+  have hv := Rat.abs_nonneg (x := v)
+  apply div_formula_dominated hu0 hu hea heb (by grind) hd
+  obtain ⟨sr, hsr, hrr, hsign_r⟩ := abs_split (av / bv)
+  obtain ⟨sv, hsv, hvv, hsign_v⟩ := abs_split v
+  rw [hrr, hvv]
+  simp only [Rounded, Encl] at hr
+  rw [hvv] at hr
+  obtain ⟨hr1, hr2⟩ := hr
+  generalize av / bv = r at *
+  have := Rat.mul_nonneg hu0 heta
+  rcases hsign_r with rfl | rfl <;> rcases hsign_v with rfl | rfl <;>
+    have := Rat.mul_nonneg hu0 hsv <;> grind
+
+/-- A `div` node built by fa9ba6f satisfies `Valid` whenever its operands do, the
+divisor is bounded away from zero (otherwise `div` raises) and the quotient obeys the
+rounding model. -/
+theorem div_code_valid {u eta v : Rat} {a b : Expr}
+    (hu0 : 0 ≤ u) (hu : u ≤ 1 / 16) (heta : 0 ≤ eta)
+    (ha : a.Valid u eta) (hb : b.Valid u eta) (hd : b.err < Rat.abs b.value)
+    (hr : Rounded u eta (a.value / b.value) v) :
+    (Expr.div a b v (codeDivErr u eta a.err b.err b.value v)).Valid u eta := by
+  have hea : 0 ≤ a.err := by have := Expr.sound a ha; simp only [Encl] at this; grind
+  have heb : 0 ≤ b.err := by have := Expr.sound b hb; simp only [Encl] at this; grind
+  refine ⟨ha, hb, hd, hr, ?_⟩
+  have hF := div_code_formula_sound hu0 hu heta hea heb hd hr
+  have hv := Rat.abs_nonneg (x := v)
+  have hE0 : 0 ≤ (a.err + Rat.abs (a.value / b.value) * b.err) /
+      (Rat.abs b.value - b.err) :=
+    div_nonneg' (by have := Rat.abs_nonneg (x := a.value / b.value)
+                    have := Rat.mul_nonneg this heb; grind) (by grind)
+  simp only [codeDivErr, upExact]
+  generalize (a.err + (Rat.abs v + eta) * b.err) /
+    ((Rat.abs b.value - b.err) * (1 - 8 * u)) = F at *
+  generalize (a.err + Rat.abs (a.value / b.value) * b.err) /
+    (Rat.abs b.value - b.err) = E at *
+  have := Rat.mul_nonneg hu0 hv
+  have := Rat.mul_nonneg (by grind : 0 ≤ F + (u * Rat.abs v + eta)) hu0
+  grind
+
+/-- The enclosure for one fa9ba6f `div` node. -/
+theorem div_code_sound {u eta v : Rat} {a b : Expr}
+    (hu0 : 0 ≤ u) (hu : u ≤ 1 / 16) (heta : 0 ≤ eta)
+    (ha : a.Valid u eta) (hb : b.Valid u eta) (hd : b.err < Rat.abs b.value)
+    (hr : Rounded u eta (a.value / b.value) v) :
+    Encl (a.real / b.real) v (codeDivErr u eta a.err b.err b.value v) :=
+  Expr.sound (Expr.div a b v _) (div_code_valid hu0 hu heta ha hb hd hr)
 
 end Fabric.Pods.F3Guard
