@@ -1,0 +1,235 @@
+(** Historical IBIT association experiment (H-1, desktop registration 2026-12-16):
+    deterministic replay of hourly Hyperliquid archive files through the registered
+    detector, the strict-check trace and the shadow replenishment detector.
+
+    Inherits Phase 2 §2.1-2.3, §3.1, §3.3 and §7.2
+    (audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) with H-1's overrides: complete UTC
+    days, state reset at UTC midnight, order by known time, event time, source (fills
+    before books), UTC date, hour, line and within-line sequence; one pending trigger; the
+    first structurally valid book known in [\[u+10 s, u+16 s\]] is the definitive check.
+
+    The registered signal S is {!Hl_flow_shock}'s detector, unchanged. Beside it run two
+    {e traces}, independent re-implementations of the same rules that also record what the
+    detector does not expose: the prior and confirming books' exchange times, books known
+    between trigger and check, each trigger's first-check outcome and pending triggers at
+    the day reset. The registered trace must reproduce the detector's shocks and counters
+    exactly on every day, or the replay is invalid ({!Detector_mismatch}). The shadow trace
+    applies the same rules, keeps the first fresh aligned check whatever its depletion and
+    labels it S or R, then waits 60 s (§7.2).
+
+    Pure library over lines already read: no file, network or clock access. Synthetic
+    fixtures only; nothing here has seen archive or target data, and no output of it is
+    evidence about returns. Conventions this module had to choose are listed with
+    {!report} and in the 19B draft pull request; a wiki note is left to integration. *)
+
+(** {1 Frozen configuration} *)
+
+(** Parent §2.2 [primary_hl_config]: 60 s window, ratio >= 16, >= $3M, imbalance >= 0.20,
+    refill 10 s, refill fraction 0.80, stale 6 s, 15 min cooldown, no lag. Refill plus
+    stale is the H-1 confirmation deadline, 16 s. *)
+val h1_config : Hl_flow_shock.config
+
+(** {!h1_config} with the 60 s shadow cooldown of §7.2. *)
+val shadow_config : Hl_flow_shock.config
+
+(** {1 Traces} *)
+
+type policy =
+  | Registered
+  (** a fresh check is S only below [refill_frac] of prior depth and aligned; only S
+      starts the cooldown *)
+  | Shadow
+  (** a fresh aligned check is S below [refill_frac] of prior depth, R at or above it
+      (exactly 0.80 is R); either starts the cooldown *)
+
+type label =
+  | S
+  | R
+
+(** The first structurally valid book known at or after [u + refill_ms]: five finite,
+    positive, strictly ordered levels per side, uncrossed. *)
+type check =
+  { d : int (** known time of the check book *)
+  ; e_b1 : int (** its exchange time *)
+  ; age_ms : int (** [d - e_b1] *)
+  ; opp_now_usd : float
+  ; same_now_usd : float
+  ; imbalance : float (** aligned: (same - opp) / (same + opp) *)
+  ; depth_ratio : float (** opp now / opp prior; diagnostic, never compared *)
+  ; mid : float
+  ; spread_bps : float
+  }
+
+type outcome =
+  | Event of label (** Registered: always [S] *)
+  | Refilled (** Registered: fresh check at or above [refill_frac] of prior depth *)
+  | Misaligned (** fresh check below [imbalance_min] *)
+  | Stale_check (** first valid check older than [stale_ms]: never retried *)
+  | Expired (** a later group arrived after the deadline with no valid check *)
+  | Conflict_dropped (** a conflicting duplicate entered the flow while pending *)
+  | Day_reset of { deadline_passed : bool }
+  (** still pending at the UTC midnight reset (or the end of the last day);
+      [deadline_passed] when no record arrived between the deadline and the reset *)
+
+type trigger =
+  { u : int (** known time of the trigger group *)
+  ; sign : int
+  ; flow_usd : float (** signed 60 s aggressive flow at [u] *)
+  ; ratio : float
+  ; opp_prior_usd : float
+  ; b0_known : int
+  ; e_b0 : int (** prior book's exchange time *)
+  ; intermediate_known : int list
+    (** known times of valid books known strictly between [u] and the check (or the end
+        of pending), ascending, one per book *)
+  ; check : check option
+  ; outcome : outcome
+  }
+
+(** A valid check no older than [stale_ms] (§3.3 "timely fresh"), whatever its outcome. *)
+val timely_fresh : Hl_flow_shock.config -> trigger -> bool
+
+(** Counters a trace keeps beyond its triggers, named as in {!Hl_flow_shock.dtally}. *)
+type trace_tally =
+  { groups : int
+  ; books : int
+  ; bad_book : int
+  ; trades : int
+  ; dup_tid : int
+  ; dup_conflict : int
+  ; stale_prior : int
+  ; ambiguous_blocked : int (** flow passed [min_usd] inside a conflict's window *)
+  }
+
+(** {1 Inputs} *)
+
+type kind =
+  | Fills (** [node_fills_by_block] hour file *)
+  | Books (** archive [l2Book] hour file *)
+
+(** One hour file. [date] is the UTC date (days since epoch) of its directory, [hour]
+    0-23. Every record in it must be known no earlier than the hour's start: that bound
+    is what lets the stream release records before later files are read. *)
+type file =
+  { kind : kind
+  ; date : int
+  ; hour : int
+  }
+
+type error =
+  | Bad_file of file * string
+  (** hour out of range, or date outside the archival interval *)
+  | Duplicate_file of file (** batch input names a file twice *)
+  | Hour_regressed of file (** streaming input returned to an hour already closed *)
+  | Boundary of
+      { file : file
+      ; line : int (** 0-based *)
+      ; known_ms : int
+      } (** a record known before its file's hour started *)
+  | Finished (** input after {!finish} *)
+
+val error_name : error -> string
+
+(** {1 Output} *)
+
+(** One registered shock with its trace and the identifier handed to {!Ibit_admit}. *)
+type signal =
+  { cid : int (** chronological index over the whole replay *)
+  ; date : int (** UTC date of the decision *)
+  ; shock : Hl_flow_shock.shock
+  ; trace : trigger
+  }
+
+type day =
+  { date : int (** UTC date of known time *)
+  ; shocks : Hl_flow_shock.shock list
+  ; dtally : Hl_flow_shock.dtally
+  ; registered : trigger list (** in trigger order *)
+  ; registered_tally : trace_tally
+  ; shadow : trigger list
+  ; shadow_tally : trace_tally
+  }
+
+type issue =
+  | Conflicts of Hl_flow_shock.conflict list (** {!Hl_flow_shock.replay_check} *)
+  | Embargoed_lines of int
+  | Malformed_lines of int
+  | Detector_mismatch of int list
+  (** UTC dates whose registered trace disagrees with {!Hl_flow_shock} *)
+
+val issue_name : issue -> string
+
+type report =
+  { days : day list (** every UTC date that had a known record, ascending *)
+  ; tally : Hl_flow_shock.tally (** ingest, all files *)
+  ; never_known : int (** records with no receipt: dropped, never imputed *)
+  ; cross_midnight : int (** records known on a later UTC date than their file's *)
+  ; max_buffered : int (** largest number of records held awaiting release *)
+  ; signals : signal list
+  ; validity : (unit, issue list) result
+  }
+
+(** {1 Replay} *)
+
+(** Streaming replay. Push each hour's files line by line, in any interleaving within the
+    hour; an hour closes when a line of a later hour arrives, or at {!finish}. A closed
+    hour is ingested in canonical order (fills, then books), so the order in which files
+    or chunks were pushed changes nothing. Memory holds one hour of lines plus records
+    known after their hour. The ingest identity table restarts with each UTC file date;
+    each UTC known-time date gets fresh detector and trace state. *)
+type t
+
+(** [reuse] documents composite identities as distinct fills sharing a [tid]
+    ({!Hl_flow_shock.new_dedup}); [config] defaults to {!h1_config}. The shadow trace
+    uses [config] with the shadow cooldown. *)
+val create
+  :  ?reuse:Hl_flow_shock.trade_key list
+  -> ?config:Hl_flow_shock.config
+  -> unit
+  -> t
+
+(** One line of a file. After an [Error] every later call returns the same error. *)
+val push : t -> file -> string -> (unit, error) result
+
+(** Close the last hour, release everything, flush and reset the last day. The last day
+    ends at its UTC midnight: H-1 admits complete days only. *)
+val finish : t -> (report, error) result
+
+(** Batch reference: every file at once, globally sorted. Same output as streaming the
+    files in hour order. *)
+val batch
+  :  ?reuse:Hl_flow_shock.trade_key list
+  -> ?config:Hl_flow_shock.config
+  -> (file * string list) list
+  -> (report, error) result
+
+(** {1 Hand-offs} *)
+
+(** S signals as {!Ibit_admit} confirmations, in decision order. *)
+val confirmations : report -> Ibit_admit.confirmation list
+
+(** {!Ibit_support.check_times} of a signal: [u], [d], both books' exchange times and the
+    valid books known in between. *)
+val check_times : signal -> Ibit_support.check_times
+
+(** Slow-era §3.3 counts: registered triggers on slow UTC dates and those with a timely
+    fresh check; admissions decided on slow dates and those satisfying J. *)
+val slow_measurement
+  :  ?config:Hl_flow_shock.config
+  -> report
+  -> Ibit_admit.report
+  -> Ibit_support.measurement
+
+(** Shadow events (S and R) in decision order, with their UTC date. *)
+val shadow_events : report -> (int * label * trigger) list
+
+(** Pending-trigger fates over the whole replay, by trace. *)
+type expiries =
+  { stale_check : int
+  ; expired : int
+  ; conflict_dropped : int
+  ; day_reset_open : int (** deadline not yet passed at the reset *)
+  ; day_reset_closed : int (** deadline passed, no record after it before the reset *)
+  }
+
+val expiries : policy -> report -> expiries
