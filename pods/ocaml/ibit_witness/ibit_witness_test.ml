@@ -251,11 +251,45 @@ let () =
 let () =
   let t, m = one in
   let last = (embargo_day * day_ms) - 1 in
-  let r = run_ok (legs (trade last 3)) in
+  let receipt r (t, m) =
+    [ { t with receipt_ms = Some r }; { m with receipt_ms = Some r } ]
+  in
+  let r = run_ok (receipt last (trade last 3)) in
   check "last archival millisecond accepted" (List.length r.matches = 1);
-  (match run h1_config (legs (trade (embargo_day * day_ms) 3)) with
-   | Error (Outside_archive _ as e) ->
-     check "protected day refused" (error_name e = "embargoed_leg")
+  let refused name ?(config = h1_config) ls =
+    match run config ls with
+    | Error e -> check name (error_name e = "embargoed_receipt")
+    | Ok _ -> check name false
+  in
+  (* Event before the embargo, receipt at it: known only in the protected window. *)
+  refused
+    "receipt exactly at the embargo instant refused"
+    (receipt (embargo_day * day_ms) (trade (last - 999) 3));
+  refused
+    "receipt after the embargo refused"
+    (receipt (last + 5_000) (trade (last - 999) 3));
+  refused
+    "one embargoed receipt refuses the input"
+    (legs one @ [ { t with receipt_ms = Some (embargo_day * day_ms) } ]);
+  refused
+    "lag carrying K exactly to the embargo refused"
+    ~config:{ h1_config with lag_ms = 1 }
+    (receipt last (trade (last - 999) 3));
+  let r =
+    run_ok
+      ~config:{ h1_config with lag_ms = 1 }
+      (receipt (last - 1) (trade (last - 999) 3))
+  in
+  check "lag leaving K one ms short accepted" (List.length r.matches = 1);
+  (* No receipt, so only the event day can refuse it. *)
+  (match
+     run
+       h1_config
+       (List.map
+          (fun l -> { l with receipt_ms = None })
+          (legs (trade (embargo_day * day_ms) 3)))
+   with
+   | Error e -> check "protected day refused" (error_name e = "embargoed_leg")
    | Ok _ -> check "protected day refused" false);
   (match
      run h1_config (legs one @ [ { t with time = string_of_int (embargo_day * day_ms) } ])
