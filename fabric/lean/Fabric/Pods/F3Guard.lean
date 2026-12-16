@@ -29,10 +29,11 @@ bound `up (fsum errs + rounding value)` encloses the exact sum. That `fsum` is c
 rounded is assumed, not proved; its overflow branch (NaN value, infinite bound) is a
 non-finite float and not covered.
 
-Not covered: that the rounded arithmetic of `up` and of each bound formula (including
-the rounded `|b.value| - b.err` divisor, which the `1 - 4 epsilon_float` factor is meant
-to absorb) really produces an `err` meeting (2), non-finite floats, and OCaml's own
-float semantics.
+Not covered here: that the rounded arithmetic of `up` and of each bound formula
+(including the rounded `|b.value| - b.err` divisor, which the `1 - 4 epsilon_float`
+factor is meant to absorb) really produces an `err` meeting (2), non-finite floats, and
+OCaml's own float semantics. `F3GuardFloat.lean` covers non-finite floats and the
+rounded bound of `add`, `sub` and `sum_exact`.
 
 History: at 238da67 `div` multiplied by `|value|` alone. `div_prior_formula_gap` keeps
 the counterexample that led to the fix: `div (exact eta) (with_error 2. 1.875)` returned
