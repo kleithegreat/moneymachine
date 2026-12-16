@@ -107,7 +107,15 @@ let to_module = function
    every depth and flow sum is exact in floating point. *)
 let gen_tape st =
   let day = O.days_of_civil 2026 (range st 4 10) (range st 1 28) in
-  let t0 = (day * O.day_ms) + (range st 13 20 * O.hour_ms) in
+  (* A quarter of the tapes start a few minutes before UTC midnight and run past it. *)
+  let t0 =
+    if chance st 0.25
+    then ((day + 1) * O.day_ms) - (range st 3 15 * O.minute_ms)
+    else (day * O.day_ms) + (range st 13 20 * O.hour_ms)
+  in
+  (* A quarter of the tapes have sizes in thousandths, which binary floats cannot hold:
+     depths and the 4/5 boundary are then exact only on the decimals. *)
+  let thousandths = chance st 0.25 in
   let span = range st 18 45 * O.minute_ms in
   let slow = chance st 0.5 in
   let conflicts = chance st 0.1 in
@@ -121,9 +129,16 @@ let gen_tape st =
     then Some (range st 4_000 9_000)
     else Some (range st 0 2_500)
   in
-  (* Sizes in 1/32 BTC; multiples of 5/32 let a later book carry exactly 4/5 of them. *)
+  (* Sizes in units of 1/32 BTC (or 1/1000 BTC); multiples of 5 units let a later book
+     carry exactly 4/5 of them. *)
   let level_sizes scale =
-    Array.init 5 (fun _ -> float (5 * range st 1 (4 * scale)) /. 32.)
+    Array.init 5 (fun _ ->
+      5 * range st 1 (if thousandths then 120 * scale else 4 * scale))
+  in
+  let size u =
+    if thousandths
+    then float_of_string (Printf.sprintf "%d.%03d" (u / 1000) (u mod 1000))
+    else float u /. 32.
   in
   let prev_asks = ref None
   and prev_bids = ref None in
@@ -133,17 +148,20 @@ let gen_tape st =
     mid := !mid +. float (range st (-3) 3);
     let ask_sz, bid_sz =
       match !prev_asks, !prev_bids with
-      | Some a, Some b when chance st 0.15 ->
+      | Some a, Some b
+        when chance st 0.15
+             && Array.for_all (fun u -> u mod 5 = 0) a
+             && Array.for_all (fun u -> u mod 5 = 0) b ->
         (* Exact replenishment boundary: one side at 4/5 of the previous book. *)
         if chance st 0.5
-        then Array.map (fun s -> s *. 0.8) a, b
-        else a, Array.map (fun s -> s *. 0.8) b
+        then Array.map (fun u -> u * 4 / 5) a, b
+        else a, Array.map (fun u -> u * 4 / 5) b
       | _ -> level_sizes (range st 1 6), level_sizes (range st 1 6)
     in
     prev_asks := Some ask_sz;
     prev_bids := Some bid_sz;
-    let asks = Array.init 5 (fun k -> !mid +. 0.5 +. float k, ask_sz.(k)) in
-    let bids = Array.init 5 (fun k -> !mid -. 0.5 -. float k, bid_sz.(k)) in
+    let asks = Array.init 5 (fun k -> !mid +. 0.5 +. float k, size ask_sz.(k)) in
+    let bids = Array.init 5 (fun k -> !mid -. 0.5 -. float k, size bid_sz.(k)) in
     let bids, asks =
       if chance st 0.04
       then (
@@ -266,6 +284,8 @@ let detector_diff records =
       ; "refilled", oc.refilled, mt.refilled
       ; "not_aligned", oc.not_aligned, mt.not_aligned
       ; "expired", oc.expired, mt.no_check_book + mt.pending_at_end
+      ; "cross_day_prior", oc.cross_day_prior, mt.cross_day_prior
+      ; "cross_day_check", oc.cross_day_check, mt.cross_day_check
       ; "shocks", oc.shocks, mt.shocks
       ]
     in
@@ -326,7 +346,40 @@ let sharpen st recs =
     | (k, _) :: _ -> k
     | [] -> 0
   in
+  let midnight =
+    List.find_map
+      (fun (k, _) ->
+         if k mod O.day_ms < 600_000 then Some (k - (k mod O.day_ms)) else None)
+      ordered
+  in
   match c.trigger_list, shocks with
+  | _ when midnight <> None && chance st 0.3 ->
+    (* UTC-midnight edge: a thin-ask book dated up to 5 s before midnight and known just
+       after it, then a large buy 60 s after its known time (1 ms either side). *)
+    let m = Option.get midnight in
+    let e = m - range st 1 5_000 in
+    let r = m + range st 0 3_000 in
+    let t = r + 60_000 + pick st [| -1; 0; 0; 1 |] in
+    let thin = Array.init 5 (fun k -> 70_000. +. float k, 1. /. 32.) in
+    let deep = Array.init 5 (fun k -> 69_999. -. float k, 8.) in
+    List.filter
+      (function
+        | O.Book _ as x ->
+          (match known_of x with
+           | Some kx -> not (kx >= r && kx <= t)
+           | None -> true)
+        | _ -> true)
+      recs
+    @ [ O.Book { b_event = e; b_receipt = Some r; bids = deep; asks = thin }
+      ; O.Trade
+          { t_event = t
+          ; t_receipt = Some t
+          ; px = 65_000.
+          ; sz = 64.
+          ; buy = true
+          ; tid = 9_999_997
+          }
+      ]
   | _ when chance st 0.15 ->
     (* Warm-up edge: a new first record (a thin-ask book) and a large buy exactly
        60 s later, or 1 ms either side. *)
@@ -396,6 +449,25 @@ let run_detector n =
     let recs = gen_tape st in
     let recs = if i mod 2 = 1 then sharpen st recs else recs in
     let _, c = O.detect recs in
+    for _ = 1 to c.cross_day_prior do
+      bump "detector cross-day prior"
+    done;
+    for _ = 1 to c.cross_day_check do
+      bump "detector cross-day check"
+    done;
+    let days =
+      List.sort_uniq
+        compare
+        (List.filter_map
+           (fun r ->
+              Option.map
+                (fun k -> k / O.day_ms)
+                (match r with
+                 | O.Trade t -> O.known t.t_event t.t_receipt
+                 | O.Book b -> O.known b.b_event b.b_receipt))
+           recs)
+    in
+    if List.length days > 1 then bump "detector tape known on two UTC days";
     List.iteri
       (fun j v -> tot.(j) <- tot.(j) + v)
       [ c.candidates
@@ -1369,23 +1441,57 @@ let to_mstruct (x : O.structural) =
   ; ssign = (if x.s_up then A.Up else A.Down)
   ; flow_usd = x.sflow
   ; ratio = x.sratio
-  ; opp_prior = x.opp_prior
-  ; opp_now = x.opp_now
+  ; opp_prior = Array.map (fun (lpx, lsz) -> { M.lpx; lsz }) x.opp_prior
+  ; opp_now = Array.map (fun (lpx, lsz) -> { M.lpx; lsz }) x.opp_now
   ; fresh = x.fresh
   ; aligned = x.aligned
   }
 ;;
 
+(* Opposing levels with prices in cents and sizes in units of 1e-5, so that neither is
+   exact in binary. [depleted]: Some true, strictly below 4/5 of the prior depth; Some
+   false, at or above it; None, either. A tenth of the time the current side is exactly
+   4/5 of the prior, or one size unit either side of it. *)
 let gen_structural st ~sid ~d ~up ~depleted =
-  let prior = float (range st 20 400) *. 1000. in
-  let now =
-    match depleted with
-    | Some true -> prior *. (0.3 +. Random.State.float st 0.49)
-    | Some false ->
-      if chance st 0.1 then prior *. 0.8 else prior *. (0.8 +. Random.State.float st 0.6)
-    | None ->
-      if chance st 0.1 then prior *. 0.8 else prior *. (0.3 +. Random.State.float st 1.)
+  let dec5 u = float_of_string (Printf.sprintf "%d.%05d" (u / 100_000) (u mod 100_000)) in
+  let px0 = 6_500_000 + range st (-300_000) 300_000 in
+  let pxs = Array.init 5 (fun k -> px0 + (k * range st 1 90)) in
+  let lv cents units =
+    Array.init 5 (fun k ->
+      ( float_of_string (Printf.sprintf "%d.%02d" (cents.(k) / 100) (cents.(k) mod 100))
+      , dec5 units.(k) ))
   in
+  let u0 = Array.init 5 (fun _ -> 5 * range st 1 200_000) in
+  let depth_of us =
+    Q.(Array.fold_left add zero (Array.mapi (fun k u -> of_int pxs.(k) * of_int u) us))
+  in
+  let edge = chance st 0.1 in
+  let rec pick_now tries =
+    let us =
+      if edge
+      then (
+        let base = Array.map (fun u -> u * 4 / 5) u0 in
+        let j = range st 0 4 in
+        let base = Array.copy base in
+        base.(j)
+        <- (base.(j)
+            +
+            match depleted with
+            | Some true -> -1
+            | Some false -> pick st [| 0; 1 |]
+            | None -> pick st [| -1; 0; 1 |]);
+        base)
+      else Array.map (fun u -> max 1 (u * range st 30 140 / 100)) u0
+    in
+    let below =
+      Q.lt (Q.mul (Q.of_int 5) (depth_of us)) (Q.mul (Q.of_int 4) (depth_of u0))
+    in
+    match depleted with
+    | Some want when want <> below && tries < 50 -> pick_now (tries + 1)
+    | _ -> us
+  in
+  let prior = lv pxs u0 in
+  let now = lv pxs (pick_now 0) in
   { O.sid
   ; su = d - range st 10_000 16_000
   ; sd = d
@@ -1407,6 +1513,12 @@ let gen_structural st ~sid ~d ~up ~depleted =
   ; fresh = true
   ; aligned = true
   }
+;;
+
+let show_levels a =
+  String.concat
+    " "
+    (Array.to_list (Array.map (fun (p, z) -> Printf.sprintf "%.17g@%.17g" z p) a))
 ;;
 
 let shadow_diff s structs =
@@ -1450,15 +1562,15 @@ let shadow_diff s structs =
              (List.map
                 (fun ((x : O.structural), _) ->
                    Printf.sprintf
-                     "sid=%d u=%d d=%d flow=%.17g ratio=%.17g prior=%.17g now=%.17g \
-                      fresh=%b aligned=%b (%s)"
+                     "sid=%d u=%d d=%d flow=%.17g ratio=%.17g prior=%s now=%s fresh=%b \
+                      aligned=%b (%s)"
                      x.sid
                      x.su
                      x.sd
                      x.sflow
                      x.sratio
-                     x.opp_prior
-                     x.opp_now
+                     (show_levels x.opp_prior)
+                     (show_levels x.opp_now)
                      x.fresh
                      x.aligned
                      (if anchor_check then "check anchor" else "trigger anchor"))
@@ -3028,6 +3140,8 @@ let () =
         ; "cooldown", run_detector, 300
         ; "prior_age", run_detector, 300
         ; "warm", run_detector, 300
+        ; "reset", run_detector, 300
+        ; "binary_depth", run_detector, 300
         ; "shadow_label", run_replay, 40
         ; "shadow_cd", run_replay, 40
         ; "block", run_admit, 300

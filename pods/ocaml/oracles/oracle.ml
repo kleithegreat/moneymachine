@@ -134,6 +134,8 @@ type dcounts =
   ; mutable refilled : int
   ; mutable not_aligned : int
   ; mutable expired : int (** stale first check, no check by u + 16 s, or day end *)
+  ; mutable cross_day_prior : int (** fresh prior book with event time on another day *)
+  ; mutable cross_day_check : int (** fresh check book with event time on another day *)
   ; mutable shocks : int
   ; mutable conflict : bool (** a tid seen with two contents or event times *)
   ; mutable trigger_list : (int * bool) list
@@ -153,10 +155,35 @@ type policy =
 
 let q = Q.of_float
 
-(* Exchange prices and sizes are decimal quantities with at most six decimals (the
-   spec's 0.80 boundary is decimal), so read them as that decimal, not as the binary
-   value of the float. *)
-let qd x = Q.of_string (Printf.sprintf "%.6f" x)
+(* Exchange prices and sizes are decimal quantities (the spec's 0.80 boundary is
+   decimal), so read each as the shortest decimal that parses back to the same float, not
+   as the binary value of the float. The search tries 1, 2, ... significant digits. *)
+let qd x =
+  if is "binary_depth"
+  then Q.of_float x
+  else (
+    let rec go p =
+      let s = Printf.sprintf "%.*e" (p - 1) x in
+      if p >= 17 || float_of_string s = x then s else go (p + 1)
+    in
+    let s = go 1 in
+    let i = String.index s 'e' in
+    let mant = String.sub s 0 i in
+    let ex = String.sub s (i + 1) (String.length s - i - 1) in
+    let ex =
+      int_of_string (if ex.[0] = '+' then String.sub ex 1 (String.length ex - 1) else ex)
+    in
+    let neg = mant.[0] = '-' in
+    let mant = if neg then String.sub mant 1 (String.length mant - 1) else mant in
+    let digits = String.concat "" (String.split_on_char '.' mant) in
+    let z = Z.of_string digits in
+    let z = if neg then Z.neg z else z in
+    let e = ex - (String.length digits - 1) in
+    if e >= 0
+    then Q.of_bigint (Z.mul z (Z.pow (Z.of_int 10) e))
+    else Q.make z (Z.pow (Z.of_int 10) (-e)))
+;;
+
 let qsum = List.fold_left Q.add Q.zero
 let finite_pos x = Float.is_finite x && x > 0.
 
@@ -211,7 +238,10 @@ type pending =
   ; popp : Q.t
   }
 
-(* Whole-tape replay of one UTC day. Returns shocks in decision order. *)
+(* Whole-tape replay. Spec 3.1 resets the detector at UTC midnight: each UTC day of known
+   time is replayed as by a fresh detector (flow, books, warm-up, cooldown, pending check),
+   except that a trade identity whose event time is on the previous UTC date or later is
+   still recognised as a duplicate. Returns shocks in decision order. *)
 let detect ?(policy = Registered) records =
   let c =
     { stale_prior = 0
@@ -219,175 +249,198 @@ let detect ?(policy = Registered) records =
     ; refilled = 0
     ; not_aligned = 0
     ; expired = 0
+    ; cross_day_prior = 0
+    ; cross_day_check = 0
     ; shocks = 0
     ; conflict = false
     ; trigger_list = []
     ; outcomes = []
     }
   in
-  let ordered = canonical records in
-  (* Deduplicate by (event time, tid), keeping the earliest-known copy. *)
   let seen = Hashtbl.create 64 in
-  let admitted =
-    List.filter
-      (fun (_, r) ->
-         match r with
-         | Book _ -> true
-         | Trade t ->
-           (match Hashtbl.find_opt seen t.tid with
-            | None ->
-              Hashtbl.add seen t.tid t;
-              true
-            | Some t0 ->
-              if
-                t0.t_event <> t.t_event
-                || t0.px <> t.px
-                || t0.sz <> t.sz
-                || t0.buy <> t.buy
-              then c.conflict <- true;
-              false))
-      ordered
-  in
-  let times = dedup_ints (List.map fst ordered) in
-  let trades =
-    List.filter_map
-      (function
-        | k, Trade t -> Some (k, t)
-        | _ -> None)
-      admitted
-  in
-  let books =
-    List.filter_map
-      (function
-        | k, Book b when valid_book b -> Some (k, b)
-        | _ -> None)
-      admitted
-  in
-  let pending = ref None in
-  let last_shock = ref None in
   let shocks = ref [] in
-  let ended p how = c.outcomes <- (p.pu, p.pup, how) :: c.outcomes in
-  let resolve k =
-    match !pending with
-    | None -> ()
-    | Some p when k > p.pu + deadline_ms - off "deadline" ->
-      c.expired <- c.expired + 1;
-      ended p "expired";
-      pending := None
-    | Some p when k >= p.pu + refill_ms ->
-      (* First valid book at this known time, by event time then input order. *)
-      (match List.filter (fun (k', _) -> k' = k) books with
-       | [] -> ()
-       | (_, b) :: _ ->
-         pending := None;
-         if k - b.b_event > stale_ms - off "check_age"
-         then (
-           c.expired <- c.expired + 1;
-           ended p "stale")
-         else if policy = Shadow
-         then (
-           let opp, same =
-             if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
-           in
-           if Q.lt (Q.mul (Q.of_int 2) same) (Q.mul (Q.of_int 3) opp)
+  let day_of t = floor_div t day_ms in
+  let run_day ordered =
+    (* Deduplicate by (event time, tid), keeping the earliest-known copy. *)
+    let admitted =
+      List.filter
+        (fun (_, r) ->
+           match r with
+           | Book _ -> true
+           | Trade t ->
+             (match Hashtbl.find_opt seen t.tid with
+              | None ->
+                Hashtbl.add seen t.tid t;
+                true
+              | Some t0 ->
+                if
+                  t0.t_event <> t.t_event
+                  || t0.px <> t.px
+                  || t0.sz <> t.sz
+                  || t0.buy <> t.buy
+                then c.conflict <- true;
+                false))
+        ordered
+    in
+    let times = dedup_ints (List.map fst ordered) in
+    let trades =
+      List.filter_map
+        (function
+          | k, Trade t -> Some (k, t)
+          | _ -> None)
+        admitted
+    in
+    let books =
+      List.filter_map
+        (function
+          | k, Book b when valid_book b -> Some (k, b)
+          | _ -> None)
+        admitted
+    in
+    let pending = ref None in
+    let last_shock = ref None in
+    let ended p how = c.outcomes <- (p.pu, p.pup, how) :: c.outcomes in
+    let resolve k =
+      match !pending with
+      | None -> ()
+      | Some p when k > p.pu + deadline_ms - off "deadline" ->
+        c.expired <- c.expired + 1;
+        ended p "expired";
+        pending := None
+      | Some p when k >= p.pu + refill_ms ->
+        (* First valid book at this known time, by event time then input order. *)
+        (match List.filter (fun (k', _) -> k' = k) books with
+         | [] -> ()
+         | (_, b) :: _ ->
+           pending := None;
+           if k - b.b_event > stale_ms - off "check_age"
            then (
-             c.not_aligned <- c.not_aligned + 1;
-             ended p "misaligned")
+             c.expired <- c.expired + 1;
+             ended p "stale")
+           else if day_of b.b_event <> day_of p.pu || day_of k <> day_of p.pu
+           then (
+             c.cross_day_check <- c.cross_day_check + 1;
+             ended p "cross_day")
+           else if policy = Shadow
+           then (
+             let opp, same =
+               if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
+             in
+             if Q.lt (Q.mul (Q.of_int 2) same) (Q.mul (Q.of_int 3) opp)
+             then (
+               c.not_aligned <- c.not_aligned + 1;
+               ended p "misaligned")
+             else (
+               let depleted =
+                 (if is "shadow_label" then Q.leq else Q.lt)
+                   (Q.mul (Q.of_int 5) opp)
+                   (Q.mul (Q.of_int 4) p.popp)
+               in
+               ended p (if depleted then "S" else "R");
+               c.shocks <- c.shocks + 1;
+               last_shock := Some k))
            else (
-             let depleted =
-               (if is "shadow_label" then Q.leq else Q.lt)
+             let opp, same =
+               if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
+             in
+             (* opp < 0.8 prior  <=>  5 opp < 4 prior, exactly. *)
+             if
+               (if is "refill" then Q.gt else Q.geq)
                  (Q.mul (Q.of_int 5) opp)
                  (Q.mul (Q.of_int 4) p.popp)
-             in
-             ended p (if depleted then "S" else "R");
-             c.shocks <- c.shocks + 1;
-             last_shock := Some k))
-         else (
-           let opp, same =
-             if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
-           in
-           (* opp < 0.8 prior  <=>  5 opp < 4 prior, exactly. *)
-           if
-             (if is "refill" then Q.gt else Q.geq)
-               (Q.mul (Q.of_int 5) opp)
-               (Q.mul (Q.of_int 4) p.popp)
-           then (
-             c.refilled <- c.refilled + 1;
-             ended p "refilled")
-           else if
-             (* (same - opp)/(same + opp) >= 0.2  <=>  2 same >= 3 opp. *)
-             Q.lt (Q.mul (Q.of_int 2) same) (Q.mul (Q.of_int 3) opp)
-           then (
-             c.not_aligned <- c.not_aligned + 1;
-             ended p "misaligned")
-           else (
-             c.shocks <- c.shocks + 1;
-             ended p "S";
-             last_shock := Some k;
-             shocks
-             := { decision = k
-                ; trigger = p.pu
-                ; up = p.pup
-                ; flow = p.pflow
-                ; opp0 = p.popp
-                ; opp1 = opp
-                }
-                :: !shocks)))
-    | Some _ -> ()
-  in
-  let evaluate k =
-    let cooling =
-      match !last_shock with
-      | Some d ->
-        if policy = Shadow
-        then k - d < 60_000 + off "shadow_cd"
-        else k - d < cooldown_ms + off "cooldown"
-      | None -> false
+             then (
+               c.refilled <- c.refilled + 1;
+               ended p "refilled")
+             else if
+               (* (same - opp)/(same + opp) >= 0.2  <=>  2 same >= 3 opp. *)
+               Q.lt (Q.mul (Q.of_int 2) same) (Q.mul (Q.of_int 3) opp)
+             then (
+               c.not_aligned <- c.not_aligned + 1;
+               ended p "misaligned")
+             else (
+               c.shocks <- c.shocks + 1;
+               ended p "S";
+               last_shock := Some k;
+               shocks
+               := { decision = k
+                  ; trigger = p.pu
+                  ; up = p.pup
+                  ; flow = p.pflow
+                  ; opp0 = p.popp
+                  ; opp1 = opp
+                  }
+                  :: !shocks)))
+      | Some _ -> ()
     in
-    (* Spec 3.1: "Require 60 seconds of flow warm-up". Read here as 60 s since the
-       replay's first known record, the start of what the detector has observed. *)
-    let warm =
-      match times with
-      | k0 :: _ -> k - k0 >= window_ms + off "warm"
-      | [] -> false
-    in
-    if !pending = None && (not cooling) && warm
-    then (
-      let f =
-        qsum
-          (List.filter_map
-             (fun (k', t) ->
-                if k' > k - window_ms && k' <= k
-                then (
-                  let v = Q.mul (qd t.px) (qd t.sz) in
-                  Some (if t.buy then v else Q.neg v))
-                else None)
-             trades)
+    let evaluate k =
+      let cooling =
+        match !last_shock with
+        | Some d ->
+          if policy = Shadow
+          then k - d < 60_000 + off "shadow_cd"
+          else k - d < cooldown_ms + off "cooldown"
+        | None -> false
       in
-      if Q.geq (Q.abs f) min_usd
+      (* Spec 3.1: "Require 60 seconds of flow warm-up". Read here as 60 s since the
+       replay's first known record, the start of what the detector has observed. *)
+      let warm =
+        match times with
+        | k0 :: _ -> k - k0 >= window_ms + off "warm"
+        | [] -> false
+      in
+      if !pending = None && (not cooling) && warm
       then (
-        let reference = k - window_ms in
-        match List.rev (List.filter (fun (k', _) -> k' <= reference) books) with
-        | (_, b0) :: _ when reference - b0.b_event <= stale_ms - off "prior_age" ->
-          let up = Q.sign f > 0 in
-          let opp = if up then depth b0.asks else depth b0.bids in
-          if Q.geq (Q.abs f) (Q.mul (Q.of_int 16) opp)
-          then (
-            c.candidates <- c.candidates + 1;
-            c.trigger_list <- (k, up) :: c.trigger_list;
-            pending := Some { pu = k; pup = up; pflow = f; popp = opp })
-        | _ -> c.stale_prior <- c.stale_prior + 1))
+        let f =
+          qsum
+            (List.filter_map
+               (fun (k', t) ->
+                  if k' > k - window_ms && k' <= k
+                  then (
+                    let v = Q.mul (qd t.px) (qd t.sz) in
+                    Some (if t.buy then v else Q.neg v))
+                  else None)
+               trades)
+        in
+        if Q.geq (Q.abs f) min_usd
+        then (
+          let reference = k - window_ms in
+          match List.rev (List.filter (fun (k', _) -> k' <= reference) books) with
+          | (k0, b0) :: _ when reference - b0.b_event <= stale_ms - off "prior_age" ->
+            if day_of b0.b_event <> day_of k || day_of k0 <> day_of k
+            then c.cross_day_prior <- c.cross_day_prior + 1
+            else (
+              let up = Q.sign f > 0 in
+              let opp = if up then depth b0.asks else depth b0.bids in
+              if Q.geq (Q.abs f) (Q.mul (Q.of_int 16) opp)
+              then (
+                c.candidates <- c.candidates + 1;
+                c.trigger_list <- (k, up) :: c.trigger_list;
+                pending := Some { pu = k; pup = up; pflow = f; popp = opp }))
+          | _ -> c.stale_prior <- c.stale_prior + 1))
+    in
+    List.iter
+      (fun k ->
+         resolve k;
+         if List.exists (fun (k', _) -> k' = k) trades then evaluate k)
+      times;
+    match !pending with
+    | Some p ->
+      c.expired <- c.expired + 1;
+      ended p "expired"
+    | None -> ()
+  in
+  let ordered = canonical records in
+  let days =
+    dedup_ints (List.map (fun (k, _) -> if is "reset" then 0 else day_of k) ordered)
   in
   List.iter
-    (fun k ->
-       resolve k;
-       if List.exists (fun (k', _) -> k' = k) trades then evaluate k)
-    times;
-  (match !pending with
-   | Some p ->
-     c.expired <- c.expired + 1;
-     ended p "expired"
-   | None -> ());
+    (fun d ->
+       (* Identities with an event time before the previous UTC date are forgotten. *)
+       Hashtbl.filter_map_inplace
+         (fun _ t -> if is "reset" || day_of t.t_event >= d - 1 then Some t else None)
+         seen;
+       run_day (List.filter (fun (k, _) -> is "reset" || day_of k = d) ordered))
+    days;
   c.outcomes <- List.rev c.outcomes;
   List.rev !shocks, c
 ;;
@@ -745,15 +798,15 @@ type structural =
   ; s_up : bool
   ; sflow : float
   ; sratio : float
-  ; opp_prior : float
-  ; opp_now : float
+  ; opp_prior : (float * float) array (** opposing levels (price, size), best first *)
+  ; opp_now : (float * float) array
   ; fresh : bool
   ; aligned : bool
   }
 
-(* Replenished iff opp_now >= 0.80 opp_prior, exactly. *)
+(* Replenished iff depth(opp_now) >= 0.80 depth(opp_prior), exactly on the decimals. *)
 let replenished s =
-  Q.geq (Q.mul (Q.of_int 5) (q s.opp_now)) (Q.mul (Q.of_int 4) (q s.opp_prior))
+  Q.geq (Q.mul (Q.of_int 5) (depth s.opp_now)) (Q.mul (Q.of_int 4) (depth s.opp_prior))
 ;;
 
 type shadow_fate =
