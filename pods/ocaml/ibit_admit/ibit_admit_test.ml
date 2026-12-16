@@ -218,6 +218,50 @@ let test_input () =
   | _ -> check "embargoed decision rejected" false
 ;;
 
+let test_inventory () =
+  check
+    "2026-06-15 fast, 06-16 slow"
+    (era_of_date (day 2026 6 15) = Some Fast && era_of_date (day 2026 6 16) = Some Slow);
+  check
+    "2026-04-02 and 2026-11-01 outside"
+    (era_of_date (day 2026 4 2) = None && era_of_date (day 2026 11 1) = None);
+  check
+    "Monday-start weeks"
+    (week_of_date mon = week_of_date (mon + 6)
+     && week_of_date (mon + 7) = week_of_date mon + 1);
+  let candidates =
+    weekdays_from (day 2026 4 1) 200 |> List.filter (fun d -> d < day 2026 11 1)
+  in
+  let all = List.init 220 (fun i -> day 2026 4 1 + i) in
+  (* Synthetic gaps: one whole slow week of books plus four scattered slow book days. *)
+  let gap_week = List.init 5 (fun i -> day 2026 8 10 + i) in
+  let scattered = [ day 2026 7 7; day 2026 8 25; day 2026 9 15; day 2026 10 6 ] in
+  let book_days = List.filter (fun d -> not (List.mem d (gap_week @ scattered))) all in
+  let inv = intersect ~fill_days:all ~book_days ~candidates in
+  check "synthetic inventory: 137 dates" (List.length inv.dates = 137);
+  check "synthetic inventory: 50 fast, 87 slow" (inv.fast = 50 && inv.slow = 87);
+  check "synthetic inventory: 29 weeks" (inv.weeks = 29);
+  check
+    "incomplete book days reported"
+    (List.assoc_opt (day 2026 8 10) inv.dropped = Some "incomplete_book_day");
+  check
+    "pre-interval candidates reported"
+    (List.assoc_opt (day 2026 4 1) inv.dropped = Some "outside_archival_interval");
+  check "registered inventory accepted" (Result.is_ok (registered_inventory inv));
+  let fill_days = List.filter (fun d -> d <> day 2026 6 1) all in
+  let short = intersect ~fill_days ~book_days ~candidates in
+  check
+    "missing fill day dropped, not inferred"
+    (List.assoc_opt (day 2026 6 1) short.dropped = Some "incomplete_fill_day");
+  match registered_inventory short with
+  | Error (`Inventory es) ->
+    check
+      "136 dates / 49 fast refused"
+      (List.mem (Inventory_mismatch { field = "dates"; expected = 137; got = 136 }) es
+       && List.mem (Inventory_mismatch { field = "fast"; expected = 50; got = 49 }) es)
+  | _ -> check "136 dates / 49 fast refused" false
+;;
+
 (* Causality: appending or changing later confirmations never changes an earlier fate. *)
 let test_prefix () =
   let rs = Random.State.make [| 20261216 |] in
@@ -261,6 +305,7 @@ let () =
   test_cap ();
   test_input ();
   test_prefix ();
+  test_inventory ();
   if !failures > 0
   then (
     Printf.printf "%d FAIL\n" !failures;

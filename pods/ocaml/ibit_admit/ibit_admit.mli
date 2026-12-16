@@ -62,6 +62,53 @@ val session_open_ms : int -> int
 
 val session_close_ms : int -> int
 
+(** {1 Archival calendar} *)
+
+type era =
+  | Fast (** UTC dates 2026-04-03 to 2026-06-15 *)
+  | Slow (** UTC dates 2026-06-16 to 2026-10-31 *)
+
+(** Era of a UTC date (days since epoch); [None] outside [\[2026-04-03, 2026-11-01)]. *)
+val era_of_date : int -> era option
+
+(** Monday-start week index: equal for dates in the same Monday-Sunday week. *)
+val week_of_date : int -> int
+
+(** H-1 inventory of the full-session intersection: 137 dates, 50 fast, 87 slow, 29
+    Monday-start weeks. *)
+type inventory =
+  { dates : int list (** ascending *)
+  ; fast : int
+  ; slow : int
+  ; weeks : int
+  ; dropped : (int * string) list (** candidate session and why it is not in [dates] *)
+  }
+
+(** Sessions whose UTC date is a complete fill day and a complete book day inside the
+    archival interval. [candidates] are full NYSE sessions as ET days (an RTH session
+    lies within its own UTC date); shortened sessions must not be passed. Days are never
+    inferred complete: absent from either list means dropped. *)
+val intersect
+  :  fill_days:int list
+  -> book_days:int list
+  -> candidates:int list
+  -> inventory
+
+type inventory_error =
+  | Inventory_mismatch of
+      { field : string
+      ; expected : int
+      ; got : int
+      }
+
+(** [Ok] only when dates, fast, slow and weeks equal the registered 137/50/87/29; the
+    universe is then built from [dates] with {!registered_universe}'s checks. *)
+val registered_inventory
+  :  inventory
+  -> ( universe
+       , [ `Inventory of inventory_error list | `Universe of universe_error list ] )
+       result
+
 (** {1 Confirmations} *)
 
 type sign =

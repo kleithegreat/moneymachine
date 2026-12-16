@@ -69,6 +69,88 @@ let registered_universe days =
 
 let sessions u = u
 
+type era =
+  | Fast
+  | Slow
+
+let fast_lo = H.days_of_civil 2026 4 3
+let slow_lo = H.days_of_civil 2026 6 16
+let archive_end = H.days_of_civil 2026 11 1
+
+let era_of_date d =
+  if d >= fast_lo && d < slow_lo
+  then Some Fast
+  else if d >= slow_lo && d < archive_end
+  then Some Slow
+  else None
+;;
+
+(* 1970-01-01 was a Thursday, so day 4 (1970-01-05) is the first Monday. *)
+let week_of_date d =
+  let x = d - 4 in
+  if x >= 0 then x / 7 else -((-x + 6) / 7)
+;;
+
+type inventory =
+  { dates : int list
+  ; fast : int
+  ; slow : int
+  ; weeks : int
+  ; dropped : (int * string) list
+  }
+
+let intersect ~fill_days ~book_days ~candidates =
+  let classify d =
+    if era_of_date d = None
+    then Error "outside_archival_interval"
+    else if not (List.mem d fill_days)
+    then Error "incomplete_fill_day"
+    else if not (List.mem d book_days)
+    then Error "incomplete_book_day"
+    else Ok d
+  in
+  let results = List.map (fun d -> d, classify d) (List.sort_uniq compare candidates) in
+  let dates = List.filter_map (fun (_, r) -> Result.to_option r) results in
+  let count e = List.length (List.filter (fun d -> era_of_date d = Some e) dates) in
+  { dates
+  ; fast = count Fast
+  ; slow = count Slow
+  ; weeks = List.length (List.sort_uniq compare (List.map week_of_date dates))
+  ; dropped =
+      List.filter_map
+        (fun (d, r) ->
+           match r with
+           | Error why -> Some (d, why)
+           | Ok _ -> None)
+        results
+  }
+;;
+
+type inventory_error =
+  | Inventory_mismatch of
+      { field : string
+      ; expected : int
+      ; got : int
+      }
+
+let registered_inventory inv =
+  let want field expected got =
+    if expected = got then [] else [ Inventory_mismatch { field; expected; got } ]
+  in
+  let errs =
+    want "dates" expected_sessions (List.length inv.dates)
+    @ want "fast" 50 inv.fast
+    @ want "slow" 87 inv.slow
+    @ want "weeks" 29 inv.weeks
+  in
+  if errs <> []
+  then Error (`Inventory errs)
+  else (
+    match registered_universe inv.dates with
+    | Ok u -> Ok u
+    | Error e -> Error (`Universe e))
+;;
+
 type sign =
   | Up
   | Down
