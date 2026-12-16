@@ -141,7 +141,7 @@ let cases =
   ]
 ;;
 
-let known_defects = [ "D8"; "D9"; "D10"; "D11" ]
+let known_defects : string list = []
 
 let () =
   let bad = ref [] in
