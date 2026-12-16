@@ -246,7 +246,12 @@ let classify tr p k (b : depth) =
     ; spread_bps = b.dspread
     }
   in
-  let depleted = opp < c.refill_frac *. p.popp in
+  (* PR 19's comparison: a depth within float rounding (64 epsilon relative) of
+     [refill_frac] of the prior is on the bound, so not depleted (refilled, or R). *)
+  let depleted =
+    let bound = c.refill_frac *. p.popp in
+    opp < bound && bound -. opp > 64. *. epsilon_float *. Float.abs bound
+  in
   let outcome =
     if not (same_utc_day b ~known:b.known p.pu)
     then Cross_day_check
@@ -296,12 +301,16 @@ let prior_at tr p =
 ;;
 
 let evict_flow tr k =
+  let dropped = ref false in
   while
     (not (Queue.is_empty tr.flow)) && fst (Queue.peek tr.flow) <= k - tr.cfg.window_ms
   do
-    tr.flow_sum <- tr.flow_sum -. snd (Queue.take tr.flow)
+    ignore (Queue.take tr.flow);
+    dropped := true
   done;
-  if Queue.is_empty tr.flow then tr.flow_sum <- 0.
+  (* As in PR 19: after an eviction the sum is refolded oldest first, so it depends only
+     on the entries still in the window. *)
+  if !dropped then tr.flow_sum <- Queue.fold (fun acc (_, x) -> acc +. x) 0. tr.flow
 ;;
 
 let bump tr f = tr.tl <- f tr.tl

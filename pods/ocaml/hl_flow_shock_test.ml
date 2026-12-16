@@ -1600,6 +1600,121 @@ let () =
     (List.length shocks = 1 && t.cross_day_check = 0)
 ;;
 
+(* ---- Numerics (PR 39 audit, D1 and D2) ---- *)
+let h1 = { p2 with refill_frac = 0.8 }
+let lv lpx lsz = { lpx; lsz }
+
+let nbook t bids asks =
+  Book
+    { bcoin = "BTC"
+    ; bevent_ms = t
+    ; breceipt_ms = Some t
+    ; bids
+    ; asks
+    ; bsource = Archive_book
+    }
+;;
+
+let nbuy t tid px sz =
+  Trade
+    { coin = "BTC"
+    ; px
+    ; sz
+    ; aggressor = Buy
+    ; event_ms = t
+    ; receipt_ms = Some t
+    ; tid
+    ; tsource = Archive_fills
+    }
+;;
+
+let deep_bids = Array.init 5 (fun i -> lv (999. -. float_of_int i) 100.)
+
+(* D1: every check size is exactly 4/5 of the prior size in decimal, so the depth ratio
+   is exactly 0.80 (refilled), but the float sums land about 1e-16 below. *)
+let asks_prior =
+  [| lv 1018.53 9.720
+   ; lv 1026.15 8.740
+   ; lv 1041.45 6.365
+   ; lv 1079.74 6.250
+   ; lv 1091.42 0.110
+  |]
+;;
+
+let asks_check =
+  [| lv 1018.53 7.776
+   ; lv 1026.15 6.992
+   ; lv 1041.45 5.092
+   ; lv 1079.74 5.000
+   ; lv 1091.42 0.088
+  |]
+;;
+
+let () =
+  let _, t =
+    detect
+      h1
+      [ nbook 0 deep_bids asks_prior
+      ; nbuy 60_000 900_001 100000. 30.
+      ; nbook 70_000 deep_bids asks_check
+      ]
+  in
+  check
+    "D1 repro: a refill of exactly 0.80 in decimal is refilled, not a shock"
+    (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
+;;
+
+(* D2: the window at 60.5 s holds $2,983,140.32 + $16,859.68 = $3,000,000.00 in both
+   streams; stream A also had a trade at 0 that left the window first. *)
+let () =
+  let cents t tid c = nbuy t tid (float_of_int c /. 100.) 1. in
+  let gate rs =
+    let _, t = detect { h1 with stale_ms = 0 } rs in
+    t.stale_prior
+  in
+  let window = [ cents 30_000 900_102 298_314_032; cents 60_500 900_103 1_685_968 ] in
+  let a = gate (nbook 0 deep_bids deep_bids :: cents 0 900_101 130_577_138 :: window) in
+  let b = gate (nbook 0 deep_bids deep_bids :: window) in
+  check "D2 repro: a trade that left the window cannot change the flow gate" (a = b);
+  check "D2: the window's $3,000,000.00 passes the gate in both streams" (a = 1 && b = 1)
+;;
+
+(* D1 boundary neighbours: clearly below 0.80 still confirms; a one-ulp binary miss
+   (PR 39 D12) is within rounding of the bound, so it is refilled here. *)
+let () =
+  let scaled f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
+  let run asks =
+    snd
+      (detect
+         h1
+         [ nbook 0 deep_bids asks_prior
+         ; nbuy 60_000 900_201 100000. 30.
+         ; nbook 70_000 deep_bids asks
+         ])
+  in
+  let t = run (scaled 0.7999) in
+  check "a refill of 0.7999 is still a shock" (t.shocks = 1 && t.refilled = 0);
+  let t = run (scaled 0.8001) in
+  check "a refill of 0.8001 is refilled" (t.shocks = 0 && t.refilled = 1);
+  let book_worth total =
+    let small = [| lv 1025. 0.5; lv 1026. 0.5; lv 1027. 0.5; lv 1028. 0.5 |] in
+    Array.append [| lv 1024. ((total -. 2053.) /. 1024.) |] small
+  in
+  let p = 375313.9052734375 in
+  let bids = Array.init 5 (fun i -> lv (999. -. float_of_int i) 1000.) in
+  let _, t =
+    detect
+      h1
+      [ nbook 0 bids (book_worth p)
+      ; nbuy 60_000 900_202 100000. 80.
+      ; nbook 70_000 bids (book_worth (0.8 *. p))
+      ]
+  in
+  check
+    "a check depth one rounding step below 0.80 of the prior is refilled (tie band)"
+    (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed
