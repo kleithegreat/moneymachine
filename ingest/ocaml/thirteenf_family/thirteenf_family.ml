@@ -620,12 +620,16 @@ type label =
   | Label of string
   | Unlabeled of family
 
-(* A snapshot reads its instant only through comparisons [c <= t] and [t < c] with a fact's known bounds, valid
-   bounds and end times, so instants with the same count of such times at or before them (one epoch) have equal
-   snapshots. Each epoch asked is reduced once to a table of the CIKs whose answer is not their own CIK as label
-   (members of larger families that are not the label, and every unlabeled CIK); the snapshot itself is dropped.
-   Each instant is still answered from its own epoch, never from a later one, and memory grows with the epochs
-   asked times the CIKs in such families, not with the graph's evidence. *)
+(* A CIK's family, issues, errors and possibly known facts are read only from facts that touch it through some
+   chain of links, shared identifiers, references, separations, retractions or ends. So the facts split into
+   independent parts (the connected components of that "may ever touch" relation, over CIKs and identifier
+   values), and a snapshot of one part answers that part's CIKs exactly as a snapshot of the whole graph would.
+   Within a part, a snapshot reads its instant only through comparisons [c <= t] and [t < c] with the part's
+   known bounds, valid bounds and end times, so instants with the same count of such times at or before them
+   (one epoch of the part) have equal answers. Each (part, epoch) asked is reduced once to a table of the CIKs
+   whose answer is not their own CIK as label, and the snapshot is dropped. Each instant is still answered from
+   its own epoch, never from a later one; the work is one snapshot of a part per epoch of that part asked, so it
+   grows with the parts' sizes, not with the whole graph times the number of epochs. *)
 let label_change_instants g =
   List.concat_map
     (fun f ->
@@ -639,22 +643,89 @@ let label_change_instants g =
   |> List.sort_uniq compare
 ;;
 
+type node =
+  | Node_cik of string
+  | Node_key of scheme * string
+
+(* The nodes a fact touches; a retraction or end touches its target's. *)
+let rec nodes_of g f =
+  match f.relation with
+  | Identifier { cik; scheme; value } -> [ Node_cik cik; Node_key (scheme, value) ]
+  | Other_manager { filer; other = Ref_id (scheme, value) } ->
+    [ Node_cik filer; Node_key (scheme, value) ]
+  | Retract { target } | End { target; _ } -> nodes_of g (M.find target g.by_id)
+  | r -> List.map (fun c -> Node_cik c) (direct_ciks r)
+;;
+
 let label_lookup g =
-  let times =
-    List.concat_map
-      (fun f ->
-         let ends =
-           match f.relation with
-           | End { at; _ } -> [ at ]
-           | _ -> []
-         in
-         (f.known.lo :: f.known.hi :: f.valid_from :: Option.to_list f.valid_until) @ ends)
-      g.facts
-    |> List.sort_uniq compare
-    |> Array.of_list
+  (* Parts: union-find over nodes. *)
+  let parent = Hashtbl.create 256 in
+  let rec find x =
+    match Hashtbl.find_opt parent x with
+    | None -> x
+    | Some p when p = x -> x
+    | Some p ->
+      let r = find p in
+      Hashtbl.replace parent x r;
+      r
+  in
+  let union a b =
+    let ra = find a
+    and rb = find b in
+    if ra <> rb then Hashtbl.replace parent ra rb
+  in
+  let touched = List.map (fun f -> f, nodes_of g f) g.facts in
+  List.iter
+    (fun (_, ns) ->
+       match ns with
+       | [] -> ()
+       | n :: rest ->
+         if not (Hashtbl.mem parent n) then Hashtbl.replace parent n n;
+         List.iter
+           (fun m ->
+              if not (Hashtbl.mem parent m) then Hashtbl.replace parent m m;
+              union n m)
+           rest)
+    touched;
+  (* Each part's facts, kept in id order, and its sorted epoch times. *)
+  let part_facts = Hashtbl.create 64 in
+  List.iter
+    (fun (f, ns) ->
+       match ns with
+       | [] -> ()
+       | n :: _ ->
+         let r = find n in
+         Hashtbl.replace
+           part_facts
+           r
+           (f :: Option.value (Hashtbl.find_opt part_facts r) ~default:[]))
+    (List.rev touched);
+  let parts = Hashtbl.create 64 in
+  let part r =
+    match Hashtbl.find_opt parts r with
+    | Some p -> p
+    | None ->
+      let facts = Option.value (Hashtbl.find_opt part_facts r) ~default:[] in
+      let times =
+        List.concat_map
+          (fun f ->
+             let ends =
+               match f.relation with
+               | End { at; _ } -> [ at ]
+               | _ -> []
+             in
+             (f.known.lo :: f.known.hi :: f.valid_from :: Option.to_list f.valid_until)
+             @ ends)
+          facts
+        |> List.sort_uniq compare
+        |> Array.of_list
+      in
+      let p = { g with facts }, times, Hashtbl.create 8 in
+      Hashtbl.replace parts r p;
+      p
   in
   (* The number of [times] at or before [t]. *)
-  let epoch t =
+  let epoch times t =
     let lo = ref 0
     and hi = ref (Array.length times) in
     while !lo < !hi do
@@ -669,9 +740,9 @@ let label_lookup g =
       Some (Unlabeled (Ambiguous { x with partial = { x.partial with cik = c } }))
     | Invalid _ as f -> Some (Unlabeled f)
   in
-  let table ~known_at =
-    let s = snapshot g ~known_at ~valid_at:known_at in
-    let t = Hashtbl.create 64 in
+  let table sub ~known_at =
+    let s = snapshot sub ~known_at ~valid_at:known_at in
+    let t = Hashtbl.create 16 in
     let add c f = Option.iter (Hashtbl.replace t c) (answer c f) in
     M.iter
       (fun root members ->
@@ -683,23 +754,27 @@ let label_lookup g =
     M.iter (fun c _ -> lone c) s.errors_by_cik;
     t
   in
-  let tables = Hashtbl.create 64 in
   fun ~known_at cik ->
     if not (is_cik cik)
     then invalid_arg "Thirteenf_family.label_lookup: CIK is not ten digits";
     check_times known_at known_at;
-    let e = epoch known_at in
-    let t =
-      match Hashtbl.find_opt tables e with
-      | Some t -> t
-      | None ->
-        let t = table ~known_at in
-        Hashtbl.replace tables e t;
-        t
-    in
-    match Hashtbl.find_opt t cik with
-    | Some l -> l
-    | None -> Label cik
+    let n = Node_cik cik in
+    if not (Hashtbl.mem parent n)
+    then Label cik
+    else (
+      let sub, times, tables = part (find n) in
+      let e = epoch times known_at in
+      let t =
+        match Hashtbl.find_opt tables e with
+        | Some t -> t
+        | None ->
+          let t = table sub ~known_at in
+          Hashtbl.replace tables e t;
+          t
+      in
+      match Hashtbl.find_opt t cik with
+      | Some l -> l
+      | None -> Label cik)
 ;;
 
 let labels_at g ~known_at ?valid_at ciks =
