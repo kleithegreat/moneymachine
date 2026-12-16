@@ -101,6 +101,7 @@ let input ?(families = []) managers =
   ; managers
   ; issuers
   ; family_at = Some (P.families_known_since ~known_at:(et "2025-01-01" 0) families)
+  ; family_changes = Some []
   }
 ;;
 
@@ -707,7 +708,10 @@ let test_families_as_known () =
   let decided_at (s : R.step) = List.map (fun (e : P.event) -> e.decided_at) s.events in
   let separate = R.run (input ~families:(fam own) ms) sup in
   let merged = R.run (input ~families:linked ms) sup in
-  let late = R.run { (input ms) with family_at = Some late_link } sup in
+  let late_input =
+    { (input ms) with family_at = Some late_link; family_changes = Some [ learned ] }
+  in
+  let late = R.run late_input sup in
   expect
     "separate families cross on April 3"
     (decided_at separate = [ et "2025-04-03" 10 ]);
@@ -727,8 +731,21 @@ let test_families_as_known () =
        && List.map (fun (f : P.family_vote) -> f.f_ciks) e.families
           = [ [ "0000000021" ]; [ "0000000029" ] ]
      | _ -> false);
+  (* Change instants only speed Thirteenf_pairs up: every output is the same without them. *)
+  let same i c =
+    let j i = Yojson.Safe.to_string (R.step_to_json (R.run i c)) in
+    j i = j { i with family_changes = None }
+  in
+  expect
+    "family change instants change no output"
+    (same (input ~families:(fam own) ms) sup
+     && same (input ~families:linked ms) sup
+     && same late_input sup
+     && same late_input { sup with clock = P.Filing_day }
+     && same tie_input base
+     && same tie_input { base with clock = P.Filing_day });
   invalid "supplied families need a lookup" (fun () ->
-    R.run { (input ms) with family_at = None } sup);
+    R.run { (input ms) with family_at = None; family_changes = None } sup);
   expect
     "CIK families need none"
     (R.run { (input ms) with family_at = None } base |> ignore;
@@ -901,7 +918,12 @@ let test_validation () =
   in
   invalid "prior period not before current" (fun () -> R.run (input [ late ]) base);
   let embargoed =
-    { R.period_end = "2026-09-30"; managers = []; issuers = []; family_at = None }
+    { R.period_end = "2026-09-30"
+    ; managers = []
+    ; issuers = []
+    ; family_at = None
+    ; family_changes = None
+    }
   in
   expect
     "a window reaching the protected period is refused"
