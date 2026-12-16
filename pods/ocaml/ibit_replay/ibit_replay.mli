@@ -10,10 +10,13 @@
 
     The registered signal S is {!Hl_flow_shock}'s detector, unchanged. Beside it run two
     {e traces}, independent re-implementations of the same rules that also record what the
-    detector does not expose: the prior and confirming books' exchange times, books known
-    between trigger and check, each trigger's first-check outcome and pending triggers at
-    the day reset. The registered trace must reproduce the detector's shocks and counters
-    exactly on every day, or the replay is invalid ({!Detector_mismatch}). The shadow trace
+    detector does not expose: the check book's depth and imbalance, books known between
+    trigger and check, and the shadow labels. The registered trace must reproduce the
+    detector's shocks, counters and per-trigger record ({!Hl_flow_shock.traces}: prior and
+    check book times and how the check ended) exactly on every day, or the replay is
+    invalid ({!Detector_mismatch}). The shadow detector stays outside
+    {!Hl_flow_shock}: that detector ends a trigger whose check is not depleted as refilled,
+    while the shadow must label such a check R. The shadow trace
     applies the same rules, keeps the first fresh aligned check whatever its depletion and
     labels it S or R, then waits 60 s (§7.2).
 

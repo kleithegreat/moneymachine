@@ -453,10 +453,34 @@ let count p l = List.length (List.filter p l)
 
 (* Exact agreement of shocks and every shared counter. The detector discards its state
    at the reset, so day-reset fates are the trace's alone. *)
-let agrees (dt : H.dtally) shocks triggers (tt : trace_tally) =
+(* PR 19's own record of the same trigger: prior and check book times and how the check
+   ended must match the trace exactly. *)
+let same_trace (h : H.trace) t =
+  let result : H.check_result =
+    match t.outcome with
+    | Event _ -> Confirmed
+    | Refilled -> Refilled
+    | Misaligned -> Not_aligned
+    | Stale_check -> Stale_check
+    | Expired -> No_book_by_deadline
+    | Conflict_dropped -> Cancelled_by_conflict
+    | Day_reset _ -> Open_at_end
+  in
+  h.trigger_ms = t.u
+  && h.trigger_sign = t.sign
+  && h.prior_known_ms = t.b0_known
+  && h.prior_event_ms = t.e_b0
+  && h.check_known_ms = Option.map (fun c -> c.d) t.check
+  && h.check_event_ms = Option.map (fun c -> c.e_b1) t.check
+  && h.result = result
+;;
+
+let agrees (dt : H.dtally) shocks htraces triggers (tt : trace_tally) =
   let is o t = t.outcome = o in
   let events = List.filter (is (Event S)) triggers in
   List.length shocks = List.length events
+  && List.length htraces = List.length triggers
+  && List.for_all2 same_trace htraces triggers
   && List.for_all2 same_shock shocks events
   && dt.candidates = List.length triggers
   && dt.shocks = List.length events
@@ -638,7 +662,7 @@ let end_day dv =
     let registered = trace_end t.reg ~reset_ms in
     let shadow = trace_end t.sh ~reset_ms in
     let dtally = H.dtally t.det in
-    if not (agrees dtally shocks registered t.reg.tl)
+    if not (agrees dtally shocks (H.traces t.det) registered t.reg.tl)
     then dv.mismatched_rev <- t.tdate :: dv.mismatched_rev;
     dv.days_rev
     <- { date = t.tdate
