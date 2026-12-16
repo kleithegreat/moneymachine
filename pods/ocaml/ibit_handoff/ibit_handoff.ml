@@ -383,16 +383,26 @@ let side_name = function
   | M.Later -> "later"
 ;;
 
+exception Stop of error
+
 (* A trace trigger with its definitive check, as Ibit_match sees the check stage. *)
-let structural_of cfg ~sid (tr : R.trigger) (c : R.check) =
+let structural_of cfg rep ~shadow ~sid (tr : R.trigger) (c : R.check) =
+  (* Ibit_match labels on the exchange's own levels, as the replay's traces do. Every
+     checked trigger has them; a miss is a replay defect, not data. *)
+  let to_m = Array.map (fun (l : H.level) -> { M.lpx = l.lpx; lsz = l.lsz }) in
+  let prior, now =
+    match R.check_levels rep ~shadow tr.u with
+    | Some (p, n) -> to_m p, to_m n
+    | None -> raise (Stop (Replay_error "check_levels_missing"))
+  in
   { M.sid
   ; u = tr.u
   ; d = c.d
   ; ssign = sign_up tr.sign
   ; flow_usd = Float.abs tr.flow_usd
   ; ratio = tr.ratio
-  ; opp_prior = tr.opp_prior_usd
-  ; opp_now = c.opp_now_usd
+  ; opp_prior = prior
+  ; opp_now = now
   ; fresh = R.timely_fresh cfg tr
   ; aligned = c.imbalance >= cfg.H.imbalance_min
   }
@@ -436,8 +446,6 @@ type session_out =
   ; b1_points : M.point list
   ; matched : M.report option
   }
-
-exception Stop of error
 
 (* ---- JSON ---- *)
 
@@ -613,7 +621,8 @@ let run o src =
         match tr.check with
         | Some c when c.d > tr.u -> Some (tr, c)
         | _ -> None)
-      |> List.mapi (fun sid (tr, c) -> structural_of shadow_cfg ~sid tr c)
+      |> List.mapi (fun sid (tr, c) ->
+        structural_of shadow_cfg rep ~shadow:true ~sid tr c)
     in
     let shadow =
       match M.shadow M.registered.shadow_anchor shadow_in with
@@ -646,7 +655,7 @@ let run o src =
     let s_of_admission (ad : A.admission) =
       match Hashtbl.find_opt signals ad.conf.cid with
       | Some { trace = { check = Some c; _ } as tr; _ } ->
-        Some (structural_of cfg ~sid:ad.conf.cid tr c)
+        Some (structural_of cfg rep ~shadow:false ~sid:ad.conf.cid tr c)
       | _ -> None
     in
     let sessions =
