@@ -1,0 +1,11 @@
+; Source-only identification and measurement gates for historical IBIT; see ibit_support.mli.
+
+(library
+ (name ibit_support)
+ (modules ibit_support)
+ (libraries ibit_admit))
+
+(test
+ (name ibit_support_test)
+ (modules ibit_support_test)
+ (libraries ibit_support hl_flow_shock))
