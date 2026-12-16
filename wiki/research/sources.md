@@ -8,12 +8,15 @@ For every candidate record, log its source version, usage rights, raw content ha
 
 The [current budget is $0](../adrs/0009-flag-not-kill-terms-and-zero-budget.md). Flag terms and US-access questions for the human. A free endpoint alone does not establish permission, coverage or a usable decision clock.
 
-For **Hyperliquid BTC → IBIT / BIP**, use the [frozen checklist, §§12–13](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md). All items remain pending. IBIT may proceed independently of BIP.
+For **Hyperliquid BTC → IBIT**, [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) tests historical quote labels only. It replaces the live-feed alignment check for this question with archive identity and direction checks. Use the [parent checklist, §§12–13](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) as amended there. The [human authorized source-only staging](../../audit/decisions.md) before H12 review. No target access yet.
+
+[Wave 17 documentation check](../../audit/context/2026-12-15-wave17-preflight.md): Alpaca historical quotes use inclusive bounds and 2026 sizes in shares. An approved query must end strictly before the cutoff. Nanosecond precision does not establish when a quote became available. IBKR's published BIP commission plus fee recovery sums to $0.31 per side at the lowest volume tier; historical and account-specific applicability is open.
 
 | Scope | Evidence needed |
 |---|---|
-| Both routes (H1–H2) | Confirm reuse of `data/hl-archive` beyond Study 2 and permitted access to overlapping pre-cutoff `mmrec` trades for the aggressor-side cross-check. |
-| IBIT (H3–H5) | Approve a free Alpaca Basic account and confirm historical SIP research, storage and retention rights. Verify quote coverage and timestamp semantics. Delayed history cannot reconstruct client receipt times. |
+| Historical IBIT (H1) | [Archive](../operations.md#local-space--reference-restore) reuse approved for BTC, 2026-04-03 through 2026-10-31 UTC only. Verify native match pairs and economic direction under H-1. No live equivalence inferred. |
+| Original live IBIT / BIP (H2) | [No eligible trade days on `ws`](../../audit/context/2026-12-15-wave18-local.md#recorder-overlap--2211-utc-1711-est). §3.4 requires at least 10,000 matched trades across ≥3 days, ≥1,000 per sign, no unexplained conflicts. |
+| IBIT (H3–H5) | Verify the account type and agreements first. The [FAQ](https://docs.alpaca.markets/docs/market-data-faq) describes free historical SIP queries ending ≥15 minutes ago, but [Paper Only](https://docs.alpaca.markets/docs/paper-trading) explicitly limits use to IEX. Confirm historical SIP research and retention rights, sequencing, corrections and coverage. Delayed history cannot reconstruct client receipt times. |
 | BIP (H6–H11) | Resolve Coinbase CDP §9 and Market Data §3.5 before affected capture. Reconcile trading hours, IBKR/CFM eligibility and charges, and historical funding and settlement. |
 | Phase 3 (H12) | Human review of the frozen configuration, source-only event hashes and gate report. Use only authorized pre-`2026-11-01` history. |
 
@@ -30,6 +33,15 @@ These are reopening requirements for the [parked or stopped proposals](papers.md
 | [C · Panama Canal](panama-canal/feasibility.md) | Canal Authority advisories, licensed import manifests, independent transit records, and dated corporate ownership links. | Audit 60 importers blind to equity returns first. Defer purchasing equity data if route or ownership ambiguity shifts exposure bounds across cohorts or leaves too few independent shock episodes. `nix run .#panama-probe` exercises the synthetic Go/Defer gates. |
 | [D · Weather markets](weather-markets/index.md) | Pre-`17:00` CST weather guidance matching Chicago O'Hare (`KORD`) midnight-to-midnight resolution, plus Chicago (`LOT`) Area Forecast Discussions. | **NBM design stopped at metadata:** NWS Daily Climate Reports (`CLI`) and NCEI Local Climatological Data (`LCD`) use fixed CST (`06Z–06Z`) year-round, National Blend of Models (`NBM`) / MOS `TMAX` covers daytime (`12Z–00Z`) only, and HRRR is deterministic. Only raw uncalibrated 31-member Global Ensemble Forecast System (`GEFS`, `12Z` `f024–f042`) spans `06Z–06Z`. AWS `noaa-gefs-pds` returned `148/148` HTTP 200 on pre-`2026-11-01` `.idx`/`.grb2` checks (`TMAX` 6h intervals, `Last-Modified` ~`10:00 CST`, open NOAA Open Data Dissemination `NODD` reuse), still needing client receipt logging and a calibration plan before reopening ([Wave 10 probe](../../audit/context/2026-12-13-wave10-probes.md#1-study-d--aws-noaa-gefs-pds-idx--license-probe-pre-2026-11-01-dates)). |
 | [E · Funding dispersion](funding-dispersion/feasibility.md) | Binance, OKX, and Bybit instrument rules, raw predicted-funding messages, and book updates; verify Tardis vendor mappings separately. | **3-venue equivalence unresolved:** Binance predicted rates (`r` / `lastFundingRate`) differ from settled `data.binance.vision` rates, and `/fapi/v1/fundingInfo` lacks effective-date history ([Wave 9 review](../../audit/context/2026-12-13-wave9-sources.md)). OKX returned HTTP 200 across `549` live linear USDT perpetuals (`nextFundingRate=""`, `ts` ~`63–64s` behind `Date`), while Binance (`451`) and Bybit (`403`) geo-blocked direct US-host REST calls under the no-VPN/no-proxy rule ([Wave 10 probe](../../audit/context/2026-12-13-wave10-probes.md#2-study-e--binance--okx--bybit-public-rest-metadataschema-probe)). `nix run .#funding-probe` passes synthetic counterexamples and outages; resolve 3-venue overlap and Tardis mapping before spend. |
+
+## FX data candidates · research only
+
+The [zero-budget policy](../adrs/0009-flag-not-kill-terms-and-zero-budget.md) applies. These are leads for cross-market signals, not substitutes for consolidated US ETF quotes.
+
+| Source | Intended use | What to verify before collection |
+|---|---|---|
+| [Dukascopy](https://www.dukascopy.com/swiss/docs/api/index.php) | Historical FX bid/ask ticks for spread and reaction-time studies. | A [prior review](library/2026-11-11-argon-free-data-sources-audit.md#L131) flagged a database restriction in the website terms. Check which terms govern the historical feed and API separately, including automated retrieval, local retention and backtesting. Verify US access, timestamp meaning, history and gaps. |
+| [cTrader Open API](https://help.ctrader.com/open-api/) | Broker-specific live FX quotes and depth, with historical bid/ask ticks for comparison. | Identify a broker permitting US demo access and automated recording at $0. Verify demo expiry, retention rights, historical limits and demo/live feed differences. Check timestamp and size fields separately: historical tick prices alone cannot reconstruct depth. |
 
 ## Lead and negative checks
 
