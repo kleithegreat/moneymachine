@@ -1,0 +1,11 @@
+; Paired-denominator diagnostics for the 13F disclosure cascade (thirteenf_pairs.mli), on Thirteenf's types.
+
+(library
+ (name thirteenf_pairs)
+ (modules thirteenf_pairs)
+ (libraries thirteenf yojson))
+
+(test
+ (name thirteenf_pairs_test)
+ (modules thirteenf_pairs_test)
+ (libraries thirteenf thirteenf_pairs support yojson))
