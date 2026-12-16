@@ -1,14 +1,20 @@
 type price = int
 
+(* Every price is at most this, so [20_000 * difference] in [breakdown] stays in range;
+   see the .mli and the Lean theorem it names. *)
+let max_micros = 10_000_000_000
+
 type price_error =
   | Not_decimal of string
   | Too_precise of string
   | Not_positive of string
+  | Too_large of string
 
 let price_error_name = function
   | Not_decimal s -> "not_decimal " ^ s
   | Too_precise s -> "too_precise " ^ s
   | Not_positive s -> "not_positive " ^ s
+  | Too_large s -> "too_large " ^ s
 ;;
 
 let is_digit c = c >= '0' && c <= '9'
@@ -22,12 +28,18 @@ let price_of_string s =
   in
   if whole = "" || (not (all_digits whole)) || not (all_digits frac)
   then Error (Not_decimal s)
-  else if String.length frac > 6 || String.length whole > 9
+  else if String.length frac > 6
   then Error (Too_precise s)
+  else if String.length whole > 9 (* keeps int_of_string and the scaling exact *)
+  then Error (Too_large s)
   else (
     let frac6 = frac ^ String.make (6 - String.length frac) '0' in
     let v = (int_of_string whole * 1_000_000) + int_of_string frac6 in
-    if v <= 0 then Error (Not_positive s) else Ok v)
+    if v <= 0
+    then Error (Not_positive s)
+    else if v > max_micros
+    then Error (Too_large s)
+    else Ok v)
 ;;
 
 let micros p = p
