@@ -1,0 +1,11 @@
+; Exact IBIT round-trip cost key over synthetic quote marks; see ibit_cost.mli.
+
+(library
+ (name ibit_cost)
+ (modules ibit_cost)
+ (libraries zarith))
+
+(test
+ (name ibit_cost_test)
+ (modules ibit_cost_test)
+ (libraries ibit_cost zarith))
