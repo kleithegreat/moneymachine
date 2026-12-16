@@ -1832,6 +1832,69 @@ let () =
      && fsum [] = 0.)
 ;;
 
+(* ---- Exported eligibility rules (for PR 34's replay) ---- *)
+let () =
+  let book bids asks =
+    { bcoin = "BTC"
+    ; bevent_ms = 0
+    ; breceipt_ms = Some 0
+    ; bids
+    ; asks
+    ; bsource = Archive_book
+    }
+  in
+  let asks5 = Array.init 5 (fun i -> lv (1001. +. float_of_int i) 1.) in
+  let good = book deep_bids asks5 in
+  let usd5 a = Array.fold_left (fun acc l -> acc +. (l.lpx *. l.lsz)) 0. a in
+  check "book_valid accepts five ordered levels per side" (book_valid good);
+  check
+    "book_depth sums the best five levels per side"
+    (book_depth good = Some (usd5 deep_bids, usd5 asks5));
+  check
+    "book_valid refuses one level, misordered, crossed or invalid books"
+    ((not (book_valid (book [| lv 999. 100. |] asks5)))
+     && (not
+           (book_valid (book deep_bids (Array.of_list (List.rev (Array.to_list asks5))))))
+     && (not
+           (book_valid (book deep_bids (Array.map (fun l -> lv (l.lpx -. 10.) 1.) asks5))))
+     && (not
+           (book_valid
+              (book
+                 deep_bids
+                 (Array.mapi (fun i l -> if i = 2 then lv l.lpx nan else l) asks5))))
+     && book_depth (book [| lv 999. 100. |] asks5) = None);
+  let tr px sz =
+    { coin = "BTC"
+    ; px
+    ; sz
+    ; aggressor = Buy
+    ; event_ms = 0
+    ; receipt_ms = Some 0
+    ; tid = 1
+    ; tsource = Archive_fills
+    }
+  in
+  check
+    "trade_ok refuses non-finite, non-positive and overflowing prints"
+    (trade_ok (tr 1000. 1.)
+     && trade_ok (tr 1. 1e22)
+     && (not (trade_ok (tr nan 1.)))
+     && (not (trade_ok (tr 1000. infinity)))
+     && (not (trade_ok (tr 0. 1.)))
+     && (not (trade_ok (tr 1000. (-1.))))
+     && not (trade_ok (tr 1e10 1e300)));
+  check
+    "depleted is strict at 0.80 with the float tie band"
+    (Hl_flow_shock.depleted h1 ~opp:79. ~prior:100.
+     && (not (Hl_flow_shock.depleted h1 ~opp:80. ~prior:100.))
+     && (not
+           (Hl_flow_shock.depleted
+              h1
+              ~opp:(0.8 *. 100. *. (1. -. epsilon_float))
+              ~prior:100.))
+     && not (Hl_flow_shock.depleted h1 ~opp:81. ~prior:100.))
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed
