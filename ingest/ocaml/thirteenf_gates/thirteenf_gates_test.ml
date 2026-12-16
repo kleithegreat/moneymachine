@@ -569,7 +569,52 @@ let () =
     List.map (fun n -> Printf.sprintf "%010d" n, Printf.sprintf "F%d" n) [ 1; 2; 3 ]
   in
   let families = P.families_known_since ~known_at:(t0 - 86400) families in
-  let built = P.build cfg ~families [ d 1 t0; d 2 (t0 + 60); d 3 (t0 + 86400) ] in
+  let input = [ d 1 t0; d 2 (t0 + 60); d 3 (t0 + 86400) ] in
+  let built = P.build cfg ~families input in
+  expect
+    "a snapshot lookup needs no change instants"
+    (P.build ~family_changes:[] cfg ~families input = built);
+  (* The same disclosures through a family graph that joins managers 1 and 2 from t0 + 30, passing the graph's
+     change instants to build: same events and same gate report as without them. *)
+  let g =
+    Thirteenf_family.build
+      [ { Thirteenf_family.id = "s12"
+        ; relation =
+            Thirteenf_family.Shared_discretion
+              { a = Printf.sprintf "%010d" 1; b = Printf.sprintf "%010d" 2 }
+        ; valid_from = et "2024-01-02" 0
+        ; valid_until = None
+        ; known = { T.basis = T.Local_receipt; lo = t0 + 30; hi = t0 + 30 }
+        ; source = "synthetic"
+        }
+      ]
+  in
+  let graph_families () = Thirteenf_family_pairs.families g in
+  let plain = P.build cfg ~families:(graph_families ()) input in
+  let swept =
+    P.build
+      ~family_changes:(Thirteenf_family_pairs.change_instants g)
+      cfg
+      ~families:(graph_families ())
+      input
+  in
+  expect "graph change instants build the same events" (plain = swept);
+  let report (b : P.built) =
+    let w =
+      { G.label = "G"
+      ; timing = P.Received_known_at
+      ; events = b.events
+      ; baseline = "raw", List.map (fun (e : P.event) -> e.issuer, P.Predict_up) b.events
+      ; structural =
+          "graph", List.map (fun (e : P.event) -> e.issuer, P.Predict_up) b.events
+      ; attribution = None
+      }
+    in
+    Yojson.Safe.to_string
+      (G.report_to_json (run ~c:{ all with removal = Some G.Each_separately } [ w ]))
+  in
+  expect "the graph build has an event" (plain.events <> []);
+  expect "and the same gate report" (report plain = report swept);
   match built.events with
   | [ e ] ->
     let w =
