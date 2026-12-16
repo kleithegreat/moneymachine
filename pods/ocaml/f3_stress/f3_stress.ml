@@ -267,11 +267,21 @@ let unresolved_to_tsv = function
 
 let g = Printf.sprintf "%.17g"
 
-let outcome_to_tsv o =
+let provenance_code = function
+  | Checked -> "checked"
+  | Synthetic -> "synthetic"
+;;
+
+(* Every report-level rendering of a verdict or an execution carries its
+   provenance in the same field, so "executable" or "survives" can never be
+   printed without "[synthetic]" or "[checked]" beside it. *)
+let with_provenance p head = head ^ " [" ^ provenance_code p ^ "]"
+
+let outcome_to_tsv p o =
   String.concat
     "\t"
     [ pair o.comparison
-    ; verdict_code o.verdict
+    ; with_provenance p (verdict_code o.verdict)
     ; rank_change_code o.rank_change
     ; string_of_bool o.rank_disagreement
     ; g o.worst_gap
@@ -447,21 +457,14 @@ let execution_reason_to_tsv = function
     "comparison_not_surviving:" ^ clean c.above ^ ">" ^ clean c.below
 ;;
 
-let execution_to_tsv e =
+let execution_to_tsv p e =
   let with_reasons head rs =
-    String.concat "\t" (head :: List.map execution_reason_to_tsv rs)
+    String.concat "\t" (with_provenance p head :: List.map execution_reason_to_tsv rs)
   in
   match e with
-  | Executable -> "executable"
+  | Executable -> with_provenance p "executable"
   | Not_executable rs -> with_reasons "not_executable" rs
   | Execution_unresolved rs -> with_reasons "execution_unresolved" rs
 ;;
 
-let provenance_code = function
-  | Checked -> "checked"
-  | Synthetic -> "synthetic"
-;;
-
-let certificate_execution_to_tsv c =
-  provenance_code c.provenance ^ "\t" ^ execution_to_tsv c.execution
-;;
+let certificate_execution_to_tsv c = execution_to_tsv c.provenance c.execution

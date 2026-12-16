@@ -549,7 +549,7 @@ let test_checked_innovations () =
     "checked $3M: rendering carries checked provenance"
     Fun.id
     (certificate_execution_to_tsv cert)
-    "checked\texecution_unresolved\tselector_not_frozen\tno_positions";
+    "execution_unresolved [checked]\tselector_not_frozen\tno_positions";
   expect
     "checked $3M: still not executable without a frozen selector"
     (cert.execution = Execution_unresolved [ Selector_not_frozen; No_positions ]);
@@ -677,12 +677,24 @@ let test_execution () =
   let frozen = { x_over_y with frozen = true; positions = Some differ } in
   let c = certify (Some frozen) [ x; y ] in
   expect "frozen, differing, surviving: executable" (c.execution = Executable);
-  expect_eq "executable renders" Fun.id (execution_to_tsv c.execution) "executable";
   expect_eq
     "executable synthetic certificate renders its provenance"
     Fun.id
     (certificate_execution_to_tsv c)
-    "synthetic\texecutable";
+    "executable [synthetic]";
+  expect_eq
+    "executable checked rendering names checked"
+    Fun.id
+    (execution_to_tsv Checked c.execution)
+    "executable [checked]";
+  (* No rendering prints a bare "executable" field. *)
+  List.iter
+    (fun p ->
+       let fields = String.split_on_char '\t' (execution_to_tsv p c.execution) in
+       expect
+         ("no bare executable field (" ^ provenance_code p ^ ")")
+         (not (List.mem "executable" fields)))
+    [ Checked; Synthetic ];
   let c = certify (Some { frozen with frozen = false }) [ x; y ] in
   expect
     "unfrozen selector is unresolved"
@@ -711,8 +723,8 @@ let test_execution () =
   expect_eq
     "not executable renders"
     Fun.id
-    (execution_to_tsv c.execution)
-    "not_executable\tcomparison_not_surviving:X>Y";
+    (certificate_execution_to_tsv c)
+    "not_executable [synthetic]\tcomparison_not_surviving:X>Y";
   (* Every required comparison must pass, not just one. *)
   let z =
     synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:(50. *. bp) [ fund "ZU" 2. 1e8 ]
@@ -742,12 +754,13 @@ let test_execution () =
 let test_render () =
   let x, y = pair 1.5e6 in
   let o = only_outcome (certify (Some x_over_y) [ x; y ]) in
-  let fields = String.split_on_char '\t' (outcome_to_tsv o) in
+  let fields = String.split_on_char '\t' (outcome_to_tsv Synthetic o) in
   expect_eq
-    "outcome tsv prefix"
+    "outcome tsv prefix carries provenance in the verdict"
     (String.concat "|")
     (List.filteri (fun i _ -> i < 5) fields)
-    [ "X"; "Y"; "survives"; "rank_change"; "true" ];
+    [ "X"; "Y"; "survives [synthetic]"; "rank_change"; "true" ];
+  expect "outcome tsv has no bare verdict" (not (List.mem "survives" fields));
   expect "outcome tsv has 7 fields" (List.length fields = 7);
   expect
     "tsv strips tabs from names"
