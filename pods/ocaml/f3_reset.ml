@@ -605,12 +605,3 @@ let run_tests () =
   test_issuer_mapping ();
   print_endline "f3_reset tests passed"
 ;;
-
-let () =
-  match Sys.argv with
-  | [| _ |] -> print_report ()
-  | [| _; "--test" |] -> run_tests ()
-  | _ ->
-    prerr_endline "usage: f3-reset [--test]";
-    exit 2
-;;
