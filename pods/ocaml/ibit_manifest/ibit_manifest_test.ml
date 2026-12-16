@@ -228,7 +228,42 @@ let () =
   check
     "non-canonical integer refused"
     (Result.is_error (parse (edit "\t1024\t" "\t0x400\t")));
-  check "other format refused" (Result.is_error (parse "mm-ibit-manifest/2\n"))
+  check "other format refused" (Result.is_error (parse "mm-ibit-manifest/2\n"));
+  (* PR 43 findings: one manifest, one text. *)
+  let header =
+    List.find
+      (fun l -> String.length l > 15 && String.sub l 0 15 = "section config ")
+      (String.split_on_char '\n' text)
+  in
+  let count = String.sub header 15 (String.length header - 15) in
+  check "canonical section count parses" (Result.is_ok (parse (edit header header)));
+  List.iter
+    (fun spelled ->
+       check
+         ("section count " ^ spelled ^ " refused")
+         (Result.is_error (parse (edit header ("section config " ^ spelled)))))
+    [ "0x" ^ count; "+" ^ count; "0" ^ count; count ^ "_" ];
+  List.iter
+    (fun target ->
+       check
+         (Printf.sprintf "target %S refused" target)
+         (errs { code0 with target } inputs0 given0
+          = [ "bad_target " ^ Printf.sprintf "%S" target ]))
+    [ ".#mm\tpods"
+    ; ".#mm\npods"
+    ; ".#mm\\pods"
+    ; ".#mm\rpods"
+    ; ".#mm\x7fpods"
+    ; ".#mm\xc3\xa9"
+    ];
+  check
+    "plain target with dashes accepted"
+    (errs { code0 with target = ".#pod-experiments" } inputs0 given0 = []);
+  check
+    "canonical digest unchanged by the stricter reader"
+    (match parse text with
+     | Ok m -> digest m = digest m0
+     | Error _ -> false)
 ;;
 
 let () =
