@@ -757,14 +757,18 @@ let rolled_day s =
   | Scanf.Scan_failure _ | Failure _ | End_of_file -> None
 ;;
 
-(* Days are compared as numbers, never as strings. *)
+(* The rule Thirteenf_pairs applies to the filings it is given (it keeps that check private): the filing date as a
+   parsed day, in any spelling {!Thirteenf.parse_date} reads, never compared as a string, and the availability
+   against the embargo's earliest instant. Here it runs over every filing, including ones only the raw arm reads,
+   which Thirteenf_pairs never sees, and also refuses an impossible date that a rolling reader would put inside
+   the window. *)
 let refuse_protected (s : T.submission) =
   let reaches = function
     | Some dn -> dn >= embargo_day
     | None -> false
   in
   if
-    reaches (day_number s.filing_date)
+    reaches (Option.bind (T.parse_date s.filing_date) day_number)
     || reaches (rolled_day s.filing_date)
     || s.availability.hi >= embargo_utc
   then
@@ -811,10 +815,13 @@ let vote = function
    [Thirteenf_pairs] counts the decision side), each one vote from its managers, each manager one vote from its
    rows. A filer with no single family at [t] does not vote. *)
 let raw_prediction c ~(families : P.families) (raw : P.disclosure list) t =
+  (* As Thirteenf_pairs places a disclosure: one whose filing date is no real [YYYY-MM-DD] day is set aside on
+     either clock, so both arms count the same filings. *)
   let time (d : P.disclosure) =
-    match c.clock with
-    | P.Known_at -> Some d.sub.availability.hi
-    | P.Filing_day -> filing_day_label d.sub.filing_date
+    match c.clock, filing_day_label d.sub.filing_date with
+    | _, None -> None
+    | P.Known_at, Some _ -> Some d.sub.availability.hi
+    | P.Filing_day, label -> label
   in
   let fams =
     List.fold_left

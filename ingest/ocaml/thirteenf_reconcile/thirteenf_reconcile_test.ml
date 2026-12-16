@@ -795,7 +795,17 @@ let test_dates () =
     "an impossible filing date places no raw disclosure"
     (match s.report.strata with
      | [ st ] -> st.b.abstain = 1 && st.events = 1
-     | _ -> false)
+     | _ -> false);
+  (* Thirteenf_pairs sets such a disclosure aside on either clock; so does the raw arm. *)
+  let s = R.run (input (tie_managers () @ [ m30 ])) base in
+  expect
+    "nor on the known-at clock"
+    (match s.report.strata with
+     | [ st ] -> st.b.abstain = 1 && st.events = 1
+     | _ -> false);
+  fatal
+    "a protected date in the data sets' spelling"
+    (input [ with_filing_date m "01-NOV-2026" ])
 ;;
 
 (* The ratio rule's down threshold is 9/10 of the median, not 10/11: with a median of 0.8, 0.725 is 0.90625 of
