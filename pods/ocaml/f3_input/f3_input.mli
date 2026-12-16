@@ -212,6 +212,35 @@ type note =
   | Adv_window_length_unspecified
   (** Only the ADV window's end is checked; its length is not yet defined. *)
 
+(** Read-only record of one fund in a checked roster. It exists only after
+    every identity, exposure-field, dating and receipt check has passed, so
+    [cf_as_of] is the decision's prior close, [cf_effective] its session and
+    [cf_received] at or before the decision. Amounts carry their rounding bound
+    ({!F3_guard.t}); [.value] is the float. *)
+type checked_fund = private
+  { cf_ticker : string
+  ; cf_issuer : issuer
+  ; cf_underlying : string
+  ; cf_lev : float (** signed target leverage, from the frozen roster *)
+  ; cf_net_assets : F3_guard.t (** prior-close net assets A_i0, USD *)
+  ; cf_exposure : F3_guard.t
+    (** E_i0 = direct equity + swap amounts of the one accepted field *)
+  ; cf_exposure_field : swap_field option (** [None]: direct equity only *)
+  ; cf_as_of : date
+  ; cf_effective : date
+  ; cf_received : instant
+  }
+
+(** Read-only record of one underlying's dollar ADV in a checked roster. Its
+    window ends at the decision's prior close; the window length is still
+    unresolved ({!Adv_window_length_unspecified}). *)
+type checked_adv = private
+  { ca_underlying : string
+  ; ca_dollar_adv : F3_guard.t
+  ; ca_window_end : date
+  ; ca_received : instant
+  }
+
 type checked
 
 (** Every issue is reported, sorted by {!issue_to_tsv}, so the result does not
@@ -228,16 +257,50 @@ val issue_to_tsv : issue -> string
 
 val note_to_tsv : note -> string
 
+(** {2 Read-only access}
+
+    Every accessor below takes a {!checked} roster, so nothing reaches the
+    stress path without passing {!check}. Each raises [Invalid_argument] for a
+    ticker or underlying outside the roster. *)
+
+val fund : checked -> string -> checked_fund
+val adv_of : checked -> string -> checked_adv
+
+(** The funds of one underlying, in roster order. *)
+val funds_of : checked -> string -> checked_fund list
+
+(** [(fund c ticker).cf_net_assets.value]: checked AUM A_i0 in USD. *)
+val net_assets : checked -> string -> float
+
+(** [(adv_of c underlying).ca_dollar_adv.value]: checked dollar ADV. *)
+val dollar_adv : checked -> string -> float
+
 (** Actual starting exposure ratio E_i0 / A_i0 of a checked fund. *)
 val beta0 : checked -> string -> float
 
+(** {2 Scores}
+
+    The float versions call [F3_reset] unchanged. The [_guarded] versions
+    perform the same operations in the same order, so their [.value] equals the
+    float version bit for bit, and add a rigorous rounding bound that treats
+    every amount, return and the 1% shock fraction as converted from decimal.
+    None of them adds AP-flow innovations (dM = dF = dK = 0). *)
+
 (** [F3_reset.delta_s] over every roster fund of [underlying], summed in roster
-    order, with no innovations (dM = dF = dK = 0). Raises [Invalid_argument]
-    for an underlying outside the roster or a non-finite return. *)
+    order, with no innovations. Raises [Invalid_argument] for an underlying
+    outside the roster or a non-finite return. *)
 val delta_s : checked -> string -> r_a:float -> r_late:float -> float
 
 (** [F3_reset.stress_radius] over every roster fund of [underlying]. *)
 val stress_radius : checked -> string -> float
+
+(** [F3_reset.naive], the unchanged L(L-1) baseline, over every roster fund of
+    [underlying]. *)
+val naive : checked -> string -> r_late:float -> float
+
+val delta_s_guarded : checked -> string -> r_a:float -> r_late:float -> F3_guard.t
+val stress_radius_guarded : checked -> string -> F3_guard.t
+val naive_guarded : checked -> string -> r_late:float -> F3_guard.t
 
 type leg =
   { leg_underlying : string
@@ -245,6 +308,12 @@ type leg =
   ; r_late : float
   }
 
-(** [F3_reset.rank_survives] on two checked legs: X above Y survives every
-    independent +/-1% AUM adverse flow iff dS_X - dS_Y > J_X + J_Y. *)
+(** Worst-case structural gap (dS_X - dS_Y) - (J_X + J_Y) over every
+    independent +/-1% AUM adverse flow, with its rounding bound. Raises
+    [Invalid_argument] when both legs name one underlying. *)
+val rank_gap : checked -> x:leg -> y:leg -> F3_guard.t
+
+(** X above Y survives iff {!rank_gap} is {!F3_guard.Positive}: the exact gap
+    is positive. An exact tie, which a raw float [>] can pass on a rounding
+    residue, fails. *)
 val rank_survives : checked -> x:leg -> y:leg -> bool

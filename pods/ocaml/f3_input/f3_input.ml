@@ -192,15 +192,31 @@ type note =
       }
   | Adv_window_length_unspecified
 
-type cfund =
-  { entry : roster_entry
-  ; a0 : float
-  ; exposure : float
+(* Read-only records of a checked roster. Built only by [check], after every
+   identity, exposure-field, dating and receipt check has passed. *)
+type checked_fund =
+  { cf_ticker : string
+  ; cf_issuer : issuer
+  ; cf_underlying : string
+  ; cf_lev : float
+  ; cf_net_assets : F3_guard.t
+  ; cf_exposure : F3_guard.t
+  ; cf_exposure_field : swap_field option
+  ; cf_as_of : date
+  ; cf_effective : date
+  ; cf_received : instant
+  }
+
+type checked_adv =
+  { ca_underlying : string
+  ; ca_dollar_adv : F3_guard.t
+  ; ca_window_end : date
+  ; ca_received : instant
   }
 
 type checked =
-  { funds : cfund list (* roster order, so sums do not depend on input order *)
-  ; advs : (string * float) list
+  { funds : checked_fund list (* roster order, so sums do not depend on input order *)
+  ; advs : checked_adv list (* roster_underlyings order *)
   ; notes : note list
   }
 
@@ -364,8 +380,12 @@ let counts key xs =
   h
 ;;
 
+(* Same operations, in the same order, as
+   [f.direct_equity +. List.fold_left (fun a s -> a +. s.amount) 0. f.swaps]. *)
 let exposure_of f =
-  f.direct_equity +. List.fold_left (fun a s -> a +. s.amount) 0. f.swaps
+  F3_guard.add
+    (F3_guard.input f.direct_equity)
+    (F3_guard.sum (List.map (fun s -> F3_guard.input s.amount) f.swaps))
 ;;
 
 let check_fund d add (e : roster_entry) f =
@@ -404,9 +424,17 @@ let check_fund d add (e : roster_entry) f =
   if not single then add (Mixed_exposure_fields { ticker = t; fields });
   if !finite && !accepted && single
   then (
+    (* A sum whose sign cannot be told from zero within its rounding bound
+       (for example 0.1 + 0.2 - 0.3) is ambiguous and rejected. *)
     let x = exposure_of f in
-    if sign x <> sign e.lev
-    then add (Exposure_sign_mismatch { ticker = t; lev = e.lev; exposure = x }));
+    let s =
+      match F3_guard.sign x with
+      | Positive -> 1
+      | Negative -> -1
+      | Within_guard -> 0
+    in
+    if s <> sign e.lev
+    then add (Exposure_sign_mismatch { ticker = t; lev = e.lev; exposure = x.value }));
   (match f.dating with
    | Unverified_dating note -> add (Unverified_dates { ticker = t; note })
    | Dated { as_of; effective } ->
@@ -488,15 +516,45 @@ let check d funds advs =
   List.iter (check_adv d add) advs;
   match !issues with
   | [] ->
+    (* No issue means every field below is known: dated rows match the
+       decision, receipts are present and not late, fields are single. *)
+    let known = function
+      | Some x -> x
+      | None -> invalid_arg "F3_input.check: unchecked row"
+    in
     let funds =
       List.map
-        (fun e ->
+        (fun (e : roster_entry) ->
            let f = List.find (fun f -> f.f_ticker = e.ticker) funds in
-           { entry = e; a0 = f.net_assets; exposure = exposure_of f })
+           let as_of, effective =
+             match f.dating with
+             | Dated { as_of; effective } -> as_of, effective
+             | Unverified_dating _ -> invalid_arg "F3_input.check: unchecked dating"
+           in
+           { cf_ticker = e.ticker
+           ; cf_issuer = e.issuer
+           ; cf_underlying = e.underlying
+           ; cf_lev = e.lev
+           ; cf_net_assets = F3_guard.input f.net_assets
+           ; cf_exposure = exposure_of f
+           ; cf_exposure_field =
+               (match f.swaps with
+                | [] -> None
+                | s :: _ -> Some s.field)
+           ; cf_as_of = as_of
+           ; cf_effective = effective
+           ; cf_received = known f.received
+           })
         frozen_roster
     and advs =
       List.map
-        (fun u -> u, (List.find (fun a -> a.adv_underlying = u) advs).adv)
+        (fun u ->
+           let a = List.find (fun a -> a.adv_underlying = u) advs in
+           { ca_underlying = u
+           ; ca_dollar_adv = F3_guard.input a.adv
+           ; ca_window_end = a.adv_window_end
+           ; ca_received = known a.adv_received
+           })
         roster_underlyings
     in
     Ok { funds; advs; notes = header_notes }
@@ -507,43 +565,103 @@ let check d funds advs =
 
 let unresolved c = c.notes
 
-(* ---- Ranking on checked input only ---- *)
+(* ---- Read-only access and ranking on checked input only ---- *)
 
-let beta0 c t =
-  match List.find_opt (fun f -> f.entry.ticker = t) c.funds with
-  | Some f -> f.exposure /. f.a0
-  | None -> invalid_arg ("F3_input.beta0: ticker outside the roster: " ^ t)
+let fund c t =
+  match List.find_opt (fun (f : checked_fund) -> f.cf_ticker = t) c.funds with
+  | Some f -> f
+  | None -> invalid_arg ("F3_input: ticker outside the roster: " ^ t)
 ;;
 
-let group c u =
-  match List.assoc_opt u c.advs with
+let adv_of c u =
+  match List.find_opt (fun (a : checked_adv) -> a.ca_underlying = u) c.advs with
+  | Some a -> a
   | None -> invalid_arg ("F3_input: underlying outside the roster: " ^ u)
-  | Some adv ->
-    ( adv
-    , List.filter_map
-        (fun f ->
-           if f.entry.underlying = u
-           then
-             Some
-               { F3_reset.ticker = f.entry.ticker
-               ; lev = f.entry.lev
-               ; a0 = f.a0
-               ; beta0 = f.exposure /. f.a0
-               }
-           else None)
-        c.funds )
+;;
+
+let net_assets c t = (fund c t).cf_net_assets.value
+let dollar_adv c u = (adv_of c u).ca_dollar_adv.value
+
+let funds_of c u =
+  ignore (adv_of c u);
+  List.filter (fun (f : checked_fund) -> f.cf_underlying = u) c.funds
+;;
+
+(* beta0 = E / A, the same division F3_reset receives. *)
+let beta0_guarded (f : checked_fund) = F3_guard.div f.cf_exposure f.cf_net_assets
+let beta0 c t = (beta0_guarded (fund c t)).value
+
+let reset_funds c u =
+  List.map
+    (fun (f : checked_fund) ->
+       { F3_reset.ticker = f.cf_ticker
+       ; lev = f.cf_lev
+       ; a0 = f.cf_net_assets.value
+       ; beta0 = (beta0_guarded f).value
+       })
+    (funds_of c u)
+;;
+
+let finite_returns name ~r_a ~r_late =
+  if not (Float.is_finite r_a && Float.is_finite r_late)
+  then invalid_arg ("F3_input." ^ name ^ ": non-finite return")
+;;
+
+open struct
+  module G = F3_guard
+end
+
+(* Each guarded expression repeats F3_reset's operations in its order, so
+   [.value] is the float F3_reset returns (tested bit for bit). *)
+let delta_s_guarded c u ~r_a ~r_late =
+  finite_returns "delta_s_guarded" ~r_a ~r_late;
+  let adv = (adv_of c u).ca_dollar_adv in
+  let one_plus_ra = G.add (G.exact 1.) (G.input r_a)
+  and r_late = G.input r_late in
+  let term (f : checked_fund) =
+    G.mul
+      (G.mul
+         (G.mul
+            (G.mul f.cf_net_assets (beta0_guarded f))
+            (G.sub (G.exact f.cf_lev) (G.exact 1.)))
+         one_plus_ra)
+      r_late
+  in
+  G.div (G.sum (List.map term (funds_of c u))) adv
+;;
+
+let stress_radius_guarded c u =
+  let adv = (adv_of c u).ca_dollar_adv in
+  let term (f : checked_fund) = G.mul (G.exact (Float.abs f.cf_lev)) f.cf_net_assets in
+  G.div
+    (G.mul (G.input F3_reset.shock_fraction) (G.sum (List.map term (funds_of c u))))
+    adv
+;;
+
+let naive_guarded c u ~r_late =
+  finite_returns "naive_guarded" ~r_a:0. ~r_late;
+  let adv = (adv_of c u).ca_dollar_adv
+  and r_late = G.input r_late in
+  let term (f : checked_fund) =
+    G.mul
+      (G.mul
+         (G.mul f.cf_net_assets (G.exact f.cf_lev))
+         (G.sub (G.exact f.cf_lev) (G.exact 1.)))
+      r_late
+  in
+  G.div (G.sum (List.map term (funds_of c u))) adv
 ;;
 
 let delta_s c u ~r_a ~r_late =
-  if not (Float.is_finite r_a && Float.is_finite r_late)
-  then invalid_arg "F3_input.delta_s: non-finite return";
-  let adv, funds = group c u in
-  F3_reset.delta_s ~adv ~r_a ~r_late funds
+  finite_returns "delta_s" ~r_a ~r_late;
+  F3_reset.delta_s ~adv:(dollar_adv c u) ~r_a ~r_late (reset_funds c u)
 ;;
 
-let stress_radius c u =
-  let adv, funds = group c u in
-  F3_reset.stress_radius ~adv funds
+let stress_radius c u = F3_reset.stress_radius ~adv:(dollar_adv c u) (reset_funds c u)
+
+let naive c u ~r_late =
+  finite_returns "naive" ~r_a:0. ~r_late;
+  F3_reset.naive ~adv:(dollar_adv c u) ~r_late (reset_funds c u)
 ;;
 
 type leg =
@@ -552,13 +670,15 @@ type leg =
   ; r_late : float
   }
 
-let rank_survives c ~x ~y =
+let rank_gap c ~x ~y =
   if x.leg_underlying = y.leg_underlying
-  then invalid_arg "F3_input.rank_survives: both legs reference one underlying";
-  let ds l = delta_s c l.leg_underlying ~r_a:l.r_a ~r_late:l.r_late in
-  F3_reset.rank_survives
-    ~ds_x:(ds x)
-    ~j_x:(stress_radius c x.leg_underlying)
-    ~ds_y:(ds y)
-    ~j_y:(stress_radius c y.leg_underlying)
+  then invalid_arg "F3_input.rank_gap: both legs reference one underlying";
+  let ds l = delta_s_guarded c l.leg_underlying ~r_a:l.r_a ~r_late:l.r_late in
+  G.sub
+    (G.sub (ds x) (ds y))
+    (G.add
+       (stress_radius_guarded c x.leg_underlying)
+       (stress_radius_guarded c y.leg_underlying))
 ;;
+
+let rank_survives c ~x ~y = G.strictly_positive (rank_gap c ~x ~y)

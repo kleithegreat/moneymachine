@@ -138,6 +138,129 @@ let test_aapd_regression () =
     (without "AAPD" full_rows)
 ;;
 
+(* Exact tie from the PR 22 review: AUM = $100M per fund, ADV = $1B,
+   beta0 = L, R_a = 0, AAPL late +40 bp, COIN late -170 bp. In exact
+   arithmetic dS_AAPL - dS_COIN = .005 = J_AAPL + J_COIN, so the strict
+   comparison must fail; in floats a positive residue of about 2e-19 is left. *)
+let test_exact_tie () =
+  let rows = List.map (fun e -> row ~a0:1e8 e) frozen_roster in
+  let advs = List.map (fun a -> { a with adv = 1e9 }) full_advs in
+  let c = ok_checked ~advs rows in
+  let x = { leg_underlying = "AAPL"; r_a = 0.; r_late = 0.004 }
+  and y = { leg_underlying = "COIN"; r_a = 0.; r_late = -0.017 } in
+  let ds l = delta_s c l.leg_underlying ~r_a:l.r_a ~r_late:l.r_late in
+  let residue = ds x -. ds y -. (stress_radius c "AAPL" +. stress_radius c "COIN") in
+  expect
+    "raw: exact tie leaves a positive rounding residue"
+    (residue > 0. && residue < 1e-18);
+  expect
+    "raw: F3_reset.rank_survives certifies the exact tie (hazard reproduced)"
+    (F3_reset.rank_survives
+       ~ds_x:(ds x)
+       ~j_x:(stress_radius c "AAPL")
+       ~ds_y:(ds y)
+       ~j_y:(stress_radius c "COIN"));
+  expect "checked: exact tie does not survive" (not (rank_survives c ~x ~y));
+  let gap = rank_gap c ~x ~y in
+  expect "checked: exact tie is within the guard" (F3_guard.sign gap = Within_guard);
+  expect "checked: guard covers the residue" (Float.abs gap.value <= gap.err);
+  expect "checked: guard is far below one bp of ADV" (gap.err < 1e-12);
+  (* One tenth of a bp either side of the tie is decided. *)
+  let y' r = { y with r_late = r } in
+  expect "checked: COIN -170.1 bp survives" (rank_survives c ~x ~y:(y' (-0.01701)));
+  expect
+    "checked: COIN -169.9 bp fails"
+    (F3_guard.sign (rank_gap c ~x ~y:(y' (-0.01699))) = Negative);
+  (* The same tie at every AUM / ADV scale stays a tie. *)
+  List.iter
+    (fun (a0, a) ->
+       let rows = List.map (fun e -> row ~a0 e) frozen_roster in
+       let advs = List.map (fun r -> { r with adv = a }) full_advs in
+       let c = ok_checked ~advs rows in
+       expect
+         (Printf.sprintf "checked: tie fails at AUM %g / ADV %g" a0 a)
+         (not (rank_survives c ~x ~y)))
+    [ 1., 10.; 3.7e6, 3.7e7; 1e8, 1e9; 2.5e10, 2.5e11 ]
+;;
+
+(* Guarded scores repeat F3_reset's operations, so their values are the same
+   floats, and the read-only accessors return what was checked. *)
+let test_guarded_and_access () =
+  let rows =
+    full_rows
+    |> replace "NVDU" (fun r ->
+      { r with
+        net_assets = 3.1e8
+      ; direct_equity = 4.1e7
+      ; swaps =
+          [ { field = Nport_notional_amt; amount = 3.3e8 }
+          ; { field = Nport_notional_amt; amount = 2.5e8 }
+          ]
+      ; received = Some (at - 7)
+      })
+  in
+  let advs =
+    List.map
+      (fun r -> if r.adv_underlying = "NVDA" then { r with adv = 2.9e10 } else r)
+      full_advs
+  in
+  let c = ok_checked ~advs rows in
+  List.iter
+    (fun u ->
+       List.iter
+         (fun (r_a, r_late) ->
+            expect
+              (Printf.sprintf "guarded dS value equals dS for %s (%g, %g)" u r_a r_late)
+              (Float.equal
+                 (delta_s_guarded c u ~r_a ~r_late).value
+                 (delta_s c u ~r_a ~r_late));
+            expect
+              (Printf.sprintf "guarded naive value equals naive for %s (%g)" u r_late)
+              (Float.equal (naive_guarded c u ~r_late).value (naive c u ~r_late)))
+         [ 0., 0.004; -0.013, 0.0021; 0.031, -0.0165 ];
+       expect
+         ("guarded J value equals J for " ^ u)
+         (Float.equal (stress_radius_guarded c u).value (stress_radius c u)))
+    roster_underlyings;
+  expect "net_assets reads checked AUM" (Float.equal (net_assets c "NVDU") 3.1e8);
+  expect "dollar_adv reads checked ADV" (Float.equal (dollar_adv c "NVDA") 2.9e10);
+  let f = fund c "NVDU" in
+  expect
+    "checked fund keeps identity"
+    (f.cf_ticker = "NVDU"
+     && f.cf_issuer = Direxion
+     && f.cf_underlying = "NVDA"
+     && f.cf_lev = 2.);
+  expect
+    "checked fund keeps exposure and its single field"
+    (Float.equal f.cf_exposure.value (4.1e7 +. (0. +. 3.3e8 +. 2.5e8))
+     && f.cf_exposure_field = Some Nport_notional_amt);
+  expect
+    "checked fund keeps dating and receipt"
+    (f.cf_as_of = prior_close && f.cf_effective = session && f.cf_received = at - 7);
+  let a = adv_of c "NVDA" in
+  expect
+    "checked ADV keeps window end and receipt"
+    (a.ca_window_end = prior_close && a.ca_received = at - 3600);
+  expect
+    "funds_of lists the underlying's funds in roster order"
+    (List.map (fun f -> f.cf_ticker) (funds_of c "NVDA") = [ "NVDL"; "NVDU"; "NVDD" ]);
+  expect
+    "naive on the regression roster: AAPL +40 bp gives .016"
+    (Float.abs (naive (ok_checked full_rows) "AAPL" ~r_late:0.004 -. 0.016) < 1e-12);
+  let raises f =
+    match f () with
+    | _ -> false
+    | exception Invalid_argument _ -> true
+  in
+  expect "fund outside the roster raises" (raises (fun () -> fund c "SOXL"));
+  expect "ADV outside the roster raises" (raises (fun () -> adv_of c "SPY"));
+  expect "funds_of outside the roster raises" (raises (fun () -> funds_of c "SPY"));
+  expect
+    "guarded dS rejects a non-finite return"
+    (raises (fun () -> delta_s_guarded c "AAPL" ~r_a:nan ~r_late:0.))
+;;
+
 let test_consistency () =
   let c = ok_checked full_rows in
   List.iter
@@ -240,6 +363,25 @@ let test_exposure () =
     "zero exposure is rejected"
     [ "exposure_sign_mismatch\tMSFU\tlev=2 exposure=0" ]
     (replace "MSFU" (fun r -> { r with swaps = [] }) full_rows);
+  (* -0.3 + (0.1 + 0.2) is +5.55e-17 in floats, so a raw sign test passes it,
+     but its sign is within rounding of zero: ambiguous, rejected. *)
+  let rows =
+    replace
+      "NVDL"
+      (fun r ->
+         { r with
+           direct_equity = -0.3
+         ; swaps =
+             [ { field = Gs_daily_market_notional; amount = 0.1 }
+             ; { field = Gs_daily_market_notional; amount = 0.2 }
+             ]
+         })
+      full_rows
+  in
+  expect "raw float exposure is positive" (-0.3 +. (0. +. 0.1 +. 0.2) > 0.);
+  expect
+    "exposure within rounding of zero is rejected"
+    (codes (errors rows) = [ "exposure_sign_mismatch" ]);
   let swap t field =
     replace t (fun r -> { r with swaps = [ { field; amount = 2. } ] }) full_rows
   in
@@ -497,6 +639,8 @@ let () =
   print_endline "f3_input: checked F3 decision boundary (synthetic)";
   test_roster ();
   test_aapd_regression ();
+  test_exact_tie ();
+  test_guarded_and_access ();
   test_consistency ();
   test_permutation ();
   test_identity ();
