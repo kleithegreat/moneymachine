@@ -261,6 +261,106 @@ let test_guarded_and_access () =
     (raises (fun () -> delta_s_guarded c "AAPL" ~r_a:nan ~r_late:0.))
 ;;
 
+(* Daily dollar volumes, each a multiple of 2^-20 (exact in binary), whose
+   exact mean is $1B. Each one is picked so that adding it to the running float
+   sum rounds down by almost half an ulp, so the float mean lands well below
+   $1B while the true mean is exactly $1B. Synthetic and adversarial. *)
+let adversarial_volumes n =
+  let q = ldexp 1. (-20) in
+  let base = 1_000_000_000 lsl 20 in
+  let to_float k = ldexp (float_of_int k) (-20) in
+  let s = ref 0.
+  and exact = ref 0
+  and acc = ref [] in
+  for _ = 1 to n - 1 do
+    let s_q = int_of_float (!s /. q) in
+    let ulp = int_of_float ((Float.succ (!s +. 1e9) -. (!s +. 1e9)) /. q) in
+    (* Land the exact sum one unit below the midpoint: round-to-nearest drops
+       ulp/2 - 1 units. *)
+    let d =
+      if ulp >= 4 then ((ulp / 2) - 1 - ((s_q + base) mod ulp) + ulp) mod ulp else 0
+    in
+    let v = base + d in
+    acc := to_float v :: !acc;
+    exact := !exact + v;
+    s := !s +. to_float v
+  done;
+  List.rev (to_float ((n * base) - !exact) :: !acc)
+;;
+
+(* PR 27 follow-up: an ADV that is a mean of daily volumes carries more error
+   than one decimal conversion. COIN's ADV is the float mean of 1,000 such days
+   (true mean exactly $1B); every other ADV is $1B. With AUM $100M, AAPL +40 bp
+   and COIN -170 bp the exact gap is zero, a tie. *)
+let test_adv_mean_near_tie () =
+  let n = 1000 in
+  let vols = adversarial_volumes n in
+  let plain = List.fold_left ( +. ) 0. vols /. float_of_int n in
+  let m = F3_guard.mean (List.map F3_guard.exact vols) in
+  expect "the float mean is below the exact $1B mean" (plain < 1e9);
+  expect "F3_guard.mean gives the same float" (Float.equal m.value plain);
+  expect "the mean's bound covers its true error" (1e9 -. m.value <= m.err);
+  let rows = List.map (fun e -> row ~a0:1e8 e) frozen_roster in
+  let advs =
+    List.map
+      (fun a ->
+         if a.adv_underlying = "COIN"
+         then { a with adv = m.value }
+         else { a with adv = 1e9 })
+      full_advs
+  in
+  let x = { leg_underlying = "AAPL"; r_a = 0.; r_late = 0.004 }
+  and y = { leg_underlying = "COIN"; r_a = 0.; r_late = -0.017 } in
+  let plain_checked = ok_checked ~advs rows in
+  expect
+    "plain ADV entry: the near-tie reads as a strict pass (hazard reproduced)"
+    (rank_survives plain_checked ~x ~y);
+  let bounded =
+    match check ~adv_errors:[ "COIN", m.err ] decision rows advs with
+    | Ok c -> c
+    | Error is -> failwith (String.concat "\n" (List.map issue_to_tsv is))
+  in
+  let gap = rank_gap bounded ~x ~y in
+  expect
+    "bounded ADV entry: the near-tie is within the guard"
+    (F3_guard.sign gap = Within_guard);
+  expect
+    "bounded ADV entry: the near-tie does not survive"
+    (not (rank_survives bounded ~x ~y));
+  expect
+    "bounded ADV keeps the same float"
+    (Float.equal (dollar_adv bounded "COIN") (dollar_adv plain_checked "COIN"));
+  expect
+    "bounded ADV error is the conversion bound plus the supplied bound"
+    ((adv_of bounded "COIN").ca_dollar_adv.err
+     = (adv_of plain_checked "COIN").ca_dollar_adv.err +. m.err);
+  (* A clear separation still survives with the bounded entry. *)
+  expect
+    "bounded ADV entry: COIN -171 bp still survives"
+    (rank_survives bounded ~x ~y:{ y with r_late = -0.0171 });
+  let errs adv_errors =
+    match check ~adv_errors decision full_rows full_advs with
+    | Ok _ -> []
+    | Error is -> List.map issue_to_tsv is
+  in
+  expect "ADV error bound of zero is accepted" (errs [ "AAPL", 0. ] = []);
+  expect
+    "negative ADV error bound is rejected"
+    (errs [ "AAPL", -1e-9 ] = [ "invalid_adv_error\tAAPL\terr=-1.0000000000000001e-09" ]);
+  expect
+    "non-finite ADV error bound is rejected"
+    (errs [ "AAPL", nan ] = [ "invalid_adv_error\tAAPL\terr=nan" ]);
+  expect
+    "ADV error bound reaching the ADV is rejected"
+    (errs [ "AAPL", 1. ] = [ "invalid_adv_error\tAAPL\terr=1" ]);
+  expect
+    "ADV error bound for an underlying without an ADV row is rejected"
+    (errs [ "SPY", 0.1 ] = [ "unknown_adv_error\tSPY\t" ]);
+  expect
+    "duplicate ADV error bound is rejected"
+    (errs [ "AAPL", 0.1; "AAPL", 0.2 ] = [ "duplicate_adv_error\tAAPL\t" ])
+;;
+
 let test_consistency () =
   let c = ok_checked full_rows in
   List.iter
@@ -641,6 +741,7 @@ let () =
   test_aapd_regression ();
   test_exact_tie ();
   test_guarded_and_access ();
+  test_adv_mean_near_tie ();
   test_consistency ();
   test_permutation ();
   test_identity ();
