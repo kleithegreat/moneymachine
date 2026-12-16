@@ -393,6 +393,26 @@ val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtal
     the window. *)
 val fsum : float list -> float
 
+(** The detector's own eligibility rules, exported so that a replay can apply them
+    without copying them. Using them changes nothing in the detector. *)
+
+(** A trade enters the flow only if its price and size are finite and positive and their
+    product is finite; others are counted in [bad_trade]. *)
+val trade_ok : trade -> bool
+
+(** Book eligibility apart from freshness: five valid levels per side, ordered toward
+    the touch, uncrossed, with finite positive depth. *)
+val book_valid : book -> bool
+
+(** [(bid_usd, ask_usd)] over the best five levels of an eligible book, summed in the
+    detector's order; [None] if not {!book_valid}. *)
+val book_depth : book -> (float * float) option
+
+(** [depleted cfg ~opp ~prior]: a check's opposite depth [opp] confirms against the prior
+    depth [prior] only below [cfg.refill_frac * prior] by more than float rounding
+    (64 [epsilon_float] relative); the boundary itself counts as refilled. *)
+val depleted : config -> opp:float -> prior:float -> bool
+
 (** {!detect} plus {!traces}: the same shocks and counters. *)
 val detect_traced
   :  ?reuse:trade_key list
