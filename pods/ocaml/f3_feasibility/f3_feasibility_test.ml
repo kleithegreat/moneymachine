@@ -326,7 +326,7 @@ let test_gates () =
 (* {2 Checked inputs} *)
 
 (* Point-in-time archives that select exactly [rows ()] and [advs ()]. *)
-let pit_ok () =
+let pit_ok ?(decision = decision) () =
   let known = Some (at - 3600) in
   let rec_ id subject body =
     { F3_pit.id; subject; dating = As_of prior_close; known; body = Value body }
@@ -471,7 +471,6 @@ let test_combined () =
     ; "late_receipt"
     ; "direxion_field_blocked"
     ; "selector_not_frozen"
-    ; "tie"
     ; "synthetic_provenance"
     ]
   in
@@ -495,6 +494,69 @@ let test_combined () =
     | Gate _ :: rest -> inputs_first true rest
   in
   expect "combined: inputs before gates" (inputs_first false (d is).blocking)
+;;
+
+(* {2 Refused decisions (PR 18, PR 22, PR 27)} *)
+
+(* A decision off 15:25 ET, or one whose span meets the protected window, is
+   refused upstream as [invalid_decision]; it must reach the diagnostic as an
+   input reason, never as an exception or a gate. *)
+let test_refusals () =
+  let late = { decision with at = at + 60 } in
+  (* Synthetic dates only: no observation from the window is read. *)
+  let window =
+    { F3_input.session = { year = 2026; month = 11; day = 2 }
+    ; prior_close = { year = 2026; month = 10; day = 30 }
+    ; at = 1794083100
+    }
+  in
+  let is_invalid_decision source = function
+    | Input { kind = Invalid_input; detail } ->
+      String.starts_with ~prefix:(source ^ "\tinvalid_decision") detail
+    | Input _ | Gate _ -> false
+  in
+  let gates d =
+    List.filter_map
+      (function
+        | Gate g -> Some g
+        | Input _ -> None)
+      d.blocking
+  in
+  List.iter
+    (fun (name, dec) ->
+       let r = F3_input.check dec (rows ()) (advs ()) in
+       let d = diagnose (obs ~inputs:(Direct r) (sel ()) (pair 1.5e6)) in
+       expect
+         (name ^ ": direct refusal is an invalid_input reason")
+         (List.exists (is_invalid_decision "check") d.blocking);
+       expect (name ^ ": inputs not checked") (not d.inputs_checked);
+       expect
+         (name ^ ": certificate carries the refusal")
+         (match d.certificate.status with
+          | Unresolved (Input_refused (_ :: _ as l)) ->
+            List.exists (String.starts_with ~prefix:"invalid_decision") l
+          | _ -> false);
+       expect (name ^ ": no leg scored") (d.margins = []);
+       expect_eq
+         (name ^ ": execution unresolved")
+         disagreement_code
+         d.disagreement
+         Unresolved;
+       expect
+         (name ^ ": refusal adds no gate of its own")
+         (List.for_all
+            (function
+              | Synthetic_provenance -> true
+              | _ -> false)
+            (gates d));
+       let p =
+         diagnose (obs ~inputs:(Pit (pit_ok ~decision:dec ())) (sel ()) (pair 1.5e6))
+       in
+       expect
+         (name ^ ": point-in-time refusal is an invalid_input reason")
+         (List.exists (is_invalid_decision "pit_issue") p.blocking);
+       expect (name ^ ": point-in-time inputs not checked") (not p.inputs_checked))
+    [ "off 15:25", late; "protected window", window ]
 ;;
 
 let all_fixtures () =
@@ -527,9 +589,15 @@ let test_never_changes_verdict () =
   List.iteri
     (fun k (o : observation) ->
        let d = diagnose o in
-       let cert = F3_stress.certify o.selection o.legs in
+       let cert =
+         match o.inputs with
+         | Direct (Error is) ->
+           let by_tsv a b = compare (F3_input.issue_to_tsv a) (F3_input.issue_to_tsv b) in
+           F3_stress.certify_check o.selection (Error (List.sort by_tsv is)) []
+         | _ -> F3_stress.certify o.selection o.legs
+       in
        let name s = Printf.sprintf "fixture %d: %s" k s in
-       expect (name "certificate is F3_stress.certify, unchanged") (d.certificate = cert);
+       expect (name "certificate is F3_stress's, unchanged") (d.certificate = cert);
        expect (name "diagnose is deterministic") (diagnose o = d);
        expect
          (name "nothing blocks iff checked inputs, Executable and Checked")
@@ -557,11 +625,20 @@ let test_never_changes_verdict () =
             = List.map (fun m -> m.verdict, m.margin.worst_gap, m.margin.guard) d.margins
           | _ -> d.margins = []))
     (all_fixtures ());
-  (* The last fixture: checked legs with failed inputs are still blocked. *)
+  (* The last fixture: checked legs with refused inputs are never scored
+     (F3_stress.certify_check), and the inputs are still reported. *)
   let d = diagnose (List.nth (all_fixtures ()) 13) in
   expect
-    "checked legs do not hide failed inputs"
-    (d.certificate.execution = Executable && d.blocking <> [])
+    "checked legs do not hide refused inputs"
+    ((match d.certificate.status with
+      | Unresolved (Input_refused _) -> true
+      | _ -> false)
+     && d.certificate.execution <> Executable
+     && List.exists
+          (function
+            | Input _ -> true
+            | Gate _ -> false)
+          d.blocking)
 ;;
 
 (* {2 Summary and ceiling} *)
@@ -722,6 +799,17 @@ let test_tsv () =
             l)
        lines);
   expect
+    "refused input renders as input lines"
+    (List.exists
+       (fun l ->
+          String.starts_with
+            ~prefix:
+              "o\tscreening\t2025-07-23\tsynthetic\tblocking\tmissing_input\tcheck\t"
+            l)
+       lines);
+  (* A refused input scores no leg, so the tie line needs synthetic inputs. *)
+  let lines = diagnostic_to_tsv (diagnose (obs (sel ~frozen:false ()) (pair 1.1e6))) in
+  expect
     "tie line carries its guarded margin"
     (List.exists
        (fun l ->
@@ -738,6 +826,7 @@ let () =
   test_gates ();
   test_checked ();
   test_combined ();
+  test_refusals ();
   test_never_changes_verdict ();
   test_summary ();
   test_ceiling ();

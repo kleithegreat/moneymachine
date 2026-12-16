@@ -10,8 +10,10 @@
     This module reports; it never decides. It chooses no threshold, adds no
     gate and makes no economic claim:
     - The certificate is [F3_stress.certify] on the observation's own selection
-      and legs, returned unchanged ({!diagnostic.certificate}). Nothing here
-      re-evaluates a comparison or an execution.
+      and legs, or, for [Direct (Error issues)], [F3_stress.certify_check] on
+      that refusal (no leg scored), returned unchanged
+      ({!diagnostic.certificate}). Nothing here re-evaluates a comparison or
+      an execution.
     - Input reasons are [F3_pit] gaps and issues and [F3_input] issues,
       grouped by kind; the upstream line is kept verbatim as the detail.
     - Margins are [F3_stress]'s worst-case gap and its [F3_guard] bound.
@@ -154,7 +156,10 @@ type diagnostic =
         Empty unless the disagreement is [Shock_robust] or
         [Actionable_not_robust]. *)
   ; certificate : F3_stress.certificate
-    (** [F3_stress.certify selection legs], unchanged *)
+    (** [F3_stress.certify selection legs], or for [Direct (Error issues)]
+        [F3_stress.certify_check selection (Error issues) []], unchanged. An
+        [Input_refused] status adds no gate: its issues are already the
+        input reasons. *)
   }
 
 val diagnose : observation -> diagnostic

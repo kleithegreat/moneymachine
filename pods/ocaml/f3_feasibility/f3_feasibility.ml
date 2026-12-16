@@ -246,6 +246,9 @@ let gates (cert : F3_stress.certificate) =
     match cert.status with
     | Unresolved Missing_selector -> [ No_selector ]
     | Unresolved (Empty_selection s) -> [ Empty_selection s ]
+    (* Built only for [Direct (Error issues)], whose issues are already the
+       observation's input reasons; a gate here would count them twice. *)
+    | Unresolved (Input_refused _) -> []
     | Invalid is -> [ Invalid_contract (List.map F3_stress.issue_to_tsv is) ]
     | Evaluated _ -> []
   in
@@ -313,7 +316,15 @@ let differing (p : F3_stress.position_pair) =
 ;;
 
 let diagnose (o : observation) =
-  let certificate = F3_stress.certify o.selection o.legs in
+  let certificate =
+    match o.inputs with
+    | Direct (Error issues) ->
+      (* F3_input.check sorts its issues this way; sorting again keeps the
+         certificate independent of the order a caller supplies. *)
+      let by_tsv a b = compare (F3_input.issue_to_tsv a) (F3_input.issue_to_tsv b) in
+      F3_stress.certify_check o.selection (Error (List.sort by_tsv issues)) []
+    | Pit _ | Direct (Ok _) | Synthetic_only -> F3_stress.certify o.selection o.legs
+  in
   let disagreement = disagreement_of certificate in
   let margins =
     match certificate.status with
