@@ -257,7 +257,7 @@
 (library
  (name hl_flow_shock)
  (modules hl_flow_shock)
- (libraries yojson))
+ (libraries yojson zarith))
 
 (test
  (name hl_flow_shock_test)
