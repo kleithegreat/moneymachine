@@ -44,9 +44,10 @@ type feed =
   ; receipt : index (* state events with availability, by [max(event, avail)] *)
   ; unknown : index (* state events without availability, by [event_ms] *)
   ; proxy : index (* every state event, by [event_ms] *)
-  ; halt_receipt : index (* the same three over [Halt] and [Resume] only *)
-  ; halt_unknown : index
+  ; halt_receipt : index (* [Halt] and [Resume], as [receipt] and [proxy] *)
   ; halt_proxy : index
+  ; undated_halts : index (* [Halt] without availability, by [event_ms] *)
+  ; undated_resumes : index (* [Resume] without availability, by [event_ms] *)
   ; corrections : (int, int list) Hashtbl.t (* target seq -> feed positions *)
   }
 
@@ -164,12 +165,17 @@ let feed events =
             (fun e -> Some e.event_ms)
       ; proxy = build_index events is_state (fun e -> Some e.event_ms)
       ; halt_receipt = build_index events is_halt_status receipt_known
-      ; halt_unknown =
+      ; halt_proxy = build_index events is_halt_status (fun e -> Some e.event_ms)
+      ; undated_halts =
           build_index
             events
-            (fun e -> is_halt_status e && e.avail_ms = None)
+            (fun e -> e.kind = Halt && e.avail_ms = None)
             (fun e -> Some e.event_ms)
-      ; halt_proxy = build_index events is_halt_status (fun e -> Some e.event_ms)
+      ; undated_resumes =
+          build_index
+            events
+            (fun e -> e.kind = Resume && e.avail_ms = None)
+            (fun e -> Some e.event_ms)
       ; corrections
       }
 ;;
@@ -309,12 +315,16 @@ let mark_at clock feed ~side x =
     | Exchange_time_proxy -> feed.halt_proxy
   in
   let status = latest_at halt_idx x in
-  let* () = check_unknown clock feed feed.halt_unknown x status in
+  let halted =
+    Option.fold ~none:false ~some:(fun h -> feed.events.(h).kind = Halt) status
+  in
+  (* An undated status event matters only if knowing it would flip the halt: a later
+     [Resume] while halted, or a later [Halt] while not. *)
+  let flips = if halted then feed.undated_resumes else feed.undated_halts in
+  let* () = check_unknown clock feed flips x status in
   match selected with
   | None -> Error No_quote_known
-  | Some _
-    when Option.fold ~none:false ~some:(fun h -> feed.events.(h).kind = Halt) status ->
-    Error Halted
+  | Some _ when halted -> Error Halted
   | Some pos ->
     let e = feed.events.(pos) in
     (match e.kind with

@@ -188,6 +188,24 @@ let test_withdrawal_halt () =
       ; ev 4 1_000 (Quote (q "99.98" "100.00"))
       ]
   in
+  (* 21A oracle case (PR 44): an undated resume with no halt in force cannot matter. *)
+  let stray_resume =
+    mk
+      [ ev ~avail:None 6 302 Resume
+      ; ev ~avail:(Some 500) 9 602 (Quote (q ~bs:(Some 100) "37.97" "37.98"))
+      ]
+  in
+  check
+    "an undated resume with no halt in force does not refuse a later quote"
+    (match mark_at rc stray_resume ~side:Bid (at 1_102) with
+     | Ok m -> m.quote_seq = 9 && m.age_ms = 500
+     | Error _ -> false);
+  let undated_halt =
+    mk [ ev ~avail:None 2 300 Halt; ev 3 600 (Quote (q "99.98" "100.00")) ]
+  in
+  check
+    "an undated earlier halt with no resume still refuses"
+    (is_err (mark_at rc undated_halt ~side:Ask (at 700)) (Availability_unknown 2));
   check
     "an undated resume after a known halt refuses, never imputed"
     (is_err (mark_at rc undated_resume ~side:Ask (at 1_100)) (Availability_unknown 3))
@@ -516,11 +534,17 @@ let reference clock evs ~side x =
     | _ -> false
   in
   let status = last (fun e -> is_status e && known e) in
-  let und_status = last (fun e -> is_status e && undated e) in
+  let halted =
+    match status with
+    | Some { kind = Halt; _ } -> true
+    | _ -> false
+  in
+  let flip_kind e = if halted then e.kind = Resume else e.kind = Halt in
+  let und_flip = last (fun e -> is_status e && flip_kind e && undated e) in
   match und, sel with
   | Some u, _ when seq_of (Some u) > seq_of sel -> Error (Availability_unknown u.seq)
-  | _ when und_status <> None && seq_of und_status > seq_of status ->
-    Error (Availability_unknown (Option.get und_status).seq)
+  | _ when und_flip <> None && seq_of und_flip > seq_of status ->
+    Error (Availability_unknown (Option.get und_flip).seq)
   | _, None -> Error No_quote_known
   | _
     when match status with
