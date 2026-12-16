@@ -195,11 +195,21 @@ val rank_disagreements : certificate -> int
 
 val execution_reason_to_tsv : execution_reason -> string
 
-(** ["executable"], ["not_executable"] or ["execution_unresolved"], then the
-    reasons, tab-separated. *)
-val execution_to_tsv : execution -> string
+(** ["checked"] or ["synthetic"]. *)
+val provenance_code : provenance -> string
 
-(** Stable machine-readable codes and one-line TSV renderings. *)
+(** ["executable [p]"], ["not_executable [p]"] or ["execution_unresolved [p]"],
+    with [p] the provenance code, then the reasons, tab-separated. The
+    provenance is a required argument: there is no rendering of an execution
+    without it, so a synthetic certificate always reads
+    ["executable [synthetic]"]. *)
+val execution_to_tsv : provenance -> execution -> string
+
+(** [execution_to_tsv c.provenance c.execution]. *)
+val certificate_execution_to_tsv : certificate -> string
+
+(** Bare codes for programmatic matching only; reports render verdicts with
+    [outcome_to_tsv], which always carries provenance. *)
 val verdict_code : verdict -> string
 
 val rank_change_code : rank_change -> string
@@ -208,4 +218,4 @@ val unresolved_to_tsv : unresolved -> string
 
 (** [above \t below \t verdict \t rank_change \t rank_disagreement \t worst_gap \t
     guard], floats with %.17g. *)
-val outcome_to_tsv : outcome -> string
+val outcome_to_tsv : provenance -> outcome -> string
