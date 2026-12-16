@@ -130,6 +130,45 @@ let () =
      | `Refused -> false)
 ;;
 
+(* PR 30's adapter from the family graph to that lookup: links documented strictly after the 2025-02-11
+   crossing (merging 1 and 2, or 2 and 3, first known one second later or at t_link) leave the decision, its
+   breadth and its families exactly as in the graph without them. *)
+let () =
+  let disclosures =
+    [ dis (sub ~manager:1 t1) P.Increase
+    ; dis (sub ~manager:2 t2) P.Increase
+    ; dis (sub ~manager:3 t3) P.Increase
+    ]
+  in
+  let decisions facts =
+    List.map
+      (fun (e : P.event) -> e.decided_at, e.side, e.breadth, e.families)
+      (P.build
+         config
+         ~families:(Thirteenf_family_pairs.families (F.build facts))
+         disclosures)
+        .events
+  in
+  let earlier =
+    List.filter
+      (fun (d, _, _, _) -> d <= t2)
+      (decisions [ fact "link-12" (F.Shared_discretion { a = cik 1; b = cik 2 }) t_link ])
+  in
+  let late_links =
+    [ fact "link-12" (F.Shared_discretion { a = cik 1; b = cik 2 }) t_link
+    ; fact "late-12" (F.Shared_discretion { a = cik 1; b = cik 2 }) (t2 + 1)
+    ; fact "late-23" (F.Shared_discretion { a = cik 2; b = cik 3 }) (t2 + 1)
+    ]
+  in
+  check
+    "family_pairs/PR30: through the adapter the decision is 2025-02-11"
+    (List.map (fun (d, _, _, _) -> d) earlier = [ t2 ]);
+  check
+    "family_pairs/PR30: links documented after 2025-02-11 leave every decision up to it \
+     unchanged"
+    (List.filter (fun (d, _, _, _) -> d <= t2) (decisions late_links) = earlier)
+;;
+
 (* --- Later filings and Thirteenf_pairs' own invariance -------------------------------------------------------- *)
 
 let () =

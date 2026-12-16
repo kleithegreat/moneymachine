@@ -3,4 +3,8 @@
 (test
  (name leakage_audit_13f_test)
  (modules leakage_audit_13f_test)
- (libraries thirteenf thirteenf_pairs thirteenf_family))
+ (libraries
+  thirteenf
+  thirteenf_pairs
+  thirteenf_family
+  thirteenf_family_pairs))
