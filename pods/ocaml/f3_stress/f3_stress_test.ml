@@ -395,7 +395,7 @@ let session = { F3_input.year = 2025; month = 7; day = 23 }
 let prior_close = { F3_input.year = 2025; month = 7; day = 22 }
 let at = 1753298700 (* 2025-07-23 15:25 EDT *)
 
-let checked ~a0 ~adv =
+let check_input ?(decision = { F3_input.session; prior_close; at }) ~a0 ~adv () =
   let open F3_input in
   let row (e : roster_entry) =
     let field =
@@ -424,9 +424,88 @@ let checked ~a0 ~adv =
          })
       roster_underlyings
   in
-  match check { session; prior_close; at } (List.map row frozen_roster) advs with
+  check decision (List.map row frozen_roster) advs
+;;
+
+let checked ~a0 ~adv =
+  match check_input ~a0 ~adv () with
   | Ok c -> c
   | Error _ -> failwith "FAIL fixture should check"
+;;
+
+(* PR 18's check refuses a decision not at 15:25 ET on its session date and
+   one touching the protected window. Those are refusals carried in the
+   certificate, not exceptions. The window dates below are synthetic labels
+   on the fixture; no data from the window is read. *)
+let test_input_refusals () =
+  let leg u r = { F3_input.leg_underlying = u; r_a = 0.; r_late = r *. bp } in
+  let builders =
+    [ (fun c -> of_checked c (leg "AAPL" 10.))
+    ; (fun c -> of_checked c (leg "COIN" (-10.)))
+    ]
+  in
+  let sel =
+    { frozen = true
+    ; positions = None
+    ; selector = "fixture"
+    ; comparisons = [ { above = "AAPL"; below = "COIN" } ]
+    }
+  in
+  expect
+    "fixture decision is the one F3_input builds"
+    (F3_input.decision_at_1525_et ~session ~prior_close
+     = Ok { F3_input.session; prior_close; at });
+  let ok = certify_check (Some sel) (check_input ~a0:1e8 ~adv:1e9 ()) builders in
+  expect
+    "valid decision evaluates"
+    (match ok.status with
+     | Evaluated _ -> true
+     | _ -> false);
+  expect_eq "valid decision is checked" provenance_code ok.provenance Checked;
+  let refused name decision =
+    let input = check_input ~decision ~a0:1e8 ~adv:1e9 () in
+    expect (name ^ ": check refuses") (Result.is_error input);
+    let run sel =
+      match certify_check sel input builders with
+      | c -> Some c
+      | exception _ -> None
+    in
+    (match run (Some sel) with
+     | None -> expect (name ^ ": refusal does not raise") false
+     | Some c ->
+       expect
+         (name ^ ": refusal is unresolved and names invalid_decision")
+         (match c.status with
+          | Unresolved (Input_refused (_ :: _ as is)) ->
+            List.exists (fun i -> String.starts_with ~prefix:"invalid_decision" i) is
+          | _ -> false);
+       expect
+         (name ^ ": refusal is never executable")
+         (c.execution = Execution_unresolved [ No_positions; Comparisons_unevaluated ]);
+       expect (name ^ ": refusal is not checked") (c.provenance = Synthetic);
+       expect
+         (name ^ ": refusal renders")
+         (String.starts_with
+            ~prefix:"execution_unresolved [synthetic]"
+            (certificate_execution_to_tsv c)));
+    match run None with
+    | Some { status = Unresolved (Input_refused _); _ } ->
+      expect (name ^ ": refusal outranks a missing selector") true
+    | _ -> expect (name ^ ": refusal outranks a missing selector") false
+  in
+  refused "15:26 ET" { F3_input.session; prior_close; at = at + 60 };
+  refused
+    "15:25 ET on the wrong session"
+    { F3_input.session; prior_close; at = at + 86400 };
+  let w_session = { F3_input.year = 2026; month = 11; day = 2 }
+  and w_prior = { F3_input.year = 2026; month = 10; day = 30 } in
+  expect "window session is protected" (F3_input.in_protected_window w_session);
+  refused
+    "decision in the protected window"
+    { F3_input.session = w_session
+    ; prior_close = w_prior
+    ; at = 1793651100 (* 2026-11-02 15:25 EST *)
+    }
 ;;
 
 let test_checked_path () =
@@ -776,6 +855,7 @@ let () =
   test_independent_funds ();
   test_checked_path ();
   test_checked_innovations ();
+  test_input_refusals ();
   test_tie_grid ();
   test_execution ();
   test_render ();
