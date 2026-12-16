@@ -152,10 +152,12 @@ type trace =
   ; mutable amb_until : int
   ; dedup : H.dedup
   ; mutable done_rev : trigger list
+  ; lv : (int, H.level array * H.level array) Hashtbl.t
+    (* per checked trigger [u]: prior and check books' opposite levels *)
   ; mutable tl : trace_tally
   }
 
-let trace ?(reuse = []) pol cfg =
+let trace ?(reuse = []) ?(lv = Hashtbl.create 64) pol cfg =
   { pol
   ; cfg
   ; flow = Queue.create ()
@@ -172,6 +174,7 @@ let trace ?(reuse = []) pol cfg =
   ; amb_until = min_int
   ; dedup = H.new_dedup ~reuse ()
   ; done_rev = []
+  ; lv
   ; tl =
       { groups = 0
       ; books = 0
@@ -252,6 +255,7 @@ let classify tr p k (b : depth) =
   (match outcome with
    | Event _ -> tr.cool_until <- k + c.cooldown_ms
    | _ -> ());
+  Hashtbl.replace tr.lv p.pu (p.popp_levels, if p.psign > 0 then b.dasks else b.dbids);
   finish_pending tr p (Some chk) outcome
 ;;
 
@@ -659,7 +663,13 @@ type report =
   ; max_buffered : int
   ; signals : signal list
   ; validity : (unit, issue list) result
+  ; registered_levels : (int, H.level array * H.level array) Hashtbl.t
+  ; shadow_levels : (int, H.level array * H.level array) Hashtbl.t
   }
+
+let check_levels r ~shadow u =
+  Hashtbl.find_opt (if shadow then r.shadow_levels else r.registered_levels) u
+;;
 
 (* ---- Driver: known-ordered records to per-day detector and traces ---- *)
 
@@ -677,15 +687,18 @@ type driver =
   ; mutable cur : today option
   ; mutable days_rev : day list
   ; mutable mismatched_rev : int list
+  ; reg_lv : (int, H.level array * H.level array) Hashtbl.t
+  ; sh_lv : (int, H.level array * H.level array) Hashtbl.t
   }
 
 let new_today dv date =
   { tdate = date
   ; det = H.detector ~reuse:dv.dreuse dv.dcfg
-  ; reg = trace ~reuse:dv.dreuse Registered dv.dcfg
+  ; reg = trace ~reuse:dv.dreuse ~lv:dv.reg_lv Registered dv.dcfg
   ; sh =
       trace
         ~reuse:dv.dreuse
+        ~lv:dv.sh_lv
         Shadow
         { dv.dcfg with cooldown_ms = shadow_config.cooldown_ms }
   ; got_rev = []
@@ -887,6 +900,8 @@ let build_report st dv =
   ; max_buffered = st.max_buffered
   ; signals
   ; validity = (if issues = [] then Ok () else Error issues)
+  ; registered_levels = dv.reg_lv
+  ; shadow_levels = dv.sh_lv
   }
 ;;
 
@@ -904,7 +919,15 @@ type t =
 
 let create ?(reuse = []) ?(config = h1_config) () =
   { st = new_state ~reuse ~cfg:config
-  ; dv = { dcfg = config; dreuse = reuse; cur = None; days_rev = []; mismatched_rev = [] }
+  ; dv =
+      { dcfg = config
+      ; dreuse = reuse
+      ; cur = None
+      ; days_rev = []
+      ; mismatched_rev = []
+      ; reg_lv = Hashtbl.create 64
+      ; sh_lv = Hashtbl.create 64
+      }
   ; hour = None
   ; files = []
   ; buf = Kmap.empty
@@ -1031,6 +1054,8 @@ let batch ?(reuse = []) ?(config = h1_config) files =
             ; cur = None
             ; days_rev = []
             ; mismatched_rev = []
+            ; reg_lv = Hashtbl.create 64
+            ; sh_lv = Hashtbl.create 64
             }
           in
           List.iter (fun (k, r) -> drive dv k.kk r) recs;
