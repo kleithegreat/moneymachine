@@ -140,9 +140,6 @@ type refusal =
   | Outside_universe (** ET day of the decision is not a registered session *)
   | Outside_blocks (** before 09:35, at or after 15:45 ET *)
   | Crosses_close (** [decision + 5 s + 12 min >= close] *)
-  | Overlaps_admitted
-  (** decision at or before an earlier admission's latest exit ([decision + 5 s + 12 min]);
-      the detector's 15-minute cooldown should make this impossible *)
   | Block_filled
   (** a later confirmation in a block already admitted: never a replacement *)
 
@@ -157,6 +154,15 @@ type input_error =
   | Embargoed_decision of int (** [cid] decided at or after the embargo *)
 
 val input_error_name : input_error -> string
+
+(** Diagnostic only, never a refusal: H-1 section 5 registers no overlap rule, so an
+    admission whose decision is at or before an earlier admission's latest exit
+    ([decision + 5 s + 12 min]) is still admitted and listed here. The detector's 15-minute
+    cooldown should keep this list empty. *)
+type overlap =
+  { earlier : confirmation (** the earlier admission *)
+  ; later : confirmation (** the admission that overlaps it *)
+  }
 
 type admission =
   { conf : confirmation
@@ -174,6 +180,7 @@ type report =
   ; removed_by_cap : int
   ; per_session : (int * int) list (** every registered session with its admissions *)
   ; zero_event_sessions : int
+  ; overlaps : overlap list (** in decision order of [later]; see [overlap] *)
   }
 
 (** Admit in known-time order. Input must be sorted by [decision_ms] (ties keep input
