@@ -69,9 +69,27 @@ let link ?(id = "s12") ~known x y =
   }
 ;;
 
-let run facts =
-  P.build cfg ~families:(Thirteenf_family_pairs.families (F.build facts)) input
+(* Every build of these tests runs twice, with and without [~family_changes] from the adapter; a difference is
+   counted and reported by [test_change_instants]. *)
+let builds = ref 0
+let differ = ref 0
+
+let both ?(c = cfg) ?(input = input) g =
+  let fams () = Thirteenf_family_pairs.families g in
+  let plain = P.build c ~families:(fams ()) input in
+  let swept =
+    P.build
+      ~family_changes:(Thirteenf_family_pairs.change_instants g)
+      c
+      ~families:(fams ())
+      input
+  in
+  incr builds;
+  if plain <> swept then incr differ;
+  plain
 ;;
+
+let run facts = both (F.build facts)
 
 let fields (b : P.built) =
   List.map
@@ -149,7 +167,7 @@ let test_unlabeled () =
   let fams = Thirteenf_family_pairs.families g in
   expect "ambiguous family is Unlabeled" (fams ~known_at:tb (cik 2) = P.Unlabeled);
   expect "assigned family is its label" (fams ~known_at:tb (cik 1) = P.Family (cik 1));
-  let b = P.build cfg ~families:fams input in
+  let b = both g in
   expect "ambiguous manager does not vote: decided at 2025-02-12" (decided b = [ tc ]);
   expect
     "ambiguous manager is excluded as unlabeled"
@@ -189,9 +207,93 @@ let test_random () =
   expect "random: decisions read only links documented by them" true
 ;;
 
+let test_change_instants () =
+  (* Links that start, end and are retracted inside the decision and outcome windows, on both clocks: the result
+     with the adapter's change instants is the result without them. *)
+  Random.init 2027;
+  let t_in () = ta - (2 * day) + Random.int (12 * day) in
+  for _ = 1 to 150 do
+    let facts =
+      List.concat
+        (List.init
+           (1 + Random.int 4)
+           (fun i ->
+              let x = 1 + Random.int 4 in
+              let y = (x mod 4) + 1 in
+              let from = if Random.bool () then et "2024-01-02" 0 else t_in () in
+              let until =
+                if Random.int 3 = 0 then Some (from + 1 + Random.int (6 * day)) else None
+              in
+              let l =
+                { (link ~id:(Printf.sprintf "c%d" i) ~known:(t_in ()) x y) with
+                  valid_from = from
+                ; valid_until = until
+                }
+              in
+              match Random.int 6 with
+              | 0 ->
+                [ l
+                ; { l with
+                    id = l.id ^ "r"
+                  ; relation = F.Retract { target = l.id }
+                  ; known = pt (t_in ())
+                  }
+                ]
+              | 1 when until = None ->
+                [ l
+                ; { l with
+                    id = l.id ^ "e"
+                  ; relation =
+                      F.End { target = l.id; at = from + 1 + Random.int (6 * day) }
+                  ; known = pt (t_in ())
+                  }
+                ]
+              | _ -> [ l ]))
+    in
+    let g = F.build facts in
+    ignore (both g);
+    ignore (both ~c:{ cfg with clock = P.Filing_day } g)
+  done;
+  expect
+    (Printf.sprintf
+       "change instants: identical results with and without them (%d builds)"
+       !builds)
+    (!differ = 0 && !builds > 300);
+  (* The valid bounds count, not only the known times: a link known early but valid only from an hour before the
+     second filing merges 1 and 2 then, so the crossing moves to 2025-02-12, and its valid start is listed. *)
+  let g =
+    F.build [ { (link ~known:(ta - (5 * day)) 1 2) with valid_from = tb - 3600 } ]
+  in
+  expect
+    "change instants: a link valid from inside the window is a change"
+    (List.mem (tb - 3600) (Thirteenf_family_pairs.change_instants g)
+     && decided (both g) = [ tc ]);
+  (* Exactly the certain known times, valid bounds and end times; an earliest possible known time is not listed. *)
+  let l =
+    { (link ~known:0 1 2) with
+      known = { T.basis = T.Filing_date_proxy; lo = ta - (9 * day); hi = ta - (8 * day) }
+    ; valid_from = ta - (7 * day)
+    ; valid_until = Some (tc + day)
+    }
+  in
+  let e =
+    { l with
+      id = "e"
+    ; relation = F.End { target = l.id; at = tb + 5 }
+    ; known = pt (tc + 7)
+    ; valid_until = None
+    }
+  in
+  expect
+    "change instants: known.hi, valid bounds and end times, sorted, without known.lo"
+    (Thirteenf_family_pairs.change_instants (F.build [ l; e ])
+     = [ ta - (8 * day); ta - (7 * day); tb + 5; tc + 7; tc + day ])
+;;
+
 let () =
   test_as_of ();
   test_unlabeled ();
   test_random ();
+  test_change_instants ();
   finish ()
 ;;
