@@ -17,12 +17,18 @@ let busy ?(block_ms = 100) ?(per_block = 2) hours =
 ;;
 
 (* Detector over a busy stream: per-record [step], then [finish]. *)
-let detector recs =
-  let d = H.detector Ibit_replay.h1_config in
+let detector ?(cfg = Ibit_replay.h1_config) recs =
+  let d = H.detector cfg in
   let shocks = List.filter_map (H.step d) recs in
   let last = Option.to_list (H.finish d) in
   let t = H.dtally d in
-  ( Printf.sprintf "groups=%d trades=%d ids=%d" t.groups t.trades (H.identities d)
+  ( Printf.sprintf
+      "groups=%d trades=%d ids=%d candidates=%d shocks=%d"
+      t.groups
+      t.trades
+      (H.identities d)
+      t.candidates
+      (List.length (shocks @ last))
   , Printf.sprintf
       "%d %d %d %d %d"
       (List.length (shocks @ last))
@@ -141,6 +147,31 @@ let replay_stream lines =
         trig
         (r.validity = Ok ())
     , Printf.sprintf "%d %d %d" r.max_buffered (List.length r.signals) trig )
+;;
+
+(* The busy stream never crosses the $3M flow gate, so it never reaches the book check.
+   This variant adds a same-side burst (4 x $25M, alternating sides; the gate also needs flow at least 16 times the
+   opposite depth) to the fills group
+   every two minutes, so candidates and the depletion check run on the following books. *)
+let shocky_records per_block =
+  let extra = ref 0 in
+  G.busy_items (busy ~per_block 1.)
+  |> List.concat_map (function
+    | G.Fills (t0 :: _ as ts) when (t0.H.event_ms - G.t0) mod 120_000 = 0 ->
+      let k = (t0.event_ms - G.t0) / 120_000 in
+      let burst =
+        List.init 4 (fun _ ->
+          incr extra;
+          { t0 with
+            H.tid = 100_000_000 + !extra
+          ; sz = 2.5e7 /. t0.px
+          ; aggressor = (if k mod 2 = 0 then H.Buy else H.Sell)
+          })
+      in
+      List.map (fun t -> H.Trade t) (ts @ burst)
+    | G.Fills ts -> List.map (fun t -> H.Trade t) ts
+    | G.Bk bk -> [ H.Book bk ])
+  |> H.order_by_known ~lag_ms:0
 ;;
 
 (* Live heap of the replay state alone: compact every [every] lines and record live
@@ -325,6 +356,13 @@ let run name n =
   | "detector_hours" ->
     let recs = G.busy_records (busy (float_of_int n)) in
     fun () -> detector recs
+  | "detector_shocky" ->
+    let recs = shocky_records n in
+    fun () -> detector recs
+  | "detector_shocky_shadow" ->
+    (* the shadow trace's 60 s cooldown: a candidate after nearly every burst *)
+    let recs = shocky_records n in
+    fun () -> detector ~cfg:Ibit_replay.shadow_config recs
   | "detector_density" ->
     let recs = G.busy_records (busy ~per_block:n 1.) in
     fun () -> detector recs
