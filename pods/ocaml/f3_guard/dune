@@ -1,0 +1,10 @@
+; Floating-point values with a rigorous error bound; see f3_guard.mli.
+
+(library
+ (name f3_guard)
+ (modules f3_guard))
+
+(test
+ (name f3_guard_test)
+ (modules f3_guard_test)
+ (libraries f3_guard))
