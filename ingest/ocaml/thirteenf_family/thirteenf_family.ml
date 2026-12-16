@@ -342,16 +342,17 @@ let snapshot g ~known_at ~valid_at:v =
        match scheme, ciks with
        | _, ([] | [ _ ]) -> ()
        | Crd, c0 :: rest ->
+         (* The holder list grouped by CIK once, so n holders cost n, not n squared. *)
+         let ids = Hashtbl.create 16 in
          List.iter
-           (fun c ->
-              let ev =
-                sorted_uniq
-                  (List.filter_map
-                     (fun (h, id) -> if h = c0 || h = c then Some id else None)
-                     hs)
-              in
-              link c0 c ev)
-           rest
+           (fun (h, id) ->
+              Hashtbl.replace
+                ids
+                h
+                (id :: Option.value (Hashtbl.find_opt ids h) ~default:[]))
+           hs;
+         let ids_of c = Option.value (Hashtbl.find_opt ids c) ~default:[] in
+         List.iter (fun c -> link c0 c (sorted_uniq (ids_of c0 @ ids_of c))) rest
        | File_number, _ ->
          issue ciks (Identifier_collision { scheme; value; ciks; facts }))
     holders;
@@ -619,35 +620,86 @@ type label =
   | Label of string
   | Unlabeled of family
 
-(* Keeps only the last instant's snapshot and its per-component families: a later instant replaces it, so an
-   earlier instant asked afterwards is recomputed from its own facts, never answered from a later snapshot. *)
+(* A snapshot reads its instant only through comparisons [c <= t] and [t < c] with a fact's known bounds, valid
+   bounds and end times, so instants with the same count of such times at or before them (one epoch) have equal
+   snapshots. Each epoch asked is reduced once to a table of the CIKs whose answer is not their own CIK as label
+   (members of larger families that are not the label, and every unlabeled CIK); the snapshot itself is dropped.
+   Each instant is still answered from its own epoch, never from a later one, and memory grows with the epochs
+   asked times the CIKs in such families, not with the graph's evidence. *)
+let label_change_instants g =
+  List.concat_map
+    (fun f ->
+       let ends =
+         match f.relation with
+         | End { at; _ } -> [ at ]
+         | _ -> []
+       in
+       (f.known.hi :: f.valid_from :: Option.to_list f.valid_until) @ ends)
+    g.facts
+  |> List.sort_uniq compare
+;;
+
 let label_lookup g =
-  let last = ref None in
+  let times =
+    List.concat_map
+      (fun f ->
+         let ends =
+           match f.relation with
+           | End { at; _ } -> [ at ]
+           | _ -> []
+         in
+         (f.known.lo :: f.known.hi :: f.valid_from :: Option.to_list f.valid_until) @ ends)
+      g.facts
+    |> List.sort_uniq compare
+    |> Array.of_list
+  in
+  (* The number of [times] at or before [t]. *)
+  let epoch t =
+    let lo = ref 0
+    and hi = ref (Array.length times) in
+    while !lo < !hi do
+      let mid = (!lo + !hi) / 2 in
+      if times.(mid) <= t then lo := mid + 1 else hi := mid
+    done;
+    !lo
+  in
+  let answer c = function
+    | Assigned a -> if a.label = c then None else Some (Label a.label)
+    | Ambiguous x ->
+      Some (Unlabeled (Ambiguous { x with partial = { x.partial with cik = c } }))
+    | Invalid _ as f -> Some (Unlabeled f)
+  in
+  let table ~known_at =
+    let s = snapshot g ~known_at ~valid_at:known_at in
+    let t = Hashtbl.create 64 in
+    let add c f = Option.iter (Hashtbl.replace t c) (answer c f) in
+    M.iter
+      (fun root members ->
+         let f = family_of s root in
+         List.iter (fun c -> add c f) members)
+      s.members;
+    let lone c = if not (M.mem (s.root c) s.members) then add c (family_of s c) in
+    M.iter (fun c _ -> lone c) s.issues_by_cik;
+    M.iter (fun c _ -> lone c) s.errors_by_cik;
+    t
+  in
+  let tables = Hashtbl.create 64 in
   fun ~known_at cik ->
     if not (is_cik cik)
     then invalid_arg "Thirteenf_family.label_lookup: CIK is not ten digits";
-    let s, by_root =
-      match !last with
-      | Some (t, s, by_root) when t = known_at -> s, by_root
-      | _ ->
-        let s = snapshot g ~known_at ~valid_at:known_at in
-        let by_root = Hashtbl.create 64 in
-        last := Some (known_at, s, by_root);
-        s, by_root
-    in
-    let r = s.root cik in
-    let f =
-      match Hashtbl.find_opt by_root r with
-      | Some f -> f
+    check_times known_at known_at;
+    let e = epoch known_at in
+    let t =
+      match Hashtbl.find_opt tables e with
+      | Some t -> t
       | None ->
-        let f = family_of s cik in
-        Hashtbl.replace by_root r f;
-        f
+        let t = table ~known_at in
+        Hashtbl.replace tables e t;
+        t
     in
-    match f with
-    | Assigned a -> Label a.label
-    | Ambiguous x -> Unlabeled (Ambiguous { x with partial = { x.partial with cik } })
-    | Invalid _ -> Unlabeled f
+    match Hashtbl.find_opt t cik with
+    | Some l -> l
+    | None -> Label cik
 ;;
 
 let labels_at g ~known_at ?valid_at ciks =
@@ -724,7 +776,9 @@ let duplicate_portfolios ~family portfolios =
     then Some { exact = is_exact; ciks; families; positions }
     else None
   in
-  let holdings c = List.assoc c rows in
+  let by_cik = Hashtbl.create 64 in
+  List.iter (fun (c, h) -> Hashtbl.replace by_cik c h) rows;
+  let holdings c = Hashtbl.find by_cik c in
   let exacts =
     M.fold
       (fun _ ciks acc ->
