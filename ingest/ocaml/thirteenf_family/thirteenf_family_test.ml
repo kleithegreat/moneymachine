@@ -877,7 +877,100 @@ let test_label_lookup () =
       if lookup ~known_at:t x <> expected then ok := false
     done
   done;
-  expect "lookup: agrees with family_at at random instants" !ok
+  expect "lookup: agrees with family_at at random instants" !ok;
+  (* Sparse graphs over many CIKs, every fact kind: answers read from one part of the graph agree with family_at
+     on the whole graph, payload included. *)
+  let built = ref 0
+  and asked = ref 0
+  and ok = ref true in
+  for trial = 1 to 300 do
+    let base = 3000 + (trial mod 7 * 100) in
+    let x () = cik (base + rand 40) in
+    let pair () =
+      let p = x () in
+      let rec q () =
+        let v = x () in
+        if v = p then q () else v
+      in
+      p, q ()
+    in
+    let known () =
+      let lo = day (rand 50) in
+      { Thirteenf.basis = Thirteenf.Filing_date_proxy; lo; hi = lo + rand (3 * 86400) }
+    in
+    let plain i =
+      let from = day (rand 40) in
+      let until = if rand 3 = 0 then Some (from + 86400 + rand (30 * 86400)) else None in
+      let relation =
+        match rand 9 with
+        | 0 ->
+          let p, q = pair () in
+          Shared_discretion { a = p; b = q }
+        | 1 ->
+          let p, q = pair () in
+          Merger { absorbed = p; successor = q }
+        | 2 -> Identifier { cik = x (); scheme = Crd; value = string_of_int (rand 6) }
+        | 3 ->
+          Identifier { cik = x (); scheme = File_number; value = string_of_int (rand 6) }
+        | 4 ->
+          Other_manager
+            { filer = x (); other = Ref_id (File_number, string_of_int (rand 8)) }
+        | 5 ->
+          Other_manager { filer = x (); other = Ref_id (Crd, string_of_int (rand 8)) }
+        | 6 ->
+          let p, q = pair () in
+          Other_manager { filer = p; other = Ref_cik q }
+        | 7 -> Name { cik = x (); name = "n" ^ string_of_int (rand 3) }
+        | _ ->
+          let p, q = pair () in
+          Separate { a = p; b = q }
+      in
+      { id = Printf.sprintf "p%03d" i
+      ; relation
+      ; valid_from = from
+      ; valid_until = until
+      ; known = known ()
+      ; source = "generated"
+      }
+    in
+    let plains = List.init (10 + rand 30) plain in
+    let meta i =
+      let t = List.nth plains (rand (List.length plains)) in
+      let relation =
+        if rand 2 = 0
+        then Retract { target = t.id }
+        else (
+          let span = Option.value t.valid_until ~default:(t.valid_from + (20 * 86400)) in
+          End { target = t.id; at = t.valid_from + 1 + rand (span - t.valid_from - 1) })
+      in
+      { id = Printf.sprintf "m%03d" i
+      ; relation
+      ; valid_from = day 0
+      ; valid_until = None
+      ; known = known ()
+      ; source = "generated"
+      }
+    in
+    match build (plains @ List.init (rand 8) meta) with
+    | exception Invalid_fact _ -> ()
+    | g ->
+      incr built;
+      let lookup = label_lookup g in
+      for _ = 1 to 40 do
+        let t = day (rand 55) + rand 86400 in
+        let c = x () in
+        incr asked;
+        let expected =
+          match family_at g ~known_at:t c with
+          | Assigned m -> Label m.label
+          | f -> Unlabeled f
+        in
+        if lookup ~known_at:t c <> expected then ok := false
+      done
+  done;
+  expect
+    "lookup: agrees with family_at on sparse graphs with every fact kind"
+    (!ok && !built >= 150 && !asked >= 6000)
 ;;
 
 let test_json () =
