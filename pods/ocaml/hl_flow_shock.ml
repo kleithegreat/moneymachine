@@ -576,6 +576,8 @@ let new_dedup ?(reuse = []) () =
   { copies_of = Hashtbl.create 4096; reuse = r }
 ;;
 
+let dedup_size dd = Hashtbl.length dd.copies_of
+
 (* Two distinct copies of one (coin, tid) may coexist only as documented reuse: different
    event times, both composite identities documented. Same event time with different
    content is always a conflict. *)
@@ -840,6 +842,9 @@ type dtally =
   ; mutable refilled : int
   ; mutable not_aligned : int
   ; mutable no_check_book : int
+  ; mutable pending_at_end : int
+  ; mutable cross_day_prior : int
+  ; mutable cross_day_check : int
   ; mutable shocks : int
   ; mutable groups : int
   ; mutable dup_tid : int
@@ -941,6 +946,28 @@ type pending =
   ; p_usd : float
   ; p_ratio : float
   ; p_opp_prior : float
+  ; p_prior_known : int
+  ; p_prior_event : int
+  }
+
+type check_result =
+  | Confirmed
+  | Refilled
+  | Not_aligned
+  | Stale_check
+  | Cross_day_check
+  | No_book_by_deadline
+  | Cancelled_by_conflict
+  | Open_at_end
+
+type trace =
+  { trigger_ms : int
+  ; trigger_sign : int
+  ; prior_known_ms : int
+  ; prior_event_ms : int
+  ; check_known_ms : int option
+  ; check_event_ms : int option
+  ; result : check_result
   }
 
 (* Records arrive one at a time but are evaluated per known-time group: every record with
@@ -962,6 +989,7 @@ type detector =
   ; dedup : dedup
   ; mutable ambiguous_until : int
     (* no trigger before this: a conflicting duplicate is in the flow window *)
+  ; mutable traces : trace list (* newest first; observation only *)
   }
 
 let detector ?(reuse = []) cfg =
@@ -977,6 +1005,9 @@ let detector ?(reuse = []) cfg =
       ; refilled = 0
       ; not_aligned = 0
       ; no_check_book = 0
+      ; pending_at_end = 0
+      ; cross_day_prior = 0
+      ; cross_day_check = 0
       ; shocks = 0
       ; groups = 0
       ; dup_tid = 0
@@ -995,16 +1026,40 @@ let detector ?(reuse = []) cfg =
   ; cooldown_until = min_int
   ; dedup = new_dedup ~reuse ()
   ; ambiguous_until = min_int
+  ; traces = []
   }
 ;;
 
 let dtally d = d.t
+let traces d = List.rev d.traces
+
+(* Record how a pending check ended. Called exactly where its counter is bumped. *)
+let note d p ?check result =
+  d.traces
+  <- { trigger_ms = p.p_trigger
+     ; trigger_sign = p.p_sign
+     ; prior_known_ms = p.p_prior_known
+     ; prior_event_ms = p.p_prior_event
+     ; check_known_ms = Option.map (fun s -> s.s_known) check
+     ; check_event_ms = Option.map (fun s -> s.s_event) check
+     ; result
+     }
+     :: d.traces
+;;
 
 (* Keep only the latest summary known by [p] and those after it: [p] never decreases. *)
 let evict_hist d p =
   while Fifo.length d.hist >= 2 && (Fifo.get d.hist 1).s_known <= p do
     Fifo.drop d.hist
   done
+;;
+
+(* A book belongs to trigger [u]'s UTC day only if both its event and known times do. The
+   detector itself never resets at midnight (see the mli); this guard only removes
+   confirmations, so behaviour within one day is unchanged. *)
+let same_utc_day s u =
+  let day t = floor_div t day_ms in
+  day s.s_event = day u && day s.s_known = day u
 ;;
 
 let prior d p =
@@ -1041,6 +1096,8 @@ let maybe_trigger d k =
     match prior d (k - c.window_ms) with
     | _ when k < d.ambiguous_until -> d.t.ambiguous <- d.t.ambiguous + 1
     | None -> d.t.stale_prior <- d.t.stale_prior + 1
+    | Some pr when not (same_utc_day pr k) ->
+      d.t.cross_day_prior <- d.t.cross_day_prior + 1
     | Some pr ->
       let opp = if sign > 0 then pr.ask_usd else pr.bid_usd in
       let ratio = Float.abs d.flow_sum /. opp in
@@ -1054,6 +1111,8 @@ let maybe_trigger d k =
              ; p_usd = d.flow_sum
              ; p_ratio = ratio
              ; p_opp_prior = opp
+             ; p_prior_known = pr.s_known
+             ; p_prior_event = pr.s_event
              }))
 ;;
 
@@ -1062,9 +1121,15 @@ let resolve d k s =
   match d.pending with
   | Some p when k >= p.p_trigger + c.refill_ms ->
     d.pending <- None;
-    if k - s.s_event > c.stale_ms
+    if not (same_utc_day s p.p_trigger)
+    then (
+      d.t.cross_day_check <- d.t.cross_day_check + 1;
+      note d p ~check:s Cross_day_check;
+      None)
+    else if k - s.s_event > c.stale_ms
     then (
       d.t.no_check_book <- d.t.no_check_book + 1;
+      note d p ~check:s Stale_check;
       None)
     else (
       let opp, same =
@@ -1074,13 +1139,16 @@ let resolve d k s =
       if not (opp < c.refill_frac *. p.p_opp_prior)
       then (
         d.t.refilled <- d.t.refilled + 1;
+        note d p ~check:s Refilled;
         None)
       else if imb < c.imbalance_min
       then (
         d.t.not_aligned <- d.t.not_aligned + 1;
+        note d p ~check:s Not_aligned;
         None)
       else (
         d.t.shocks <- d.t.shocks + 1;
+        note d p ~check:s Confirmed;
         d.cooldown_until <- k + c.cooldown_ms;
         Some
           { decision_ms = k
@@ -1139,7 +1207,8 @@ let process_group d k rs =
   (match d.pending with
    | Some p when k > p.p_trigger + d.cfg.refill_ms + d.cfg.stale_ms ->
      d.pending <- None;
-     d.t.no_check_book <- d.t.no_check_book + 1
+     d.t.no_check_book <- d.t.no_check_book + 1;
+     note d p No_book_by_deadline
    | _ -> ());
   evict_hist d (k - d.cfg.window_ms);
   evict_flow d k;
@@ -1170,10 +1239,12 @@ let process_group d k rs =
   if conflict
   then (
     d.ambiguous_until <- max d.ambiguous_until (k + d.cfg.window_ms);
-    if d.pending <> None
-    then (
+    match d.pending with
+    | Some p ->
       d.pending <- None;
-      d.t.ambiguous <- d.t.ambiguous + 1));
+      d.t.ambiguous <- d.t.ambiguous + 1;
+      note d p Cancelled_by_conflict
+    | None -> ());
   (match kept with
    | [] -> ()
    | ts ->
@@ -1224,19 +1295,45 @@ let step d r =
 
 let flush d = close_group d
 
+(* End of replay: the open group first (it can still confirm or raise a check). A check
+   left pending then can never confirm, so it is counted apart from [no_check_book] and
+   dropped. [flush] alone is a chunk boundary and keeps it. *)
+let finish d =
+  let shock = close_group d in
+  (match d.pending with
+   | Some p ->
+     d.pending <- None;
+     d.t.pending_at_end <- d.t.pending_at_end + 1;
+     note d p Open_at_end
+   | None -> ());
+  shock
+;;
+
+let identities d = dedup_size d.dedup
+
 let replay_check (it : tally) (dt : dtally) =
   match it.conflicts @ dt.conflicts with
   | [] -> Ok ()
   | cs -> Error cs
 ;;
 
-let detect ?reuse cfg rs =
+let run ?reuse cfg rs =
   let d = detector ?reuse cfg in
   let n_never = List.length (List.filter (fun r -> known_ms ~lag_ms:0 r = None) rs) in
   d.t.never_known <- n_never;
   let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
-  let last = Option.to_list (flush d) in
-  shocks @ last, d.t
+  let last = Option.to_list (finish d) in
+  shocks @ last, d
+;;
+
+let detect ?reuse cfg rs =
+  let shocks, d = run ?reuse cfg rs in
+  shocks, d.t
+;;
+
+let detect_traced ?reuse cfg rs =
+  let shocks, d = run ?reuse cfg rs in
+  shocks, d.t, traces d
 ;;
 
 (* ---- Sessions and cadence ---- *)
