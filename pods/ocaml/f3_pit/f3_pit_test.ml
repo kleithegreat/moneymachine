@@ -497,6 +497,40 @@ let test_adv_mean_near_tie () =
     expect "a clear separation still survives" (F3_input.rank_survives c ~x ~y:y')
 ;;
 
+(* W21C audit (PR 36): a decision whose instant is a day late must not move the
+   visibility cutoff. Records received at 16:25 ET are selected by nothing. *)
+let test_decision_must_match_clock () =
+  print_endline "decision instant tied to its session";
+  let late = Some (at + 3600) in
+  let h = List.map (fun e -> holding ~known:late e) roster in
+  let a = List.map (fun (r : aum_record) -> { r with known = late }) base_a in
+  expect "real decision excludes 16:25 ET receipts" (not (has_fund (sel ~h ~a ()) "NVDL"));
+  let shifted = { decision with at = at + 86_400 } in
+  let s = sel ~h ~a ~dec:shifted () in
+  expect
+    "shifted decision selects nothing"
+    (s.funds = [] && s.advs = [] && s.provenance = []);
+  same
+    "shifted decision is reported"
+    (issues s)
+    [ "invalid_decision\t\tat is not 15:25 America/New_York on session" ];
+  expect
+    "check refuses it too"
+    (match check shifted ~adv_window:window ~holdings:h ~aum:a ~volume:base_v with
+     | Ok _ -> false
+     | Error f -> f.issues <> []);
+  let one_second = { decision with at = at - 1 } in
+  expect "an instant one second early is refused" ((sel ~dec:one_second ()).issues <> []);
+  expect
+    "protected-window session refused by the shared clock"
+    (Result.is_error
+       (decision_at_1525_et ~session:(d 2026 12 1) ~prior_close:(d 2026 11 30)));
+  expect
+    "same clock as F3_input"
+    (decision_at_1525_et ~session ~prior_close:prior
+     = F3_input.decision_at_1525_et ~session ~prior_close:prior)
+;;
+
 (* Deterministic generators for invariance checks. *)
 
 let pick st xs = List.nth xs (Random.State.int st (List.length xs))
@@ -619,6 +653,7 @@ let () =
   test_adv_mean ();
   test_dst_visibility ();
   test_adv_mean_near_tie ();
+  test_decision_must_match_clock ();
   test_invariance ();
   print_endline "f3_pit: all tests passed"
 ;;
