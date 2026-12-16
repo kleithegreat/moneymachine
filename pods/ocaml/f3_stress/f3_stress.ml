@@ -456,3 +456,12 @@ let execution_to_tsv e =
   | Not_executable rs -> with_reasons "not_executable" rs
   | Execution_unresolved rs -> with_reasons "execution_unresolved" rs
 ;;
+
+let provenance_code = function
+  | Checked -> "checked"
+  | Synthetic -> "synthetic"
+;;
+
+let certificate_execution_to_tsv c =
+  provenance_code c.provenance ^ "\t" ^ execution_to_tsv c.execution
+;;

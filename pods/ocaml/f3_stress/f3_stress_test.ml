@@ -545,6 +545,11 @@ let test_checked_innovations () =
   expect_eq "checked $3M: survives" verdict_code o.verdict Survives;
   expect_eq "checked $3M: naive disagrees" rank_change_code o.rank_change Rank_change;
   expect "checked $3M: rank disagreement" (rank_disagreements cert = 1);
+  expect_eq
+    "checked $3M: rendering carries checked provenance"
+    Fun.id
+    (certificate_execution_to_tsv cert)
+    "checked\texecution_unresolved\tselector_not_frozen\tno_positions";
   expect
     "checked $3M: still not executable without a frozen selector"
     (cert.execution = Execution_unresolved [ Selector_not_frozen; No_positions ]);
@@ -673,6 +678,11 @@ let test_execution () =
   let c = certify (Some frozen) [ x; y ] in
   expect "frozen, differing, surviving: executable" (c.execution = Executable);
   expect_eq "executable renders" Fun.id (execution_to_tsv c.execution) "executable";
+  expect_eq
+    "executable synthetic certificate renders its provenance"
+    Fun.id
+    (certificate_execution_to_tsv c)
+    "synthetic\texecutable";
   let c = certify (Some { frozen with frozen = false }) [ x; y ] in
   expect
     "unfrozen selector is unresolved"

@@ -199,6 +199,13 @@ val execution_reason_to_tsv : execution_reason -> string
     reasons, tab-separated. *)
 val execution_to_tsv : execution -> string
 
+(** ["checked"] or ["synthetic"]. *)
+val provenance_code : provenance -> string
+
+(** [provenance \t execution_to_tsv], so a report can never print an
+    [executable] synthetic certificate without its provenance beside it. *)
+val certificate_execution_to_tsv : certificate -> string
+
 (** Stable machine-readable codes and one-line TSV renderings. *)
 val verdict_code : verdict -> string
 
