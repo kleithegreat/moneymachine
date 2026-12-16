@@ -418,7 +418,7 @@ let test_future_mutation () =
       match early with
       | f :: _ when trial mod 2 = 0 ->
         { (random_fact 9999 ~t_min:(t + 1) ~t_max:(day 60)) with
-          relation = End { target = f.id; at = day 1 }
+          relation = End { target = f.id; at = f.valid_from + 1 }
         }
         :: late
       | f :: _ ->
@@ -629,6 +629,108 @@ let test_cli () =
        (Sys.file_exists (path "bad.jsonl") || Sys.file_exists (path "bad.jsonl.partial")))
 ;;
 
+(* Regressions for the independent review's counterexamples. *)
+let test_review () =
+  let possibly g x =
+    match fam g (day 10) x with
+    | Assigned m -> m.possibly_known
+    | Ambiguous { partial; _ } -> partial.possibly_known
+    | Invalid _ -> [ "invalid" ]
+  in
+  (* A retraction possibly known before its target is known must not reveal the target's CIKs. *)
+  let with_target other =
+    build
+      [ shared ~known:(pt (day 100)) "l1" a other
+      ; fact ~known:(proxy (day 5) (day 20)) "r1" (Retract { target = "l1" })
+      ]
+  in
+  expect
+    "review: unknown target's CIKs not read through a possibly known retraction"
+    (possibly (with_target b) b = [] && possibly (with_target c) b = []);
+  expect
+    "review: a possibly known identifier shows on the family it could join"
+    (let g =
+       build
+         [ fact "i1" (Identifier { cik = a; scheme = Crd; value = "7" })
+         ; fact
+             ~known:(proxy (day 5) (day 20))
+             "i2"
+             (Identifier { cik = b; scheme = Crd; value = "7" })
+         ]
+     in
+     possibly g a = [ "i2" ]);
+  expect
+    "review: a CRD reference links every holder"
+    (let g =
+       build
+         [ fact "i1" (Identifier { cik = a; scheme = Crd; value = "777" })
+         ; fact "i2" (Identifier { cik = b; scheme = Crd; value = "777" })
+         ; fact "o1" (Other_manager { filer = c; other = Ref_id (Crd, "777") })
+         ]
+     in
+     members (fam g (day 2) c) = Some [ a; b; c ]);
+  let invalid name facts =
+    expect
+      name
+      (match build facts with
+       | _ -> false
+       | exception Invalid_fact _ -> true)
+  in
+  invalid
+    "review: a name cannot be ended"
+    [ fact "n1" (Name { cik = a; name = "ALPHA" })
+    ; fact "e1" (End { target = "n1"; at = day 5 })
+    ];
+  invalid
+    "review: an end at or before valid_from"
+    [ shared ~from:(day 5) "s1" a b; fact "e1" (End { target = "s1"; at = day 5 }) ];
+  invalid
+    "review: an end at or after valid_until"
+    [ shared ~until:(day 9) "s1" a b; fact "e1" (End { target = "s1"; at = day 9 }) ];
+  expect
+    "review: a name can still be retracted"
+    (let g =
+       build
+         [ fact "n1" (Name { cik = a; name = "ALPHA" })
+         ; fact ~known:(pt (day 3)) "r1" (Retract { target = "n1" })
+         ]
+     in
+     name_at g ~known_at:(day 3) a = Unnamed);
+  List.iter
+    (fun s -> expect ("review: parse refuses " ^ s) (parse_utc s = None))
+    [ "2020-01-01T-1:00:00Z"
+    ; "2020-01-01T+1:00:00Z"
+    ; "2020-01-01T1_:00:00Z"
+    ; "2020-01-01T00:-5:00Z"
+    ; "2020-01-01T00:00:-9Z"
+    ; "+020-01-01T00:00:00Z"
+    ];
+  let refused name s =
+    expect
+      name
+      (match load_facts (Thirteenf.source_of_string s) with
+       | _ -> false
+       | exception Invalid_fact _ -> true)
+  in
+  refused
+    "review: a row of blank fields is refused, not skipped"
+    (tsv [ String.make 9 '\t' ]);
+  refused
+    "review: retract takes no subject"
+    (tsv [ row "s1" "shared_discretion" "1001" "1002"; row "r1" "retract" "1001" "s1" ]);
+  refused
+    "review: end takes no valid_until"
+    (tsv
+       [ row "s1" "shared_discretion" "1001" "1002"
+       ; row ~until:"2025-02-01T00:00:00Z" "e1" "end" "" "s1"
+       ]);
+  expect
+    "review: name_at checks the CIK"
+    (match name_at (build []) ~known_at:(day 2) "1001" with
+     | _ -> false
+     | exception Invalid_argument _ -> true)
+;;
+
 let test_json () =
   let g = build [ shared "s1" a b ] in
   expect
@@ -655,6 +757,7 @@ let () =
   test_scale ();
   test_load ();
   test_cli ();
+  test_review ();
   test_json ();
   finish ()
 ;;

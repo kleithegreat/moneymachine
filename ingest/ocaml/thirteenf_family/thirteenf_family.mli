@@ -11,12 +11,14 @@
 
     So a link disclosed late changes no family at a decision before its disclosure, a split ({!End} or
     [valid_until]) disclosed late leaves the family whole until it is known, and a retraction is never backdated.
-    Facts known strictly after [t] are never read: adding them changes no query at [t].
+    Facts known strictly after [t] are never read: adding valid ones changes no query at [t] ({!build} still
+    validates every fact, so a malformed later fact refuses the whole input).
 
-    {b Nothing is filled silently.} Names never link CIKs. A reference that resolves to no CIK, or to more than one,
-    leaves the family {!Ambiguous}. Merger cycles, an absorbed CIK with two successors, a {!Separate} statement
-    contradicted by links, a CIK with two names from one instant and two different ends of one link are typed
-    {!error}s. A CIK with no applicable fact is a family of one, with empty evidence; the caller can see that.
+    {b Nothing is filled silently.} Names never link CIKs. A reference that resolves to no CIK, or a file-number
+    reference that resolves to more than one, leaves the family {!Ambiguous} (a CRD reference links every holder of
+    the CRD, which a shared CRD links anyway). Merger cycles, an absorbed CIK with two successors, a {!Separate}
+    statement contradicted by links and two different ends of one fact are typed {!error}s; two names for one CIK
+    from one instant are {!Conflicting_names}. A CIK with no applicable fact is a family of one, with empty evidence; the caller can see that.
 
     It decides no research question: which relationships to assert, from which source and from which valid time are
     the caller's conventions. Nothing here reads prices, holdings values or the network. *)
@@ -67,7 +69,9 @@ type relation =
       { target : string
       ; at : int
       }
-  (** the target relationship stopped holding at [at] (a split or a dissolved link) *)
+  (** the target relationship stopped holding at [at] (a split or a dissolved link); [at] must fall strictly
+      inside the target's valid interval, and a {!Name} cannot be ended. Its own [valid_from] and [valid_until]
+      are ignored *)
 
 type fact =
   { id : string (** unique *)
@@ -80,7 +84,8 @@ type fact =
 
 (** Raised by {!build} for facts that cannot form a graph: a malformed CIK (not ten digits), a duplicate id, an
     empty valid interval, an inverted availability, a self-link, an empty identifier or name, a {!Retract} or {!End}
-    whose target is missing or is itself a {!Retract} or {!End}. *)
+    whose target is missing or is itself a {!Retract} or {!End}, an {!End} of a {!Name}, an {!End} whose
+    [at] is not strictly inside its target's valid interval. *)
 exception Invalid_fact of string
 
 type t
@@ -134,7 +139,9 @@ type assignment =
   ; evidence : string list
     (** link facts joining the members, sorted; empty for a family of one *)
   ; possibly_known : string list
-    (** facts touching a member whose [known] interval contains [t], sorted: not applied *)
+    (** facts whose [known] interval contains [t], sorted, not applied: those naming a member, identifiers and
+        references to identifiers a member holds, and retractions or ends of a possibly known or known target
+        touching a member *)
   }
 
 type family =
@@ -187,7 +194,7 @@ val labels_at
     {!Assigned} family). A diagnostic for review, never a link. *)
 type duplicate =
   { exact : bool
-    (** [true]: identical CUSIP and share multisets; [false]: identical CUSIP sets only, shares differ *)
+    (** [true]: identical multisets of (CUSIP, shares) pairs; [false]: identical CUSIP sets only, shares differ *)
   ; ciks : string list (** sorted *)
   ; families : string list
     (** labels of the {!Assigned} families involved, sorted; an unassigned CIK appears as ["?" ^ cik] *)

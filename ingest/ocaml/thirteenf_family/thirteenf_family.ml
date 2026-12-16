@@ -88,6 +88,11 @@ let is_meta = function
   | _ -> false
 ;;
 
+let is_retract = function
+  | Retract _ -> true
+  | _ -> false
+;;
+
 let target_of = function
   | Retract { target } | End { target; _ } -> Some target
   | _ -> None
@@ -148,7 +153,15 @@ let build facts =
           | None -> bad id "target %S missing" target
           | Some g when is_meta g.relation ->
             bad id "target %S is itself a retraction or end" target
-          | Some _ -> ())
+          | Some { relation = Name _; _ } when not (is_retract f.relation) ->
+            bad id "target %S is a name: a rename is a new name fact" target
+          | Some g ->
+            (match f.relation with
+             | End { at; _ }
+               when at <= g.valid_from
+                    || Option.fold g.valid_until ~none:false ~some:(fun u -> at >= u) ->
+               bad id "end of %S falls outside its valid interval" target
+             | _ -> ()))
        | _ -> ())
     facts;
   { facts = List.map snd (M.bindings by_id); by_id }
@@ -502,14 +515,26 @@ let snapshot g ~known_at ~valid_at:v =
       M.empty
       l
   in
+  (* A possibly-known fact is listed on every CIK it names and, for an identifier or a reference to one, on the
+     current holders of that identifier, whose family it could join. A retraction or end is listed only once its
+     target is at least possibly known: a target with [lo > t] is never read. *)
   let possibly_by_cik =
     List.fold_left
       (fun m f ->
+         let reaches =
+           match f.relation with
+           | Retract { target } | End { target; _ } ->
+             if (M.find target g.by_id).known.lo <= known_at then ciks_of g f else []
+           | Identifier { cik; scheme; value } -> cik :: ciks_holding (scheme, value)
+           | Other_manager { filer; other = Ref_id (scheme, value) } ->
+             filer :: ciks_holding (scheme, value)
+           | _ -> ciks_of g f
+         in
          List.fold_left
            (fun m c ->
               M.update c (fun s -> Some (S.add f.id (Option.value s ~default:S.empty))) m)
            m
-           (ciks_of g f))
+           reaches)
       M.empty
       w.possibly
   in
@@ -595,6 +620,7 @@ let labels_at g ~known_at ?valid_at ciks =
 ;;
 
 let name_at g ~known_at ?(valid_at = known_at) cik =
+  if not (is_cik cik) then invalid_arg "Thirteenf_family.name_at: CIK is not ten digits";
   check_times known_at valid_at;
   let w = view g ~known_at in
   let names =
@@ -716,18 +742,34 @@ let fact_kinds =
   ]
 ;;
 
+(* Strictly YYYY-MM-DDTHH:MM:SSZ: every digit position checked by hand, so no sign, underscore or short field
+   slips through a numeric conversion. *)
 let parse_utc s =
-  match
-    Scanf.sscanf s "%4d-%2d-%2dT%2d:%2d:%2dZ%!" (fun y m d h mi se -> y, m, d, h, mi, se)
-  with
-  | y, m, d, h, mi, se
-    when String.length s = 20
-         && T.parse_date (String.sub s 0 10) <> None
-         && h < 24
-         && mi < 60
-         && se < 60 -> Some ((days_from_civil y m d * 86400) + (h * 3600) + (mi * 60) + se)
-  | _ -> None
-  | exception (Scanf.Scan_failure _ | Failure _ | End_of_file) -> None
+  let digit i = s.[i] >= '0' && s.[i] <= '9' in
+  let num i n = int_of_string (String.sub s i n) in
+  if
+    String.length s = 20
+    && List.for_all digit [ 0; 1; 2; 3; 5; 6; 8; 9; 11; 12; 14; 15; 17; 18 ]
+    && s.[4] = '-'
+    && s.[7] = '-'
+    && s.[10] = 'T'
+    && s.[13] = ':'
+    && s.[16] = ':'
+    && s.[19] = 'Z'
+    && T.parse_date (String.sub s 0 10) <> None
+  then (
+    let h = num 11 2
+    and mi = num 14 2
+    and se = num 17 2 in
+    if h < 24 && mi < 60 && se < 60
+    then
+      Some
+        ((days_from_civil (num 0 4) (num 5 2) (num 8 2) * 86400)
+         + (h * 3600)
+         + (mi * 60)
+         + se)
+    else None)
+  else None
 ;;
 
 let load_facts (source : T.source) =
@@ -743,7 +785,7 @@ let load_facts (source : T.source) =
           then String.sub l 0 (String.length l - 1)
           else l
         in
-        if String.trim l = "" then go () else Some l
+        if l = "" then go () else Some l
     in
     go ()
   in
@@ -805,6 +847,8 @@ let load_facts (source : T.source) =
         | "shared_discretion" -> Shared_discretion { a = subject (); b = cik "OBJECT" }
         | "merger" -> Merger { absorbed = subject (); successor = cik "OBJECT" }
         | "separate" -> Separate { a = subject (); b = cik "OBJECT" }
+        | ("retract" | "end") when get "SUBJECT" <> "" || get "VALID_UNTIL" <> "" ->
+          bad "%s takes no SUBJECT or VALID_UNTIL" kind
         | "retract" -> Retract { target = obj }
         | "end" -> End { target = obj; at = time "VALID_FROM" }
         | k -> bad "KIND %S is not one of %s" k (String.concat "," fact_kinds)
