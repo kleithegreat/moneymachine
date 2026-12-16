@@ -108,6 +108,7 @@ type reason =
   | Unresolved of string
   | Empty_denominator of string
   | Input of string
+  | Tie of string
 
 type gate =
   { gate : gate_id
@@ -182,11 +183,12 @@ type q =
   ; den : int
   }
 
-(* Two decimals, half away from zero, from integers; no "-0.00". *)
+(* Two decimals, half away from zero, from integers. The sign is the exact value's, so a margin a hair below
+   the floor reads "-0.00", never "0.00". *)
 let fmt_q { num; den } =
   let a = abs num * 100 in
   let r = (a / den) + if 2 * (a mod den) >= den then 1 else 0 in
-  Printf.sprintf "%s%d.%02d" (if num < 0 && r > 0 then "-" else "") (r / 100) (r mod 100)
+  Printf.sprintf "%s%d.%02d" (if num < 0 then "-" else "") (r / 100) (r mod 100)
 ;;
 
 let minus_floor { num; den } = { num = num - (floor_improvement_pp * den); den }
@@ -305,9 +307,9 @@ let rec take n = function
 ;;
 
 let top_families rank fams_of stratum_events =
+  let ranked = ranked_counts fams_of stratum_events in
   match rank with
   | By_attributed_decisions ->
-    let ranked = ranked_counts fams_of stratum_events in
     let top = take removed_families ranked in
     let tied =
       match
@@ -322,13 +324,28 @@ let top_families rank fams_of stratum_events =
     then Error [ "ranked families include an empty label" ]
     else if List.length (List.sort_uniq compare order) <> List.length order
     then Error [ "ranked families repeat a label" ]
-    else Ok (take removed_families order, false)
+    else (
+      let used = take removed_families order in
+      let present = List.map fst ranked in
+      let absent = List.filter (fun f -> not (List.mem f present)) used in
+      if absent <> []
+      then
+        Error
+          (List.map
+             (fun f -> "ranked family " ^ f ^ " has no event in the scored stratum")
+             absent)
+      else if List.length used < min removed_families (List.length present)
+      then Error [ "ranked families name fewer than the five to remove" ]
+      else Ok (used, false))
 ;;
 
 let busiest_of choice day_of stratum_events =
   match choice with
   | Named_day "" -> Error [ "named busiest day is empty" ]
-  | Named_day d -> Ok (Some d, false)
+  | Named_day d ->
+    if List.exists (fun e -> day_of e = d) stratum_events
+    then Ok (Some d, false)
+    else Error [ "named busiest day " ^ d ^ " has no event in the scored stratum" ]
   | By_decision_count ->
     (match ranked_counts (fun e -> [ day_of e ]) stratum_events with
      | [] -> Ok (None, false)
@@ -610,6 +627,17 @@ let evaluate_window (c : conventions) (w : window) =
                     None
                     qs
                 in
+                let uses kind = List.mem kind (removals_of (Option.get c.removal)) in
+                let ties =
+                  (if diag.families_tied_at_cutoff && (uses Families || uses Both)
+                   then [ Tie "fifth and sixth families have equal counts" ]
+                   else [])
+                  @
+                  if diag.busiest_tied && (uses Day || uses Both)
+                  then [ Tie "two days have the most events" ]
+                  else []
+                in
+                let empties = ties @ empties in
                 let status =
                   if empties <> []
                   then Hold
@@ -639,7 +667,9 @@ let evaluate_window (c : conventions) (w : window) =
     [ d_gate; i_gate; c_gate ], Some diag
 ;;
 
-let n_eff_gates labels = function
+(* [counts] gives each window's event count: an effective sample larger than the decisions it was computed from
+   cannot be right. *)
+let n_eff_gates counts = function
   | None ->
     [ gate
         ~floor:(string_of_int floor_planning_n_eff)
@@ -649,11 +679,23 @@ let n_eff_gates labels = function
     ]
   | Some n ->
     let floor = string_of_int floor_planning_n_eff in
-    let one ?window v =
+    let one ?window ~events v =
       if not (Float.is_finite v)
       then gate ?window ~floor Planning_n_eff Invalid [ Input "N_eff is not finite" ]
-      else if v < 0.
+      else if Float.sign_bit v
       then gate ?window ~floor Planning_n_eff Invalid [ Input "N_eff is negative" ]
+      else if v > float_of_int events
+      then
+        gate
+          ?window
+          ~floor
+          Planning_n_eff
+          Invalid
+          [ Input
+              (Printf.sprintf
+                 "N_eff exceeds the %d events it could be computed from"
+                 events)
+          ]
       else
         gate
           ?window
@@ -668,8 +710,9 @@ let n_eff_gates labels = function
     then [ gate ~floor Planning_n_eff Invalid [ Input "N_eff formula is empty" ] ]
     else (
       match n.value with
-      | Pooled v -> [ one v ]
+      | Pooled v -> [ one ~events:(List.fold_left (fun a (_, n) -> a + n) 0 counts) v ]
       | Per_window vs ->
+        let labels = List.map fst counts in
         let given = List.map fst vs in
         let problems =
           List.filter_map
@@ -688,7 +731,7 @@ let n_eff_gates labels = function
         in
         if problems <> []
         then [ gate ~floor Planning_n_eff Invalid (List.map (fun p -> Input p) problems) ]
-        else List.map (fun l -> one ~window:l (List.assoc l vs)) labels)
+        else List.map (fun (l, events) -> one ~window:l ~events (List.assoc l vs)) counts)
 ;;
 
 let evaluate c ~n_eff windows =
@@ -698,7 +741,8 @@ let evaluate c ~n_eff windows =
   if List.length (List.sort_uniq compare labels) <> List.length labels
   then invalid_arg "Thirteenf_gates.evaluate: repeated window label";
   let per = List.map (evaluate_window c) windows in
-  let gates = List.concat_map fst per @ n_eff_gates labels n_eff in
+  let counts = List.map (fun (w : window) -> w.label, List.length w.events) windows in
+  let gates = List.concat_map fst per @ n_eff_gates counts n_eff in
   let unresolved_conventions =
     List.sort_uniq
       compare
@@ -729,6 +773,7 @@ let reason_to_json = function
   | Unresolved u -> `Assoc [ "unresolved", `String u ]
   | Empty_denominator d -> `Assoc [ "empty_denominator", `String d ]
   | Input p -> `Assoc [ "input", `String p ]
+  | Tie t -> `Assoc [ "tie", `String t ]
 ;;
 
 let gate_to_json g =

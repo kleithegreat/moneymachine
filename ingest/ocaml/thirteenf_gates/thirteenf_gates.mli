@@ -58,18 +58,26 @@ type tie_credit =
 (** What "the five largest manager families" means (line 184). *)
 type family_rank =
   | By_attributed_decisions
-  (** most events in the scored stratum attributed to the family; ties broken by label, and flagged *)
+  (** most events in the scored stratum attributed to the family (any outcome, [Zero] and [Uncertain]
+      included); a tie between the fifth and sixth holds the gate ({!Tie}) *)
   | Ranked of string list
-  (** the caller's order (for example by member count from [Thirteenf_family]); the first five are removed *)
+  (** the caller's order (for example by member count from [Thirteenf_family]); the first five are removed.
+      Each of them must have an event in the scored stratum, and the list must name five unless the stratum has
+      fewer families; otherwise the gate is [Invalid] *)
 
 (** What "the busiest filing day" means (line 184). *)
 type busiest_day =
   | By_decision_count
-  (** the day label with most events in the scored stratum; ties broken by the earliest label, and flagged *)
+  (** the day label with most events in the scored stratum; a tie for the most holds the gate ({!Tie}) *)
   | Named_day of string
-  (** the caller's day label (for example the day with most filings) *)
+  (** the caller's day label (for example the day with most filings); it must label an event of the scored
+      stratum, otherwise the gate is [Invalid] *)
 
-(** Whether the two removals are tested separately, together or both. *)
+(** Whether the two removals are tested separately, together or both. A removal drops every scored-stratum
+    event attributed to any removed family (or labelled with the busiest day) and rescores what is left through
+    {!Thirteenf_pairs.pair}; it does not rebuild events without those families' disclosures, which could move
+    crossings and outcomes. Both removal sets are ranked once, on the whole stratum, before anything is
+    dropped. Those two readings are this module's, and are listed as open in its PR. *)
 type removal =
   | Each_separately
   | Jointly
@@ -116,7 +124,9 @@ type window =
   }
 
 (** A measured planning [N_eff], computed by the caller. The registration names no formula and no scope, so
-    [formula] is required provenance text (never interpreted) and the scope is the caller's choice. *)
+    [formula] is required provenance text (never interpreted) and the scope is the caller's choice. A value
+    above the number of events it could be computed from (the window's events, or all windows' for [Pooled]) is
+    [Invalid], as is a NaN, an infinity or a negative value (including [-0.]). *)
 type n_eff_value =
   | Per_window of (string * float) list (** one value per window label *)
   | Pooled of float
@@ -146,15 +156,20 @@ type reason =
   | Unresolved of string (** a {!conventions} field, or ["planning N_eff"] *)
   | Empty_denominator of string (** what had no decided outcome *)
   | Input of string (** a problem with the caller's inputs *)
+  | Tie of string
+  (** a removal set decided only by label order (a tie at the fifth family or for the busiest day): the
+      registration cannot say which to remove, so the gate holds; a [Ranked] list or [Named_day] resolves it *)
 
 type gate =
   { gate : gate_id
   ; window : string option (** [None] for a pooled or whole-input gate *)
   ; status : status
   ; value : string option
-    (** exact: an integer, a two-decimal rounding of an exact rational, or a float *)
+    (** an integer, a two-decimal rounding (half away from zero) of an exact rational, or a float *)
   ; floor : string
-  ; margin : string option (** [value - floor], same form *)
+  ; margin : string option
+    (** the exact [value - floor], formatted the same way; its sign is the exact sign, so a value a hair below the
+      floor reads ["3.00"] with margin ["-0.00"]. Status comes from the exact comparison, never the strings. *)
   ; reasons : reason list
   }
 

@@ -156,6 +156,12 @@ let () =
   expect
     "diagnostics show both credits whatever is chosen"
     (d.improvement_no_credit = Some "2.96" && d.improvement_half_credit = Some "3.00");
+  let r = run [ window [ g 1132 pos up up; g 35 pos down up ] ] in
+  expect
+    "a hair below the floor shows -0.00 and fails"
+    (value G.Improvement r = Some "3.00"
+     && margin G.Improvement r = Some "-0.00"
+     && status G.Improvement r = G.Fail);
   let r = run [ window [ g 1115 pos up up; g 35 pos down up ] ] in
   expect
     "35/1150 passes at 3.04"
@@ -268,6 +274,53 @@ let () =
   expect "a repeated ranked family is invalid" (status G.Concentration r = G.Invalid);
   let r = run ~c:{ all with busiest_day = Some (G.Named_day "N-00") } [ w ] in
   expect "a named day is used" ((List.hd r.diagnostics).busiest = Some "N-00");
+  (* a cutoff decided only by label order cannot pass or fail *)
+  let is_tie (r : G.report) =
+    List.exists
+      (function
+        | G.Tie _ -> true
+        | _ -> false)
+      (find ~window:"W1" G.Concentration r).reasons
+  in
+  let r = run [ w3 ] in
+  expect "a tie at the fifth family holds" (status G.Concentration r = G.Hold && is_tie r);
+  let r =
+    run
+      ~c:{ all with family_rank = Some (G.Ranked [ "F1"; "F2"; "F3"; "F4"; "F6" ]) }
+      [ w3 ]
+  in
+  expect "a caller ranking resolves the tie" (status G.Concentration r <> G.Hold);
+  let w5 = concentrated ~extra:[ g 15 pos up up ~day:(fun _ -> "Y2-day") ] () in
+  let r = run ~c:{ all with removal = Some G.Each_separately } [ w5 ] in
+  expect "a tie for the busiest day holds" (status G.Concentration r = G.Hold && is_tie r);
+  let r =
+    run
+      ~c:
+        { all with
+          removal = Some G.Each_separately
+        ; busiest_day = Some (G.Named_day "Y-day")
+        }
+      [ w5 ]
+  in
+  expect "a named day resolves it" (status G.Concentration r = G.Pass);
+  (* labels the stratum never attributes cannot quietly remove nothing *)
+  let r =
+    run
+      ~c:{ all with family_rank = Some (G.Ranked [ "F1"; "F2"; "F3"; "F4"; "typo" ]) }
+      [ w ]
+  in
+  expect "an absent ranked family is invalid" (status G.Concentration r = G.Invalid);
+  let r = run ~c:{ all with family_rank = Some (G.Ranked [ "F1"; "F2" ]) } [ w ] in
+  expect
+    "fewer than five ranked families is invalid"
+    (status G.Concentration r = G.Invalid);
+  let r = run ~c:{ all with busiest_day = Some (G.Named_day "nope") } [ w ] in
+  expect "an absent named day is invalid" (status G.Concentration r = G.Invalid);
+  let few = window [ g 4 pos down up ~fams:(fun k -> [ Printf.sprintf "Q%d" k ]) ] in
+  let r =
+    run ~c:{ all with family_rank = Some (G.Ranked [ "Q0"; "Q1"; "Q2"; "Q3" ]) } [ few ]
+  in
+  expect "four ranked of four families is enough" (status G.Concentration r <> G.Invalid);
   (* removing everything leaves nothing to measure *)
   let w4 = window [ g 20 pos down up ~fams:(fun _ -> [ "ONE" ]) ] in
   let r = run ~c:{ all with removal = Some G.Each_separately } [ w4 ] in
@@ -335,7 +388,7 @@ let () =
 (* --- Planning N_eff (line 185) ------------------------------------------------------------------------- *)
 
 let () =
-  let w = window [ agreed 10 ] in
+  let w = window [ agreed 500 ] in
   let at v = run ?n_eff:(neff v) [ w ] in
   let s r = (find G.Planning_n_eff r).status in
   expect "450 passes" (s (at 450.) = G.Pass);
@@ -344,12 +397,15 @@ let () =
   expect "NaN invalid" (s (at Float.nan) = G.Invalid);
   expect "infinity invalid" (s (at Float.infinity) = G.Invalid);
   expect "negative invalid" (s (at (-1.)) = G.Invalid);
+  expect "negative zero invalid" (s (at (-0.)) = G.Invalid);
+  expect "N_eff at the event count is accepted" (s (at 500.) = G.Pass);
+  expect "N_eff above the event count is invalid" (s (at (Float.succ 500.)) = G.Invalid);
   let r = run ?n_eff:(Some { G.formula = " "; value = G.Pooled 500. }) [ w ] in
   expect "an empty formula is invalid" (s r = G.Invalid);
   let r = run [ w ] in
   expect "no N_eff holds" (s r = G.Hold);
   expect "and names it" (List.mem "planning N_eff" r.unresolved_conventions);
-  let w2 = window ~label:"W2" [ agreed 10 ] in
+  let w2 = window ~label:"W2" [ agreed 500 ] in
   let per vs = run ?n_eff:(Some { G.formula = "f"; value = G.Per_window vs }) [ w; w2 ] in
   let r = per [ "W1", 451.; "W2", 449. ] in
   expect
@@ -362,17 +418,28 @@ let () =
     (s (per [ "W1", 500.; "W2", 500.; "W3", 500. ]) = G.Invalid);
   expect
     "a repeated window is invalid"
-    (s (per [ "W1", 500.; "W1", 500.; "W2", 500. ]) = G.Invalid)
+    (s (per [ "W1", 500.; "W1", 500.; "W2", 500. ]) = G.Invalid);
+  expect
+    "pooled N_eff may use every window's events"
+    ((find G.Planning_n_eff (run ?n_eff:(neff 1000.) [ w; w2 ])).status = G.Pass)
 ;;
 
 (* --- Precedence, windows and input problems ------------------------------------------------------------ *)
 
-(* A window passing decisions, improvement (3.04) and concentration. *)
-let passing label =
+(* 1,150 decided with [b_only] structural wins: five families of two events and one busiest day (11 events), so
+   neither removal set is tied; everything else is its own family, ten or fewer a day. *)
+let passing ?(b_only = 35) label =
   window
     ~label
-    [ g 1115 pos up up ~day:(fun k -> Printf.sprintf "%s-%03d" label (k / 10))
-    ; g 35 pos down up ~day:(fun k -> Printf.sprintf "%s-w%02d" label k)
+    [ g
+        11
+        pos
+        up
+        up
+        ~fams:(fun k -> [ Printf.sprintf "P%d" (k / 2) ])
+        ~day:(fun _ -> label ^ "-busy")
+    ; g (1139 - b_only) pos up up ~day:(fun k -> Printf.sprintf "%s-%03d" label (k / 10))
+    ; g b_only pos down up ~day:(fun k -> Printf.sprintf "%s-w%02d" label k)
     ]
 ;;
 
@@ -383,7 +450,7 @@ let () =
   let r = run ~c:sv ?n_eff:(neff 500.) [ passing "A"; passing "B" ] in
   expect "every gate passing summarises as pass" (r.summary = G.Pass);
   expect "nothing unresolved" (r.unresolved_conventions = []);
-  let fail_b = window ~label:"B" [ g 1115 pos up up; g 34 pos down up ] in
+  let fail_b = passing ~b_only:34 "B" in
   let r = run ~c:sv ?n_eff:(neff 500.) [ passing "A"; fail_b ] in
   expect "each window must pass: one failure fails" (r.summary = G.Fail);
   let r = run ~c:sv [ passing "A"; fail_b ] in
