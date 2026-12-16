@@ -10,17 +10,25 @@
 
 (** {1 Prices} *)
 
-(** A positive price in integer micro-dollars. *)
+(** A positive price in integer micro-dollars, at most {!max_micros}. *)
 type price
+
+(** [10_000_000_000], i.e. $10,000. The cost key multiplies price differences by 20,000
+    in native ints; with every price at most this, no product can overflow
+    ([no_overflow_below_ten_thousand_dollars] in fabric/lean/Fabric/Pods/IbitCost.lean).
+    A machinery bound, not a research threshold. *)
+val max_micros : int
 
 type price_error =
   | Not_decimal of string
   | Too_precise of string (** more than six decimals: never rounded *)
   | Not_positive of string
+  | Too_large of string (** above {!max_micros}: refused, never clamped *)
 
 val price_error_name : price_error -> string
 
-(** Plain decimal, e.g. ["100.01"]; at most six fractional digits. *)
+(** Plain decimal, e.g. ["100.01"]; at most six fractional digits, positive, and at most
+    {!max_micros}. *)
 val price_of_string : string -> (price, price_error) result
 
 val micros : price -> int
