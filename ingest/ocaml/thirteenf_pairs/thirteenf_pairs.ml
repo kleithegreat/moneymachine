@@ -82,6 +82,26 @@ type votes =
   ; split : int
   }
 
+type family_label =
+  | Family of string
+  | Unlabeled
+  | Conflicting
+
+type families = known_at:int -> string -> family_label
+
+type vote_kind =
+  | Vote_up
+  | Vote_down
+  | Vote_zero
+  | Vote_split
+
+type family_vote =
+  { f_label : string
+  ; f_ciks : string list
+  ; f_rows : int
+  ; f_vote : vote_kind
+  }
+
 type event =
   { issuer : string
   ; decided_at : int
@@ -94,6 +114,8 @@ type event =
   ; outcome : outcome
   ; outcome_votes : votes
   ; e_flags : event_flag list
+  ; families : family_vote list
+  ; filing_day : string
   }
 
 type reason =
@@ -114,6 +136,7 @@ type exclusion =
   ; x_cik : string
   ; x_cusip : string
   ; reason : reason
+  ; x_at : int option
   }
 
 type built =
@@ -190,10 +213,33 @@ let add_vote t = function
   | V_split -> { t with split = t.split + 1 }
 ;;
 
-(* A disclosure placed on the configured clock, with its family. *)
+(* --- Families as known at each instant ----------------------------------------------------------------- *)
+
+let families_known_since ~known_at labels =
+  let m =
+    List.fold_left
+      (fun m (cik, fam) ->
+         SM.update cik (fun l -> Some (SS.add fam (Option.value l ~default:SS.empty))) m)
+      SM.empty
+      labels
+  in
+  fun ~known_at:t cik ->
+    if t < known_at
+    then
+      invalid_arg
+        (Printf.sprintf
+           "Thirteenf_pairs: a family snapshot from %d was asked about %d, before it"
+           known_at
+           t);
+    match SM.find_opt cik m with
+    | None -> Unlabeled
+    | Some s when SS.cardinal s > 1 -> Conflicting
+    | Some s -> Family (SS.choose s)
+;;
+
+(* A disclosure placed on the configured clock. Its family is asked of the lookup at each instant it is used. *)
 type placed =
   { d : disclosure
-  ; family : string
   ; lo : int
   ; hi : int
   }
@@ -201,30 +247,38 @@ type placed =
 let is_original p = p.d.sub.amendment = T.Original
 let point p = p.lo = p.hi
 
-(* Family votes of [ps] (originals): rows -> manager vote -> family vote. *)
-let family_votes ps =
+(* Family votes of [(family, p)] pairs (originals, labelled at one instant): rows -> manager vote -> family
+   vote, with each family's managers and row count. *)
+let family_votes_detail lps =
   let by_family =
     List.fold_left
-      (fun m p ->
-         let mgrs = Option.value (SM.find_opt p.family m) ~default:SM.empty in
+      (fun m (fam, p) ->
+         let mgrs = Option.value (SM.find_opt fam m) ~default:SM.empty in
          let rows = Option.value (SM.find_opt p.d.sub.cik mgrs) ~default:[] in
-         SM.add
-           p.family
-           (SM.add p.d.sub.cik (vote_of_direction p.d.direction :: rows) mgrs)
-           m)
+         SM.add fam (SM.add p.d.sub.cik (vote_of_direction p.d.direction :: rows) mgrs) m)
       SM.empty
-      ps
+      lps
   in
   SM.map
     (fun mgrs ->
        let mv = SM.fold (fun _ rows acc -> Option.get (combine rows) :: acc) mgrs [] in
-       Option.get (combine mv))
+       ( Option.get (combine mv)
+       , List.map fst (SM.bindings mgrs)
+       , SM.fold (fun _ rows n -> n + List.length rows) mgrs 0 ))
     by_family
 ;;
 
+let family_votes lps = SM.map (fun (v, _, _) -> v) (family_votes_detail lps)
 let tally_votes fv = SM.fold (fun _ v t -> add_vote t v) fv no_votes
 let net t = t.up - t.down
 let sort_uniq_ints l = List.sort_uniq compare l
+
+let vote_kind = function
+  | V_up -> Vote_up
+  | V_down -> Vote_down
+  | V_zero -> Vote_zero
+  | V_split -> Vote_split
+;;
 
 (* --- One issuer ---------------------------------------------------------------------------------------- *)
 
@@ -233,13 +287,19 @@ type issuer_result =
   | Before_window
   | No_crossing
 
-let decide config issuer (ps : placed list) =
+(* [label_at t p] is [p]'s family as known at [t], or [None] when the lookup gave none (recorded by the caller).
+   Every family used for a decision at [t] is asked at [t]; labels are compared only within one instant. *)
+let decide config ~label_at issuer (ps : placed list) =
   let originals = List.filter is_original ps in
   let amendments = List.filter (fun p -> not (is_original p)) ps in
-  let known_by t = List.filter (fun p -> p.hi <= t) originals in
+  let labelled t l =
+    List.filter_map (fun p -> Option.map (fun f -> f, p) (label_at t p)) l
+  in
+  let known_by t = labelled t (List.filter (fun p -> p.hi <= t) originals) in
   let net_at t = net (tally_votes (family_votes (known_by t))) in
   let crosses t = abs (net_at t) >= config.threshold in
-  (* Breadth changes only when a filing becomes certainly known, so the candidate instants are the [hi]s. *)
+  (* Breadth is evaluated when a filing becomes certainly known, so the candidate instants are the [hi]s; a
+     family change between them takes effect at the next one. *)
   let times = sort_uniq_ints (List.map (fun p -> p.hi) originals) in
   match List.find_opt crosses times with
   | None -> No_crossing
@@ -247,12 +307,15 @@ let decide config issuer (ps : placed list) =
   | Some t when t > config.decide_until -> No_crossing
   | Some t ->
     let known = known_by t in
-    let fv = family_votes known in
+    let detail = family_votes_detail known in
+    let fv = SM.map (fun (v, _, _) -> v) detail in
     let breadth = tally_votes fv in
     let side = if net breadth > 0 then Up else Down in
-    let voters = List.fold_left (fun s p -> SS.add p.d.sub.cik s) SS.empty known in
-    let possibly_known_at t = List.filter (fun p -> p.lo <= t && p.hi > t) originals in
-    let may_be_known = List.filter (fun p -> p.lo <= t) ps in
+    let voters = List.fold_left (fun s (_, p) -> SS.add p.d.sub.cik s) SS.empty known in
+    let possibly_known_at t =
+      labelled t (List.filter (fun p -> p.lo <= t && p.hi > t) originals)
+    in
+    let may_be_known = List.map snd (labelled t (List.filter (fun p -> p.lo <= t) ps)) in
     let timing =
       match config.clock with
       | Filing_day -> Filing_day_only
@@ -266,25 +329,30 @@ let decide config issuer (ps : placed list) =
         then Received_known_at
         else Acceptance_time
     in
-    (* Outcome: families with nothing of this issuer, original or amendment, possibly known at [t]. *)
+    (* Outcome: families (as known at [t]) with nothing of this issuer, original or amendment, possibly known at
+       [t]. *)
     let touched_by_t =
       List.fold_left
-        (fun s p -> SS.add p.family s)
+        (fun s (f, _) -> SS.add f s)
         SS.empty
-        (List.filter (fun p -> p.lo <= t) ps)
+        (labelled t (List.filter (fun p -> p.lo <= t) ps))
     in
     let w_end = t + config.outcome_span in
-    let later = List.filter (fun p -> not (SS.mem p.family touched_by_t)) originals in
-    let families_of l = List.fold_left (fun s p -> SS.add p.family s) SS.empty l in
-    let straddle = List.filter (fun p -> p.lo <= w_end && p.hi > w_end) later in
-    let in_window = List.filter (fun p -> p.hi <= w_end) later in
+    let later =
+      List.filter
+        (fun (f, _) -> not (SS.mem f touched_by_t))
+        (labelled t (List.filter (fun p -> p.lo > t && p.lo <= w_end) originals))
+    in
+    let families_of l = List.fold_left (fun s (f, _) -> SS.add f s) SS.empty l in
+    let straddle = List.filter (fun (_, p) -> p.lo <= w_end && p.hi > w_end) later in
+    let in_window = List.filter (fun (_, p) -> p.hi <= w_end) later in
     (* A family votes from its in-window disclosures; one certainly after the window ([lo > w_end]) is never
        read, so a later filing cannot erase an eligible vote. A straddle makes the outcome Uncertain. *)
     let uncertain_families = families_of straddle in
     let outcome_votes =
       tally_votes
         (family_votes
-           (List.filter (fun p -> not (SS.mem p.family uncertain_families)) in_window))
+           (List.filter (fun (f, _) -> not (SS.mem f uncertain_families)) in_window))
     in
     let possibly = possibly_known_at t <> [] in
     let outcome =
@@ -309,12 +377,12 @@ let decide config issuer (ps : placed list) =
       in
       go (if side = Up then 1 else -1) (List.filter (fun u -> u > t) times)
     in
+    let at_instant = List.filter (fun (_, p) -> p.hi = t) known in
     let instant_accessions =
-      List.sort_uniq
-        compare
-        (List.filter_map
-           (fun p -> if p.hi = t then Some p.d.sub.accession else None)
-           originals)
+      List.sort_uniq compare (List.map (fun (_, p) -> p.d.sub.accession) at_instant)
+    in
+    let filing_day =
+      List.fold_left (fun m (_, p) -> max m p.d.sub.filing_date) "" at_instant
     in
     let flags =
       [ List.length instant_accessions > 1, Same_instant_group
@@ -339,7 +407,7 @@ let decide config issuer (ps : placed list) =
       ; breadth
       ; rows = List.length known
       ; cusips =
-          List.length (List.sort_uniq compare (List.map (fun p -> p.d.cusip) known))
+          List.length (List.sort_uniq compare (List.map (fun (_, p) -> p.d.cusip) known))
       ; managers = SS.cardinal voters
       ; outcome
       ; outcome_votes
@@ -347,10 +415,16 @@ let decide config issuer (ps : placed list) =
           List.filter
             (fun f -> List.exists (fun (b, g) -> b && g = f) flags)
             all_event_flags
+      ; families =
+          List.map
+            (fun (f_label, (v, f_ciks, f_rows)) ->
+               { f_label; f_ciks; f_rows; f_vote = vote_kind v })
+            (SM.bindings detail)
+      ; filing_day
       }
 ;;
 
-let build config ~families disclosures =
+let build config ~(families : families) disclosures =
   if config.threshold < 1 then invalid_arg "Thirteenf_pairs.build: threshold below one";
   if config.decide_until < config.decide_from
   then invalid_arg "Thirteenf_pairs.build: inverted window";
@@ -364,41 +438,59 @@ let build config ~families disclosures =
   (match List.sort_uniq compare (List.map (fun d -> d.sub.period) disclosures) with
    | [] | [ _ ] -> ()
    | _ -> invalid_arg "Thirteenf_pairs.build: more than one report period");
-  let labels =
-    List.fold_left
-      (fun m (cik, fam) ->
-         SM.update cik (fun l -> Some (SS.add fam (Option.value l ~default:SS.empty))) m)
-      SM.empty
-      families
-  in
+  (* Static exclusions, and label exclusions keyed by disclosure with the first instant the lookup gave none. *)
   let exclusions = ref [] in
   let exclude (d : disclosure) reason =
     exclusions
-    := { x_accession = d.sub.accession; x_cik = d.sub.cik; x_cusip = d.cusip; reason }
+    := { x_accession = d.sub.accession
+       ; x_cik = d.sub.cik
+       ; x_cusip = d.cusip
+       ; reason
+       ; x_at = None
+       }
        :: !exclusions;
     None
+  in
+  let cache = Hashtbl.create 64 in
+  let unlabelled = Hashtbl.create 16 in
+  let label_at t p =
+    let cik = p.d.sub.cik in
+    let l =
+      match Hashtbl.find_opt cache (t, cik) with
+      | Some l -> l
+      | None ->
+        let l = families ~known_at:t cik in
+        Hashtbl.add cache (t, cik) l;
+        l
+    in
+    let record reason =
+      let key = p.d.sub.accession, cik, p.d.cusip, reason in
+      match Hashtbl.find_opt unlabelled key with
+      | Some u when u <= t -> ()
+      | _ -> Hashtbl.replace unlabelled key t
+    in
+    match l with
+    | Family f -> Some f
+    | Unlabeled ->
+      record Unlabeled_manager;
+      None
+    | Conflicting ->
+      record Conflicting_family_label;
+      None
   in
   let placed =
     List.filter_map
       (fun (d : disclosure) ->
-         match SM.find_opt d.sub.cik labels with
-         | None -> exclude d Unlabeled_manager
-         | Some s when SS.cardinal s > 1 -> exclude d Conflicting_family_label
-         | Some s ->
-           (match d.issuer with
-            | None -> exclude d Unmapped_cusip
-            | Some issuer ->
-              let family = SS.choose s in
-              (match config.clock with
-               | Known_at ->
-                 Some
-                   ( issuer
-                   , { d; family; lo = d.sub.availability.lo; hi = d.sub.availability.hi }
-                   )
-               | Filing_day ->
-                 (match filing_day_label d.sub.filing_date with
-                  | Some t -> Some (issuer, { d; family; lo = t; hi = t })
-                  | None -> exclude d Filing_day_unconvertible))))
+         match d.issuer with
+         | None -> exclude d Unmapped_cusip
+         | Some issuer ->
+           (match config.clock with
+            | Known_at ->
+              Some (issuer, { d; lo = d.sub.availability.lo; hi = d.sub.availability.hi })
+            | Filing_day ->
+              (match filing_day_label d.sub.filing_date with
+               | Some t -> Some (issuer, { d; lo = t; hi = t })
+               | None -> exclude d Filing_day_unconvertible)))
       disclosures
   in
   let by_issuer =
@@ -410,7 +502,7 @@ let build config ~families disclosures =
   let events, before, none =
     SM.fold
       (fun issuer ps (ev, bw, nc) ->
-         match decide config issuer (List.rev ps) with
+         match decide config ~label_at issuer (List.rev ps) with
          | Decision e -> e :: ev, bw, nc
          | Before_window -> ev, issuer :: bw, nc
          | No_crossing -> ev, bw, issuer :: nc)
@@ -423,7 +515,14 @@ let build config ~families disclosures =
         events
   ; before_window = List.rev before
   ; no_crossing = List.rev none
-  ; exclusions = List.sort compare !exclusions
+  ; exclusions =
+      List.sort
+        compare
+        (Hashtbl.fold
+           (fun (x_accession, x_cik, x_cusip, reason) t acc ->
+              { x_accession; x_cik; x_cusip; reason; x_at = Some t } :: acc)
+           unlabelled
+           !exclusions)
   }
 ;;
 
@@ -448,6 +547,22 @@ let votes_json v =
     [ "up", `Int v.up; "down", `Int v.down; "zero", `Int v.zero; "split", `Int v.split ]
 ;;
 
+let vote_kind_code = function
+  | Vote_up -> "up"
+  | Vote_down -> "down"
+  | Vote_zero -> "zero"
+  | Vote_split -> "split"
+;;
+
+let family_vote_json f =
+  `Assoc
+    [ "label", `String f.f_label
+    ; "ciks", `List (List.map (fun c -> `String c) f.f_ciks)
+    ; "rows", `Int f.f_rows
+    ; "vote", `String (vote_kind_code f.f_vote)
+    ]
+;;
+
 let event_to_json e =
   `Assoc
     [ "issuer", `String e.issuer
@@ -465,6 +580,8 @@ let event_to_json e =
     ; "outcome", `String (outcome_code e.outcome)
     ; "outcome_votes", votes_json e.outcome_votes
     ; "flags", `List (List.map (fun f -> `String (event_flag_code f)) e.e_flags)
+    ; "families", `List (List.map family_vote_json e.families)
+    ; "filing_day", `String e.filing_day
     ]
 ;;
 
@@ -474,6 +591,10 @@ let exclusion_to_json x =
     ; "cik", `String x.x_cik
     ; "cusip", `String x.x_cusip
     ; "reason", `String (reason_code x.reason)
+    ; ( "at"
+      , match x.x_at with
+        | None -> `Null
+        | Some t -> `String (T.iso_of_utc t) )
     ]
 ;;
 
