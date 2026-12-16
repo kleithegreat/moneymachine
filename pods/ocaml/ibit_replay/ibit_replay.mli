@@ -12,9 +12,10 @@
     {!Hl_flow_shock}'s detector, unchanged ({!Hl_flow_shock.traces}). Beside it runs a
     {e trace} of the same rules, used only for what the detector does not expose: the
     check book's depth and imbalance, the books known between trigger and check, and the
-    shadow labels. It calls PR 19's own pieces where they are exported (dedup and
-    admission, the exact window sum {!Hl_flow_shock.fsum}) and copies the rest (print and
-    book validity, the 0.80 tie band, the cross-day guard). In registered mode it must
+    shadow labels. It calls PR 19's own rules (dedup and admission,
+    {!Hl_flow_shock.fsum}, {!Hl_flow_shock.trade_ok}, {!Hl_flow_shock.book_depth},
+    {!Hl_flow_shock.depleted}) and keeps only the flow window, freshness, cross-day and
+    pending-check logic as its own. In registered mode it must
     reproduce the detector's shocks, counters and per-trigger record exactly on every day,
     or the replay is invalid ({!Detector_mismatch}), so any drift from PR 19 is caught
     rather than reported. The shadow detector stays outside {!Hl_flow_shock}: that detector

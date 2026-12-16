@@ -101,50 +101,23 @@ type depth =
   ; dspread : float
   }
 
-(* Five levels per side, finite and positive, strictly better toward the touch. *)
-let side_ok ~better (side : H.level array) =
-  Array.length side >= H.keep_levels
-  &&
-  let ok i =
-    let l = side.(i) in
-    Float.is_finite l.H.lpx && Float.is_finite l.lsz && l.lpx > 0. && l.lsz > 0.
-  in
-  let rec go i =
-    i >= H.keep_levels
-    || (ok i && (i = 0 || better side.(i - 1).H.lpx side.(i).H.lpx) && go (i + 1))
-  in
-  go 0
-;;
-
-(* Left fold over the best five levels, from the touch: the detector's summation order. *)
-let depth_usd (side : H.level array) =
-  let acc = ref 0. in
-  for i = 0 to H.keep_levels - 1 do
-    acc := !acc +. (side.(i).H.lpx *. side.(i).lsz)
-  done;
-  !acc
-;;
-
+(* Validity and five-level depth are PR 19's own ({!H.book_depth}); freshness and the
+   UTC-day rule are applied here. *)
 let depth_of (b : H.book) ~known =
-  if not (side_ok ~better:( > ) b.bids && side_ok ~better:( < ) b.asks)
-  then None
-  else (
+  match H.book_depth b with
+  | None -> None
+  | Some (bu, au) ->
     let bb = b.bids.(0).lpx
     and ba = b.asks.(0).lpx in
-    let bu = depth_usd b.bids
-    and au = depth_usd b.asks in
-    if bb >= ba || bu <= 0. || au <= 0. || not (Float.is_finite (bu +. au))
-    then None
-    else (
-      let m = (bb +. ba) /. 2. in
-      Some
-        { known
-        ; event = b.bevent_ms
-        ; bid = bu
-        ; ask = au
-        ; dmid = m
-        ; dspread = (ba -. bb) /. m *. 1e4
-        }))
+    let m = (bb +. ba) /. 2. in
+    Some
+      { known
+      ; event = b.bevent_ms
+      ; bid = bu
+      ; ask = au
+      ; dmid = m
+      ; dspread = (ba -. bb) /. m *. 1e4
+      }
 ;;
 
 type pend =
@@ -248,12 +221,8 @@ let classify tr p k (b : depth) =
     ; spread_bps = b.dspread
     }
   in
-  (* PR 19's comparison: a depth within float rounding (64 epsilon relative) of
-     [refill_frac] of the prior is on the bound, so not depleted (refilled, or R). *)
-  let depleted =
-    let bound = c.refill_frac *. p.popp in
-    opp < bound && bound -. opp > 64. *. epsilon_float *. Float.abs bound
-  in
+  (* PR 19's test, 0.80 tie band included: not depleted means refilled, or R. *)
+  let depleted = H.depleted c ~opp ~prior:p.popp in
   let outcome =
     if not (same_utc_day b ~known:b.known p.pu)
     then Cross_day_check
@@ -361,16 +330,6 @@ let try_trigger tr k =
                })
 ;;
 
-(* PR 19's print rule: price and size finite and positive, and their product finite;
-   anything else is counted [bad_trade] and dropped before deduplication. *)
-let trade_ok (t : H.trade) =
-  Float.is_finite t.px
-  && Float.is_finite t.sz
-  && t.px > 0.
-  && t.sz > 0.
-  && Float.is_finite (t.px *. t.sz)
-;;
-
 let signed_usd (t : H.trade) =
   (match t.aggressor with
    | Buy -> 1.
@@ -408,7 +367,7 @@ let process tr k rs =
     (List.stable_sort (fun (a : H.book) b -> compare a.bevent_ms b.bevent_ms) books);
   let n = List.length trades in
   bump tr (fun t -> { t with trades = t.trades + n });
-  let trades, bad = List.partition trade_ok trades in
+  let trades, bad = List.partition H.trade_ok trades in
   let nb = List.length bad in
   bump tr (fun t -> { t with bad_trade = t.bad_trade + nb });
   let a =
