@@ -49,8 +49,9 @@ val unresolved : (string * string) list
 
 (** {1 Calendar keys} *)
 
-(** Monday-start week of a day (days since 1970-01-01, a Thursday). Consecutive integers
-    for consecutive weeks. *)
+(** Monday-start week of a day (days since 1970-01-01, a Thursday). Week 0 starts Monday
+    1970-01-05, so the id equals [Ibit_admit.week_of_date]; consecutive integers for
+    consecutive weeks. Day and week ids are also the keys of the sign-flip draws. *)
 val week_of_day : int -> int
 
 (** {1 Student t} *)

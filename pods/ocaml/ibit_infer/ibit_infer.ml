@@ -28,8 +28,10 @@ let unresolved =
   ; ( "draw hash message"
     , "11.1 names the hashed fields, not their serialization; uses \
        seed|placebo|replication|cluster (sign) and seed|placebo|replication|session|ms \
-       (ranking), replications numbered 1..B, placebo ids structural-week-sign-flip, \
-       structural-wild-week and structural-wild-day" )
+       (ranking), the cluster being the day or the week_of_day id (Ibit_admit's \
+       convention, so changing it changes the draws), replications numbered 1..B, \
+       placebo ids structural-week-sign-flip, structural-wild-week and \
+       structural-wild-day" )
   ; "Rademacher bit", "uses the low bit of the first SHA-256 byte: even is +1, odd is -1"
   ; ( "column scaling"
     , "7.4 says standardize without moving the intercept; divides each raw paired \
@@ -59,8 +61,9 @@ let unresolved =
 
 let floor_div a b = if a >= 0 then a / b else -((-a + b - 1) / b)
 
-(* 1970-01-01 was a Thursday, three days after a Monday. *)
-let week_of_day d = floor_div (d + 3) 7
+(* Week 0 starts Monday 1970-01-05 (day 4), matching Ibit_admit.week_of_date (PR 24),
+   so week ids agree across modules. *)
+let week_of_day d = floor_div (d - 4) 7
 
 (* --- Student t ---------------------------------------------------------- *)
 
