@@ -1,0 +1,19 @@
+; Price-blind 13F ingestion (thirteenf.mli; audit/context/2026-12-15-astra-run3-nonkalshi.md, Rank 3).
+
+(library
+ (name thirteenf)
+ (modules thirteenf)
+ (libraries yojson))
+
+(executable
+ (name mm13f)
+ (public_name mm13f)
+ (package mmingest)
+ (modules mm13f)
+ (libraries thirteenf yojson))
+
+(test
+ (name thirteenf_test)
+ (modules thirteenf_test)
+ (deps mm13f.exe)
+ (libraries thirteenf support unix yojson))
