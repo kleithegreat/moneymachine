@@ -439,6 +439,7 @@ type input =
   ; managers : manager list
   ; issuers : (string * string) list
   ; family_at : P.families option
+  ; family_changes : int list option
   }
 
 type manager_reason =
@@ -943,14 +944,14 @@ let run (input : input) c =
       used
   in
   (* A CIK is itself at every instant, so the identity lookup knows nothing early. *)
-  let families : P.families =
+  let families, family_changes =
     match c.families, input.family_at with
-    | Cik_is_family, _ -> fun ~known_at:_ cik -> P.Family cik
-    | Supplied_families, Some f -> f
+    | Cik_is_family, _ -> (fun ~known_at:_ cik -> P.Family cik), Some []
+    | Supplied_families, Some f -> f, input.family_changes
     | Supplied_families, None ->
       invalid_arg "Thirteenf_reconcile.run: supplied_families needs input.family_at"
   in
-  let built = P.build (pairs_config c pe) ~families adjusted_ds in
+  let built = P.build ?family_changes (pairs_config c pe) ~families adjusted_ds in
   (* Raw disclosures with a mapped CUSIP; their families are asked at each decision, as the adjusted side's. *)
   let raw_by_issuer =
     List.fold_left

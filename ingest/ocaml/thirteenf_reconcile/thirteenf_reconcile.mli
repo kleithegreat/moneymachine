@@ -156,6 +156,11 @@ type input =
     (** filer families as known at each instant, for [Supplied_families] (required there, ignored otherwise).
         Both arms ask it at the decision instant, so a link first known later moves nothing. A time-free list
         goes through {!Thirteenf_pairs.families_known_since}. *)
+  ; family_changes : int list option
+    (** the instants at which [family_at]'s answers may change, passed to {!Thirteenf_pairs.build} as
+        [?family_changes] for speed ([Some []] for a {!Thirteenf_pairs.families_known_since} snapshot); [None] is
+        correct for any lookup, only slower. The results are the same either way when the list is complete; an
+        instant left out keeps an earlier answer in use, never a later one. *)
   }
 
 (** {1 Running one convention} *)
