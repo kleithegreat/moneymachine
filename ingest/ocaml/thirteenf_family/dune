@@ -1,0 +1,36 @@
+; Point-in-time 13F manager families (thirteenf_family.mli; audit/context/2026-12-15-astra-run3-nonkalshi.md, Rank 3).
+
+(library
+ (name thirteenf_family)
+ (modules thirteenf_family)
+ (libraries thirteenf yojson))
+
+(executable
+ (name mm13ffamily)
+ (public_name mm13ffamily)
+ (package mmingest)
+ (modules mm13ffamily)
+ (libraries thirteenf thirteenf_family yojson))
+
+(test
+ (name thirteenf_family_test)
+ (modules thirteenf_family_test)
+ (deps mm13ffamily.exe)
+ (libraries thirteenf thirteenf_family support unix yojson))
+
+; Thirteenf_pairs' as-of family lookup from the graph (thirteenf_family_pairs.mli).
+
+(library
+ (name thirteenf_family_pairs)
+ (modules thirteenf_family_pairs)
+ (libraries thirteenf_family thirteenf_pairs))
+
+(test
+ (name thirteenf_family_pairs_test)
+ (modules thirteenf_family_pairs_test)
+ (libraries
+  thirteenf
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_pairs
+  support))
