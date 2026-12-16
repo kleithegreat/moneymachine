@@ -1,0 +1,26 @@
+; 21E scale audit on synthetic workloads (no data): perf_bench measures one workload
+; size per process; perf_test checks the exact window-sum proposal for PR 19 and
+; determinism at small sizes. See perf_bench.ml for the workload list.
+
+(library
+ (name perf_lib)
+ (wrapped false)
+ (modules perf_gen exact_window)
+ (libraries hl_flow_shock ibit_replay))
+
+(executable
+ (name perf_bench)
+ (modules perf_bench)
+ (libraries
+  perf_lib
+  hl_flow_shock
+  ibit_replay
+  ibit_witness
+  ibit_infer
+  ibit_match
+  unix))
+
+(test
+ (name perf_test)
+ (modules perf_test)
+ (libraries perf_lib hl_flow_shock ibit_replay zarith))

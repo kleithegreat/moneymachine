@@ -1,0 +1,26 @@
+; Scale and determinism audit of the 13F modules on synthetic workloads (task 21E): thirteenf_perf_bench measures
+; doubling sizes; thirteenf_perf_test checks repeat and permutation determinism and bounded growth at small sizes.
+
+(library
+ (name thirteenf_perf_lib)
+ (wrapped false)
+ (modules thirteenf_perf_gen thirteenf_perf_workloads)
+ (libraries
+  thirteenf
+  thirteenf_pairs
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_reconcile
+  thirteenf_gates
+  unix
+  yojson))
+
+(executable
+ (name thirteenf_perf_bench)
+ (modules thirteenf_perf_bench)
+ (libraries thirteenf_perf_lib thirteenf_pairs unix))
+
+(test
+ (name thirteenf_perf_test)
+ (modules thirteenf_perf_test)
+ (libraries thirteenf_perf_lib support))
