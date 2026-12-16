@@ -9,11 +9,14 @@ type scan =
   ; skipped : (string * string) list (** path relative to the root, reason *)
   }
 
-let is_dir p =
-  match Sys.is_directory p with
-  | b -> b
-  | exception Sys_error _ -> false
+let has_kind kind p =
+  match Unix.lstat p with
+  | stat -> stat.st_kind = kind
+  | exception Unix.Unix_error _ -> false
 ;;
+
+let is_dir = has_kind Unix.S_DIR
+let is_file = has_kind Unix.S_REG
 
 let sorted_entries dir =
   let a = Sys.readdir dir in
@@ -29,7 +32,7 @@ let scan ~root =
   List.iter
     (fun (kind, sub) ->
        let base = Filename.concat root sub in
-       if not (is_dir base)
+       if not (is_dir root && is_dir base)
        then errors := Printf.sprintf "missing directory %s" base :: !errors
        else
          List.iter
@@ -40,14 +43,16 @@ let scan ~root =
               | None -> skip rel "not a day directory"
               | Some d when not (Ibit_handoff.admissible_day d) ->
                 skip rel "outside the archival interval"
-              | Some _ when not (is_dir dpath) -> skip rel "not a directory"
+              | Some _ when not (is_dir dpath) ->
+                errors := ("expected a day directory: " ^ rel) :: !errors
               | Some date ->
                 List.iter
                   (fun name ->
                      let p = Filename.concat dpath name in
                      match Ibit_handoff.hour_of_name name with
                      | None -> skip (rel ^ "/" ^ name) "not an hour file"
-                     | Some _ when is_dir p -> skip (rel ^ "/" ^ name) "not a file"
+                     | Some _ when not (is_file p) ->
+                       errors := ("expected a regular hour file: " ^ p) :: !errors
                      | Some hour -> found := ({ R.kind; date; hour }, p) :: !found)
                   (sorted_entries dpath))
            (sorted_entries base))
@@ -80,9 +85,16 @@ let read_file p = In_channel.with_open_bin p In_channel.input_all
 let source scan =
   let paths = Hashtbl.create 1024 in
   List.iter (fun (f, p) -> Hashtbl.replace paths f p) scan.found;
-  { Ibit_handoff.files = List.map fst scan.found
-  ; read = (fun f -> read_file (Hashtbl.find paths f))
-  }
+  (* A staged tree may have been replaced between passes. *)
+  let read f =
+    let p = Hashtbl.find paths f in
+    let day = Filename.dirname p in
+    let base = Filename.dirname day in
+    if not (is_dir (Filename.dirname base) && is_dir base && is_dir day && is_file p)
+    then raise (Sys_error ("invalid archive path: " ^ p));
+    read_file p
+  in
+  { Ibit_handoff.files = List.map fst scan.found; read }
 ;;
 
 (* Write [name] under [dir] by renaming a completed temporary file, so an interrupted

@@ -18,7 +18,7 @@
 (library
  (name ibit_handoff_fs)
  (modules ibit_handoff_fs)
- (libraries ibit_handoff ibit_replay ibit_manifest yojson))
+ (libraries ibit_handoff ibit_replay ibit_manifest unix yojson))
 
 (executable
  (name ibit_handoff_main)

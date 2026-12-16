@@ -52,7 +52,7 @@ $ROOT/fills/YYYYMMDD/HH.jsonl    node_fills_by_block, one block per line
 $ROOT/books/YYYYMMDD/HH.jsonl    l2Book archive lines for the coin
 ```
 
-- **Names:** day directories may be named `YYYYMMDD` or `YYYY-MM-DD`, and hour files `H.jsonl` or `HH.jsonl`. Two names for one hour are refused.
+- **Names:** day directories may be named `YYYYMMDD` or `YYYY-MM-DD`, and hour files `H.jsonl` or `HH.jsonl`. Use a stable, read-only staging tree. The scan refuses duplicate hours, symlinks in the archive layout and nonregular hour files.
 - **Days outside the interval:** a day directory outside [2026-04-03, 2026-11-01) UTC is skipped by name. It is never listed or opened, and the report lists it under `skipped`. Other entries that are not day directories or hour files are skipped and listed the same way.
 - **Complete days:** a UTC date counts as complete for fills, or for books, only when all 24 of its hour files are present.
 - **Hour boundary:** every record in an hour file must be known no earlier than that hour's start. A record known earlier stops the run, with exit 1.

@@ -456,6 +456,23 @@ let test_fs () =
           "written manifest is the rendering"
           (Fs.read_file (Filename.concat out "manifest.txt") = Mf.render m)
       | None -> check "manifest present" false));
+  let alias = Filename.concat root "books/20260701" in
+  Unix.symlink protected_dir alias;
+  check "day symlink refused without listing it" (Result.is_error (Fs.scan ~root));
+  Unix.unlink alias;
+  let scan = Result.get_ok (Fs.scan ~root) in
+  let f, hour = List.hd scan.found in
+  let saved = hour ^ ".saved" in
+  Sys.rename hour saved;
+  Unix.symlink saved hour;
+  check "hour symlink refused during scan" (Result.is_error (Fs.scan ~root));
+  check
+    "hour symlink refused after scan"
+    (match (Fs.source scan).read f with
+     | exception Sys_error _ -> true
+     | _ -> false);
+  Unix.unlink hour;
+  Sys.rename saved hour;
   (* Two names for one hour are refused. *)
   mk (Filename.concat root "fills/2026-06-10");
   Out_channel.with_open_bin (Filename.concat root "fills/2026-06-10/14.jsonl") (fun oc ->
