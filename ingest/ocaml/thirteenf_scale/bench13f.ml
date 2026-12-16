@@ -58,6 +58,9 @@ let () =
     ; ( "--clean"
       , Arg.Unit (fun () -> c := { !c with anomalies = false })
       , "no planted anomalies" )
+    ; ( "--amendment-overflow"
+      , Arg.Unit (fun () -> c := { !c with amendment_overflow = true })
+      , "some amendment numbers too long for an int, or zero-padded" )
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     "bench13f [--dir DIR | generator options] [--no-splits]";
@@ -159,6 +162,7 @@ let () =
               ; "max_rows", `Int !c.max_rows
               ; "cusips", `Int !c.cusips
               ; "anomalies", `Bool !c.anomalies
+              ; "amendment_overflow", `Bool !c.amendment_overflow
               ] )
       ; ( "refused"
         , match refused with

@@ -96,10 +96,20 @@ let g1 =
   ; max_rows = 2_000
   ; cusips = 5_003
   ; anomalies = true
+  ; amendment_overflow = false
   }
 ;;
 
 let g2 = { g1 with seed = 7; managers = 200; quarters = 4; anomalies = false }
+
+(* Anomalies with amendment numbers too large for an int (out of range at 1508ee6). *)
+let g3 = { g1 with seed = 3; managers = 200; quarters = 4; amendment_overflow = true }
+
+let chain n =
+  let d = tmp_dir () in
+  Synth13f.write_amendment_chain n d;
+  d
+;;
 
 (* One holdings report whose [n] rows are crafted by [row i] (fields after the accession). *)
 let single_filing n row =
@@ -159,12 +169,26 @@ let pinned =
   ]
 ;;
 
-let check_pinned name o =
+(* The same, for inputs that bf569e7 could not load: taken from mm13f at 1508ee6 (PR 20 after its fix for oversized
+   amendment numbers), before the 20G change to the amendment checks. *)
+let pinned_1508ee6 =
+  [ ( "g3"
+    , ( "6d7424462f5ce8c91c026a0a22e2af4eb0a5d46cafcdf37af0a6cd090e2ade5a"
+      , "e77c467968725b9c8aac7c7b1152bf0097f31bf36f2fa2138d8b2646c0a3804c"
+      , "9413ff3d1cdd4ba1b203dc7fa422b3a2747204582d600aedf2fff32275fbf4e2" ) )
+  ; ( "chain"
+    , ( "32ab8304c48c88d67886567fbed713eefcf5d9bbe050d41e7a0a1f8a0429a86a"
+      , "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      , "74910e353e7981a66616feb4021db2416fde7ad7f3dc10b3175a49ca7864c0d2" ) )
+  ]
+;;
+
+let check_pinned ?(at = "bf569e7") name o =
   let h, x, s = digests o in
-  let eh, ex, es = List.assoc name pinned in
-  expect (name ^ ": holdings bytes as at bf569e7") (h = eh);
-  expect (name ^ ": exclusions bytes as at bf569e7") (x = ex);
-  expect (name ^ ": summary bytes as at bf569e7") (s = es);
+  let eh, ex, es = List.assoc name (if at = "bf569e7" then pinned else pinned_1508ee6) in
+  expect (Printf.sprintf "%s: holdings bytes as at %s" name at) (h = eh);
+  expect (Printf.sprintf "%s: exclusions bytes as at %s" name at) (x = ex);
+  expect (Printf.sprintf "%s: summary bytes as at %s" name at) (s = es);
   if (h, x, s) <> (eh, ex, es) then Printf.eprintf "     %s now: %s %s %s\n%!" name h x s
 ;;
 
@@ -247,13 +271,14 @@ let () =
     ; "other_manager_unparsed"
     ; "split_uncertain"
     ];
-  let reasons =
+  let reasons_of o =
     List.sort_uniq
       compare
       (List.map
          (fun l -> json_field [ "reason" ] (Yojson.Safe.from_string l))
-         (lines o1.exclusions))
+         (lines o.exclusions))
   in
+  let reasons = reasons_of o1 in
   List.iter
     (fun r -> expect ("coverage: exclusion " ^ r) (List.mem (`String r) reasons))
     [ "malformed_row"
@@ -283,6 +308,21 @@ let () =
   expect
     "clean: every accepted row is split_unchecked"
     (json_field [ "flags"; "split_unchecked" ] s2 = json_field [ "holdings_accepted" ] s2);
+  (* Oversized amendment numbers: excluded with their own reason, the rest as before. *)
+  let d3 = generate g3 in
+  let o3 = run_mm13f d3 in
+  check_pinned ~at:"1508ee6" "g3" o3;
+  expect
+    "coverage: exclusion amendment_number_out_of_range"
+    (List.mem (`String "amendment_number_out_of_range") (reasons_of o3));
+  expect
+    "g3: generator sources give mm13f's bytes"
+    (run_pipeline
+       ~splits:(Thirteenf.source_of_string (read d3 "splits.tsv"))
+       ~submissions:(Synth13f.submission_source g3)
+       ~holdings:(Synth13f.holding_source g3)
+       ()
+     = o3);
   (* --- Line ends and a byte-order mark change nothing. -------------------------------------------------------- *)
   let crlf = generate ~crlf:true ~bom:true g1 in
   expect "CR LF and BOM: the same bytes out" (run_mm13f crlf = o1);
@@ -358,6 +398,18 @@ let () =
   in
   timed "one position" 80_000 one_position;
   timed "many titles" 80_000 many_titles;
+  (* One CIK and period amended many times over: the amendment checks compare within the group. *)
+  check_pinned ~at:"1508ee6" "chain" (run_mm13f (chain 3_000));
+  let t0 = Unix.gettimeofday () in
+  let o = run_mm13f (chain 50_000) in
+  let dt = Unix.gettimeofday () -. t0 in
+  (* At 1508ee6 this took about 45 s; after the change, about a second. *)
+  expect
+    (Printf.sprintf "amendment chain: 50000 filings in %.1f s (limit 20 s)" dt)
+    (dt < 20.);
+  expect
+    "amendment chain: one row per filing out"
+    (List.length (lines o.holdings) = 50_001);
   (* --- Bounded memory: eight times the rows over the same filings leaves the peak heap where it was. -------- *)
   let bench args =
     let out = Filename.temp_file "bench13f" ".json" in

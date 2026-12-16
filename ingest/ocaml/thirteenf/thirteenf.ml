@@ -735,50 +735,97 @@ let contextual_flags subs =
        let k = s.cik, s.period in
        Hashtbl.replace groups k (s :: Option.value ~default:[] (Hashtbl.find_opt groups k)))
     subs;
+  (* Within one CIK and period. Each check asks whether some other filing of the group meets a bound, so it is
+     answered from the extreme values of the other filings: sorted for ties, the two least per class otherwise.
+     Comparing every pair was quadratic in the group (wiki/systems/thirteenf-scale.md). Positions stand for
+     accessions, which are unique among loaded submissions. *)
   Hashtbl.iter
     (fun _ group ->
-       List.iter
-         (fun s ->
-            let not_later o =
-              o.accession <> s.accession
-              && compare_availability o.availability s.availability <> After
+       let a = Array.of_list group in
+       let n = Array.length a in
+       let lo i = a.(i).availability.lo
+       and hi i = a.(i).availability.hi in
+       (* Availability_tie: another filing neither certainly before nor certainly after, i.e. with lo <= this hi
+          and hi >= this lo. Sorted by lo, the candidates are a prefix; keep the two largest hi of each prefix. *)
+       let order = Array.init n Fun.id in
+       Array.stable_sort (fun i j -> compare (lo i) (lo j)) order;
+       let best = Array.make n (-1)
+       and second = Array.make n (-1) in
+       for k = 0 to n - 1 do
+         let p = order.(k) in
+         let b, s = if k = 0 then -1, -1 else best.(k - 1), second.(k - 1) in
+         if b < 0 || hi p > hi b
+         then (
+           best.(k) <- p;
+           second.(k) <- b)
+         else if s < 0 || hi p > hi s
+         then (
+           best.(k) <- b;
+           second.(k) <- p)
+         else (
+           best.(k) <- b;
+           second.(k) <- s)
+       done;
+       let upto x =
+         (* how many filings have lo <= x *)
+         let rec go l h =
+           if l >= h
+           then l
+           else (
+             let m = (l + h) / 2 in
+             if lo order.(m) <= x then go (m + 1) h else go l m)
+         in
+         go 0 n
+       in
+       let tied i =
+         let c = upto (hi i) in
+         c > 0
+         &&
+         let o = if best.(c - 1) <> i then best.(c - 1) else second.(c - 1) in
+         o >= 0 && hi o >= lo i
+       in
+       (* The two least lo per class (None for originals, Some k for amendments numbered k), for "another such filing not
+          certainly later", and the least hi of the originals, for "an original certainly earlier". *)
+       let least = Hashtbl.create 16 in
+       let min_original_hi = ref max_int in
+       Array.iteri
+         (fun i s ->
+            let key =
+              match s.amendment with
+              | Original ->
+                min_original_hi := min !min_original_hi (hi i);
+                Some None
+              | Amendment { number = Some k; _ } -> Some (Some k)
+              | Amendment { number = None; _ } -> None
             in
-            let certainly_earlier o =
-              compare_availability o.availability s.availability = Before
-            in
-            if
-              List.exists
-                (fun o ->
-                   o.accession <> s.accession
-                   &&
-                   match compare_availability o.availability s.availability with
-                   | Tie | Unordered -> true
-                   | Before | After -> false)
-                group
-            then add s Availability_tie;
+            Option.iter
+              (fun key ->
+                 match Hashtbl.find_opt least key with
+                 | None -> Hashtbl.replace least key (i, -1)
+                 | Some (b, t) ->
+                   if lo i < lo b
+                   then Hashtbl.replace least key (i, b)
+                   else if t < 0 || lo i < lo t
+                   then Hashtbl.replace least key (b, i))
+              key)
+         a;
+       let another_not_later key i =
+         match Hashtbl.find_opt least key with
+         | None -> false
+         | Some (b, t) ->
+           let o = if b <> i then b else t in
+           o >= 0 && lo o <= hi i
+       in
+       Array.iteri
+         (fun i s ->
+            if tied i then add s Availability_tie;
             match s.amendment with
-            | Original ->
-              if List.exists (fun o -> o.amendment = Original && not_later o) group
-              then add s Multiple_originals
+            | Original -> if another_not_later None i then add s Multiple_originals
             | Amendment { number; _ } ->
-              if
-                not
-                  (List.exists
-                     (fun o -> o.amendment = Original && certainly_earlier o)
-                     group)
-              then add s Amendment_without_prior_original;
-              if
-                number <> None
-                && List.exists
-                     (fun o ->
-                        not_later o
-                        &&
-                        match o.amendment with
-                        | Amendment { number = n; _ } -> n = number
-                        | Original -> false)
-                     group
+              if not (!min_original_hi < lo i) then add s Amendment_without_prior_original;
+              if number <> None && another_not_later number i
               then add s Amendment_ambiguous)
-         group)
+         a)
     groups;
   List.map
     (fun s ->

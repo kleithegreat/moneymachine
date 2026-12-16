@@ -19,6 +19,9 @@ type config =
   ; max_rows : int (** cap on rows in one filing *)
   ; cusips : int (** size of the CUSIP universe *)
   ; anomalies : bool (** plant malformed and conflicting rows; off gives a clean input *)
+  ; amendment_overflow : bool
+    (** some amendment numbers too long for an int (excluded as [amendment_number_out_of_range]) or zero-padded.
+        Drawn from a stream of their own, so turning this on changes nothing else. Off in {!default}. *)
   }
 
 val default : config
@@ -48,3 +51,10 @@ val holding_source : config -> unit -> string option
     with CR LF and [bom] puts a UTF-8 byte-order mark before each header. Returns (submission lines, holding
     lines), headers excluded. *)
 val write_files : ?crlf:bool -> ?bom:bool -> config -> string -> int * int
+
+(** Writes one manager's [n] filings for one report period, one holdings row each, and an empty split file: an
+    original every 400 filings, the rest restatements numbered 1 to 997 and repeating, 25 filings a day, a fifth
+    at the same 16:00:00, one in 1,000 dated by filing date only and the rest at distinct seconds. It
+    exercises the checks that compare a manager's filings for one period with each other. [n] is at most about
+    53,000 so that every date stays before the protected window. *)
+val write_amendment_chain : int -> string -> unit

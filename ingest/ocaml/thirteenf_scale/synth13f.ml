@@ -9,6 +9,7 @@ type config =
   ; max_rows : int
   ; cusips : int
   ; anomalies : bool
+  ; amendment_overflow : bool
   }
 
 let default =
@@ -19,6 +20,7 @@ let default =
   ; max_rows = 5_000
   ; cusips = 20_011
   ; anomalies = true
+  ; amendment_overflow = false
   }
 ;;
 
@@ -607,7 +609,17 @@ let group t =
             ; ty = "13F-HR/A"
             ; rt = orig.rt
             ; isa = (if chance r 0.01 then "N" else "Y")
-            ; ano = string_of_int number
+            ; ano =
+                (if cfg.amendment_overflow
+                 then (
+                   (* Own stream: the main one is not advanced, so other bytes stay as without the option. *)
+                   let o = rng_of [ cfg.seed; q; m; j; -4 ] in
+                   if chance o 0.2
+                   then Printf.sprintf "%d%09d" (range o 1 9) (below o 1_000_000_000)
+                   else if chance o 0.1
+                   then Printf.sprintf "%012d" number
+                   else string_of_int number)
+                 else string_of_int number)
             ; aty = kind
             ; av = (if same_second then orig.av else draw_avail r fd)
             }
@@ -736,4 +748,60 @@ let write_files ?(crlf = false) ?(bom = false) cfg dir =
   List.iter (line ox) (split_lines cfg);
   List.iter Out_channel.close [ os; oh; ox ];
   !ns, !nh
+;;
+
+(* --- One long amendment chain ------------------------------------------------------------------------- *)
+
+let chain_day0 = days_from_civil 2021 1 5
+let chain_day i = chain_day0 + (i / 25)
+
+let amendment_chain_line i =
+  let r = rng_of [ -5; i ] in
+  let fd = chain_day i in
+  let original = i mod 400 = 0 in
+  let accepted =
+    if i mod 1000 = 999
+    then ""
+    else if i mod 10 < 2
+    then accept_text r fd (16 * 3600)
+    else accept_text r fd ((6 * 3600) + (i mod 25 * 1800) + (i * 37 mod 600))
+  in
+  String.concat
+    "\t"
+    [ Printf.sprintf "9100000000-21-%06d" i
+    ; date_text r fd
+    ; (if original then "13F-HR" else "13F-HR/A")
+    ; "7000001"
+    ; date_text r (days_from_civil 2020 12 31)
+    ; (if original then "N" else "Y")
+    ; (if original then "" else string_of_int ((i mod 997) + 1))
+    ; (if original then "" else "RESTATEMENT")
+    ; "13F HOLDINGS REPORT"
+    ; ""
+    ; "028-00001"
+    ; ""
+    ; accepted
+    ; ""
+    ]
+;;
+
+let write_amendment_chain n dir =
+  if n < 1 || chain_day (n - 1) > last_day
+  then invalid_arg "Synth13f.write_amendment_chain: n out of range";
+  let write name header lines =
+    Out_channel.with_open_bin (Filename.concat dir name) (fun oc ->
+      List.iter (fun l -> Out_channel.output_string oc (l ^ "\n")) (header :: lines))
+  in
+  write "submissions.tsv" submission_header (List.init n amendment_chain_line);
+  let holding i =
+    Printf.sprintf
+      "9100000000-21-%06d\t%d\t%s\t%s\t%s\t100\tSH\t\tSOLE\t\t"
+      i
+      (i + 1)
+      (issuer_of 0)
+      (class_of 0)
+      (cusip_of 0)
+  in
+  write "holdings.tsv" holding_header (List.init n holding);
+  write "splits.tsv" split_header []
 ;;
