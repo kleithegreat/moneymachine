@@ -7,7 +7,8 @@
     issuer decisions from disclosures, once, before any arm is consulted, and scores two arms only when each
     gives exactly one prediction for every decision ({!pair}).
 
-    It decides no research question. The caller supplies the manager family labels, the CUSIP to issuer mapping,
+    It decides no research question. The caller supplies the manager families as known at each instant
+    ({!families}), the CUSIP to issuer mapping,
     each disclosure's direction, the breadth threshold and the windows; nothing here is tuned or defaulted.
 
     {b Votes.} Breadth counts independent families, never rows or CUSIPs: a manager's rows for one issuer make one
@@ -51,8 +52,10 @@ type clock =
 
     {b Invariance.} Adding filings that cannot have been known by [t] (their [lo > t]) changes no decision field
     ([decided_at], [side], [timing], [breadth], [rows], [cusips], [managers]); adding filings certainly after the
-    window also leaves [outcome] and [outcome_votes] unchanged. Only [Late_amendment] and
-    [Later_crossing_suppressed], which describe later filings by definition, may change. *)
+    window also leaves [outcome] and [outcome_votes] unchanged. Family knowledge enters only through the
+    {!families} lookup at the decision instant, so a link, split or label first known after [t] changes no
+    decision or outcome field either. Only [Late_amendment] and [Later_crossing_suppressed], which describe later
+    filings by definition, may change. *)
 type config =
   { clock : clock
   ; threshold : int
@@ -111,6 +114,44 @@ type votes =
   ; split : int
   }
 
+(** {1 Families as known at each instant} *)
+
+type family_label =
+  | Family of string
+  | Unlabeled
+  (** no family known for the CIK at that instant (or an ambiguous or invalid one) *)
+  | Conflicting (** more than one label known for the CIK at that instant *)
+
+(** [families ~known_at cik]: the filer's family from what was known by [known_at], a time on the configured clock
+    (UTC seconds on [Known_at]; on [Filing_day] the date label, UTC midnight of the filing date, so only facts
+    known before that date began in UTC apply). {!build} asks it at every instant it uses a family, and compares
+    labels only within one instant, so a label need not identify a family across times. It must return only what
+    was known by [known_at]: a lookup that answers from a later snapshot reintroduces the leak this type exists to
+    prevent. Breadth is evaluated at the instants filings become certainly known, so a family change between
+    two filings takes effect at the next one. *)
+type families = known_at:int -> string -> family_label
+
+(** A time-free label map as a lookup, for callers whose labels were all known by [known_at] (for example a
+    synthetic fixture, or a snapshot of a family graph taken at [known_at]). Asked about any instant before
+    [known_at] it raises [Invalid_argument], since the map may hold links nobody knew then; after [known_at] it
+    returns the same labels, so a link learned later is missed (a conservative omission, never a leak). A CIK listed
+    twice with one label is one entry; with two labels it is {!Conflicting}. *)
+val families_known_since : known_at:int -> (string * string) list -> families
+
+type vote_kind =
+  | Vote_up
+  | Vote_down
+  | Vote_zero
+  | Vote_split
+
+(** One family behind a decision, as {!families} gave it at [decided_at]. *)
+type family_vote =
+  { f_label : string (** compare only within one event *)
+  ; f_ciks : string list (** the family's managers counted at the decision, sorted *)
+  ; f_rows : int (** their rows counted at the decision *)
+  ; f_vote : vote_kind
+  }
+
 type event =
   { issuer : string
   ; decided_at : int
@@ -123,12 +164,19 @@ type event =
   ; outcome : outcome
   ; outcome_votes : votes
   ; e_flags : event_flag list
+  ; families : family_vote list
+    (** the families behind [breadth], as known at [decided_at], sorted by label; one entry per family counted *)
+  ; filing_day : string
+    (** the latest EDGAR filing date ([YYYY-MM-DD], as filed) among the originals that became certainly known at
+      [decided_at]: the crossing filing's date. On [Filing_day] it is the decision's own date *)
   }
 
 (** Why a disclosure was set aside. Stable codes ({!reason_code}). *)
 type reason =
-  | Unlabeled_manager (** the filer's CIK has no family label *)
-  | Conflicting_family_label (** the filer's CIK has more than one family label *)
+  | Unlabeled_manager
+  (** the filer's CIK had no family at an instant it was needed ([x_at]) *)
+  | Conflicting_family_label
+  (** the filer's CIK had more than one label at that instant *)
   | Unmapped_cusip
   | Filing_day_unconvertible
   (** [Filing_day] clock, filing date not a valid [YYYY-MM-DD] *)
@@ -140,6 +188,10 @@ type exclusion =
   ; x_cik : string
   ; x_cusip : string
   ; reason : reason
+  ; x_at : int option
+    (** [None] for a mapping or date exclusion, which holds at every instant. For a family exclusion, the first
+      instant at which {!build} needed the filer's family and the lookup gave none; a filing whose family was
+      never needed is not listed, and one excluded at that instant may still count at another *)
   }
 
 type built =
@@ -151,12 +203,12 @@ type built =
   ; exclusions : exclusion list (** sorted, so independent of input order *)
   }
 
-(** [build config ~families disclosures]. [families] maps filer CIKs (ten digits) to family labels; a CIK listed
-    twice with the same label is one entry. Raises [Invalid_argument] for a threshold below one, an empty or
-    inverted window, a negative span or disclosures from more than one report period, and {!Thirteenf.Fatal} for
+(** [build config ~families disclosures]. [families] gives each filer CIK's (ten digits) family as known at an
+    instant ({!families}); a filer without a family at an instant does not vote at it. Raises what the lookup
+    raises, [Invalid_argument] for a threshold below one, an empty or inverted window, a negative span or disclosures from more than one report period, and {!Thirteenf.Fatal} for
     any filing, availability or window reaching the protected forward window (from the earliest instant of
     {!Thirteenf.embargo_start} in any time zone). *)
-val build : config -> families:(string * string) list -> disclosure list -> built
+val build : config -> families:families -> disclosure list -> built
 
 val event_to_json : event -> Yojson.Safe.t
 val exclusion_to_json : exclusion -> Yojson.Safe.t
