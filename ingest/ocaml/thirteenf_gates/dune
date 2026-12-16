@@ -1,0 +1,11 @@
+; Registered 13F kill gates on Thirteenf_pairs decisions (thirteenf_gates.mli; Wave 20F).
+
+(library
+ (name thirteenf_gates)
+ (modules thirteenf_gates)
+ (libraries thirteenf_pairs yojson))
+
+(test
+ (name thirteenf_gates_test)
+ (modules thirteenf_gates_test)
+ (libraries thirteenf_pairs thirteenf_gates support yojson))
