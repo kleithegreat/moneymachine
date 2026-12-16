@@ -68,6 +68,9 @@ type outcome =
   | Refilled (** Registered: fresh check at or above [refill_frac] of prior depth *)
   | Misaligned (** fresh check below [imbalance_min] *)
   | Stale_check (** first valid check older than [stale_ms]: never retried *)
+  | Cross_day_check
+  (** first valid check's event or known time on another UTC day than the trigger
+      (PR 19's guard): checked before freshness, never retried *)
   | Expired (** a later group arrived after the deadline with no valid check *)
   | Conflict_dropped (** a conflicting duplicate entered the flow while pending *)
   | Day_reset of { deadline_passed : bool }
@@ -101,6 +104,8 @@ type trace_tally =
   ; dup_tid : int
   ; dup_conflict : int
   ; stale_prior : int
+  ; cross_day_prior : int
+    (** prior book's event or known time on another UTC day than the trigger: no candidate *)
   ; ambiguous_blocked : int (** flow passed [min_usd] inside a conflict's window *)
   }
 
@@ -229,6 +234,7 @@ val shadow_events : report -> (int * label * trigger) list
 (** Pending-trigger fates over the whole replay, by trace. *)
 type expiries =
   { stale_check : int
+  ; cross_day_check : int
   ; expired : int
   ; conflict_dropped : int
   ; day_reset_open : int (** deadline not yet passed at the reset *)

@@ -1538,6 +1538,68 @@ let () =
     (before = [] && List.length (traces d) = 1)
 ;;
 
+(* ---- UTC day boundary (W21C leakage audit) ---- *)
+let midnight = days_of_civil 2026 6 2 * day
+
+(* The same fixture as the trigger tests, shifted so the trigger is [at]. *)
+let day_case ?(check_ask = 5e4) at =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (at - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  books
+  @ [ mk_trade ~rcv:20 (at - 20) Buy 3.1e6
+    ; mk_book ~rcv:0 (at + 10_000) ~bid_usd:1e5 ~ask_usd:check_ask
+    ]
+;;
+
+let () =
+  let shocks, t, tr = detect_traced p2 (day_case (midnight - 5_000)) in
+  check "R6 repro: a check book from the next UTC day cannot confirm" (shocks = []);
+  check
+    "a cross-day check has its own counter and trace result"
+    (t.cross_day_check = 1
+     && t.no_check_book = 0
+     && t.candidates = 1
+     &&
+     match tr with
+     | [ x ] -> x.result = Cross_day_check && x.check_known_ms = Some (midnight + 5_000)
+     | _ -> false);
+  (* Prior from the previous day: trigger 30 s after midnight, prior known by u - 60 s. *)
+  let shocks, t = detect p2 (day_case (midnight + 30_000)) in
+  check
+    "a prior book from the previous UTC day raises no candidate"
+    (shocks = [] && t.cross_day_prior = 1 && t.candidates = 0);
+  (* A check book known after midnight with an event time before it is still cross-day. *)
+  let at = midnight - 9_000 in
+  let rs =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (at - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+    @ [ mk_trade ~rcv:20 (at - 20) Buy 3.1e6
+      ; mk_book ~rcv:2_000 (midnight - 1_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let shocks, t = detect p2 rs in
+  check
+    "a check book known after midnight cannot confirm even with a same-day event time"
+    (shocks = [] && t.cross_day_check = 1);
+  (* Within one day the guard never fires: the same fixture away from midnight. *)
+  let day_shift at = detect p2 (day_case at) in
+  let a, ta = day_shift (midnight + 43_200_000) in
+  let b, tb = day_shift (midnight - 43_200_000) in
+  check
+    "same-day controls confirm, with no cross-day counts"
+    (List.length a = 1
+     && List.length b = 1
+     && ta.cross_day_prior + ta.cross_day_check + tb.cross_day_prior + tb.cross_day_check
+        = 0);
+  (* The last check that fits in one day: trigger 10.001 s before midnight. *)
+  let shocks, t = detect p2 (day_case (midnight - 10_001)) in
+  check
+    "a check whose book lands just before midnight still confirms"
+    (List.length shocks = 1 && t.cross_day_check = 0)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed

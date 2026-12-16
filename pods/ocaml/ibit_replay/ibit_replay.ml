@@ -55,6 +55,7 @@ type outcome =
   | Refilled
   | Misaligned
   | Stale_check
+  | Cross_day_check
   | Expired
   | Conflict_dropped
   | Day_reset of { deadline_passed : bool }
@@ -86,6 +87,7 @@ type trace_tally =
   ; dup_tid : int
   ; dup_conflict : int
   ; stale_prior : int
+  ; cross_day_prior : int
   ; ambiguous_blocked : int
   }
 
@@ -197,6 +199,7 @@ let trace ?(reuse = []) pol cfg =
       ; dup_tid = 0
       ; dup_conflict = 0
       ; stale_prior = 0
+      ; cross_day_prior = 0
       ; ambiguous_blocked = 0
       }
   }
@@ -220,6 +223,13 @@ let finish_pending tr p check outcome =
 ;;
 
 (* The first valid book known at or after [u + refill_ms] is definitive. *)
+(* PR 19's guard: a book confirms trigger [u] only if its event and known times are both
+   on [u]'s UTC day. *)
+let same_utc_day (b : depth) ~known u =
+  let day t = floor_div t day_ms in
+  day b.event = day u && day known = day u
+;;
+
 let classify tr p k (b : depth) =
   let c = tr.cfg in
   let opp, same = if p.psign > 0 then b.ask, b.bid else b.bid, b.ask in
@@ -238,7 +248,9 @@ let classify tr p k (b : depth) =
   in
   let depleted = opp < c.refill_frac *. p.popp in
   let outcome =
-    if k - b.event > c.stale_ms
+    if not (same_utc_day b ~known:b.known p.pu)
+    then Cross_day_check
+    else if k - b.event > c.stale_ms
     then Stale_check
     else (
       match tr.pol with
@@ -314,6 +326,8 @@ let try_trigger tr k =
       let sign = if tr.flow_sum > 0. then 1 else -1 in
       match prior_at tr (k - c.window_ms) with
       | None -> bump tr (fun t -> { t with stale_prior = t.stale_prior + 1 })
+      | Some b0 when not (same_utc_day b0 ~known:b0.known k) ->
+        bump tr (fun t -> { t with cross_day_prior = t.cross_day_prior + 1 })
       | Some b0 ->
         let opp = if sign > 0 then b0.ask else b0.bid in
         let ratio = Float.abs tr.flow_sum /. opp in
@@ -462,6 +476,7 @@ let same_trace (h : H.trace) t =
     | Refilled -> Refilled
     | Misaligned -> Not_aligned
     | Stale_check -> Stale_check
+    | Cross_day_check -> Cross_day_check
     | Expired -> No_book_by_deadline
     | Conflict_dropped -> Cancelled_by_conflict
     | Day_reset _ -> Open_at_end
@@ -496,6 +511,8 @@ let agrees (dt : H.dtally) shocks htraces triggers (tt : trace_tally) =
          triggers
   && dt.ambiguous = tt.ambiguous_blocked + count (is Conflict_dropped) triggers
   && dt.stale_prior = tt.stale_prior
+  && dt.cross_day_prior = tt.cross_day_prior
+  && dt.cross_day_check = count (is Cross_day_check) triggers
   && dt.groups = tt.groups
   && dt.books = tt.books
   && dt.bad_book = tt.bad_book
@@ -1031,6 +1048,7 @@ let shadow_events r =
 
 type expiries =
   { stale_check : int
+  ; cross_day_check : int
   ; expired : int
   ; conflict_dropped : int
   ; day_reset_open : int
@@ -1048,6 +1066,7 @@ let expiries pol r =
   in
   let n o = count (fun t -> t.outcome = o) all in
   { stale_check = n Stale_check
+  ; cross_day_check = n Cross_day_check
   ; expired = n Expired
   ; conflict_dropped = n Conflict_dropped
   ; day_reset_open = n (Day_reset { deadline_passed = false })
