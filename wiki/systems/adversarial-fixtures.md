@@ -1,6 +1,6 @@
-# Generated adversarial fixtures (`pods/ocaml/adversarial/`)
+# Generated adversarial fixtures (`pods/ocaml/adversarial/`, `ingest/ocaml/thirteenf_adversarial/`)
 
-Seeded random inputs that try to break the F3 and IBIT pod libraries from outside. The suites only call each module's public interface; they change none of it. Every value is invented, so no suite reads archive, market or protected-window data.
+Seeded random inputs that try to break the F3, IBIT and 13F libraries from outside. The suites only call each module's public interface; they change none of it. Every value is invented, so no suite reads archive, market or protected-window data.
 
 ## How a suite works
 
@@ -21,5 +21,11 @@ Seeded random inputs that try to break the F3 and IBIT pod libraries from outsid
 | `adv_witness_test` | `Ibit_witness` | permutation of generated legs, planted faults hold, malformed fields |
 | `adv_replay_test` | `Ibit_replay` on random worlds written as hour files | streaming equals batch under random interleaving, damaged and duplicated lines, file and clock errors |
 | `adv_f3_test` | `F3_input` | permuted and faulted rosters, guarded equals float bit for bit, hostile returns, receipt edges |
+| `adv_f3_stress_test` | `F3_stress` | leg and comparison permutation, sign mirror, power-of-two rescaling, padded positions, malformed contracts, extreme legs |
+| `adv_f3_pit_test` | `F3_pit` | permuted and copied archives, latest visible revision wins, revision locality, receipt and window edges |
+| `adv_13f_ingest_test` | `Thirteenf` | row and accession order, repeated rows, truncation and byte damage, hostile fields, date and Eastern clock oracles, `view_at` order |
+| `adv_13f_pairs_test` | `Thirteenf_pairs` | disclosure order, exact copies, mirrored directions, renamed families, `pair` symmetry, brute-force percent check, protected-window second |
+| `adv_13f_family_test` | `Thirteenf_family` | fact order, lookup cache against fresh graphs, union-find components, malformed and protected facts |
+| `adv_13f_reconcile_test` | `Thirteenf_reconcile` | manager, row and mapping order, rescaled shares, waterfall steps against runs, edge share counts |
 
-Run them with `nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune build @adversarial/runtest'`; the `pod-experiments` check runs them too. Mutation leakage, numerical error bounds, reference oracles and Lean proofs have their own workers and are not repeated here.
+Run the pod suites with `nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune build @adversarial/runtest'` (the `pod-experiments` check runs them too) and the 13F suites with `nix develop .#mmingest -c bash -c 'cd ingest/ocaml && dune build @thirteenf_adversarial/runtest'` (the `ingest-ocaml` check runs them). The 13F suites use a small copy of the harness, `Adv13f`, since the ingest code is a separate dune project. Mutation leakage, numerical error bounds, reference oracles and Lean proofs have their own workers and are not repeated here.

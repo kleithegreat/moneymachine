@@ -49,3 +49,13 @@
  (name adv_f3_test)
  (modules adv_f3_test)
  (libraries adv f3_guard f3_input))
+
+(test
+ (name adv_f3_stress_test)
+ (modules adv_f3_stress_test)
+ (libraries adv f3_reset f3_stress))
+
+(test
+ (name adv_f3_pit_test)
+ (modules adv_f3_pit_test)
+ (libraries adv f3_guard f3_input f3_pit))
