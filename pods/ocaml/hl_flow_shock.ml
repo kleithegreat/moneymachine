@@ -562,10 +562,30 @@ let known0 tr =
 
 (* Indexed by (coin, tid), so a tid seen under a second event time is caught too. Per
    index, one copy of each distinct (event time, content), oldest first: the copy known
-   earliest among its exact repeats. *)
-type dedup = (string * int, trade list) Hashtbl.t
+   earliest among its exact repeats. [reuse] holds composite identities documented as
+   distinct fills that share a tid: two of them may coexist under different event times.
+   Nothing else is waived. *)
+type dedup =
+  { copies_of : (string * int, trade list) Hashtbl.t
+  ; reuse : (trade_key, unit) Hashtbl.t
+  }
 
-let new_dedup () : dedup = Hashtbl.create 4096
+let new_dedup ?(reuse = []) () =
+  let r = Hashtbl.create 16 in
+  List.iter (fun k -> Hashtbl.replace r k ()) reuse;
+  { copies_of = Hashtbl.create 4096; reuse = r }
+;;
+
+(* Two distinct copies of one (coin, tid) may coexist only as documented reuse: different
+   event times, both composite identities documented. Same event time with different
+   content is always a conflict. *)
+let clash dd a b =
+  if a.event_ms = b.event_ms
+  then Some Content
+  else if Hashtbl.mem dd.reuse (trade_key a) && Hashtbl.mem dd.reuse (trade_key b)
+  then None
+  else Some Event_time
+;;
 
 type admitted =
   { fresh : trade list
@@ -624,7 +644,7 @@ let admit_trades (dd : dedup) ts =
   and conflicts = ref [] in
   List.iter
     (fun (k, copies) ->
-       let prior = Option.value (Hashtbl.find_opt dd k) ~default:[] in
+       let prior = Option.value (Hashtbl.find_opt dd.copies_of k) ~default:[] in
        let n_prior = List.length prior in
        (* An exact repeat known earlier than the stored copy replaces it; when the stored
           copy came from an earlier batch, the repeat is reported in [earlier]. *)
@@ -645,21 +665,39 @@ let admit_trades (dd : dedup) ts =
            prior
            copies
        in
-       Hashtbl.replace dd k known;
+       Hashtbl.replace dd.copies_of k known;
        let added = List.filteri (fun i _ -> i >= n_prior) known in
-       if added <> []
-       then (
-         match known with
-         | [ _ ] -> fresh := added @ !fresh
+       (* Every clash that involves a newly added copy, by kind. *)
+       let clashes_of x =
+         List.filter_map
+           (fun y -> if y == x then None else Option.map (fun c -> c, y) (clash dd x y))
+           known
+       in
+       let report kind =
+         let involved =
+           List.filter
+             (fun x ->
+                List.exists
+                  (fun a ->
+                     List.exists
+                       (fun (c, y) -> c = kind && (x == a || x == y))
+                       (clashes_of a))
+                  added)
+             known
+         in
+         match involved with
          | first :: _ ->
-           let kind =
-             if List.for_all (fun x -> x.event_ms = first.event_ms) known
-             then Content
-             else Event_time
-           in
-           conflicts := { key = trade_key first; kind; copies = known } :: !conflicts;
-           conflicted := added @ !conflicted
-         | [] -> ()))
+           conflicts := { key = trade_key first; kind; copies = involved } :: !conflicts
+         | [] -> ()
+       in
+       List.iter
+         (fun x ->
+            if clashes_of x = []
+            then fresh := x :: !fresh
+            else conflicted := x :: !conflicted)
+         added;
+       report Content;
+       report Event_time)
     (by_key ts);
   { fresh = take_in_order !fresh ts ~elt:Option.some
   ; conflicted = take_in_order !conflicted ts ~elt:Option.some
@@ -667,12 +705,6 @@ let admit_trades (dd : dedup) ts =
   ; repeats = !repeats
   ; conflicts = List.rev !conflicts
   }
-;;
-
-let replay_check ~explained cs =
-  match List.filter (fun c -> not (List.mem c.key explained)) cs with
-  | [] -> Ok ()
-  | open_ -> Error open_
 ;;
 
 (* ---- Ingest ---- *)
@@ -702,7 +734,7 @@ let new_tally () =
    is passed on too, so the detector (which sees known order) keeps the earliest and the
    read order of sources cannot delay a fill. Conflicting copies are recorded first and
    then passed on, so the detector sees the conflict and can block on it; the replay is
-   invalid unless each conflict is explained ({!replay_check}). *)
+   invalid ({!replay_check}). *)
 let ingest ~coin t ~dedup line =
   t.lines <- t.lines + 1;
   match parse_line ~coin line with
@@ -825,13 +857,17 @@ type summary =
   ; s_spread_bps : float
   }
 
-let usd side = Array.fold_left (fun a l -> a +. (l.lpx *. l.lsz)) 0. side
+(* Depth is the best [keep_levels] (five) levels, as the parser keeps them. *)
+let top side = Array.sub side 0 (min keep_levels (Array.length side))
+let usd side = Array.fold_left (fun a l -> a +. (l.lpx *. l.lsz)) 0. (top side)
 
-(* Every level finite and positive, prices strictly better toward the touch (bids
-   descending, asks ascending). Spec §2.3: a book failing this is not eligible. *)
+(* Spec §2.2-2.3: five levels per side, each finite and positive, prices strictly better
+   toward the touch (bids descending, asks ascending). Levels past the fifth are not
+   used. A book failing this is not eligible. *)
 let valid_side ~better side =
+  let side = top side in
   let ok l = Float.is_finite l.lpx && Float.is_finite l.lsz && l.lpx > 0. && l.lsz > 0. in
-  Array.length side > 0
+  Array.length side = keep_levels
   && Array.for_all ok side
   &&
   let rec ordered i =
@@ -928,7 +964,7 @@ type detector =
     (* no trigger before this: a conflicting duplicate is in the flow window *)
   }
 
-let detector cfg =
+let detector ?(reuse = []) cfg =
   { cfg
   ; t =
       { trades = 0
@@ -957,7 +993,7 @@ let detector cfg =
   ; first_known = None
   ; pending = None
   ; cooldown_until = min_int
-  ; dedup = new_dedup ()
+  ; dedup = new_dedup ~reuse ()
   ; ambiguous_until = min_int
   }
 ;;
@@ -1188,8 +1224,14 @@ let step d r =
 
 let flush d = close_group d
 
-let detect cfg rs =
-  let d = detector cfg in
+let replay_check (it : tally) (dt : dtally) =
+  match it.conflicts @ dt.conflicts with
+  | [] -> Ok ()
+  | cs -> Error cs
+;;
+
+let detect ?reuse cfg rs =
+  let d = detector ?reuse cfg in
   let n_never = List.length (List.filter (fun r -> known_ms ~lag_ms:0 r = None) rs) in
   d.t.never_known <- n_never;
   let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in

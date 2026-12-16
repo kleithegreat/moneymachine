@@ -157,7 +157,12 @@ val trade_key : trade -> trade_key
     them: the earliest known copy of each. *)
 type dedup
 
-val new_dedup : unit -> dedup
+(** [reuse] lists composite identities documented as distinct fills sharing a [tid].
+    Two copies of one coin and [tid] under different event times are both admitted only
+    when both identities are listed; any other second event time is an [Event_time]
+    conflict, and differing content at one identity is always a [Content] conflict.
+    Documentation is applied before admission, so it never waives a conflict. *)
+val new_dedup : ?reuse:trade_key list -> unit -> dedup
 
 type admitted =
   { fresh : trade list (** first copy of a new identity whose copies all agree *)
@@ -175,13 +180,6 @@ type admitted =
     order; conflicts are recorded in [dedup] before any copy is dropped by a caller. *)
 val admit_trades : dedup -> trade list -> admitted
 
-(** Phase 2 spec §3.4 (Gate 1A): a replay is valid only with no unexplained conflicting
-    duplicate. [Error] lists every conflict whose key is not in [explained]. *)
-val replay_check
-  :  explained:trade_key list
-  -> conflict list
-  -> (unit, conflict list) result
-
 (** {1 Ingest tally} *)
 
 type tally =
@@ -192,7 +190,7 @@ type tally =
   ; mutable ignored : int
   ; mutable dup_tid : int (** copies matching a fill already passed on, dropped *)
   ; mutable conflicts : conflict list
-    (** recorded before passing on: any unexplained entry invalidates the replay *)
+    (** recorded before passing on: any entry invalidates the replay ({!replay_check}) *)
   }
 
 val new_tally : unit -> tally
@@ -244,8 +242,9 @@ type dtally =
   ; mutable never_known : int
   ; mutable out_of_order : int (** known earlier than an already-fed record: dropped *)
   ; mutable bad_book : int
-    (** empty side, crossed, or a level that is not finite and positive or out of price
-        order: dropped, so never a prior or a confirmation *)
+    (** fewer than five levels on a side, crossed, or one of the best five levels not
+        finite and positive or out of price order: dropped, so never a prior or a
+        confirmation *)
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
@@ -262,8 +261,7 @@ type dtally =
     (** flow passed [min_usd] while a conflicting duplicate was inside the window, or a
         conflict dropped a pending trigger *)
   ; mutable conflicts : conflict list
-    (** recorded before dropping: any unexplained entry invalidates the replay
-        ({!replay_check}) *)
+    (** recorded before dropping: any entry invalidates the replay ({!replay_check}) *)
   }
 
 (** A streaming detector. Records are evaluated per {e known-time group}: all records with
@@ -285,7 +283,8 @@ type dtally =
     the detector (the spec resets daily). Phase 2 spec §2.1-2.3. *)
 type detector
 
-val detector : config -> detector
+(** [reuse] as in {!new_dedup}. *)
+val detector : ?reuse:trade_key list -> config -> detector
 
 (** Feed one record, in nondecreasing known order. A record known later than the open group
     completes it; the result is the shock that group confirmed, if any (its [decision_ms]
@@ -302,7 +301,12 @@ val flush : detector -> shock option
 val dtally : detector -> dtally
 
 (** [order_by_known], [step] over all records, then [flush]. *)
-val detect : config -> record list -> shock list * dtally
+val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
+
+(** Phase 2 spec §3.4 (Gate 1A): a replay is valid only with no conflicting duplicate in
+    either the ingest tally or the detector tally. [Error] lists them all, ingest first.
+    Documented reuse is resolved before admission ({!new_dedup}), never here. *)
+val replay_check : tally -> dtally -> (unit, conflict list) result
 
 (** {1 Sessions and cadence} *)
 

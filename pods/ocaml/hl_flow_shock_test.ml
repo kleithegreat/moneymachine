@@ -391,12 +391,8 @@ let () =
        && b.tsource = Archive_fills
      | _ -> false);
   check
-    "replay check: an unexplained conflict invalidates, an explained one does not"
-    (Result.is_error (replay_check ~explained:[] tl.conflicts)
-     && replay_check
-          ~explained:[ { kcoin = "BTC"; kevent_ms = t0; ktid = 900 } ]
-          tl.conflicts
-        = Ok ());
+    "replay check: a conflict in the ingest tally alone invalidates"
+    (Result.is_error (replay_check tl (snd (detect default_config []))));
   check
     "ingest: the same tid at another event time is a conflict, reported and passed on"
     (let tl = new_tally () in
@@ -442,13 +438,20 @@ let () =
 
 (* ---- Detector ---- *)
 
+(* Five levels from [px0], [step] apart, splitting [usd] equally. *)
+let five px0 step usd =
+  Array.init 5 (fun i ->
+    let lpx = px0 +. (float_of_int i *. step) in
+    { lpx; lsz = usd /. 5. /. lpx })
+;;
+
 let mk_book ?(rcv = 50) ev ~bid_usd ~ask_usd =
   Book
     { bcoin = "BTC"
     ; bevent_ms = ev
     ; breceipt_ms = Some (ev + rcv)
-    ; bids = [| { lpx = 99.; lsz = bid_usd /. 99. } |]
-    ; asks = [| { lpx = 101.; lsz = ask_usd /. 101. } |]
+    ; bids = five 99. (-1.) bid_usd
+    ; asks = five 101. 1. ask_usd
     ; bsource = Archive_book
     }
 ;;
@@ -921,9 +924,7 @@ let via_ingest lines =
   let trades = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
   let rs = block_case [] in
   let shocks, t = detect p2 ((List.hd rs :: trades) @ List.tl rs) in
-  ( shocks
-  , Result.is_ok (replay_check ~explained:[] tl.conflicts)
-    && Result.is_ok (replay_check ~explained:[] t.conflicts) )
+  shocks, Result.is_ok (replay_check tl t)
 ;;
 
 let () =
@@ -1019,7 +1020,7 @@ let () =
           && t = t'
           && t.dup_conflict = 2
           && List.length t.conflicts = 1
-          && Result.is_error (replay_check ~explained:[] t.conflicts)))
+          && Result.is_error (replay_check (new_tally ()) t)))
     [ "buy first", [ buy; sell ]; "sell first", [ sell; buy ] ];
   let early = with_tid 7 (mk_trade ~rcv:21 (u - 21) Buy 3.1e6) in
   List.iter
@@ -1058,7 +1059,8 @@ let () =
      | _ -> false)
 ;;
 
-(* Invalid levels (spec §2.3): every level finite and positive, prices in order. *)
+(* Invalid levels (spec §2.2-2.3): five levels per side, each finite and positive,
+   prices in order. *)
 let raw_book ev bids asks =
   Book
     { bcoin = "BTC"
@@ -1071,18 +1073,22 @@ let raw_book ev bids asks =
 ;;
 
 let () =
-  let good_bids = [ 99., 1000.; 98., 500. ]
-  and good_asks = [ 101., 1000.; 102., 500. ] in
+  let good_bids = [ 99., 1000.; 98., 500.; 97., 500.; 96., 500.; 95., 500. ]
+  and good_asks = [ 101., 1000.; 102., 500.; 103., 500.; 104., 500.; 105., 500. ] in
+  let set i lv l = List.mapi (fun j x -> if j = i then lv else x) l in
   let bad =
-    [ "negative size", [ 99., 2000.; 98., -500. ], good_asks
-    ; "zero size", [ 99., 1000.; 98., 0. ], good_asks
-    ; "nan price", good_bids, [ 101., 1000.; Float.nan, 500. ]
-    ; "infinite size", good_bids, [ 101., Float.infinity ]
-    ; "bids out of order", [ 98., 500.; 99., 1000. ], good_asks
-    ; "asks out of order", good_bids, [ 102., 500.; 101., 1000. ]
-    ; "repeated price level", [ 99., 1000.; 99., 500. ], good_asks
-    ; "crossed", [ 101.5, 1000. ], good_asks
+    [ "negative size", set 1 (98., -500.) good_bids, good_asks
+    ; "zero size", set 4 (95., 0.) good_bids, good_asks
+    ; "nan price", good_bids, set 1 (Float.nan, 500.) good_asks
+    ; "infinite size", good_bids, set 0 (101., Float.infinity) good_asks
+    ; "bids out of order", set 1 (99.5, 500.) good_bids, good_asks
+    ; "asks out of order", good_bids, set 3 (102.5, 500.) good_asks
+    ; "repeated price level", set 1 (99., 500.) good_bids, good_asks
+    ; "crossed", List.map (fun (px, sz) -> px +. 2.5, sz) good_bids, good_asks
     ; "empty side", good_bids, []
+    ; "one level per side", [ 99., 1000. ], [ 101., 1000. ]
+    ; "four bid levels", List.filteri (fun j _ -> j < 4) good_bids, good_asks
+    ; "four ask levels", good_bids, List.filteri (fun j _ -> j < 4) good_asks
     ]
   in
   List.iter
@@ -1096,10 +1102,40 @@ let () =
   let d = detector p2 in
   ignore (step d (raw_book t0 good_bids good_asks));
   ignore (flush d);
-  check "valid two-level book accepted" ((dtally d).bad_book = 0);
+  check "valid five-level book accepted" ((dtally d).bad_book = 0);
+  (* A sixth level is outside the best five: not validated and not counted as depth, as
+     the parser would have dropped it. *)
+  let sixth = good_bids @ [ 94., -1. ] in
+  let prior_with ~bids =
+    detect
+      p2
+      [ raw_book
+          (u - 60_000)
+          bids
+          [ 101., 1e5 /. 101. /. 5.; 102., 1.; 103., 1.; 104., 1.; 105., 1. ]
+      ; mk_trade ~rcv:20 (u - 20) Sell 3.1e6
+      ]
+  in
+  check
+    "a bad sixth level is ignored"
+    (let d = detector p2 in
+     ignore (step d (raw_book t0 sixth good_asks));
+     ignore (flush d);
+     (dtally d).bad_book = 0);
+  check
+    "depth counts only the best five levels"
+    (let thin = Array.to_list (Array.map (fun l -> l.lpx, l.lsz) (five 99. (-1.) 1e5)) in
+     let _, t1 = prior_with ~bids:thin
+     and _, t2 = prior_with ~bids:(thin @ [ 94., 1e9 ]) in
+     t1.candidates = 1 && t2.candidates = 1);
   (* An invalid book is skipped, not taken as the definitive check: the next valid book
      inside the deadline confirms. *)
-  let thin_invalid = raw_book (u + 10_000) [ 99., 1e5 /. 99.; 98., -1. ] [ 101., 10. ] in
+  let thin_invalid =
+    raw_book
+      (u + 10_000)
+      [ 99., 1e4 /. 99.; 98., -1.; 97., 1.; 96., 1.; 95., 1. ]
+      [ 101., 10.; 102., 1.; 103., 1.; 104., 1.; 105., 1. ]
+  in
   let shocks, t =
     detect
       p2
@@ -1117,7 +1153,10 @@ let () =
     detect
       p2
       [ mk_book ~rcv:0 (u - 66_000) ~bid_usd:1e5 ~ask_usd:1e5
-      ; raw_book (u - 60_000) [ 99., 1000.; 99.5, 1. ] [ 101., 990. ]
+      ; raw_book
+          (u - 60_000)
+          [ 99., 1000.; 99.5, 1.; 97., 1.; 96., 1.; 95., 1. ]
+          [ 101., 990.; 102., 1.; 103., 1.; 104., 1.; 105., 1. ]
       ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
       ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
       ]
@@ -1127,6 +1166,158 @@ let () =
     (match shocks with
      | [ s ] -> close s.opp_prior_usd 1e5 && t.bad_book = 1
      | _ -> false)
+;;
+
+(* ---- Round-3 review regressions (each reproduced on a82da9e) ---- *)
+let () =
+  (* (a) One level per side passes every threshold but is not a five-level book. *)
+  let one ev bid ask =
+    Book
+      { bcoin = "BTC"
+      ; bevent_ms = ev
+      ; breceipt_ms = Some ev
+      ; bids = [| { lpx = 99.; lsz = bid /. 99. } |]
+      ; asks = [| { lpx = 101.; lsz = ask /. 101. } |]
+      ; bsource = Archive_book
+      }
+  in
+  let shocks, t =
+    detect
+      p2
+      [ one (u - 60_000) 1e5 1e5
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; one (u + 10_000) 1e5 5e4
+      ]
+  in
+  check "one level per side gives no shock" (shocks = [] && t.bad_book = 2);
+  (* (b) Documented tid reuse is resolved by composite identity before admission. *)
+  let tr ?(tid = 4242) ev side =
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = 16_000.
+    ; aggressor = side
+    ; event_ms = ev
+    ; receipt_ms = Some u
+    ; tid
+    ; tsource = Archive_fills
+    }
+  in
+  let e1 = u - 40
+  and e2 = u - 20 in
+  let reuse = [ trade_key (tr e1 Buy); trade_key (tr e2 Buy) ] in
+  let dd = new_dedup ~reuse () in
+  let a1 = admit_trades dd [ tr e1 Buy; tr e2 Buy ] in
+  check
+    "documented reuse: both composite identities admitted, no conflict"
+    (List.length a1.fresh = 2 && a1.conflicts = []);
+  let a2 = admit_trades dd [ tr e1 Sell ] in
+  check
+    "documented reuse never waives a conflicting aggressor"
+    (a2.fresh = []
+     &&
+     match a2.conflicts with
+     | [ { kind = Content; key; _ } ] -> key = trade_key (tr e1 Buy)
+     | _ -> false);
+  let a3 = admit_trades dd [ tr (u - 30) Buy ] in
+  check
+    "documented reuse never waives an undocumented event time"
+    (a3.fresh = []
+     &&
+     match a3.conflicts with
+     | [ { kind = Event_time; _ } ] -> true
+     | _ -> false);
+  let half = new_dedup ~reuse:[ trade_key (tr e1 Buy) ] () in
+  check
+    "reuse needs both composite identities documented"
+    (let a = admit_trades half [ tr e1 Buy; tr e2 Buy ] in
+     a.fresh = []
+     &&
+     match a.conflicts with
+     | [ { kind = Event_time; _ } ] -> true
+     | _ -> false);
+  (* The documented fills are recovered as flow: $1.6M + $1.6M is a $3.2M buy. *)
+  let rs = block_case [] in
+  let with_fills ts = (List.hd rs :: List.map (fun t -> Trade t) ts) @ List.tl rs in
+  let shocks, t = detect ~reuse p2 (with_fills [ tr e2 Buy; tr e1 Buy ]) in
+  check
+    "documented reuse: both fills count toward the flow"
+    (t.conflicts = []
+     &&
+     match shocks with
+     | [ s ] -> close s.signed_usd 3.2e6
+     | _ -> false);
+  let shocks, t = detect p2 (with_fills [ tr e1 Buy; tr e2 Buy ]) in
+  check
+    "undocumented reuse: a conflict, no shock"
+    (shocks = [] && List.length t.conflicts = 1);
+  (* Through the parser and ingest, then the detector: both tallies are checked. *)
+  let line ?(local = u - 1) evs = fills_line ~local ~block:(u - 50) evs in
+  let leg t side = hl_fill ~t side "100000.0" "16.0" 4242 in
+  let pipeline lines =
+    let tl = new_tally () in
+    let dedup = new_dedup ~reuse () in
+    let trades = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
+    let shocks, t = detect ~reuse p2 ((List.hd rs :: trades) @ List.tl rs) in
+    shocks, tl, t
+  in
+  let shocks, tl, t = pipeline [ line [ leg e1 "B"; leg e2 "B" ] ] in
+  check
+    "ingest + detector, documented reuse: buy recovered, replay valid"
+    (List.length shocks = 1 && replay_check tl t = Ok ());
+  let shocks, tl, t =
+    pipeline [ line [ leg e1 "B"; leg e2 "B" ]; line ~local:(u + 999) [ leg e1 "A" ] ]
+  in
+  check
+    "ingest + detector, conflicting aggressor after documented reuse: both tallies report"
+    (shocks = []
+     && List.length tl.conflicts = 1
+     && List.length t.conflicts = 1
+     &&
+     match replay_check tl t with
+     | Error [ _; _ ] -> true
+     | _ -> false);
+  check
+    "replay check reads the detector tally too"
+    (Result.is_error (replay_check (new_tally ()) t))
+;;
+
+(* A pending check or expiry is resolved before a new trigger in the same millisecond. *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let refill_and_trigger =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_trade ~rcv:20 (u + 9_980) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 20_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ]
+  in
+  let shocks, t = detect p2 refill_and_trigger in
+  check
+    "same ms: the pending check refills first, then a new trigger is considered"
+    (shocks = [] && t.refilled = 2 && t.candidates = 2 && t.no_check_book = 0);
+  let expire_and_trigger =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6; mk_trade ~rcv:20 (u + 15_981) Buy 3.1e6 ]
+  in
+  let _, t = detect p2 expire_and_trigger in
+  check
+    "same ms: an expired pending is counted first, then a new trigger is considered"
+    (t.no_check_book = 1 && t.candidates = 2);
+  let confirm_and_trigger =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ; mk_trade ~rcv:20 (u + 9_980) Buy 3.1e6
+      ]
+  in
+  let shocks, t = detect p2 confirm_and_trigger in
+  check
+    "same ms: a confirmed shock starts the cooldown before the new trades"
+    (List.length shocks = 1 && t.candidates = 1)
 ;;
 
 (* ---- Sessions and cadence ---- *)
