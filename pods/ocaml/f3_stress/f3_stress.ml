@@ -343,7 +343,13 @@ let issues sel legs =
          (fun k' c' ->
             if k' < k && c' = c then add (Duplicate_comparison c);
             if k' < k && c'.above = c.below && c'.below = c.above && c.above <> c.below
-            then add (Contradictory_comparison c))
+            then
+              (* Name the pair canonically, so the report does not depend
+                 on which of the two comes first in the contract. *)
+              add
+                (Contradictory_comparison
+                   (min (c.above, c.below) (c'.above, c'.below)
+                    |> fun (above, below) -> { above; below })))
          sel.comparisons)
     sel.comparisons;
   Option.iter
