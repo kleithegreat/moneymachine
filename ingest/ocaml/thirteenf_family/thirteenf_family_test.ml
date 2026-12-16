@@ -731,6 +731,59 @@ let test_review () =
      | exception Invalid_argument _ -> true)
 ;;
 
+(* The per-decision lookup PR 23 asks at every instant: a link documented later never changes an earlier
+   answer, in whatever order the instants are asked. *)
+let test_label_lookup () =
+  let facts =
+    [ shared ~known:(pt (day 1)) "s1" a b
+    ; shared ~from:(day 0) ~known:(pt (day 40)) "late" b c
+    ]
+  in
+  let lookup = label_lookup (build facts) in
+  let decide t = lookup ~known_at:t c, lookup ~known_at:t b in
+  expect
+    "lookup: later-documented link absent at the earlier decision"
+    (decide (day 10) = (Label c, Label a));
+  expect "lookup: present once documented" (decide (day 40) = (Label a, Label a));
+  expect
+    "lookup: earlier decision asked after a later one is unchanged"
+    (decide (day 10) = (Label c, Label a));
+  let without_late = label_lookup (build [ List.hd facts ]) in
+  expect
+    "lookup: same answers as a graph that never had the later link"
+    (lookup ~known_at:(day 39) c = without_late ~known_at:(day 39) c);
+  expect
+    "lookup: ambiguous family is unlabeled"
+    (let g =
+       build
+         [ fact "o1" (Other_manager { filer = d; other = Ref_id (File_number, "028-1") })
+         ]
+     in
+     match label_lookup g ~known_at:(day 2) d with
+     | Unlabeled (Ambiguous _) -> true
+     | _ -> false);
+  (* Agreement with family_at at shuffled instants on generated graphs. *)
+  let ok = ref true in
+  for _ = 1 to 50 do
+    let g =
+      build
+        (List.init (5 + rand 20) (fun i -> random_fact i ~t_min:(day 0) ~t_max:(day 50)))
+    in
+    let lookup = label_lookup g in
+    for _ = 1 to 30 do
+      let t = day (rand 55) in
+      let x = List.nth universe (rand (List.length universe)) in
+      let expected =
+        match family_at g ~known_at:t x with
+        | Assigned m -> Label m.label
+        | f -> Unlabeled f
+      in
+      if lookup ~known_at:t x <> expected then ok := false
+    done
+  done;
+  expect "lookup: agrees with family_at at random instants" !ok
+;;
+
 let test_json () =
   let g = build [ shared "s1" a b ] in
   expect
@@ -758,6 +811,7 @@ let () =
   test_load ();
   test_cli ();
   test_review ();
+  test_label_lookup ();
   test_json ();
   finish ()
 ;;
