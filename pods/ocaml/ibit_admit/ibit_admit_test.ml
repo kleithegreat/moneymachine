@@ -139,7 +139,17 @@ let test_close () =
     (not (fits_before_close ~close_ms:half (at mon 12 48 0 0)));
   check
     "12:47:54.999 decision against a 13:00 close fits"
-    (fits_before_close ~close_ms:half (at mon 12 47 54 999))
+    (fits_before_close ~close_ms:half (at mon 12 47 54 999));
+  (* PR 43 finding: [d + span] wrapped negative near [max_int] and passed. *)
+  check
+    "decision near max_int refused"
+    (not (fits_before_close ~close_ms:close (max_int - 1000)));
+  check "max_int decision refused" (not (fits_before_close ~close_ms:close max_int));
+  check "max_int close admits a real decision" (fits_before_close ~close_ms:max_int d_eq);
+  check "min_int close refuses" (not (fits_before_close ~close_ms:min_int d_eq));
+  check
+    "close near min_int refuses min_int"
+    (not (fits_before_close ~close_ms:(min_int + 10) min_int))
 ;;
 
 let test_overlap () =
