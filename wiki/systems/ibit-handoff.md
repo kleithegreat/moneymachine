@@ -132,7 +132,7 @@ Freeze this manifest before any target join. The join must call `Ibit_manifest.v
 
 - **Two reads:** the run reads each hour file once, and reads the fill files of registered sessions a second time to build each session's taker tape. A second read that differs from the first stops the run.
 - **Replay memory:** the replay holds one hour of lines, plus records known after their hour.
-- **Witness memory:** the witness holds every leg of the chosen coin in memory, so peak memory grows linearly with the archive's fill count. It has not been measured. Run one week first under `/usr/bin/time -v` and read the peak resident size before a full run.
+- **Witness memory:** the witness holds every leg of the chosen coin in memory, so peak memory grows linearly with the archive's fill count. It has not been measured. Run one week first under `/usr/bin/time -v` and read the peak resident size before a full run. The [witness memory plan](ibit-witness-memory.md) gives the command, the decision rule and a streaming design.
 - **Session memory:** each session's tape and grid points are held while that session is matched. Grid points for the B0 and B1 policies are kept for the whole run.
 - **No resume:** the tool keeps no state between runs and has no checkpoint. Every invocation first deletes `report.json` and `manifest.txt` (and their `.tmp` files) in `--out`. Outputs are renamed into place only after the run finishes, manifest first. An interrupted run therefore leaves no report. Rerun the same command; identical inputs and flags give byte-identical outputs.
 
