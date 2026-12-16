@@ -188,10 +188,21 @@ type label =
     ([valid_at = known_at]), for a caller that asks at every decision instant, as [Thirteenf_pairs.families]
     does at 1c3c65e. It reads only facts certainly known by [known_at], so a link documented later never changes
     an earlier answer, whatever order the instants are asked in. Adapting it to [Thirteenf_pairs.families] is one
-    match: [Label l -> Family l], [Unlabeled _ -> Unlabeled]; it never answers [Conflicting]. It keeps the snapshot
-    of the last instant asked, so asking many CIKs at one instant costs one pass over the facts. Raises
+    match: [Label l -> Family l], [Unlabeled _ -> Unlabeled]; it never answers [Conflicting]. Instants between
+    consecutive fact times (an epoch) have the same answers, so it reads the facts once per epoch asked, in any
+    order, and keeps for each such epoch only the CIKs whose answer is not their own CIK as label: memory grows
+    with the epochs asked times the CIKs in multi-CIK or unlabeled families. Raises
     [Invalid_argument] for a malformed CIK and {!Thirteenf.Fatal} for an instant in the protected window. *)
 val label_lookup : t -> known_at:int -> string -> label
+
+(** Every instant at which a {!label_lookup} answer can change from [Label] to [Unlabeled] or to another label,
+    sorted: each fact's certain known time ([known.hi]), its valid bounds and an end's time. Between two
+    consecutive instants (from one, inclusive, to the next, exclusive) every CIK's label is the same, because a
+    family's members, issues and errors read the instant only through comparisons with these times. A fact's
+    earliest possible known time ([known.lo]) is left out: it changes only what is listed as possibly known,
+    which an [Unlabeled] answer carries but a label never depends on. For [Thirteenf_pairs.build]'s
+    [?family_changes]. *)
+val label_change_instants : t -> int list
 
 (** Labels for [Thirteenf_pairs.build]'s [~families]: every CIK of [ciks] (ten digits, a filer universe the caller
     chooses) with an {!Assigned} family gets its label; every other one is returned with its family, never labeled.
