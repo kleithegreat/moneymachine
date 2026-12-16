@@ -62,8 +62,18 @@ let cfg
 (* CIK n is family "F<n>" unless overridden. *)
 let fams ciks = List.map (fun n -> Printf.sprintf "%010d" n, Printf.sprintf "F%d" n) ciks
 
+(* Every fixture is built twice: answering at each instant (exact for any lookup) and with [~family_changes:[]]
+   (the snapshot never changes). The two must agree exactly; the count of disagreements is checked at the end. *)
+let builds = ref 0
+let disagreements = ref 0
+
 let build ?(families = fams (List.init 50 succ)) c ds =
-  P.build c ~families:(P.families_known_since ~known_at:min_int families) (List.concat ds)
+  let f = P.families_known_since ~known_at:min_int families in
+  let exact = P.build c ~families:f (List.concat ds) in
+  let fast = P.build ~family_changes:[] c ~families:f (List.concat ds) in
+  incr builds;
+  if exact <> fast then incr disagreements;
+  exact
 ;;
 
 let only (b : P.built) =
@@ -1200,6 +1210,82 @@ let () =
     (P.consistent_numerators ~percent:"999999.999999999" ~denominator:10_000_000 = []);
   invalid "denominator above ten million refused" (fun () ->
     P.consistent_numerators ~percent:"50" ~denominator:10_000_001);
+  (* --- One issuer with many filers is not quadratic (perf review, PR 46). --------------------------------- *)
+  let many n =
+    List.init n (fun i -> one ~cik:(i + 1) (et "2025-02-03" 10 + (30 * i)) P.Increase)
+  in
+  let calls = ref 0 in
+  let counting : P.families =
+    fun ~known_at:_ c ->
+    incr calls;
+    P.Family c
+  in
+  let many_cfg =
+    cfg ~threshold:2 ~from:(et "2025-02-01" 0) ~until:(et "2025-03-31" 0) ()
+  in
+  let big = 4000 in
+  calls := 0;
+  let b_fast =
+    P.build ~family_changes:[] many_cfg ~families:counting (List.concat (many big))
+  in
+  expect
+    "4,000 filers of one issuer: the decision is the second filing"
+    (match only b_fast with
+     | Some e ->
+       e.decided_at = et "2025-02-03" 10 + 30
+       && e.breadth.up = 2
+       && not (has P.Later_crossing_suppressed e)
+     | None -> false);
+  expect
+    (Printf.sprintf
+       "4,000 filers: lookups grow linearly (%d asked, at most 3 per filing)"
+       !calls)
+    (!calls <= 3 * big);
+  (* The exact path asks every known filing at every instant; on 300 filers both paths agree exactly. *)
+  let small = List.concat (many 300) in
+  calls := 0;
+  let b_exact = P.build many_cfg ~families:counting small in
+  let exact_calls = !calls in
+  calls := 0;
+  let b_small = P.build ~family_changes:[] many_cfg ~families:counting small in
+  expect
+    (Printf.sprintf
+       "300 filers: same result, %d lookups exact vs %d with no changes"
+       exact_calls
+       !calls)
+    (b_exact = b_small && exact_calls > 100 * !calls);
+  (* A family change between filings: listing its instant gives the exact answer; answers are reused only
+     within a stretch and never moved earlier. *)
+  let tchange = tb + 3600 in
+  expect
+    "a listed change instant gives the same result as asking at every instant"
+    (P.build
+       ~family_changes:[ tchange ]
+       (cfg ())
+       ~families:split_late
+       (List.concat pit_input)
+     = pit split_late pit_input
+     && P.build
+          ~family_changes:[ et "2025-02-13" 10 ]
+          (cfg ())
+          ~families:(linked ~t_link:(et "2025-02-13" 10))
+          (List.concat pit_input)
+        = after
+     && P.build
+          ~family_changes:[ et "2025-02-11" 9 ]
+          (cfg ())
+          ~families:(linked ~t_link:(et "2025-02-11" 9))
+          (List.concat pit_input)
+        = pit (linked ~t_link:(et "2025-02-11" 9)) pit_input);
+  expect
+    "an unlisted change leaves the earlier answer in use: stale, never a later link"
+    (decided
+       (P.build
+          ~family_changes:[]
+          (cfg ())
+          ~families:(linked ~t_link:(et "2025-02-11" 9))
+          (List.concat pit_input))
+     = Some tb);
   (* --- Refusals. ----------------------------------------------------------------------------------------- *)
   fatal "protected filing date refused" (fun () ->
     build (cfg ()) [ one ~fd:"2026-11-01" ~cik:1 t0 P.Increase ]);
@@ -1217,5 +1303,8 @@ let () =
       [ one ~cik:1 t0 P.Increase
       ; [ dis { (sub ~cik:2 t0) with T.period = "2024-09-30" } P.Increase ]
       ]);
+  expect
+    (Printf.sprintf "both paths agree on every fixture (%d builds)" !builds)
+    (!disagreements = 0 && !builds > 50);
   finish ()
 ;;
