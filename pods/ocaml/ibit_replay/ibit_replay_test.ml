@@ -484,24 +484,24 @@ let () =
 
 (* Exact depths: asks 99,998..100,002 at size 1 are $500,000; at 79,998..80,002 they are
    $400,000, exactly 0.80 of it in floating point; 79,997..80,001 is $399,995. *)
-let shadow_episode u ask0 =
+let shadow_episode ?(sz = 1.) ?(btc = 85.) u ask0 =
   let prior =
     book_line
       ~e:(u - 65_000)
       ~k:(u - 61_000)
       (ladder 99_997. (-1.) 10.)
-      (ladder 99_998. 1. 1.)
+      (ladder 99_998. 1. sz)
   in
   let chk =
     book_line
       ~e:(u + 10_500)
       ~k:(u + 11_000)
       (ladder (ask0 -. 1.) (-1.) 10.)
-      (ladder ask0 1. 1.)
+      (ladder ask0 1. sz)
   in
   [ book ~e:(u - 120_000) ~k:(u - 119_950) ~bid:1. ~ask:1. ()
   ; prior
-  ; fills ~k:u ~e:(u - 30) [ "B", 85., next_tid (), 100_000. ]
+  ; fills ~k:u ~e:(u - 30) [ "B", btc, next_tid (), 100_000. ]
   ; chk
   ]
 ;;
@@ -527,6 +527,27 @@ let () =
   check
     "shadow: just below 0.80 is S in both"
     (outcomes (shadow r) = [ Event S ] && n_signals r = 1)
+;;
+
+(* Decimal 0.80 that float sums put a hair below the bound: at size 2.3 the prior's asks
+   are $1,150,000 and the check's $920,000 in decimals, but the check sums to
+   919,999.99999999988 < 0.80 x 1,150,000. Like PR 19, both traces treat it as on the
+   bound: refilled, and R in the shadow. *)
+let () =
+  let fold a =
+    List.fold_left (fun acc (px, sz) -> acc +. (px *. sz)) 0. (ladder a 1. 2.3)
+  in
+  check
+    "exactness: at size 2.3 the decimal 0.80 check sums below 0.80 x prior"
+    (fold 79_998. < 0.80 *. fold 99_998.);
+  let u = at slow_day 18 0 0 in
+  let r = run_batch (shadow_episode ~sz:2.3 ~btc:200. u 79_998.) in
+  check
+    "shadow: decimal 0.80 within float rounding is refilled and R, detector agrees"
+    (valid r
+     && outcomes (triggers r) = [ Refilled ]
+     && outcomes (shadow r) = [ Event R ]
+     && n_signals r = 0)
 ;;
 
 let () =

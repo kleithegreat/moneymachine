@@ -1070,12 +1070,24 @@ let prior d p =
     if s.s_known <= p && p - s.s_event <= d.cfg.stale_ms then Some s else None)
 ;;
 
+(* [flow_sum] is always the left fold, oldest first, of the entries still in the window.
+   Subtracting an evicted entry would leave its rounding residue in the sum, so a trade
+   that has left the window could still move the [min_usd] gate; refolding makes the sum
+   depend only on the window's contents. Pushing a new entry onto that fold keeps the
+   invariant. *)
 let evict_flow d k =
+  let dropped = ref false in
   while Fifo.length d.flow > 0 && fst (Fifo.get d.flow 0) <= k - d.cfg.window_ms do
-    d.flow_sum <- d.flow_sum -. snd (Fifo.get d.flow 0);
-    Fifo.drop d.flow
+    Fifo.drop d.flow;
+    dropped := true
   done;
-  if Fifo.length d.flow = 0 then d.flow_sum <- 0.
+  if !dropped
+  then (
+    let sum = ref 0. in
+    for i = 0 to Fifo.length d.flow - 1 do
+      sum := !sum +. snd (Fifo.get d.flow i)
+    done;
+    d.flow_sum <- !sum)
 ;;
 
 let maybe_trigger d k =
@@ -1116,6 +1128,17 @@ let maybe_trigger d k =
              }))
 ;;
 
+(* Depth inputs are decimal exchange quantities and the spec's 0.80 boundary is decimal,
+   but the float sums carry rounding of order [epsilon_float] relative. A check depth
+   within that rounding of [refill_frac * prior] is the boundary itself, which the spec's
+   strict [<] puts in [refilled]. The band is float precision, not a tuned threshold. *)
+let refill_tie_rel = 64. *. epsilon_float
+
+let depleted c ~opp ~prior =
+  let bound = c.refill_frac *. prior in
+  opp < bound && bound -. opp > refill_tie_rel *. Float.abs bound
+;;
+
 let resolve d k s =
   let c = d.cfg in
   match d.pending with
@@ -1136,7 +1159,7 @@ let resolve d k s =
         if p.p_sign > 0 then s.ask_usd, s.bid_usd else s.bid_usd, s.ask_usd
       in
       let imb = (same -. opp) /. (same +. opp) in
-      if not (opp < c.refill_frac *. p.p_opp_prior)
+      if not (depleted c ~opp ~prior:p.p_opp_prior)
       then (
         d.t.refilled <- d.t.refilled + 1;
         note d p ~check:s Refilled;
