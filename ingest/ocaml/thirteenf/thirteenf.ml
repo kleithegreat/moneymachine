@@ -735,50 +735,97 @@ let contextual_flags subs =
        let k = s.cik, s.period in
        Hashtbl.replace groups k (s :: Option.value ~default:[] (Hashtbl.find_opt groups k)))
     subs;
+  (* Within one CIK and period. Each check asks whether some other filing of the group meets a bound, so it is
+     answered from the extreme values of the other filings: sorted for ties, the two least per class otherwise.
+     Comparing every pair was quadratic in the group (wiki/systems/thirteenf-scale.md). Positions stand for
+     accessions, which are unique among loaded submissions. *)
   Hashtbl.iter
     (fun _ group ->
-       List.iter
-         (fun s ->
-            let not_later o =
-              o.accession <> s.accession
-              && compare_availability o.availability s.availability <> After
+       let a = Array.of_list group in
+       let n = Array.length a in
+       let lo i = a.(i).availability.lo
+       and hi i = a.(i).availability.hi in
+       (* Availability_tie: another filing neither certainly before nor certainly after, i.e. with lo <= this hi
+          and hi >= this lo. Sorted by lo, the candidates are a prefix; keep the two largest hi of each prefix. *)
+       let order = Array.init n Fun.id in
+       Array.stable_sort (fun i j -> compare (lo i) (lo j)) order;
+       let best = Array.make n (-1)
+       and second = Array.make n (-1) in
+       for k = 0 to n - 1 do
+         let p = order.(k) in
+         let b, s = if k = 0 then -1, -1 else best.(k - 1), second.(k - 1) in
+         if b < 0 || hi p > hi b
+         then (
+           best.(k) <- p;
+           second.(k) <- b)
+         else if s < 0 || hi p > hi s
+         then (
+           best.(k) <- b;
+           second.(k) <- p)
+         else (
+           best.(k) <- b;
+           second.(k) <- s)
+       done;
+       let upto x =
+         (* how many filings have lo <= x *)
+         let rec go l h =
+           if l >= h
+           then l
+           else (
+             let m = (l + h) / 2 in
+             if lo order.(m) <= x then go (m + 1) h else go l m)
+         in
+         go 0 n
+       in
+       let tied i =
+         let c = upto (hi i) in
+         c > 0
+         &&
+         let o = if best.(c - 1) <> i then best.(c - 1) else second.(c - 1) in
+         o >= 0 && hi o >= lo i
+       in
+       (* The two least lo per class (None for originals, Some k for amendments numbered k), for "another such filing not
+          certainly later", and the least hi of the originals, for "an original certainly earlier". *)
+       let least = Hashtbl.create 16 in
+       let min_original_hi = ref max_int in
+       Array.iteri
+         (fun i s ->
+            let key =
+              match s.amendment with
+              | Original ->
+                min_original_hi := min !min_original_hi (hi i);
+                Some None
+              | Amendment { number = Some k; _ } -> Some (Some k)
+              | Amendment { number = None; _ } -> None
             in
-            let certainly_earlier o =
-              compare_availability o.availability s.availability = Before
-            in
-            if
-              List.exists
-                (fun o ->
-                   o.accession <> s.accession
-                   &&
-                   match compare_availability o.availability s.availability with
-                   | Tie | Unordered -> true
-                   | Before | After -> false)
-                group
-            then add s Availability_tie;
+            Option.iter
+              (fun key ->
+                 match Hashtbl.find_opt least key with
+                 | None -> Hashtbl.replace least key (i, -1)
+                 | Some (b, t) ->
+                   if lo i < lo b
+                   then Hashtbl.replace least key (i, b)
+                   else if t < 0 || lo i < lo t
+                   then Hashtbl.replace least key (b, i))
+              key)
+         a;
+       let another_not_later key i =
+         match Hashtbl.find_opt least key with
+         | None -> false
+         | Some (b, t) ->
+           let o = if b <> i then b else t in
+           o >= 0 && lo o <= hi i
+       in
+       Array.iteri
+         (fun i s ->
+            if tied i then add s Availability_tie;
             match s.amendment with
-            | Original ->
-              if List.exists (fun o -> o.amendment = Original && not_later o) group
-              then add s Multiple_originals
+            | Original -> if another_not_later None i then add s Multiple_originals
             | Amendment { number; _ } ->
-              if
-                not
-                  (List.exists
-                     (fun o -> o.amendment = Original && certainly_earlier o)
-                     group)
-              then add s Amendment_without_prior_original;
-              if
-                number <> None
-                && List.exists
-                     (fun o ->
-                        not_later o
-                        &&
-                        match o.amendment with
-                        | Amendment { number = n; _ } -> n = number
-                        | Original -> false)
-                     group
+              if not (!min_original_hi < lo i) then add s Amendment_without_prior_original;
+              if number <> None && another_not_later number i
               then add s Amendment_ambiguous)
-         group)
+         a)
     groups;
   List.map
     (fun s ->
@@ -1025,6 +1072,37 @@ let norm_text s =
   |> String.concat " "
 ;;
 
+(* Distinct values seen under one key. A key nearly always has one value, so a set is allocated only for a
+   second; a list per key made a filing with tens of thousands of rows at one key quadratic
+   (wiki/systems/thirteenf-scale.md). Equality is structural, as List.mem's was. *)
+type 'v distinct_values =
+  { first : 'v
+  ; mutable others : ('v, unit) Hashtbl.t option (* never holds [first] *)
+  }
+
+let note_distinct tbl k v =
+  match Hashtbl.find_opt tbl k with
+  | None -> Hashtbl.replace tbl k { first = v; others = None }
+  | Some d when v = d.first -> ()
+  | Some ({ others = Some s; _ } : _ distinct_values) -> Hashtbl.replace s v ()
+  | Some d ->
+    let s = Hashtbl.create 16 in
+    Hashtbl.replace s v ();
+    d.others <- Some s
+;;
+
+let distinct_count d =
+  match d.others with
+  | None -> 1
+  | Some s -> 1 + Hashtbl.length s
+;;
+
+let distinct_list d =
+  match d.others with
+  | None -> [ d.first ]
+  | Some s -> Hashtbl.fold (fun v () acc -> v :: acc) s [ d.first ]
+;;
+
 (* Within one filing: duplicate rows, duplicate keys, repeated row ids and identity conflicts. *)
 let group_flags (rows : holding list) =
   let count key =
@@ -1050,12 +1128,8 @@ let group_flags (rows : holding list) =
   let id_n = count (fun h -> h.row_sk) in
   let distinct key value =
     let t = Hashtbl.create 64 in
-    List.iter
-      (fun h ->
-         let s = Option.value ~default:[] (Hashtbl.find_opt t (key h)) in
-         if not (List.mem (value h) s) then Hashtbl.replace t (key h) (value h :: s))
-      rows;
-    fun h -> List.length (Hashtbl.find t (key h))
+    List.iter (fun h -> note_distinct t (key h) (value h)) rows;
+    fun h -> distinct_count (Hashtbl.find t (key h))
   in
   let variants_at_position = distinct position full in
   let names = distinct (fun h -> h.cusip) (fun h -> norm_text h.issuer) in
@@ -1078,7 +1152,7 @@ type summary =
   ; x_counts : (string, int) Hashtbl.t
   ; f_counts : (string, int) Hashtbl.t
   ; seen : (string, unit) Hashtbl.t
-  ; class_variants : (string, string list) Hashtbl.t
+  ; class_variants : (string, string distinct_values) Hashtbl.t
   ; split_calendar : bool
   }
 
@@ -1125,12 +1199,7 @@ let stream_holdings subs ?splits src ~on_holding ~on_exclusion =
     let h = { h with flags = norm_flags h.flags } in
     summary.accepted <- summary.accepted + 1;
     List.iter (fun f -> bump summary.f_counts (flag_code f)) h.flags;
-    let c = norm_text h.class_title in
-    let known =
-      Option.value ~default:[] (Hashtbl.find_opt summary.class_variants h.cusip)
-    in
-    if not (List.mem c known)
-    then Hashtbl.replace summary.class_variants h.cusip (c :: known);
+    note_distinct summary.class_variants h.cusip (norm_text h.class_title);
     on_holding h
   in
   let finished = Hashtbl.create 1024 in
@@ -1233,9 +1302,11 @@ let summary_to_json s =
   in
   let variants =
     Hashtbl.fold
-      (fun c cls acc ->
-         if List.length cls > 1
-         then (c, `List (List.map (fun x -> `String x) (List.sort compare cls))) :: acc
+      (fun c d acc ->
+         if distinct_count d > 1
+         then (
+           let cls = List.sort compare (distinct_list d) in
+           (c, `List (List.map (fun x -> `String x) cls)) :: acc)
          else acc)
       s.class_variants
       []
