@@ -793,6 +793,64 @@ let test_json () =
     )
 ;;
 
+let test_refusal_order () =
+  (* Adversarial finding (PR 43): the error [build] raises must not depend on fact order. *)
+  let outcome facts =
+    match build facts with
+    | _ -> "accepted"
+    | exception Thirteenf.Fatal m -> "fatal: " ^ m
+    | exception Invalid_fact m -> "invalid: " ^ m
+  in
+  let same name facts =
+    let o = outcome facts in
+    expect name (o <> "accepted" && o = outcome (List.rev facts))
+  in
+  let protected = 1793440800 in
+  let p = shared ~known:(pt protected) "p" (cik 1) (cik 2) in
+  let q = shared "q" (cik 1) (cik 1) in
+  expect
+    "order: a protected fact beside a malformed one is refused as protected either way"
+    (String.starts_with ~prefix:"fatal: fact p" (outcome [ p; q ])
+     && outcome [ p; q ] = outcome [ q; p ]);
+  same
+    "order: two malformed facts name the same one either way"
+    [ shared "z" a a; shared "m" a "12" ];
+  same "order: a duplicate id is reported the same way" [ shared "d" a b; shared "d" a c ];
+  same
+    "order: a protected end beside a missing target"
+    [ fact "e" (End { target = "s1"; at = protected })
+    ; shared "s1" a b
+    ; fact "r" (Retract { target = "nope" })
+    ];
+  Random.init 21;
+  let bad =
+    [ p
+    ; q
+    ; shared "a1" a "x"
+    ; shared ~known:(pt (protected + 60)) "zz" c d
+    ; fact "r" (Retract { target = "nope" })
+    ; shared "d" a b
+    ; shared "d" b c
+    ; shared "ok" d e
+    ]
+  in
+  let shuffle l =
+    List.map (fun x -> Random.bits (), x) l |> List.sort compare |> List.map snd
+  in
+  let o = outcome bad in
+  let stable = ref true in
+  for _ = 1 to 200 do
+    if outcome (shuffle bad) <> o then stable := false
+  done;
+  expect
+    "order: 200 shuffles of several bad facts raise one error"
+    (!stable && o <> "accepted");
+  (* The accepted inputs are unchanged: a valid graph still builds in any order. *)
+  expect
+    "order: valid facts still build"
+    (outcome [ shared "s1" a b; shared "s2" b c ] = "accepted")
+;;
+
 let () =
   test_basic ();
   test_late_link ();
@@ -812,6 +870,7 @@ let () =
   test_cli ();
   test_review ();
   test_label_lookup ();
+  test_refusal_order ();
   test_json ();
   finish ()
 ;;
