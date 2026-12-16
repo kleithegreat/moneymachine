@@ -1434,6 +1434,110 @@ let () =
   check "dedup_size counts (coin, tid) entries" (dedup_size dd = 1)
 ;;
 
+(* ---- Trigger traces (observation only) ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let trig = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let k = u + 10_000 in
+  let one rs =
+    let shocks, t, tr = detect_traced p2 rs in
+    shocks, t, tr, detect p2 rs
+  in
+  let agrees (shocks, t, _, (s2, t2)) = shocks = s2 && t = t2 in
+  let count r tr = List.length (List.filter (fun x -> x.result = r) tr) in
+  let consistent (_, t, tr, _) =
+    List.length tr = t.candidates
+    && count Confirmed tr = t.shocks
+    && count Refilled tr = t.refilled
+    && count Not_aligned tr = t.not_aligned
+    && count Stale_check tr + count No_book_by_deadline tr = t.no_check_book
+    && count Open_at_end tr = t.pending_at_end
+  in
+  let confirm = one (books @ [ trig; mk_book ~rcv:0 k ~bid_usd:1e5 ~ask_usd:5e4 ]) in
+  let refill = one (books @ [ trig; mk_book ~rcv:0 k ~bid_usd:1e5 ~ask_usd:1e5 ]) in
+  let stale =
+    one
+      (books
+       @ [ trig
+         ; mk_book ~rcv:100 (k - 100) ~bid_usd:1e5 ~ask_usd:5e4
+         ; mk_book ~rcv:7_000 (k - 7_000) ~bid_usd:1e5 ~ask_usd:5e4
+         ])
+  in
+  let expired = one (books @ [ trig; mk_trade ~rcv:20 (u + 70_001) Sell 1. ]) in
+  let open_end = one (books @ [ trig ]) in
+  let cases = [ confirm; refill; stale; expired; open_end ] in
+  check "traced detect gives the same shocks and counters" (List.for_all agrees cases);
+  check "one trace per candidate, results match counters" (List.for_all consistent cases);
+  (* b_0 is the latest book known by u - window: the one at u - 60 s. *)
+  let prior_ev = u - 60_000 in
+  (match confirm with
+   | [ _ ], _, [ x ], _ ->
+     check
+       "trace of a confirmation: prior and check book times"
+       (x.trigger_ms = u
+        && x.trigger_sign = 1
+        && x.prior_event_ms = prior_ev
+        && x.prior_known_ms = prior_ev
+        && x.check_known_ms = Some k
+        && x.check_event_ms = Some k
+        && x.result = Confirmed)
+   | _ -> check "trace of a confirmation: prior and check book times" false);
+  (match refill with
+   | _, _, [ x ], _ -> check "trace of a refill" (x.result = Refilled)
+   | _ -> check "trace of a refill" false);
+  (match stale with
+   | _, _, [ x ], _ ->
+     check
+       "trace of a stale first check names the stale book"
+       (x.result = Stale_check
+        && x.check_known_ms = Some k
+        && x.check_event_ms = Some (k - 7_000))
+   | _ -> check "trace of a stale first check names the stale book" false);
+  (match expired, open_end with
+   | (_, _, [ x ], _), (_, _, [ y ], _) ->
+     check
+       "trace of an expiry and of a check open at the end have no check book"
+       (x.result = No_book_by_deadline
+        && x.check_known_ms = None
+        && y.result = Open_at_end
+        && y.check_event_ms = None)
+   | _ ->
+     check "trace of an expiry and of a check open at the end have no check book" false);
+  (* A conflicting copy of the trigger's own trade cancels the pending check. *)
+  let tr0 =
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = 31_000.
+    ; aggressor = Buy
+    ; event_ms = u - 20
+    ; receipt_ms = Some u
+    ; tid = 888_888
+    ; tsource = Archive_fills
+    }
+  in
+  let clash = { tr0 with aggressor = Sell; receipt_ms = Some (u + 1_000) } in
+  let _, t, tr = detect_traced p2 (books @ [ Trade tr0; Trade clash ]) in
+  check
+    "trace of a check cancelled by a conflict"
+    (t.candidates = 1
+     &&
+     match tr with
+     | [ x ] -> x.result = Cancelled_by_conflict && x.check_known_ms = None
+     | _ -> false);
+  (* A check still pending is listed only once it ends. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (books @ [ trig ]));
+  ignore (flush d);
+  let before = traces d in
+  ignore (finish d);
+  check
+    "a pending check is traced only when it ends"
+    (before = [] && List.length (traces d) = 1)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed
