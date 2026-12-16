@@ -1,0 +1,35 @@
+; Offline end-to-end rehearsal of the historical IBIT experiment (W19 19J) on planted
+; synthetic fixtures; see ibit_rehearsal.mli and wiki/systems/ibit-rehearsal.md.
+
+(library
+ (name ibit_verdict)
+ (modules ibit_verdict))
+
+(library
+ (name ibit_rehearsal)
+ (modules ibit_rehearsal)
+ (libraries
+  ibit_verdict
+  yojson
+  digestif
+  zarith
+  hl_flow_shock
+  ibit_admit
+  ibit_cost
+  ibit_quotes
+  ibit_infer
+  ibit_support
+  ibit_manifest
+  ibit_replay
+  ibit_handoff))
+
+(executable
+ (name ibit_rehearsal_main)
+ (public_name ibit_rehearsal)
+ (modules ibit_rehearsal_main)
+ (libraries ibit_verdict ibit_rehearsal yojson))
+
+(test
+ (name ibit_rehearsal_test)
+ (modules ibit_rehearsal_test)
+ (libraries ibit_verdict ibit_rehearsal yojson))
