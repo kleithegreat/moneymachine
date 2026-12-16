@@ -14,14 +14,14 @@
 
 (** {1 Calendar} *)
 
-type era =
+type era = Ibit_admit.era =
   | Fast (** UTC dates 2026-04-03 to 2026-06-15 *)
   | Slow (** UTC dates 2026-06-16 to 2026-10-31 *)
 
-(** Era of a UTC date (days since epoch), [None] outside the archival interval. *)
+(** {!Ibit_admit.era_of_date}: [None] outside the archival interval. *)
 val era_of_date : int -> era option
 
-(** Monday-start week index of a date: equal for dates in the same Monday-Sunday week. *)
+(** {!Ibit_admit.week_of_date}: Monday-start weeks. *)
 val week_of_date : int -> int
 
 (** {1 Strict source-quality indicator J} *)

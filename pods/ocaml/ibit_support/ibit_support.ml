@@ -1,26 +1,9 @@
-module H = Hl_flow_shock
-
-type era =
+type era = Ibit_admit.era =
   | Fast
   | Slow
 
-let fast_lo = H.days_of_civil 2026 4 3
-let slow_lo = H.days_of_civil 2026 6 16
-let slow_hi = H.days_of_civil 2026 10 31
-
-let era_of_date d =
-  if d >= fast_lo && d < slow_lo
-  then Some Fast
-  else if d >= slow_lo && d <= slow_hi
-  then Some Slow
-  else None
-;;
-
-(* 1970-01-01 was a Thursday, so day 4 (1970-01-05) is the first Monday. *)
-let week_of_date d =
-  let x = d - 4 in
-  if x >= 0 then x / 7 else -((-x + 6) / 7)
-;;
+let era_of_date = Ibit_admit.era_of_date
+let week_of_date = Ibit_admit.week_of_date
 
 type check_times =
   { u : int

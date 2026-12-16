@@ -3,7 +3,7 @@
 (library
  (name ibit_support)
  (modules ibit_support)
- (libraries hl_flow_shock))
+ (libraries ibit_admit))
 
 (test
  (name ibit_support_test)
