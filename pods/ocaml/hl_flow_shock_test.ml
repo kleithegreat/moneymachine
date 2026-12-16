@@ -1895,6 +1895,63 @@ let () =
      && not (Hl_flow_shock.depleted h1 ~opp:81. ~prior:100.))
 ;;
 
+(* ---- Incremental exact window sum (21E perf patch) ---- *)
+let () =
+  let module E = Exact_sum in
+  (* CPython's math.fsum vectors, including the half-way correction cases. *)
+  check
+    "Exact_sum total is correctly rounded on math.fsum vectors"
+    (List.for_all
+       (fun (xs, want) -> E.total (E.of_list xs) = want && fsum xs = want)
+       [ [ 1.0; 1e100; 1.0; -1e100 ], 2.0
+       ; [ ldexp 1. 53; -0.5; -.ldexp 1. (-54) ], ldexp 1. 53 -. 1.
+       ; [ ldexp 1. 53; 1.0; ldexp 1. (-100) ], ldexp 1. 53 +. 2.
+       ; [ ldexp 1. 53 +. 10.; 1.0; ldexp 1. (-100) ], ldexp 1. 53 +. 12.
+       ; [ ldexp 1. 53 -. 4.; 0.5; ldexp 1. (-54) ], ldexp 1. 53 -. 3.
+       ; [], 0.
+       ]);
+  (* Random pushes and evictions: the running partials give the same total as a rebuild
+     from the values still in the window, so the total depends only on the window. *)
+  let seed = ref 12345 in
+  let next () =
+    seed := ((!seed * 1103515245) + 12345) land 0x3FFFFFFF;
+    !seed
+  in
+  let value () =
+    let m = float_of_int (next () mod 1_000_000) /. 100. in
+    let e = float_of_int (next () mod 17) in
+    let v = m *. (10. ** e) in
+    if next () mod 2 = 0 then v else -.v
+  in
+  let ps = ref E.empty
+  and win = Queue.create ()
+  and ok = ref true in
+  for _ = 1 to 5_000 do
+    if Queue.length win > 0 && next () mod 3 = 0
+    then ps := E.add !ps (-.Queue.pop win)
+    else (
+      let v = value () in
+      Queue.push v win;
+      ps := E.add !ps v);
+    let xs = List.of_seq (Queue.to_seq win) in
+    if E.total !ps <> E.total (E.of_list xs) || E.total !ps <> fsum (List.rev xs)
+    then ok := false
+  done;
+  check "incremental window total equals a rebuild from the window, 5000 steps" !ok;
+  check
+    "an emptied window has total exactly 0"
+    (let p = E.of_list [ 0.1; 0.2; 1e22 ] in
+     E.total (E.add (E.add (E.add p (-0.1)) (-1e22)) (-0.2)) = 0.);
+  let huge = E.add (E.of_list [ 3.1e6 ]) max_float in
+  let over = E.add huge max_float in
+  check
+    "an overflowing intermediate is flagged, and the rebuild recovers once it leaves"
+    (E.finite huge
+     && (not (E.finite over))
+     && E.total (E.of_list [ 3.1e6; max_float ]) = max_float
+     && E.total (E.of_list [ 3.1e6 ]) = 3.1e6)
+;;
+
 (* ---- Sessions and cadence ---- *)
 
 let rth = Rth_equity nyse_2026_closed
