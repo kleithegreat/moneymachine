@@ -1,7 +1,8 @@
 /-!
 # `F3_guard` enclosure soundness
 
-Model of `pods/ocaml/f3_guard/f3_guard.ml` on `duet/w18-f3-input` (PR 18, fa9ba6f).
+Model of `pods/ocaml/f3_guard/f3_guard.ml` on `duet/w18-f3-input` (PR 18, 840e9e8;
+`div` is unchanged since fa9ba6f).
 Finite doubles are rationals, so every quantity here is a `Rat`.
 
 `Expr` mirrors the constructors `exact`, `input`, `with_error`, `add`, `sub`, `neg`,
@@ -20,6 +21,13 @@ For `div`, `div_code_valid` proves (2) from (1): the `err` formula of fa9ba6f, w
 multiplies the divisor's error by `|value| + eta`, evaluated in exact arithmetic,
 dominates the exact-quotient formula, including when the quotient underflows.
 `div_code_sound` is the resulting enclosure for one `div` node.
+
+`sum_exact` (added in 840e9e8) takes a list, so it is stated apart from `Expr`:
+`sum_exact_sound` proves that if each element encloses its exact value, and the two
+`fsum` results (of the values and of the bounds) obey the rounding model, then the
+bound `up (fsum errs + rounding value)` encloses the exact sum. That `fsum` is correctly
+rounded is assumed, not proved; its overflow branch (NaN value, infinite bound) is a
+non-finite float and not covered.
 
 Not covered: that the rounded arithmetic of `up` and of each bound formula (including
 the rounded `|b.value| - b.err` divisor, which the `1 - 4 epsilon_float` factor is meant
@@ -406,5 +414,44 @@ theorem div_code_sound {u eta v : Rat} {a b : Expr}
     (hr : Rounded u eta (a.value / b.value) v) :
     Encl (a.real / b.real) v (codeDivErr u eta a.err b.err b.value v) :=
   Expr.sound (Expr.div a b v _) (div_code_valid hu0 hu heta ha hb hd hr)
+
+/-- Sum of a list of rationals. -/
+def lsum : List Rat → Rat
+  | [] => 0
+  | x :: xs => x + lsum xs
+
+/-- Element-wise enclosures add up, like a chain of `encl_add`. -/
+theorem encl_lsum : ∀ xs : List (Rat × Rat × Rat), (∀ p ∈ xs, Encl p.1 p.2.1 p.2.2) →
+    Encl (lsum (xs.map (·.1))) (lsum (xs.map (·.2.1))) (lsum (xs.map (·.2.2)))
+  | [], _ => by simp only [List.map, lsum, Encl]; constructor <;> grind
+  | p :: ps, h => by
+      simp only [List.map, lsum]
+      exact encl_add (h p (by simp)) (encl_lsum ps (fun q hq => h q (by simp [hq])))
+
+/-- `sum_exact` at 840e9e8 on finite inputs: elements are `(real, value, err)`, `v` is
+the `fsum` of the values and `f` the `fsum` of the bounds, each within the rounding
+model. Then `up (f + rounding v)`, in exact arithmetic, encloses the exact sum. -/
+theorem sum_exact_sound {u eta v f : Rat} (xs : List (Rat × Rat × Rat))
+    (hu0 : 0 ≤ u) (heta : 0 ≤ eta) (hf0 : 0 ≤ f)
+    (hx : ∀ p ∈ xs, Encl p.1 p.2.1 p.2.2)
+    (hv : Rounded u eta (lsum (xs.map (·.2.1))) v)
+    (hf : Rounded u eta (lsum (xs.map (·.2.2))) f) :
+    Encl (lsum (xs.map (·.1))) v (upExact u eta (f + (u * Rat.abs v + eta))) := by
+  apply encl_trans (encl_lsum xs hx) hv
+  simp only [Rounded, Encl] at hf
+  rw [Rat.abs_of_nonneg hf0] at hf
+  generalize lsum (xs.map (·.2.2)) = E at *
+  obtain ⟨_, hf2⟩ := hf
+  have hav := Rat.abs_nonneg (x := v)
+  have h1 := Rat.mul_nonneg hu0 hav
+  have h2 := Rat.mul_nonneg hu0 hf0
+  simp only [upExact]
+  clear hx hv
+  have hr0 : 0 ≤ u * Rat.abs v + eta := by grind
+  generalize u * Rat.abs v + eta = r at *
+  have h3 := Rat.mul_nonneg hr0 hu0
+  have hexp : (f + r) * (1 + 16 * u) = f + r + 16 * (u * f) + 16 * (r * u) := by grind
+  rw [hexp]
+  grind
 
 end Fabric.Pods.F3Guard
