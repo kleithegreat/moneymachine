@@ -91,7 +91,43 @@ let test_prices () =
   check "negative refused" (err "-1.00");
   check "bare fraction refused" (err ".50");
   check "exponent refused" (err "1e2");
-  check "empty refused" (err "")
+  check "empty refused" (err "");
+  check "$10,000 accepted" (micros (p "10000") = max_micros);
+  check "$10,000.000000 accepted" (micros (p "010000.000000") = max_micros);
+  check
+    "one micro above $10,000 refused"
+    (price_of_string "10000.000001" = Error (Too_large "10000.000001"));
+  check
+    "nine-digit price refused as too large"
+    (price_of_string "999999999.99" = Error (Too_large "999999999.99"));
+  check
+    "ten-digit price refused as too large"
+    (price_of_string "1234567890" = Error (Too_large "1234567890"))
+;;
+
+(* At the price bound the native-int cost key still equals exact Z arithmetic, in both
+   directions; without the bound a $230M difference would wrap around. *)
+let test_bound () =
+  let lo = "0.000001"
+  and lo2 = "0.000002"
+  and hi = "10000" in
+  let below_hi = "9999.999999" in
+  let exact ~(e : mark) ~(x : mark) =
+    let z = Z.of_int in
+    Q.sub
+      (Q.make
+         (Z.mul (z 20_000) (Z.sub (z (micros x.bid)) (z (micros e.ask))))
+         (Z.add (z (micros e.bid)) (z (micros e.ask))))
+      (Q.of_ints 424 100)
+  in
+  let case name e x =
+    let r = get (round_trip ~entry:e ~exit:x ~additions:[]) in
+    check
+      name
+      (Q.equal r.net (exact ~e ~x) && Q.equal (Q.sub r.gross_mid r.spread) r.touch)
+  in
+  case "widest gain at the bound is exact" (mk lo lo2) (mk below_hi hi);
+  case "widest loss at the bound is exact" (mk below_hi hi) (mk lo lo2)
 ;;
 
 let test_rendering () =
@@ -142,6 +178,7 @@ let () =
   test_losses ();
   test_quotes ();
   test_prices ();
+  test_bound ();
   test_rendering ();
   test_identities ();
   if !failures > 0

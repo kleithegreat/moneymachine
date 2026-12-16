@@ -381,8 +381,17 @@ let label clock feed ~additions s =
   let cost f ~entry ~exit =
     Result.map_error (fun e -> Cost e) (f ~entry ~exit ~additions)
   in
-  if s.latency_ms < 0 || s.horizon_ms < 0
+  (* Range checks before any sum, so [exit_ms] cannot wrap past the embargo test. *)
+  let e = Hl_flow_shock.embargo_ms in
+  if
+    s.decision_ms < 0
+    || s.latency_ms < 0
+    || s.horizon_ms < 0
+    || s.latency_ms > e
+    || s.horizon_ms > e
   then Error Bad_schedule
+  else if s.decision_ms >= e
+  then Error (Embargoed_mark s.decision_ms)
   else if Result.is_error (Hl_flow_shock.embargo_check (exit_ms s))
   then Error (Embargoed_mark (exit_ms s))
   else (

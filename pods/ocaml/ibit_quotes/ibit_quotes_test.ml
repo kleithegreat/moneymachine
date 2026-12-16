@@ -402,6 +402,24 @@ let test_feed_validation () =
        ; horizon_ms = 720_000
        }
      = Error (Embargoed_mark Hl_flow_shock.embargo_ms));
+  (* Adversarial fixture (PR 43): decision + 2 s + 12 min wrapped negative and slipped
+     past the embargo test. *)
+  let primary d = { decision_ms = d; latency_ms = 2_000; horizon_ms = 720_000 } in
+  check
+    "decision near max_int is refused, not wrapped"
+    (label rc f ~additions:[] (primary (max_int - 1_000))
+     = Error (Embargoed_mark (max_int - 1_000)));
+  check
+    "horizon near max_int is refused before the sum"
+    (label rc f ~additions:[] { (primary (at 0)) with horizon_ms = max_int }
+     = Error Bad_schedule);
+  check
+    "latency near max_int is refused before the sum"
+    (label rc f ~additions:[] { (primary (at 0)) with latency_ms = max_int - 5 }
+     = Error Bad_schedule);
+  check
+    "negative decision refused"
+    (label rc f ~additions:[] (primary min_int) = Error Bad_schedule);
   check
     "negative latency rejected"
     (label rc f ~additions:[] { decision_ms = at 0; latency_ms = -1; horizon_ms = 0 }
