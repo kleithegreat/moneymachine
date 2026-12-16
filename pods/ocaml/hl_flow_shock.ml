@@ -846,6 +846,7 @@ type dtally =
   ; mutable pending_at_end : int
   ; mutable cross_day_prior : int
   ; mutable cross_day_check : int
+  ; mutable day_resets : int
   ; mutable shocks : int
   ; mutable groups : int
   ; mutable dup_tid : int
@@ -861,6 +862,8 @@ type summary =
   ; ask_usd : float
   ; s_mid : float
   ; s_spread_bps : float
+  ; s_bids : level array (* the best five, for the exact refill test *)
+  ; s_asks : level array
   }
 
 (* Depth is the best [keep_levels] (five) levels, as the parser keeps them. *)
@@ -901,6 +904,8 @@ let summarize b ~known =
         ; ask_usd = au
         ; s_mid = mid
         ; s_spread_bps = (ba -. bb) /. mid *. 1e4
+        ; s_bids = top b.bids
+        ; s_asks = top b.asks
         }))
 ;;
 
@@ -951,6 +956,7 @@ type pending =
   ; p_usd : float
   ; p_ratio : float
   ; p_opp_prior : float
+  ; p_opp_levels : level array (* prior's opposite side, for the exact refill test *)
   ; p_prior_known : int
   ; p_prior_event : int
   }
@@ -1049,6 +1055,7 @@ type detector =
   ; mutable ambiguous_until : int
     (* no trigger before this: a conflicting duplicate is in the flow window *)
   ; mutable traces : trace list (* newest first; observation only *)
+  ; mutable day : int option (* UTC day of the latest group's known time *)
   }
 
 let detector ?(reuse = []) cfg =
@@ -1068,6 +1075,7 @@ let detector ?(reuse = []) cfg =
       ; pending_at_end = 0
       ; cross_day_prior = 0
       ; cross_day_check = 0
+      ; day_resets = 0
       ; shocks = 0
       ; groups = 0
       ; dup_tid = 0
@@ -1088,6 +1096,7 @@ let detector ?(reuse = []) cfg =
   ; dedup = new_dedup ~reuse ()
   ; ambiguous_until = min_int
   ; traces = []
+  ; day = None
   }
 ;;
 
@@ -1204,20 +1213,51 @@ let maybe_trigger d k =
              ; p_usd = d.flow_sum
              ; p_ratio = ratio
              ; p_opp_prior = opp
+             ; p_opp_levels = (if sign > 0 then pr.s_asks else pr.s_bids)
              ; p_prior_known = pr.s_known
              ; p_prior_event = pr.s_event
              }))
 ;;
 
-(* Depth inputs are decimal exchange quantities and the spec's 0.80 boundary is decimal,
-   but the float sums carry rounding of order [epsilon_float] relative. A check depth
-   within that rounding of [refill_frac * prior] is the boundary itself, which the spec's
-   strict [<] puts in [refilled]. The band is float precision, not a tuned threshold. *)
-let refill_tie_rel = 64. *. epsilon_float
+(* Spec §2.3 and Kevin's ruling: a check confirms only if D_opp(b1) < 0.80 D_opp(b0),
+   strictly; exactly 0.80 is replenished. Depths are sums of decimal exchange quantities,
+   so the test is decided on those decimals exactly, with no tolerance: each price and size
+   is read back as the shortest decimal that parses to the same float (the exchange's own
+   string whenever it has at most 15 significant digits), and the products, sums and the
+   comparison are exact rationals. [refill_frac] is read the same way (0.8 is 4/5). *)
+let decimal x =
+  let rec go p =
+    let s = Printf.sprintf "%.*e" (p - 1) x in
+    if p >= 17 || Float.equal (float_of_string s) x then s else go (p + 1)
+  in
+  let s = go 1 in
+  let i = String.index s 'e' in
+  let mant = String.sub s 0 i in
+  let ex = String.sub s (i + 1) (String.length s - i - 1) in
+  let ex =
+    int_of_string (if ex.[0] = '+' then String.sub ex 1 (String.length ex - 1) else ex)
+  in
+  let frac =
+    match String.index_opt mant '.' with
+    | Some j -> String.length mant - j - 1
+    | None -> 0
+  in
+  let z = Z.of_string (String.concat "" (String.split_on_char '.' mant)) in
+  let e = ex - frac in
+  if e >= 0
+  then Q.of_bigint (Z.mul z (Z.pow (Z.of_int 10) e))
+  else Q.make z (Z.pow (Z.of_int 10) (-e))
+;;
+
+let exact_depth side =
+  Array.fold_left
+    (fun a l -> Q.add a (Q.mul (decimal l.lpx) (decimal l.lsz)))
+    Q.zero
+    (top side)
+;;
 
 let depleted c ~opp ~prior =
-  let bound = c.refill_frac *. prior in
-  opp < bound && bound -. opp > refill_tie_rel *. Float.abs bound
+  Q.lt (exact_depth opp) (Q.mul (decimal c.refill_frac) (exact_depth prior))
 ;;
 
 let resolve d k s =
@@ -1240,7 +1280,8 @@ let resolve d k s =
         if p.p_sign > 0 then s.ask_usd, s.bid_usd else s.bid_usd, s.ask_usd
       in
       let imb = (same -. opp) /. (same +. opp) in
-      if not (depleted c ~opp ~prior:p.p_opp_prior)
+      let opp_levels = if p.p_sign > 0 then s.s_asks else s.s_bids in
+      if not (depleted c ~opp:opp_levels ~prior:p.p_opp_levels)
       then (
         d.t.refilled <- d.t.refilled + 1;
         note d p ~check:s Refilled;
@@ -1305,7 +1346,46 @@ let admit d ts =
    earlier group (it needs [k >= trigger + refill_ms]), never one raised at [k]. Then the
    group's trades enter the flow as one entry and the trigger is evaluated once, on the
    net flow of everything known by [k]. *)
+(* Spec §3.1, reset at UTC midnight, on known time (what the detector can know): when a
+   group is known on a later UTC day, a pending check is dropped as at {!finish}, and the
+   flow window, book history, warm-up, cooldown and conflict block start over, exactly as
+   a fresh detector per UTC day would. Deduplication alone carries over: identities with
+   an event time on the previous UTC date or later are kept, so a late copy of a
+   pre-midnight print is still caught, and older ones are dropped to bound memory. *)
+let new_day d today =
+  (match d.pending with
+   | Some p ->
+     d.pending <- None;
+     d.t.pending_at_end <- d.t.pending_at_end + 1;
+     note d p Open_at_end
+   | None -> ());
+  while Fifo.length d.flow > 0 do
+    Fifo.drop d.flow
+  done;
+  d.flow_ps <- Exact_sum.empty;
+  d.flow_sum <- 0.;
+  while Fifo.length d.hist > 0 do
+    Fifo.drop d.hist
+  done;
+  d.first_known <- None;
+  d.cooldown_until <- min_int;
+  d.ambiguous_until <- min_int;
+  d.t.day_resets <- d.t.day_resets + 1;
+  let keep_from = (today - 1) * day_ms in
+  Hashtbl.filter_map_inplace
+    (fun _ ts ->
+       match List.filter (fun t -> t.event_ms >= keep_from) ts with
+       | [] -> None
+       | l -> Some l)
+    d.dedup.copies_of
+;;
+
 let process_group d k rs =
+  let today = floor_div k day_ms in
+  (match d.day with
+   | Some dy when today > dy -> new_day d today
+   | _ -> ());
+  d.day <- Some today;
   d.t.groups <- d.t.groups + 1;
   if d.first_known = None then d.first_known <- Some k;
   (match d.pending with
