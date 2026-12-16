@@ -1,0 +1,41 @@
+; Desktop source-only run for historical IBIT (W19 19K); see ibit_handoff.mli and
+; wiki/systems/ibit-handoff.md.
+
+(library
+ (name ibit_handoff)
+ (modules ibit_handoff)
+ (libraries
+  yojson
+  digestif
+  hl_flow_shock
+  ibit_admit
+  ibit_support
+  ibit_witness
+  ibit_replay
+  ibit_match
+  ibit_manifest))
+
+(library
+ (name ibit_handoff_fs)
+ (modules ibit_handoff_fs)
+ (libraries ibit_handoff ibit_replay ibit_manifest unix yojson))
+
+(executable
+ (name ibit_handoff_main)
+ (public_name ibit_handoff)
+ (modules ibit_handoff_main)
+ (libraries ibit_handoff ibit_handoff_fs ibit_manifest))
+
+(test
+ (name ibit_handoff_test)
+ (modules ibit_handoff_test)
+ (libraries
+  unix
+  ibit_handoff
+  ibit_handoff_fs
+  ibit_witness
+  ibit_replay
+  ibit_admit
+  ibit_manifest
+  hl_flow_shock
+  yojson))

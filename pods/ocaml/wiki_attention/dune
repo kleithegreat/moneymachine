@@ -1,0 +1,10 @@
+; Density falsifier for the Wikimedia attention reserve (22E); see wiki_attention.mli.
+
+(library
+ (name wiki_attention)
+ (modules wiki_attention))
+
+(test
+ (name wiki_attention_test)
+ (modules wiki_attention_test)
+ (libraries wiki_attention))

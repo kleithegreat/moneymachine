@@ -217,15 +217,20 @@
  (action
   (run %{exe:s4b_agy.exe} --test)))
 
-(executable
+(library
  (name f3_reset)
- (public_name f3-reset)
  (modules f3_reset))
+
+(executable
+ (name f3_reset_main)
+ (public_name f3-reset)
+ (modules f3_reset_main)
+ (libraries f3_reset))
 
 (rule
  (alias runtest)
  (action
-  (run %{exe:f3_reset.exe} --test)))
+  (run %{exe:f3_reset_main.exe} --test)))
 
 (executable
  (name selector_trial)
@@ -257,7 +262,7 @@
 (library
  (name hl_flow_shock)
  (modules hl_flow_shock)
- (libraries yojson))
+ (libraries yojson zarith))
 
 (test
  (name hl_flow_shock_test)

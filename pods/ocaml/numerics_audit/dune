@@ -1,0 +1,14 @@
+; Independent numerical edge cases for the overnight modules (Wave 21D); see
+; numerics_audit_test.ml for the case list and the convention for known defects.
+
+(test
+ (name numerics_audit_test)
+ (modules numerics_audit_test)
+ (libraries
+  hl_flow_shock
+  ibit_match
+  f3_guard
+  f3_input
+  ibit_cost
+  ibit_infer
+  zarith))

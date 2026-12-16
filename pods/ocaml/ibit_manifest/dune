@@ -1,0 +1,11 @@
+; Deterministic source-only manifest for the historical IBIT run; see ibit_manifest.mli.
+
+(library
+ (name ibit_manifest)
+ (modules ibit_manifest)
+ (libraries digestif hl_flow_shock))
+
+(test
+ (name ibit_manifest_test)
+ (modules ibit_manifest_test)
+ (libraries ibit_manifest hl_flow_shock))

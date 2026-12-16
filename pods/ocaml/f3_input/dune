@@ -1,0 +1,11 @@
+; Checked decision boundary for the F3 reset ranking; see f3_input.mli.
+
+(library
+ (name f3_input)
+ (modules f3_input)
+ (libraries f3_guard f3_reset))
+
+(test
+ (name f3_input_test)
+ (modules f3_input_test)
+ (libraries f3_guard f3_input f3_reset))

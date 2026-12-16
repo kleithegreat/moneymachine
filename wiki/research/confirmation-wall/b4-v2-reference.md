@@ -12,17 +12,17 @@ Kernel2 step 5a test 1 ([brief](../../../audit/program/briefs/3-kernel-v2.md), �
 
 ## Desktop service
 
-On 2026-12-15 at 16:53 UTC (11:53 EST) the desktop switched from the single-worker run to six low-priority shards. **v2 names the reference used to test Kernel2.** The transient user service runs independently of the chat and login session. It does not restart on failure or reboot.
+On 2026-12-15 the six-shard generator finished at 19:35 UTC (14:35 EST). `/mnt/shared/c64-reference-v2.log` records the seal (`SHA256SUMS` digest `7ca9ed5ba5e726d76331f196d8212c53be5a232289f7ebcd04551a3cfbf1a75d`), both comparisons and `DONE`. All 1,425 non-window streams matched the MPFR reference. The other differences are diagnostic (see [decisions](../../../audit/decisions.md)). **Do not relaunch `/mnt/shared/run-kernel2-v2-refreplay.sh`: it deletes the output trees on startup.**
+
+**[Kernel2 Part 2 passed](../../../audit/context/2026-12-15-wave18-local.md#kernel2-part-2-result)** on 2026-12-15, 21:21–22:25 UTC (16:21–17:25 EST). All six services exited successfully with empty stderr. All 3,120 streams matched v2 bit for bit over 41,174,640 ticks, with no refusals or deferrals. Inspect the logs and, while retained, transient user services:
 
 ```sh
-systemctl --user status mm-kernel2-v2-refreplay.service
-tail -n 30 /mnt/shared/c64-reference-v2.log
-find /mnt/shared/c64-reference-v2-shards/s*/out -name '*.json.zst' | wc -l
+systemctl --user show 'mm-b4-part2-w17-*.service' -p Id -p SubState -p Result -p ExecMainStatus
+grep -hE '^(b4 against|stage6-vs-)' /mnt/shared/mm-b4-part2-O3xmjMjw/*.out
+wc -c /mnt/shared/mm-b4-part2-O3xmjMjw/*.err
 ```
 
-Count verdicts during generation only. The log can be quiet until a shard finishes. After all six succeed, `/mnt/shared/run-kernel2-v2-refreplay.sh` merges `s0`–`s5` for `N1`–`N3` into `/mnt/shared/c64-reference-v2`, removes the shard tree, seals the reference and runs both `verify` commands below. **Do not relaunch the script to check or resume it:** it deletes both output trees on startup. If interrupted, inspect the log and preserve partial outputs first.
-
-**Completion:** look for the sealed `SHA256SUMS` hash, both comparison summaries and the final `=== DONE:` line in the log. Record the hash and results in [decisions](../../../audit/decisions.md). This verifies the reference only. Next run [Kernel2 Part 2](index.md#local-checks) from the repository root with `sha256sum` and `zstd` on `PATH`, without a per-market limit:
+Shards 0–5 matched 522, 522, 519, 519, 519, 519 streams respectively. Each run appended `100000 k 6` to the arguments below: the required numeric limit exceeds the 1,040 items in each market, and each market is split by zero-based position modulo six. The equivalent single-process [Part 2](index.md#local-checks) command, for reproduction only, needs `sha256sum` and `zstd` on `PATH`:
 
 ```sh
 nix run --builders '' ./subprojects/confirmation-wall/kernel2#b4-local -- /mnt/shared/c64-reference-v2 data/stage6/c64-reference audit/stage6

@@ -146,10 +146,12 @@ let archive_book ?(local = t0 + 50) t =
     (book_data t)
 ;;
 
-let fill ~coin ~side ~crossed ~t ~tid =
+let fill ?(px = "100.0") ?(sz = "0.5") ~coin ~side ~crossed ~t ~tid () =
   Printf.sprintf
-    {|["0xuser",{"coin":"%s","px":"100.0","sz":"0.5","side":"%s","time":%d,"startPosition":"0.0","dir":"Open Long","closedPnl":"0.0","hash":"0x1","oid":1,"crossed":%b,"fee":"0.01","tid":%d,"feeToken":"USDC","twapId":null}]|}
+    {|["0xuser",{"coin":"%s","px":"%s","sz":"%s","side":"%s","time":%d,"startPosition":"0.0","dir":"Open Long","closedPnl":"0.0","hash":"0x1","oid":1,"crossed":%b,"fee":"0.01","tid":%d,"feeToken":"USDC","twapId":null}]|}
     coin
+    px
+    sz
     side
     t
     crossed
@@ -271,8 +273,8 @@ let () =
     "archive book: embargoed exchange time"
     (is_embargoed (parse_archive_book ~coin:"BTC" (archive_book post)));
   let pair tid coin t taker =
-    [ fill ~coin ~side:taker ~crossed:true ~t ~tid
-    ; fill ~coin ~side:(if taker = "B" then "A" else "B") ~crossed:false ~t ~tid
+    [ fill ~coin ~side:taker ~crossed:true ~t ~tid ()
+    ; fill ~coin ~side:(if taker = "B" then "A" else "B") ~crossed:false ~t ~tid ()
     ]
   in
   let fl =
@@ -291,17 +293,18 @@ let () =
        && a.event_ms = t0 + 3
        && a.tsource = Archive_fills
      | _ -> false);
-  check
-    "fills: a duplicated taker tid inside a line is kept once"
-    (List.length
-       (trades_of
-          (parse_fills_block
-             ~coin:"BTC"
-             (fills_line
-                [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5
-                ; fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5
-                ])))
-     = 1);
+  (let dup =
+     fills_line
+       [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5 ()
+       ; fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:5 ()
+       ]
+   in
+   let tl = new_tally () in
+   check
+     "fills: the parser keeps every crossed copy; ingest keeps one"
+     (List.length (trades_of (parse_fills_block ~coin:"BTC" dup)) = 2
+      && List.length (ingest ~coin:"BTC" tl ~dedup:(new_dedup ()) dup) = 1
+      && tl.dup_tid = 1));
   check
     "fills: an embargoed fill of another coin drops the whole line"
     (is_embargoed
@@ -337,12 +340,18 @@ let () =
      with
      | Error (Malformed _) -> true
      | _ -> false);
-  (* Ingest: tallies, cross-source tid dedupe, and nothing at/after the embargo leaks. *)
+  (* Ingest: tallies, cross-source dedupe on (coin, event time, tid), and nothing at/after
+     the embargo leaks. The fill repeats the recorder trade exactly (same price, size and
+     side), so it is a duplicate, not a conflict; it is received after the recorder copy, so
+     it is dropped. *)
   let tl = new_tally () in
-  let seen = Hashtbl.create 8 in
+  let dedup = new_dedup () in
   let lines =
     [ mmrec_trades [ "BTC", "B", t0 ]
-    ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 ]
+    ; fills_line
+        ~local:(t0 + 200)
+        [ fill ~px:"100.5" ~sz:"2.0" ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 ()
+        ]
     ; mmrec_trades ~recv:post [ "BTC", "B", t0 ]
     ; archive_book post
     ; archive_book t0
@@ -350,7 +359,7 @@ let () =
     ; Printf.sprintf {|{"recv":%d,"conn":null,"msg":{"event":"stop"}}|} t0
     ]
   in
-  let recs = List.concat_map (ingest ~coin:"BTC" tl ~seen) lines in
+  let recs = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
   check
     "ingest tallies"
     (tl.lines = 7
@@ -358,7 +367,65 @@ let () =
      && tl.embargoed = 2
      && tl.malformed = 1
      && tl.ignored = 1
-     && tl.dup_tid = 1);
+     && tl.dup_tid = 1
+     && tl.conflicts = []);
+  (* Same identity with other content: recorded as a conflict, then passed on. *)
+  let tl = new_tally () in
+  let dedup = new_dedup () in
+  let recs2 =
+    List.concat_map
+      (ingest ~coin:"BTC" tl ~dedup)
+      [ mmrec_trades [ "BTC", "B", t0 ]
+      ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:900 () ]
+      ]
+  in
+  check
+    "ingest: a cross-source conflict is reported and passed on"
+    (List.length recs2 = 2
+     && tl.dup_tid = 0
+     &&
+     match tl.conflicts with
+     | [ { key; kind = Content; copies = [ a; b ] } ] ->
+       key = { kcoin = "BTC"; kevent_ms = t0; ktid = 900 }
+       && a.tsource = Mmrec
+       && b.tsource = Archive_fills
+     | _ -> false);
+  check
+    "replay check: a conflict in the ingest tally alone invalidates"
+    (Result.is_error (replay_check tl (snd (detect default_config []))));
+  check
+    "ingest: the same tid at another event time is a conflict, reported and passed on"
+    (let tl = new_tally () in
+     let dedup = new_dedup () in
+     List.length
+       (List.concat_map
+          (ingest ~coin:"BTC" tl ~dedup)
+          [ fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:t0 ~tid:77 () ]
+          ; fills_line [ fill ~coin:"BTC" ~side:"B" ~crossed:true ~t:(t0 + 1) ~tid:77 () ]
+          ])
+     = 2
+     && List.length tl.conflicts = 1
+     && tl.dup_tid = 0);
+  check
+    "admit_trades: one tid under two event times is not two fills"
+    (let tr ev =
+       { coin = "BTC"
+       ; px = 100.
+       ; sz = 31_000.
+       ; aggressor = Buy
+       ; event_ms = ev
+       ; receipt_ms = Some (ev + 20)
+       ; tid = 7
+       ; tsource = Archive_fills
+       }
+     in
+     let a = admit_trades (new_dedup ()) [ tr (t0 + 1); tr (t0 + 2) ] in
+     a.fresh = []
+     && List.length a.conflicted = 2
+     &&
+     match a.conflicts with
+     | [ { kind = Event_time; copies = [ _; _ ]; _ } ] -> true
+     | _ -> false);
   check
     "ingest: no record at or after the embargo"
     (List.for_all
@@ -371,13 +438,20 @@ let () =
 
 (* ---- Detector ---- *)
 
+(* Five levels from [px0], [step] apart, splitting [usd] equally. *)
+let five px0 step usd =
+  Array.init 5 (fun i ->
+    let lpx = px0 +. (float_of_int i *. step) in
+    { lpx; lsz = usd /. 5. /. lpx })
+;;
+
 let mk_book ?(rcv = 50) ev ~bid_usd ~ask_usd =
   Book
     { bcoin = "BTC"
     ; bevent_ms = ev
     ; breceipt_ms = Some (ev + rcv)
-    ; bids = [| { lpx = 99.; lsz = bid_usd /. 99. } |]
-    ; asks = [| { lpx = 101.; lsz = ask_usd /. 101. } |]
+    ; bids = five 99. (-1.) bid_usd
+    ; asks = five 101. 1. ask_usd
     ; bsource = Archive_book
     }
 ;;
@@ -565,6 +639,7 @@ let () =
           ; asks = [| { lpx = 101.; lsz = 1. } |]
           ; bsource = Mmrec
           }));
+  ignore (flush d);
   let t = dtally d in
   check
     "step counts out-of-order, never-known and crossed books"
@@ -590,6 +665,1368 @@ let () =
      with
      | [ Book a; Book b ] -> a.bevent_ms = t0 + 1_000 && b.bevent_ms = t0
      | _ -> false)
+;;
+
+(* ---- Known-time groups (W18 regression) ----
+   Phase 2 spec §2.1-2.3 (audit/context/2026-12-15-astra-p2-hl-ibit-bip.md): flow F(u) sums
+   every trade known by u, so a block of fills sharing one known time is one observation.
+   Thresholds below copy the frozen primary configuration (§2.2) as fixture values only. *)
+
+let p2 =
+  { default_config with
+    ratio_min = 16.
+  ; min_usd = 3_000_000.
+  ; refill_ms = 10_000
+  ; stale_ms = 6_000
+  }
+;;
+
+let u = t0 + 120_000
+
+(* $100k per side known at u - 60 s; one fills block (event u - 20 ms, node receipt u);
+   at u + 10 s $100k bids and $50k asks. *)
+let block_case usds =
+  [ mk_book ~rcv:0 (u - 60_000) ~bid_usd:1e5 ~ask_usd:1e5 ]
+  @ List.map
+      (fun usd ->
+         mk_trade ~rcv:20 (u - 20) (if usd > 0. then Buy else Sell) (Float.abs usd))
+      usds
+  @ [ mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4 ]
+;;
+
+let () =
+  let shocks, _ = detect p2 (block_case [ 3.1e6 ]) in
+  check
+    "group control: lone +$3.1M block still gives a buy"
+    (match shocks with
+     | [ s ] ->
+       s.sign = 1
+       && close s.signed_usd 3.1e6
+       && s.trigger_ms = u
+       && s.decision_ms = u + 10_000
+       && close s.opp_prior_usd 1e5
+       && close s.opp_now_usd 5e4
+     | _ -> false);
+  let shocks, _ = detect p2 (block_case [ 3.1e6; -3.1e6 ]) in
+  check "group: +$3.1M then -$3.1M in one block nets to no buy" (shocks = []);
+  let shocks, _ = detect p2 (block_case [ 3.1e6; -6.5e6 ]) in
+  check "group: +$3.1M then -$6.5M in one block gives no buy" (shocks = []);
+  let shocks, _ = detect p2 (block_case [ -6.5e6; 3.1e6 ]) in
+  check "group: the same block in the other order gives no buy" (shocks = [])
+;;
+
+(* Deterministic shuffle (LCG), so a failure reproduces exactly. *)
+let shuffle seed xs =
+  let a = Array.of_list xs in
+  let st = ref seed in
+  for i = Array.length a - 1 downto 1 do
+    st := ((!st * 1_103_515_245) + 12_345) land 0x3fff_ffff;
+    let j = !st mod (i + 1) in
+    let x = a.(i) in
+    a.(i) <- a.(j);
+    a.(j) <- x
+  done;
+  Array.to_list a
+;;
+
+(* Stream records one at a time in known order, finishing at the end. *)
+let stream cfg rs =
+  let d = detector cfg in
+  let shocks = List.filter_map (step d) (order_by_known ~lag_ms:cfg.lag_ms rs) in
+  shocks @ Option.to_list (finish d), dtally d
+;;
+
+let () =
+  let control = block_case [ 1.0e6; 1.1e6; 1.0e6 ] in
+  let netted = block_case [ 3.1e6; -3.1e6 ] in
+  let base_c = detect p2 control
+  and base_n = detect p2 netted in
+  check
+    "group control split across three fills still gives one buy"
+    (match fst base_c with
+     | [ s ] -> s.sign = 1 && close s.signed_usd 3.1e6 && (snd base_c).groups = 3
+     | _ -> false);
+  check
+    "permuting input never changes shocks or counters"
+    (List.for_all
+       (fun seed ->
+          detect p2 (shuffle seed control) = base_c
+          && detect p2 (shuffle seed netted) = base_n
+          && detect cfg (shuffle seed (scenario depleted))
+             = detect cfg (scenario depleted))
+       [ 1; 2; 3; 17; 99; 2026 ]);
+  check
+    "streaming step and flush equal detect"
+    (stream p2 control = base_c && stream p2 netted = base_n);
+  (* The confirming book is the last record: its group completes only at flush. *)
+  let d = detector p2 in
+  let mid = List.filter_map (step d) (order_by_known ~lag_ms:0 control) in
+  check
+    "a group's shock waits for the group to be complete"
+    (mid = []
+     &&
+     match flush d with
+     | Some s -> s.decision_ms = u + 10_000
+     | None -> false);
+  (* Chunked feed: flush at a group boundary (after the block), then continue. *)
+  let ordered = order_by_known ~lag_ms:0 control in
+  let first, rest = List.partition (fun r -> known_ms ~lag_ms:0 r <= Some u) ordered in
+  let d = detector p2 in
+  let a = List.filter_map (step d) first in
+  let b = Option.to_list (flush d) in
+  let c = List.filter_map (step d) rest in
+  let e = Option.to_list (flush d) in
+  check "flush at a group boundary splits a stream exactly" (a @ b @ c @ e = fst base_c);
+  (* A record joining an already flushed group is refused, not evaluated twice. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (block_case [ 3.1e6 ]));
+  ignore (flush d);
+  ignore (step d (mk_trade ~rcv:20 (u + 9_980) Sell 3.1e6));
+  ignore (flush d);
+  check
+    "a late member of a flushed group is out of order"
+    ((dtally d).out_of_order = 1 && (dtally d).trades = 1);
+  (* Same-time book: a book known at u cannot be the prior for a trigger at u. *)
+  (* The only earlier book is 7 s old at the reference instant u - 60 s. *)
+  let shocks, t =
+    detect
+      p2
+      [ mk_book ~rcv:0 (u - 67_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_book ~rcv:20 (u - 20) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  check
+    "a book in the trigger's own group is not prior depth"
+    (shocks = [] && t.stale_prior = 1 && t.candidates = 0);
+  (* Same-time book and trades at u + 10 s: the book first resolves the buy raised at u
+     (refilled), then the group's -$6.5M is evaluated as a fresh sell, whatever the input
+     order of book and trades. *)
+  let books5 =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let same_time book_first =
+    let bk = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:1e5
+    and tr = mk_trade ~rcv:20 (u + 9_980) Sell 6.5e6 in
+    books5
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6 ]
+    @ (if book_first then [ bk; tr ] else [ tr; bk ])
+    @ [ mk_book ~rcv:0 (u + 20_000) ~bid_usd:5e4 ~ask_usd:1e5 ]
+  in
+  let r1 = detect p2 (same_time true)
+  and r2 = detect p2 (same_time false) in
+  check
+    "same-time book and trades: book resolves first, trades trigger after"
+    (match fst r1 with
+     | [ s ] ->
+       s.sign = -1
+       && s.trigger_ms = u + 10_000
+       && s.decision_ms = u + 20_000
+       && close s.signed_usd (-3.4e6)
+       && (snd r1).refilled = 1
+     | _ -> false);
+  check "same-time book and trades: input order does not matter" (r1 = r2)
+;;
+
+(* Duplicate tids (spec §2.1: deduplicate by tid), fed straight to the detector. *)
+let with_tid id = function
+  | Trade t -> Trade { t with tid = id }
+  | r -> r
+;;
+
+let () =
+  let half = mk_trade ~rcv:20 (u - 20) Buy 1.6e6 in
+  let rs = block_case [] in
+  let dup_block = List.hd rs :: half :: half :: List.tl rs in
+  let shocks, t = detect p2 dup_block in
+  check
+    "an exact duplicate fill is counted once ($1.6M twice is not $3.2M)"
+    (shocks = [] && t.candidates = 0 && t.dup_tid = 1 && t.trades = 2);
+  let full = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let late_copy =
+    match full with
+    | Trade tr -> Trade { tr with receipt_ms = Some (u + 5_000); tsource = Mmrec }
+    | r -> r
+  in
+  let shocks, t =
+    detect p2 (List.hd rs :: full :: late_copy :: List.tl rs |> shuffle 5)
+  in
+  check
+    "a later copy from another feed is dropped, the buy keeps its size"
+    (t.dup_tid = 1
+     &&
+     match shocks with
+     | [ s ] -> close s.signed_usd 3.1e6
+     | _ -> false);
+  (* One tid seen as both +$3.1M buy and -$3.1M sell in one block, plus a distinct
+     +$3.1M five seconds later: neither copy can be chosen, so the window is ambiguous. *)
+  let books =
+    List.init 40 (fun i ->
+      let ev = u - 60_000 + (i * 5_000) in
+      mk_book ~rcv:0 ev ~bid_usd:1e5 ~ask_usd:(if ev >= u + 75_000 then 5e4 else 1e5))
+  in
+  let conflict =
+    [ with_tid 900_001 (mk_trade ~rcv:20 (u - 20) Buy 3.1e6)
+    ; with_tid 900_001 (mk_trade ~rcv:20 (u - 20) Sell 3.1e6)
+    ; mk_trade ~rcv:20 (u + 4_980) Buy 3.1e6
+    ]
+  in
+  let shocks, t = detect p2 (books @ conflict) in
+  check
+    "conflicting duplicate tid blocks triggers for the window"
+    (shocks = [] && t.dup_conflict = 2 && t.ambiguous = 1 && t.candidates = 0);
+  let resumed = books @ conflict @ [ mk_trade ~rcv:20 (u + 64_980) Buy 3.1e6 ] in
+  let shocks, t = detect p2 resumed in
+  check
+    "triggers resume once the conflicting group leaves the window"
+    (t.ambiguous = 1
+     &&
+     match shocks with
+     | [ s ] -> s.trigger_ms = u + 65_000 && s.decision_ms = u + 75_000
+     | _ -> false);
+  check
+    "duplicate handling is permutation invariant"
+    (List.for_all
+       (fun seed ->
+          detect p2 (shuffle seed resumed) = detect p2 resumed
+          && detect p2 (shuffle seed dup_block) = detect p2 dup_block)
+       [ 3; 11; 4242 ]);
+  (* A copy of the same identity (event u - 20 ms) known 1 s later disagrees with the
+     admitted fill: it does not rewrite it, but the pending trigger built on that flow is
+     dropped before its confirmation. *)
+  let block = block_case [ 3.1e6 ] in
+  let id =
+    match List.nth block 1 with
+    | Trade tr -> tr.tid
+    | _ -> -1
+  in
+  let shocks, t =
+    detect p2 (block @ [ with_tid id (mk_trade ~rcv:1_020 (u - 20) Sell 1.) ])
+  in
+  check
+    "a later conflicting copy cancels the pending trigger"
+    (shocks = [] && t.candidates = 1 && t.dup_conflict = 1 && t.ambiguous = 1)
+;;
+
+(* Conflicting crossed fills through the parser and ingest (PR 19 review): two crossed
+   fills in one node line share (coin, event time, tid) but disagree on side. Neither copy
+   can be chosen, so the order inside the line must not decide the result. *)
+let hl_fill ?(t = u - 20) side px sz tid =
+  fill ~px ~sz ~coin:"BTC" ~side ~crossed:true ~t ~tid ()
+;;
+
+(* Returns the shocks and whether the replay is valid (no conflict in ingest or detector). *)
+let via_ingest lines =
+  let tl = new_tally () in
+  let dedup = new_dedup () in
+  let trades = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
+  let rs = block_case [] in
+  let shocks, t = detect p2 ((List.hd rs :: trades) @ List.tl rs) in
+  shocks, Result.is_ok (replay_check tl t)
+;;
+
+let () =
+  (* The node's local time carries microseconds that round up: u - 1 is received at u. *)
+  let line evs = fills_line ~local:(u - 1) ~block:(u - 20) evs in
+  let buy = hl_fill "B" "100000.0" "31.0" 7
+  and sell = hl_fill "A" "100000.0" "31.0" 7 in
+  let control, ok = via_ingest [ line [ buy ] ] in
+  check
+    "ingest control: one crossed $3.1M buy still gives a buy"
+    (ok
+     &&
+     match control with
+     | [ s ] -> s.sign = 1 && close s.signed_usd 3.1e6
+     | _ -> false);
+  let exact, ok = via_ingest [ line [ buy; buy ] ] in
+  check "exact copy in one line: counted once, replay valid" (ok && List.length exact = 1);
+  let none name r = check name (r = ([], false)) in
+  none
+    "conflicting crossed fills in one line: no buy, buy first"
+    (via_ingest [ line [ buy; sell ] ]);
+  none
+    "conflicting crossed fills in one line: no buy, sell first"
+    (via_ingest [ line [ sell; buy ] ]);
+  none
+    "conflicting crossed fills across lines: no buy, buy first"
+    (via_ingest [ line [ buy ]; line [ sell ] ]);
+  none
+    "conflicting crossed fills across lines: no buy, sell first"
+    (via_ingest [ line [ sell ]; line [ buy ] ]);
+  (* Across lines known 5 s apart: the later copy cancels the pending trigger either way. *)
+  let late evs = fills_line ~local:(u + 4_999) ~block:(u - 20) evs in
+  none
+    "conflict known 5 s later: no buy, buy first"
+    (via_ingest [ line [ buy ]; late [ sell ] ]);
+  none
+    "conflict known 5 s later: no sell, sell first"
+    (via_ingest [ line [ sell ]; late [ buy ] ]);
+  (* Only the price differs: still the same identity, still a conflict. *)
+  let cheap = hl_fill "B" "99000.0" "31.0" 7 in
+  none "conflicting price in one line: no buy" (via_ingest [ line [ buy; cheap ] ]);
+  none
+    "conflicting price in one line: no buy, reversed"
+    (via_ingest [ line [ cheap; buy ] ]);
+  (* One tid under two event times 1 ms apart: not two fills ($6.2M), a conflict. *)
+  let shifted = hl_fill ~t:(u - 21) "B" "100000.0" "31.0" 7 in
+  none
+    "one tid at two event times in one line: no buy"
+    (via_ingest [ line [ buy; shifted ] ]);
+  none
+    "one tid at two event times in one line: no buy, reversed"
+    (via_ingest [ line [ shifted; buy ] ]);
+  none
+    "one tid at two event times across lines: no buy"
+    (via_ingest [ line [ buy ]; line [ shifted ] ]);
+  none
+    "one tid at two event times across lines: no buy, reversed"
+    (via_ingest [ line [ shifted ]; line [ buy ] ]);
+  (* The same fill from a late feed read first and a prompt feed read second: the copy
+     known first decides the trigger time, whatever order the sources are read in. *)
+  let slow evs = fills_line ~local:(u + 2_999) ~block:(u - 20) evs in
+  let first_read_late = via_ingest [ slow [ buy ]; line [ buy ] ]
+  and first_read_prompt = via_ingest [ line [ buy ]; slow [ buy ] ] in
+  check
+    "exact copies from two feeds: earliest known copy kept, read order irrelevant"
+    (first_read_late = first_read_prompt
+     &&
+     match first_read_late with
+     | [ s ], true -> s.trigger_ms = u
+     | _ -> false)
+;;
+
+(* Direct detector input, both orders, and tied books keep source order. *)
+let () =
+  let buy = with_tid 7 (mk_trade ~rcv:20 (u - 20) Buy 3.1e6)
+  and sell = with_tid 7 (mk_trade ~rcv:20 (u - 20) Sell 3.1e6) in
+  let rs = block_case [] in
+  let run ts = detect p2 ((List.hd rs :: ts) @ List.tl rs) in
+  let direct ts =
+    let d = detector p2 in
+    let shocks = List.filter_map (step d) ((List.hd rs :: ts) @ List.tl rs) in
+    let shocks = shocks @ Option.to_list (flush d) in
+    shocks, dtally d
+  in
+  List.iter
+    (fun (name, ts) ->
+       let shocks, t = run ts in
+       let shocks', t' = direct ts in
+       check
+         ("direct detector conflict: " ^ name)
+         (shocks = []
+          && shocks' = []
+          && t = t'
+          && t.dup_conflict = 2
+          && List.length t.conflicts = 1
+          && Result.is_error (replay_check (new_tally ()) t)))
+    [ "buy first", [ buy; sell ]; "sell first", [ sell; buy ] ];
+  let early = with_tid 7 (mk_trade ~rcv:21 (u - 21) Buy 3.1e6) in
+  List.iter
+    (fun (name, ts) ->
+       let shocks, t = run ts in
+       let shocks', t' = direct ts in
+       check
+         ("direct detector, one tid at two event times: " ^ name)
+         (shocks = []
+          && shocks' = []
+          && t = t'
+          && t.dup_conflict = 2
+          && List.length t.conflicts = 1))
+    [ "later first", [ buy; early ]; "earlier first", [ early; buy ] ];
+  (* Two books with the same event and receipt: the first received is the definitive
+     check, whatever its content. *)
+  let thin = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+  and full = mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:1e5 in
+  let tied books =
+    detect
+      p2
+      ([ mk_book ~rcv:0 (u - 60_000) ~bid_usd:1e5 ~ask_usd:1e5
+       ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+       ]
+       @ books)
+  in
+  check
+    "tied books keep source order: thin first confirms"
+    (match tied [ thin; full ] with
+     | [ _ ], t -> t.refilled = 0
+     | _ -> false);
+  check
+    "tied books keep source order: full first refills"
+    (match tied [ full; thin ] with
+     | [], t -> t.refilled = 1
+     | _ -> false)
+;;
+
+(* Invalid levels (spec §2.2-2.3): five levels per side, each finite and positive,
+   prices in order. *)
+let raw_book ev bids asks =
+  Book
+    { bcoin = "BTC"
+    ; bevent_ms = ev
+    ; breceipt_ms = Some ev
+    ; bids = Array.of_list (List.map (fun (lpx, lsz) -> { lpx; lsz }) bids)
+    ; asks = Array.of_list (List.map (fun (lpx, lsz) -> { lpx; lsz }) asks)
+    ; bsource = Archive_book
+    }
+;;
+
+let () =
+  let good_bids = [ 99., 1000.; 98., 500.; 97., 500.; 96., 500.; 95., 500. ]
+  and good_asks = [ 101., 1000.; 102., 500.; 103., 500.; 104., 500.; 105., 500. ] in
+  let set i lv l = List.mapi (fun j x -> if j = i then lv else x) l in
+  let bad =
+    [ "negative size", set 1 (98., -500.) good_bids, good_asks
+    ; "zero size", set 4 (95., 0.) good_bids, good_asks
+    ; "nan price", good_bids, set 1 (Float.nan, 500.) good_asks
+    ; "infinite size", good_bids, set 0 (101., Float.infinity) good_asks
+    ; "bids out of order", set 1 (99.5, 500.) good_bids, good_asks
+    ; "asks out of order", good_bids, set 3 (102.5, 500.) good_asks
+    ; "repeated price level", set 1 (99., 500.) good_bids, good_asks
+    ; "crossed", List.map (fun (px, sz) -> px +. 2.5, sz) good_bids, good_asks
+    ; "empty side", good_bids, []
+    ; "one level per side", [ 99., 1000. ], [ 101., 1000. ]
+    ; "four bid levels", List.filteri (fun j _ -> j < 4) good_bids, good_asks
+    ; "four ask levels", good_bids, List.filteri (fun j _ -> j < 4) good_asks
+    ]
+  in
+  List.iter
+    (fun (name, bids, asks) ->
+       let d = detector p2 in
+       ignore (step d (raw_book t0 bids asks));
+       ignore (flush d);
+       let t = dtally d in
+       check ("invalid level rejected: " ^ name) (t.bad_book = 1 && t.books = 1))
+    bad;
+  let d = detector p2 in
+  ignore (step d (raw_book t0 good_bids good_asks));
+  ignore (flush d);
+  check "valid five-level book accepted" ((dtally d).bad_book = 0);
+  (* A sixth level is outside the best five: not validated and not counted as depth, as
+     the parser would have dropped it. *)
+  let sixth = good_bids @ [ 94., -1. ] in
+  let prior_with ~bids =
+    detect
+      p2
+      [ raw_book
+          (u - 60_000)
+          bids
+          [ 101., 1e5 /. 101. /. 5.; 102., 1.; 103., 1.; 104., 1.; 105., 1. ]
+      ; mk_trade ~rcv:20 (u - 20) Sell 3.1e6
+      ]
+  in
+  check
+    "a bad sixth level is ignored"
+    (let d = detector p2 in
+     ignore (step d (raw_book t0 sixth good_asks));
+     ignore (flush d);
+     (dtally d).bad_book = 0);
+  check
+    "depth counts only the best five levels"
+    (let thin = Array.to_list (Array.map (fun l -> l.lpx, l.lsz) (five 99. (-1.) 1e5)) in
+     let _, t1 = prior_with ~bids:thin
+     and _, t2 = prior_with ~bids:(thin @ [ 94., 1e9 ]) in
+     t1.candidates = 1 && t2.candidates = 1);
+  (* An invalid book is skipped, not taken as the definitive check: the next valid book
+     inside the deadline confirms. *)
+  let thin_invalid =
+    raw_book
+      (u + 10_000)
+      [ 99., 1e4 /. 99.; 98., -1.; 97., 1.; 96., 1.; 95., 1. ]
+      [ 101., 10.; 102., 1.; 103., 1.; 104., 1.; 105., 1. ]
+  in
+  let shocks, t =
+    detect
+      p2
+      [ mk_book ~rcv:0 (u - 60_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; thin_invalid
+      ; mk_book ~rcv:0 (u + 11_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ]
+  in
+  check
+    "invalid confirmation book is skipped: the next valid book refills"
+    (shocks = [] && t.bad_book = 1 && t.refilled = 1);
+  (* An invalid book cannot be prior depth either. *)
+  let shocks, t =
+    detect
+      p2
+      [ mk_book ~rcv:0 (u - 66_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; raw_book
+          (u - 60_000)
+          [ 99., 1000.; 99.5, 1.; 97., 1.; 96., 1.; 95., 1. ]
+          [ 101., 990.; 102., 1.; 103., 1.; 104., 1.; 105., 1. ]
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  check
+    "invalid book is never prior depth"
+    (match shocks with
+     | [ s ] -> close s.opp_prior_usd 1e5 && t.bad_book = 1
+     | _ -> false)
+;;
+
+(* ---- Round-3 review regressions (each reproduced on a82da9e) ---- *)
+let () =
+  (* (a) One level per side passes every threshold but is not a five-level book. *)
+  let one ev bid ask =
+    Book
+      { bcoin = "BTC"
+      ; bevent_ms = ev
+      ; breceipt_ms = Some ev
+      ; bids = [| { lpx = 99.; lsz = bid /. 99. } |]
+      ; asks = [| { lpx = 101.; lsz = ask /. 101. } |]
+      ; bsource = Archive_book
+      }
+  in
+  let shocks, t =
+    detect
+      p2
+      [ one (u - 60_000) 1e5 1e5
+      ; mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; one (u + 10_000) 1e5 5e4
+      ]
+  in
+  check "one level per side gives no shock" (shocks = [] && t.bad_book = 2);
+  (* (b) Documented tid reuse is resolved by composite identity before admission. *)
+  let tr ?(tid = 4242) ev side =
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = 16_000.
+    ; aggressor = side
+    ; event_ms = ev
+    ; receipt_ms = Some u
+    ; tid
+    ; tsource = Archive_fills
+    }
+  in
+  let e1 = u - 40
+  and e2 = u - 20 in
+  let reuse = [ trade_key (tr e1 Buy); trade_key (tr e2 Buy) ] in
+  let dd = new_dedup ~reuse () in
+  let a1 = admit_trades dd [ tr e1 Buy; tr e2 Buy ] in
+  check
+    "documented reuse: both composite identities admitted, no conflict"
+    (List.length a1.fresh = 2 && a1.conflicts = []);
+  let a2 = admit_trades dd [ tr e1 Sell ] in
+  check
+    "documented reuse never waives a conflicting aggressor"
+    (a2.fresh = []
+     &&
+     match a2.conflicts with
+     | [ { kind = Content; key; _ } ] -> key = trade_key (tr e1 Buy)
+     | _ -> false);
+  let a3 = admit_trades dd [ tr (u - 30) Buy ] in
+  check
+    "documented reuse never waives an undocumented event time"
+    (a3.fresh = []
+     &&
+     match a3.conflicts with
+     | [ { kind = Event_time; _ } ] -> true
+     | _ -> false);
+  let half = new_dedup ~reuse:[ trade_key (tr e1 Buy) ] () in
+  check
+    "reuse needs both composite identities documented"
+    (let a = admit_trades half [ tr e1 Buy; tr e2 Buy ] in
+     a.fresh = []
+     &&
+     match a.conflicts with
+     | [ { kind = Event_time; _ } ] -> true
+     | _ -> false);
+  (* The documented fills are recovered as flow: $1.6M + $1.6M is a $3.2M buy. *)
+  let rs = block_case [] in
+  let with_fills ts = (List.hd rs :: List.map (fun t -> Trade t) ts) @ List.tl rs in
+  let shocks, t = detect ~reuse p2 (with_fills [ tr e2 Buy; tr e1 Buy ]) in
+  check
+    "documented reuse: both fills count toward the flow"
+    (t.conflicts = []
+     &&
+     match shocks with
+     | [ s ] -> close s.signed_usd 3.2e6
+     | _ -> false);
+  let shocks, t = detect p2 (with_fills [ tr e1 Buy; tr e2 Buy ]) in
+  check
+    "undocumented reuse: a conflict, no shock"
+    (shocks = [] && List.length t.conflicts = 1);
+  (* Through the parser and ingest, then the detector: both tallies are checked. *)
+  let line ?(local = u - 1) evs = fills_line ~local ~block:(u - 50) evs in
+  let leg t side = hl_fill ~t side "100000.0" "16.0" 4242 in
+  let pipeline lines =
+    let tl = new_tally () in
+    let dedup = new_dedup ~reuse () in
+    let trades = List.concat_map (ingest ~coin:"BTC" tl ~dedup) lines in
+    let shocks, t = detect ~reuse p2 ((List.hd rs :: trades) @ List.tl rs) in
+    shocks, tl, t
+  in
+  let shocks, tl, t = pipeline [ line [ leg e1 "B"; leg e2 "B" ] ] in
+  check
+    "ingest + detector, documented reuse: buy recovered, replay valid"
+    (List.length shocks = 1 && replay_check tl t = Ok ());
+  let shocks, tl, t =
+    pipeline [ line [ leg e1 "B"; leg e2 "B" ]; line ~local:(u + 999) [ leg e1 "A" ] ]
+  in
+  check
+    "ingest + detector, conflicting aggressor after documented reuse: both tallies report"
+    (shocks = []
+     && List.length tl.conflicts = 1
+     && List.length t.conflicts = 1
+     &&
+     match replay_check tl t with
+     | Error [ _; _ ] -> true
+     | _ -> false);
+  check
+    "replay check reads the detector tally too"
+    (Result.is_error (replay_check (new_tally ()) t))
+;;
+
+(* A pending check or expiry is resolved before a new trigger in the same millisecond. *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let refill_and_trigger =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ; mk_trade ~rcv:20 (u + 9_980) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 20_000) ~bid_usd:1e5 ~ask_usd:1e5
+      ]
+  in
+  let shocks, t = detect p2 refill_and_trigger in
+  check
+    "same ms: the pending check refills first, then a new trigger is considered"
+    (shocks = [] && t.refilled = 2 && t.candidates = 2 && t.no_check_book = 0);
+  let expire_and_trigger =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6; mk_trade ~rcv:20 (u + 15_981) Buy 3.1e6 ]
+  in
+  let _, t = detect p2 expire_and_trigger in
+  check
+    "same ms: an expired pending is counted first, then a new trigger is considered"
+    (t.no_check_book = 1 && t.candidates = 2);
+  let confirm_and_trigger =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ; mk_trade ~rcv:20 (u + 9_980) Buy 3.1e6
+      ]
+  in
+  let shocks, t = detect p2 confirm_and_trigger in
+  check
+    "same ms: a confirmed shock starts the cooldown before the new trades"
+    (List.length shocks = 1 && t.candidates = 1)
+;;
+
+(* ---- Integration-review open points on 075a9a4 ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let trig = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let _, t = detect p2 (books @ [ trig ]) in
+  check
+    "R4 repro: a check pending at end of stream is accounted for"
+    (t.candidates = 1
+     && t.refilled + t.not_aligned + t.no_check_book + t.shocks + t.pending_at_end = 1);
+  check
+    "a check pending at the end is counted apart from no_check_book"
+    (t.pending_at_end = 1 && t.no_check_book = 0);
+  (* Streaming: finish drops the pending check, so a later book cannot confirm it. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (books @ [ trig ]));
+  ignore (finish d);
+  let late = step d (mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4) in
+  let late =
+    match late with
+    | None -> flush d
+    | s -> s
+  in
+  check
+    "after finish a pending check cannot be confirmed by a later book"
+    (late = None && (dtally d).pending_at_end = 1 && (dtally d).shocks = 0);
+  (* Flush is only a chunk boundary: the pending check survives it and is confirmed. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (books @ [ trig ]));
+  ignore (flush d);
+  let confirm = step d (mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4) in
+  let confirm =
+    match confirm with
+    | None -> finish d
+    | s -> s
+  in
+  check
+    "flush keeps a pending check; a later book confirms it"
+    (Option.is_some confirm && (dtally d).pending_at_end = 0);
+  (* No pending at the end: nothing counted. *)
+  let _, t = detect p2 books in
+  check "no pending at the end, nothing counted" (t.pending_at_end = 0);
+  (* A pending check expired before the end is no_check_book, not pending_at_end. *)
+  let _, t = detect p2 (books @ [ trig; mk_trade ~rcv:20 (u + 70_001) Sell 1. ]) in
+  check
+    "a check past its deadline before the end is no_check_book"
+    (t.candidates = 1 && t.no_check_book = 1 && t.pending_at_end = 0)
+;;
+
+(* Same known time, two books: a stale one and a fresh depleted one. Spec §2.1 orders by
+   event time, so the stale book is the check whatever the source order. Pinned reading
+   (see the [detector] doc): freshness is a requirement on the first check. *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let trig = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let k = u + 10_000 in
+  let stale = mk_book ~rcv:7_000 (k - 7_000) ~bid_usd:1e5 ~ask_usd:5e4 in
+  let fresh = mk_book ~rcv:100 (k - 100) ~bid_usd:1e5 ~ask_usd:5e4 in
+  let run order =
+    let d = detector p2 in
+    let out =
+      List.filter_map (step d) (order_by_known ~lag_ms:0 (books @ [ trig ]) @ order)
+    in
+    out @ Option.to_list (flush d), dtally d
+  in
+  let a, ta = run [ fresh; stale ] in
+  let b, tb = run [ stale; fresh ] in
+  check
+    "same ms: a stale first check ends the pending check before a fresher book"
+    (a = [] && ta.no_check_book = 1 && ta.shocks = 0);
+  check "same ms: source order does not change the stale-first result" (a = b && ta = tb);
+  let c, _ = run [ fresh ] in
+  check "control: the fresh book alone confirms" (List.length c = 1)
+;;
+
+(* Identity lifetime: no time eviction. A copy repeated long after the window is still a
+   repeat; a new detector (the daily reset) starts empty. *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let first =
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = 100.
+    ; aggressor = Buy
+    ; event_ms = u - 20
+    ; receipt_ms = Some u
+    ; tid = 777_777
+    ; tsource = Archive_fills
+    }
+  in
+  let late = { first with receipt_ms = Some (u + 7_200_000) } in
+  let d = detector p2 in
+  List.iter
+    (fun r -> ignore (step d r))
+    (order_by_known ~lag_ms:0 (books @ [ Trade first; Trade late ]));
+  ignore (flush d);
+  let t = dtally d in
+  check
+    "a copy repeated two hours later is still dropped (no time eviction)"
+    (t.dup_tid = 1 && identities d = 1);
+  check "a new detector starts with an empty identity table" (identities (detector p2) = 0);
+  let dd = new_dedup () in
+  ignore (admit_trades dd [ first; late ]);
+  check "dedup_size counts (coin, tid) entries" (dedup_size dd = 1)
+;;
+
+(* ---- Trigger traces (observation only) ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let trig = mk_trade ~rcv:20 (u - 20) Buy 3.1e6 in
+  let k = u + 10_000 in
+  let one rs =
+    let shocks, t, tr = detect_traced p2 rs in
+    shocks, t, tr, detect p2 rs
+  in
+  let agrees (shocks, t, _, (s2, t2)) = shocks = s2 && t = t2 in
+  let count r tr = List.length (List.filter (fun x -> x.result = r) tr) in
+  let consistent (_, t, tr, _) =
+    List.length tr = t.candidates
+    && count Confirmed tr = t.shocks
+    && count Refilled tr = t.refilled
+    && count Not_aligned tr = t.not_aligned
+    && count Stale_check tr + count No_book_by_deadline tr = t.no_check_book
+    && count Open_at_end tr = t.pending_at_end
+  in
+  let confirm = one (books @ [ trig; mk_book ~rcv:0 k ~bid_usd:1e5 ~ask_usd:5e4 ]) in
+  let refill = one (books @ [ trig; mk_book ~rcv:0 k ~bid_usd:1e5 ~ask_usd:1e5 ]) in
+  let stale =
+    one
+      (books
+       @ [ trig
+         ; mk_book ~rcv:100 (k - 100) ~bid_usd:1e5 ~ask_usd:5e4
+         ; mk_book ~rcv:7_000 (k - 7_000) ~bid_usd:1e5 ~ask_usd:5e4
+         ])
+  in
+  let expired = one (books @ [ trig; mk_trade ~rcv:20 (u + 70_001) Sell 1. ]) in
+  let open_end = one (books @ [ trig ]) in
+  let cases = [ confirm; refill; stale; expired; open_end ] in
+  check "traced detect gives the same shocks and counters" (List.for_all agrees cases);
+  check "one trace per candidate, results match counters" (List.for_all consistent cases);
+  (* b_0 is the latest book known by u - window: the one at u - 60 s. *)
+  let prior_ev = u - 60_000 in
+  (match confirm with
+   | [ _ ], _, [ x ], _ ->
+     check
+       "trace of a confirmation: prior and check book times"
+       (x.trigger_ms = u
+        && x.trigger_sign = 1
+        && x.prior_event_ms = prior_ev
+        && x.prior_known_ms = prior_ev
+        && x.check_known_ms = Some k
+        && x.check_event_ms = Some k
+        && x.result = Confirmed)
+   | _ -> check "trace of a confirmation: prior and check book times" false);
+  (match refill with
+   | _, _, [ x ], _ -> check "trace of a refill" (x.result = Refilled)
+   | _ -> check "trace of a refill" false);
+  (match stale with
+   | _, _, [ x ], _ ->
+     check
+       "trace of a stale first check names the stale book"
+       (x.result = Stale_check
+        && x.check_known_ms = Some k
+        && x.check_event_ms = Some (k - 7_000))
+   | _ -> check "trace of a stale first check names the stale book" false);
+  (match expired, open_end with
+   | (_, _, [ x ], _), (_, _, [ y ], _) ->
+     check
+       "trace of an expiry and of a check open at the end have no check book"
+       (x.result = No_book_by_deadline
+        && x.check_known_ms = None
+        && y.result = Open_at_end
+        && y.check_event_ms = None)
+   | _ ->
+     check "trace of an expiry and of a check open at the end have no check book" false);
+  (* A conflicting copy of the trigger's own trade cancels the pending check. *)
+  let tr0 =
+    { coin = "BTC"
+    ; px = 100.
+    ; sz = 31_000.
+    ; aggressor = Buy
+    ; event_ms = u - 20
+    ; receipt_ms = Some u
+    ; tid = 888_888
+    ; tsource = Archive_fills
+    }
+  in
+  let clash = { tr0 with aggressor = Sell; receipt_ms = Some (u + 1_000) } in
+  let _, t, tr = detect_traced p2 (books @ [ Trade tr0; Trade clash ]) in
+  check
+    "trace of a check cancelled by a conflict"
+    (t.candidates = 1
+     &&
+     match tr with
+     | [ x ] -> x.result = Cancelled_by_conflict && x.check_known_ms = None
+     | _ -> false);
+  (* A check still pending is listed only once it ends. *)
+  let d = detector p2 in
+  List.iter (fun r -> ignore (step d r)) (order_by_known ~lag_ms:0 (books @ [ trig ]));
+  ignore (flush d);
+  let before = traces d in
+  ignore (finish d);
+  check
+    "a pending check is traced only when it ends"
+    (before = [] && List.length (traces d) = 1)
+;;
+
+(* ---- UTC day boundary (W21C leakage audit) ---- *)
+let midnight = days_of_civil 2026 6 2 * day
+
+(* The same fixture as the trigger tests, shifted so the trigger is [at]. *)
+let day_case ?(check_ask = 5e4) at =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (at - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  books
+  @ [ mk_trade ~rcv:20 (at - 20) Buy 3.1e6
+    ; mk_book ~rcv:0 (at + 10_000) ~bid_usd:1e5 ~ask_usd:check_ask
+    ]
+;;
+
+let () =
+  let shocks, t, tr = detect_traced p2 (day_case (midnight - 5_000)) in
+  check "R6 repro: a check book from the next UTC day cannot confirm" (shocks = []);
+  check
+    "a check still pending at UTC midnight is dropped by the reset"
+    (t.pending_at_end = 1
+     && t.day_resets = 1
+     && t.cross_day_check = 0
+     && t.no_check_book = 0
+     && t.candidates = 1
+     &&
+     match tr with
+     | [ x ] -> x.result = Open_at_end && x.check_known_ms = None
+     | _ -> false);
+  (* Trigger 30 s after midnight: the reset re-arms the 60 s warm-up at the first group
+     of the new day, so nothing is raised and no previous-day book is consulted. *)
+  let shocks, t = detect p2 (day_case (midnight + 30_000)) in
+  check
+    "a trigger within the re-armed warm-up after midnight raises nothing"
+    (shocks = []
+     && t.candidates = 0
+     && t.cross_day_prior = 0
+     && t.stale_prior = 0
+     && t.day_resets = 1);
+  (* A check book known after midnight with an event time before it is still cross-day. *)
+  let at = midnight - 9_000 in
+  let rs =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (at - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+    @ [ mk_trade ~rcv:20 (at - 20) Buy 3.1e6
+      ; mk_book ~rcv:2_000 (midnight - 1_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let shocks, t = detect p2 rs in
+  check
+    "a check book known after midnight cannot confirm even with a same-day event time"
+    (shocks = [] && t.pending_at_end = 1 && t.cross_day_check = 0);
+  (* Within one day the guard never fires: the same fixture away from midnight. *)
+  let day_shift at = detect p2 (day_case at) in
+  let a, ta = day_shift (midnight + 43_200_000) in
+  let b, tb = day_shift (midnight - 43_200_000) in
+  check
+    "same-day controls confirm, with no cross-day counts"
+    (List.length a = 1
+     && List.length b = 1
+     && ta.cross_day_prior + ta.cross_day_check + tb.cross_day_prior + tb.cross_day_check
+        = 0);
+  (* The last check that fits in one day: trigger 10.001 s before midnight. *)
+  let shocks, t = detect p2 (day_case (midnight - 10_001)) in
+  check
+    "a check whose book lands just before midnight still confirms"
+    (List.length shocks = 1 && t.cross_day_check = 0)
+;;
+
+(* ---- Numerics (PR 39 audit, D1 and D2) ---- *)
+let h1 = { p2 with refill_frac = 0.8 }
+let lv lpx lsz = { lpx; lsz }
+
+let nbook t bids asks =
+  Book
+    { bcoin = "BTC"
+    ; bevent_ms = t
+    ; breceipt_ms = Some t
+    ; bids
+    ; asks
+    ; bsource = Archive_book
+    }
+;;
+
+let nbuy t tid px sz =
+  Trade
+    { coin = "BTC"
+    ; px
+    ; sz
+    ; aggressor = Buy
+    ; event_ms = t
+    ; receipt_ms = Some t
+    ; tid
+    ; tsource = Archive_fills
+    }
+;;
+
+let deep_bids = Array.init 5 (fun i -> lv (999. -. float_of_int i) 100.)
+
+(* D1: every check size is exactly 4/5 of the prior size in decimal, so the depth ratio
+   is exactly 0.80 (refilled), but the float sums land about 1e-16 below. *)
+let asks_prior =
+  [| lv 1018.53 9.720
+   ; lv 1026.15 8.740
+   ; lv 1041.45 6.365
+   ; lv 1079.74 6.250
+   ; lv 1091.42 0.110
+  |]
+;;
+
+let asks_check =
+  [| lv 1018.53 7.776
+   ; lv 1026.15 6.992
+   ; lv 1041.45 5.092
+   ; lv 1079.74 5.000
+   ; lv 1091.42 0.088
+  |]
+;;
+
+let () =
+  let _, t =
+    detect
+      h1
+      [ nbook 0 deep_bids asks_prior
+      ; nbuy 60_000 900_001 100000. 30.
+      ; nbook 70_000 deep_bids asks_check
+      ]
+  in
+  check
+    "D1 repro: a refill of exactly 0.80 in decimal is refilled, not a shock"
+    (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
+;;
+
+(* D2: the window at 60.5 s holds $2,983,140.32 + $16,859.68 = $3,000,000.00 in both
+   streams; stream A also had a trade at 0 that left the window first. *)
+let () =
+  let cents t tid c = nbuy t tid (float_of_int c /. 100.) 1. in
+  let gate rs =
+    let _, t = detect { h1 with stale_ms = 0 } rs in
+    t.stale_prior
+  in
+  let window = [ cents 30_000 900_102 298_314_032; cents 60_500 900_103 1_685_968 ] in
+  let a = gate (nbook 0 deep_bids deep_bids :: cents 0 900_101 130_577_138 :: window) in
+  let b = gate (nbook 0 deep_bids deep_bids :: window) in
+  check "D2 repro: a trade that left the window cannot change the flow gate" (a = b);
+  check "D2: the window's $3,000,000.00 passes the gate in both streams" (a = 1 && b = 1)
+;;
+
+(* D1 boundary neighbours: clearly below 0.80 still confirms, clearly above refills. *)
+let () =
+  let scaled f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
+  let run asks =
+    snd
+      (detect
+         h1
+         [ nbook 0 deep_bids asks_prior
+         ; nbuy 60_000 900_201 100000. 30.
+         ; nbook 70_000 deep_bids asks
+         ])
+  in
+  let t = run (scaled 0.7999) in
+  check "a refill of 0.7999 is still a shock" (t.shocks = 1 && t.refilled = 0);
+  let t = run (scaled 0.8001) in
+  check "a refill of 0.8001 is refilled" (t.shocks = 0 && t.refilled = 1);
+  (* Kevin's rule at the boundary, one size changed by one float step: below 0.80 is
+     depleted, exactly 0.80 replenished, with no tolerance either way. *)
+  let nudge f =
+    Array.mapi (fun i l -> if i = 3 then { l with lsz = f l.lsz } else l) asks_check
+  in
+  let t = run (nudge Float.pred) in
+  check
+    "one float step below exactly 0.80 is depleted: a shock"
+    (t.shocks = 1 && t.refilled = 0);
+  let t = run (nudge Float.succ) in
+  check "one float step above exactly 0.80 is refilled" (t.shocks = 0 && t.refilled = 1);
+  let t = run asks_check in
+  check "exactly 0.80 in decimal is refilled" (t.shocks = 0 && t.refilled = 1)
+;;
+
+(* ---- UTC-midnight reset inside the detector (closeout) ---- *)
+let () =
+  (* One detector over two days equals a fresh detector per UTC day: a shock 10 min
+     before midnight would hold a 15 min cooldown past the second trigger, but the
+     reset clears it. *)
+  let day1 = day_case (midnight - 600_000)
+  and day2 = day_case (midnight + 120_000) in
+  let both, t = detect p2 (day1 @ day2) in
+  let a, _ = detect p2 day1
+  and b, _ = detect p2 day2 in
+  check
+    "one detector across midnight equals a fresh detector per UTC day"
+    (List.length both = 2 && both = a @ b && t.day_resets = 1);
+  (* Deduplication covers the previous UTC date: a copy of a pre-midnight print known
+     after midnight is still a duplicate, and a conflicting one is still a conflict. *)
+  let print ?(px = 100.) rcv =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz = 10.
+      ; aggressor = Buy
+      ; event_ms = midnight - 1_000
+      ; receipt_ms = Some (midnight - 1_000 + rcv)
+      ; tid = 7_777_001
+      ; tsource = Archive_fills
+      }
+  in
+  let _, t = detect p2 [ print 500; print 5_000 ] in
+  check
+    "a copy known after midnight is still deduplicated"
+    (t.dup_tid = 1 && t.day_resets = 1);
+  let _, t = detect p2 [ print 500; print ~px:101. 5_000 ] in
+  check
+    "a conflicting copy known after midnight is still a conflict"
+    (t.dup_conflict >= 1 && t.conflicts <> []);
+  (* Identities older than the previous UTC date are dropped at the reset. *)
+  let d = detector p2 in
+  let at day_off =
+    Trade
+      { coin = "BTC"
+      ; px = 100.
+      ; sz = 1.
+      ; aggressor = Buy
+      ; event_ms = midnight + (day_off * day)
+      ; receipt_ms = Some (midnight + (day_off * day))
+      ; tid = 7_777_100 + day_off
+      ; tsource = Archive_fills
+      }
+  in
+  ignore (step d (at 0));
+  ignore (step d (at 1));
+  ignore (flush d);
+  let after_one = identities d in
+  ignore (step d (at 2));
+  ignore (flush d);
+  check
+    "the reset keeps the previous date's identities and drops older ones"
+    (after_one = 2 && identities d = 2)
+;;
+
+(* PR 33's edge case: the rounded [0.8 *. prior] lies below 4/5 of the prior, so a plain
+   [opp < 0.8 *. prior] calls this check refilled; exactly, it is depleted, as PR 33's
+   label says. *)
+let () =
+  let p = Float.of_string "0x1.43d70a3d70a26p+1" in
+  let side px = Array.init 5 (fun _ -> { lpx = px; lsz = 1. }) in
+  check
+    "PR 33 edge: a check at the rounded 0.8 * prior is depleted"
+    (Hl_flow_shock.depleted h1 ~opp:(side (0.8 *. p)) ~prior:(side p))
+;;
+
+(* ---- Hostile trade values (PR 43 adversarial suite) ---- *)
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let world =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let base, _ = detect p2 world in
+  let raw ?(side = Buy) ev rcv tid px sz =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz
+      ; aggressor = side
+      ; event_ms = ev
+      ; receipt_ms = Some (ev + rcv)
+      ; tid
+      ; tsource = Archive_fills
+      }
+  in
+  let finite_shock (x : shock) =
+    Float.is_finite x.signed_usd && Float.is_finite x.ratio
+  in
+  List.iter
+    (fun (name, px, sz) ->
+       let shocks, _ = detect p2 (world @ [ raw (u - 21) 20 910_001 px sz ]) in
+       check
+         (Printf.sprintf
+            "R8 repro: a %s print leaves the shock unchanged and finite"
+            name)
+         (List.for_all finite_shock shocks && shocks = base))
+    [ "NaN price", nan, 1.
+    ; "NaN size", 100., nan
+    ; "infinite size", 100., infinity
+    ; "negative size", 100., -1e9
+    ; "zero price", 0., 1e9
+    ; "overflowing", 1e10, 1e300
+    ];
+  (* A NaN print five minutes earlier must not hide the shock. *)
+  let shocks, _ = detect p2 (raw (u - 300_000) 0 910_002 nan 1. :: world) in
+  check "R8 repro: a NaN print 5 min earlier does not hide a later shock" (shocks = base);
+  List.iter
+    (fun x ->
+       let pair =
+         (* event after the trigger's trade, so the canonical order sums it last *)
+         [ raw (u - 10) 10 910_003 1. x; raw ~side:Sell (u - 10) 10 910_004 1. x ]
+       in
+       let shocks, _ = detect p2 (world @ pair) in
+       check
+         (Printf.sprintf
+            "R8 repro: an offsetting $%g pair in the trigger block changes no shock"
+            x)
+         (shocks = base))
+    [ 1e9; 1e12; 1e22; 1e300 ]
+;;
+
+let () =
+  let books =
+    List.init 12 (fun i ->
+      mk_book ~rcv:0 (u - 60_000 + (i * 5_000)) ~bid_usd:1e5 ~ask_usd:1e5)
+  in
+  let raw ?(side = Buy) ev rcv tid px sz =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz
+      ; aggressor = side
+      ; event_ms = ev
+      ; receipt_ms = Some (ev + rcv)
+      ; tid
+      ; tsource = Archive_fills
+      }
+  in
+  let world =
+    books
+    @ [ mk_trade ~rcv:20 (u - 20) Buy 3.1e6
+      ; mk_book ~rcv:0 (u + 10_000) ~bid_usd:1e5 ~ask_usd:5e4
+      ]
+  in
+  let base, _ = detect p2 world in
+  let _, t =
+    detect
+      p2
+      (world
+       @ [ raw (u - 21) 20 920_001 nan 1.
+         ; raw (u - 21) 20 920_002 100. infinity
+         ; raw (u - 21) 20 920_003 100. (-1.)
+         ; raw (u - 21) 20 920_004 0. 1.
+         ; raw (u - 21) 20 920_005 1e10 1e300
+         ])
+  in
+  check
+    "refused prints are counted as bad_trade, not flow"
+    (t.bad_trade = 5 && t.dup_tid = 0);
+  (* Offsetting $1e22 prints in two different groups inside the window. *)
+  let shocks, _ =
+    detect
+      p2
+      (world
+       @ [ raw (u - 30_000) 0 920_011 1. 1e22
+         ; raw ~side:Sell (u - 29_000) 0 920_012 1. 1e22
+         ])
+  in
+  check "offsetting $1e22 prints in separate groups change no shock" (shocks = base);
+  check
+    "fsum is exact on cancelling values in any order"
+    (fsum [ 3.1e6; 1e22; -1e22 ] = 3.1e6
+     && fsum [ 1e22; 3.1e6; -1e22 ] = 3.1e6
+     && fsum [ 0.1; 0.2; -0.3 ] = 2.7755575615628914e-17
+     && fsum [] = 0.)
+;;
+
+(* ---- Exported eligibility rules (for PR 34's replay) ---- *)
+let () =
+  let book bids asks =
+    { bcoin = "BTC"
+    ; bevent_ms = 0
+    ; breceipt_ms = Some 0
+    ; bids
+    ; asks
+    ; bsource = Archive_book
+    }
+  in
+  let asks5 = Array.init 5 (fun i -> lv (1001. +. float_of_int i) 1.) in
+  let good = book deep_bids asks5 in
+  let usd5 a = Array.fold_left (fun acc l -> acc +. (l.lpx *. l.lsz)) 0. a in
+  check "book_valid accepts five ordered levels per side" (book_valid good);
+  check
+    "book_depth sums the best five levels per side"
+    (book_depth good = Some (usd5 deep_bids, usd5 asks5));
+  check
+    "book_valid refuses one level, misordered, crossed or invalid books"
+    ((not (book_valid (book [| lv 999. 100. |] asks5)))
+     && (not
+           (book_valid (book deep_bids (Array.of_list (List.rev (Array.to_list asks5))))))
+     && (not
+           (book_valid (book deep_bids (Array.map (fun l -> lv (l.lpx -. 10.) 1.) asks5))))
+     && (not
+           (book_valid
+              (book
+                 deep_bids
+                 (Array.mapi (fun i l -> if i = 2 then lv l.lpx nan else l) asks5))))
+     && book_depth (book [| lv 999. 100. |] asks5) = None);
+  let tr px sz =
+    { coin = "BTC"
+    ; px
+    ; sz
+    ; aggressor = Buy
+    ; event_ms = 0
+    ; receipt_ms = Some 0
+    ; tid = 1
+    ; tsource = Archive_fills
+    }
+  in
+  check
+    "trade_ok refuses non-finite, non-positive and overflowing prints"
+    (trade_ok (tr 1000. 1.)
+     && trade_ok (tr 1. 1e22)
+     && (not (trade_ok (tr nan 1.)))
+     && (not (trade_ok (tr 1000. infinity)))
+     && (not (trade_ok (tr 0. 1.)))
+     && (not (trade_ok (tr 1000. (-1.))))
+     && not (trade_ok (tr 1e10 1e300)));
+  check
+    "depleted decides 0.80 exactly on decimal depths"
+    (let sz f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
+     (not (Hl_flow_shock.depleted h1 ~opp:asks_check ~prior:asks_prior))
+     && Hl_flow_shock.depleted h1 ~opp:(sz 0.79) ~prior:asks_prior
+     && (not (Hl_flow_shock.depleted h1 ~opp:(sz 0.81) ~prior:asks_prior))
+     && (not (Hl_flow_shock.depleted h1 ~opp:asks_prior ~prior:asks_prior))
+     && Hl_flow_shock.depleted
+          h1
+          ~opp:
+            (Array.mapi
+               (fun i l -> if i = 0 then { l with lsz = Float.pred l.lsz } else l)
+               asks_check)
+          ~prior:asks_prior)
+;;
+
+(* ---- Incremental exact window sum (21E perf patch) ---- *)
+let () =
+  let module E = Exact_sum in
+  (* CPython's math.fsum vectors, including the half-way correction cases. *)
+  check
+    "Exact_sum total is correctly rounded on math.fsum vectors"
+    (List.for_all
+       (fun (xs, want) -> E.total (E.of_list xs) = want && fsum xs = want)
+       [ [ 1.0; 1e100; 1.0; -1e100 ], 2.0
+       ; [ ldexp 1. 53; -0.5; -.ldexp 1. (-54) ], ldexp 1. 53 -. 1.
+       ; [ ldexp 1. 53; 1.0; ldexp 1. (-100) ], ldexp 1. 53 +. 2.
+       ; [ ldexp 1. 53 +. 10.; 1.0; ldexp 1. (-100) ], ldexp 1. 53 +. 12.
+       ; [ ldexp 1. 53 -. 4.; 0.5; ldexp 1. (-54) ], ldexp 1. 53 -. 3.
+       ; [], 0.
+       ]);
+  (* Random pushes and evictions: the running partials give the same total as a rebuild
+     from the values still in the window, so the total depends only on the window. *)
+  let seed = ref 12345 in
+  let next () =
+    seed := ((!seed * 1103515245) + 12345) land 0x3FFFFFFF;
+    !seed
+  in
+  let value () =
+    let m = float_of_int (next () mod 1_000_000) /. 100. in
+    let e = float_of_int (next () mod 17) in
+    let v = m *. (10. ** e) in
+    if next () mod 2 = 0 then v else -.v
+  in
+  let ps = ref E.empty
+  and win = Queue.create ()
+  and ok = ref true in
+  for _ = 1 to 5_000 do
+    if Queue.length win > 0 && next () mod 3 = 0
+    then ps := E.add !ps (-.Queue.pop win)
+    else (
+      let v = value () in
+      Queue.push v win;
+      ps := E.add !ps v);
+    let xs = List.of_seq (Queue.to_seq win) in
+    if E.total !ps <> E.total (E.of_list xs) || E.total !ps <> fsum (List.rev xs)
+    then ok := false
+  done;
+  check "incremental window total equals a rebuild from the window, 5000 steps" !ok;
+  check
+    "an emptied window has total exactly 0"
+    (let p = E.of_list [ 0.1; 0.2; 1e22 ] in
+     E.total (E.add (E.add (E.add p (-0.1)) (-1e22)) (-0.2)) = 0.);
+  let huge = E.add (E.of_list [ 3.1e6 ]) max_float in
+  let over = E.add huge max_float in
+  check
+    "an overflowing intermediate is flagged, and the rebuild recovers once it leaves"
+    (E.finite huge
+     && (not (E.finite over))
+     && E.total (E.of_list [ 3.1e6; max_float ]) = max_float
+     && E.total (E.of_list [ 3.1e6 ]) = 3.1e6)
 ;;
 
 (* ---- Sessions and cadence ---- *)

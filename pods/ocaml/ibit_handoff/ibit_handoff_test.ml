@@ -1,0 +1,497 @@
+(* Synthetic checks for the desktop source-only run: layout names, exact fill legs,
+   option files, a three-session fixture through every stage, verdict reasons,
+   determinism, input changes between reads, and the file-system layer. Every line and
+   value is invented; no archive or target data is read. *)
+
+module Hd = Ibit_handoff
+module Fs = Ibit_handoff_fs
+module H = Hl_flow_shock
+module R = Ibit_replay
+module W = Ibit_witness
+module Mf = Ibit_manifest
+
+let failures = ref 0
+
+let check name ok =
+  if ok
+  then Printf.printf "ok   %s\n" name
+  else (
+    incr failures;
+    Printf.printf "FAIL %s\n" name)
+;;
+
+let day_ms = 86_400_000
+let date y m d = H.days_of_civil y m d
+
+let iso t =
+  let z = t / day_ms in
+  let y, m, d = H.civil_of_days z in
+  let r = t - (z * day_ms) in
+  Printf.sprintf
+    "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+    y
+    m
+    d
+    (r / 3_600_000)
+    (r / 60_000 mod 60)
+    (r / 1000 mod 60)
+    (r mod 1000)
+;;
+
+let file_of kind e = { R.kind; date = e / day_ms; hour = e mod day_ms / 3_600_000 }
+
+(* ---- Fixture lines ---- *)
+
+let levels l =
+  String.concat
+    ","
+    (List.map
+       (fun (px, sz) -> Printf.sprintf {|{"px":"%.4f","sz":"%.6f","n":1}|} px sz)
+       l)
+;;
+
+let book ~e ~k ~bid ~ask =
+  let ladder px0 step sz = List.init 5 (fun i -> px0 +. (float_of_int i *. step), sz) in
+  ( file_of R.Books e
+  , Printf.sprintf
+      {|{"time":"%s","ver_num":1,"raw":{"channel":"l2Book","data":{"coin":"BTC","time":%d,"levels":[[%s],[%s]]}}}|}
+      (iso k)
+      e
+      (levels (ladder 99_999. (-1.) bid))
+      (levels (ladder 100_001. 1. ask)) )
+;;
+
+let oid = ref 500
+
+let leg ?(coin = "BTC") ~side ~dir ~crossed ~t ~tid ?(hash = true) () =
+  incr oid;
+  Printf.sprintf
+    {|["0xu%d",{"coin":"%s","px":"100000.0","sz":"32.0","side":"%s","time":%d,"dir":"%s",%s"oid":%d,"crossed":%b,"tid":%d}]|}
+    !oid
+    coin
+    side
+    t
+    dir
+    (if hash then {|"hash":"0xh",|} else "")
+    !oid
+    crossed
+    tid
+;;
+
+(* One block with a buy taker and its resting seller ($3.2M), known at [k]. *)
+let fills ?(invert = false) ?(hash = true) ~k ~e tid =
+  let b, a = if invert then "A", "B" else "B", "A" in
+  ( file_of R.Fills e
+  , Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[%s,%s]}|}
+      (iso k)
+      (iso e)
+      (leg ~side:b ~dir:"Open Long" ~crossed:true ~t:e ~tid ())
+      (leg ~side:a ~dir:"Close Long" ~crossed:false ~t:e ~tid ~hash ()) )
+;;
+
+(* A buy episode triggered at [u] (as in the replay's synthetic controls): warm-up book,
+   a fresh thin prior known at u-61 s, the burst, a book at u+5 s and a depleted check
+   known at u+11 s. *)
+let episode ?invert ?hash u =
+  [ book ~e:(u - 120_000) ~k:(u - 119_950) ~bid:1. ~ask:1.
+  ; book ~e:(u - 65_000) ~k:(u - 61_000) ~bid:1. ~ask:0.3
+  ; fills ?invert ?hash ~k:u ~e:(u - 30) 9001
+  ; book ~e:(u + 4_900) ~k:(u + 5_000) ~bid:1. ~ask:0.2
+  ; book ~e:(u + 10_500) ~k:(u + 11_000) ~bid:1. ~ask:0.1
+  ]
+;;
+
+(* June 9-11 2026, Tuesday to Thursday, fast era, EDT. *)
+let days = [ date 2026 6 9; date 2026 6 10; date 2026 6 11 ]
+let et_10am d = (d * day_ms) + (14 * 3_600_000)
+
+(* Every hour file of the three days, empty unless a line lands in it. *)
+let fixture items =
+  let tbl = Hashtbl.create 256 in
+  List.iter
+    (fun d ->
+       for hour = 0 to 23 do
+         List.iter
+           (fun kind -> Hashtbl.replace tbl { R.kind; date = d; hour } [])
+           [ R.Fills; R.Books ]
+       done)
+    days;
+  List.iter (fun (f, l) -> Hashtbl.replace tbl f (Hashtbl.find tbl f @ [ l ])) items;
+  Hashtbl.fold
+    (fun f ls acc -> (f, String.concat "\n" ls ^ if ls = [] then "" else "\n") :: acc)
+    tbl
+    []
+  |> List.sort compare
+;;
+
+let source_of ?(files = Fun.id) contents =
+  { Hd.files = files (List.map fst contents); read = (fun f -> List.assoc f contents) }
+;;
+
+let code =
+  { Mf.rev = "0123456789abcdef0123456789abcdef01234567"
+  ; target = ".#mmpods"
+  ; dirty = false
+  }
+;;
+
+let options =
+  { Hd.coin = "BTC"
+  ; lag_ms = 0
+  ; documented = []
+  ; reuse = []
+  ; candidates = days
+  ; code
+  ; license = "synthetic-test"
+  }
+;;
+
+let get = function
+  | Ok x -> x
+  | Error e -> failwith (Hd.error_name e)
+;;
+
+let holds (o : Hd.outcome) =
+  match o.stage with
+  | Hd.Ready_for_target_join -> []
+  | Hd.Hold l -> l
+;;
+
+let has name o = List.exists (fun h -> Hd.hold_name h = name) (holds o)
+let path j keys = List.fold_left (fun j k -> Yojson.Safe.Util.member k j) j keys
+let int_at o keys = Yojson.Safe.Util.to_int (path o.Hd.report keys)
+
+(* ---- Layout ---- *)
+
+let test_layout () =
+  check "day_of_dir compact" (Hd.day_of_dir "20260610" = Some (date 2026 6 10));
+  check "day_of_dir dashed" (Hd.day_of_dir "2026-06-10" = Some (date 2026 6 10));
+  check "day_of_dir rejects Feb 30" (Hd.day_of_dir "20260230" = None);
+  check "day_of_dir rejects junk" (Hd.day_of_dir "2026061" = None);
+  check "hour_of_name 7" (Hd.hour_of_name "7.jsonl" = Some 7);
+  check "hour_of_name 07" (Hd.hour_of_name "07.jsonl" = Some 7);
+  check "hour_of_name 24 refused" (Hd.hour_of_name "24.jsonl" = None);
+  check "hour_of_name compressed refused" (Hd.hour_of_name "07.jsonl.zst" = None);
+  check "first archival day admissible" (Hd.admissible_day (date 2026 4 3));
+  check "day before refused" (not (Hd.admissible_day (date 2026 4 2)));
+  check "protected day refused" (not (Hd.admissible_day (date 2026 11 1)));
+  check "last day admissible" (Hd.admissible_day (date 2026 10 31));
+  check
+    "canonical path"
+    (Hd.canonical_path { R.kind = R.Books; date = date 2026 6 10; hour = 7 }
+     = "books/20260610/07.jsonl")
+;;
+
+(* ---- Fill legs ---- *)
+
+let legs ?(coin = "BTC") s =
+  Hd.legs_of_fill_line ~coin ~date:"20260610" ~hour:14 ~line:3 s
+;;
+
+let t0 = et_10am (date 2026 6 10)
+
+let test_legs () =
+  let line =
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[["0xa",{"coin":"BTC","px":"100.0","sz":0.50,"side":"B","time":%d,"dir":"Open Long","hash":"0x1","oid":11,"crossed":true,"tid":5}],["0xb",{"coin":"ETH","px":"1","sz":"1","side":"A","time":%d,"dir":"x","hash":"0x2","oid":12,"crossed":false,"tid":6}],["0xc",{"coin":"BTC","px":"100.0","sz":0.50,"side":"A","time":%d,"dir":"Close Long","hash":"0x1","oid":13,"crossed":false,"tid":5}]]}|}
+      "2026-06-10T14:00:00.000000001Z"
+      (iso t0)
+      t0
+      t0
+      t0
+  in
+  (match legs line with
+   | Ok [ a; b ] ->
+     check "string price kept exactly" (a.W.px = "100.0");
+     check "numeric size kept as its literal" (a.W.sz = "0.50");
+     check "time kept as text" (a.W.time = string_of_int t0);
+     check "receipt rounds sub-ms up" (a.W.receipt_ms = Some (t0 + 1));
+     check "block identity copied" (a.W.block_number = "7" && b.W.block_time = iso t0);
+     check "position counts other coins" (a.W.source.pos = 0 && b.W.source.pos = 2);
+     check "source line and date" (a.W.source.line = 3 && a.W.source.date = "20260610");
+     check "user and oid as text" (a.W.user = "0xa" && b.W.oid = "13");
+     check "crossed flags" (a.W.crossed && not b.W.crossed)
+   | Ok l -> check (Printf.sprintf "two BTC legs (got %d)" (List.length l)) false
+   | Error e -> check ("legs parse: " ^ Hd.leg_reject_name e) false);
+  let no_receipt =
+    Printf.sprintf
+      {|{"block_time":"%s","block_number":7,"events":[["0xa",{"coin":"BTC","px":"1","sz":"1","side":"B","time":%d,"dir":"Open Long","hash":"h","oid":1,"crossed":true,"tid":5}]]}|}
+      (iso t0)
+      t0
+  in
+  check
+    "missing local_time is never known"
+    (match legs no_receipt with
+     | Ok [ l ] -> l.W.receipt_ms = None
+     | _ -> false);
+  let late = H.embargo_ms in
+  let embargoed_other_coin =
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[["0xa",{"coin":"ETH","px":"1","sz":"1","side":"B","time":%d,"dir":"Open Long","hash":"h","oid":1,"crossed":true,"tid":5}]]}|}
+      (iso t0)
+      (iso t0)
+      late
+  in
+  check
+    "protected time of another coin drops the line"
+    (legs embargoed_other_coin = Error Hd.Leg_embargoed);
+  let late_receipt =
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[]}|}
+      (iso late)
+      (iso t0)
+  in
+  check "protected receipt drops the line" (legs late_receipt = Error Hd.Leg_embargoed);
+  check "not json" (legs "{" = Error Hd.Not_json);
+  let _, missing_hash = fills ~hash:false ~k:t0 ~e:t0 1 in
+  check "missing field refused" (legs missing_hash = Error (Hd.Bad_shape "hash"));
+  let float_time =
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[["0xa",{"coin":"BTC","time":1.5}]]}|}
+      (iso t0)
+      (iso t0)
+  in
+  check "non-integer time refused" (legs float_time = Error (Hd.Bad_shape "time"))
+;;
+
+(* ---- Option files ---- *)
+
+let test_option_files () =
+  check
+    "sessions with comments"
+    (Hd.parse_sessions "# full sessions\n2026-06-09\n\n20260610\n"
+     = Ok [ date 2026 6 9; date 2026 6 10 ]);
+  check "sessions bad line" (Result.is_error (Hd.parse_sessions "2026-06-31\n"));
+  check
+    "documented"
+    (Hd.parse_documented "7\t2026-06-10T14:00:00.000Z\n"
+     = Ok [ "7", "2026-06-10T14:00:00.000Z" ]);
+  check "documented bad" (Result.is_error (Hd.parse_documented "7\n"));
+  check
+    "reuse"
+    (Hd.parse_reuse "BTC\t1781100000000\t42\n"
+     = Ok [ { H.kcoin = "BTC"; kevent_ms = 1781100000000; ktid = 42 } ]);
+  check "reuse bad" (Result.is_error (Hd.parse_reuse "BTC\tx\t42\n"))
+;;
+
+(* ---- The run ---- *)
+
+let base = fixture (episode t0)
+
+let test_run () =
+  let o = get (Hd.run options (source_of base)) in
+  check "one signal" (int_at o [ "replay"; "signals" ] = 1);
+  check "replay valid" (path o.report [ "replay"; "validity" ] = `List []);
+  check "one admission" (int_at o [ "admissions"; "admitted" ] = 1);
+  check "three complete fill days" (int_at o [ "inventory"; "fill_days" ] = 3);
+  check "three sessions" (int_at o [ "inventory"; "sessions" ] = 3);
+  check "matched one S event" (int_at o [ "matching"; "s_events" ] = 1);
+  check "shadow cohorts agree" (int_at o [ "shadow"; "disagreement" ] = 0);
+  check "shadow retained the S check" (int_at o [ "shadow"; "retained_s" ] = 1);
+  check "witness matched the burst" (int_at o [ "witness"; "matches" ] = 1);
+  check "no line rejected" (path o.report [ "witness_rejected_lines" ] = `Assoc []);
+  check "HOLD: not the registered inventory" (has "inventory_mismatch" o);
+  check "HOLD: witness short of its criteria" (has "witness_hold" o);
+  check "HOLD: support inadequate" (has "support_hold" o);
+  check "no machinery hold" (not (has "replay_invalid" o || has "session_error" o));
+  check "stage reported as hold" (path o.report [ "stage" ] = `String "hold");
+  check "manifest present" (Option.is_some o.manifest);
+  (match o.manifest with
+   | Some m ->
+     check "manifest inputs: 144 hour files" (List.length (Mf.inputs m) = 144);
+     check
+       "manifest records the admission"
+       (List.exists
+          (function
+            | "admitted" :: _ -> true
+            | _ -> false)
+          (Mf.rows m Mf.Events));
+     check
+       "report carries the manifest digest"
+       (path o.report [ "manifest"; "digest" ] = `String (Mf.digest m));
+     check "manifest parses back" (Result.is_ok (Mf.parse (Mf.render m)))
+   | None -> ());
+  (* Determinism: twice, and with the files listed in another order. *)
+  let again = get (Hd.run options (source_of ~files:List.rev base)) in
+  check
+    "byte-identical report in any file order"
+    (Yojson.Safe.to_string o.report = Yojson.Safe.to_string again.report);
+  (match o.manifest, again.manifest with
+   | Some a, Some b ->
+     check "frozen manifest verifies on rerun" (Mf.verify (Mf.freeze a) b = Ok ())
+   | _ -> check "manifests present" false);
+  (* A changed option changes the frozen configuration. *)
+  let lagged = get (Hd.run { options with lag_ms = 1 } (source_of base)) in
+  match o.manifest, lagged.manifest with
+  | Some a, Some b ->
+    check
+      "source lag change names the config section"
+      (match Mf.verify (Mf.freeze a) b with
+       | Error ks -> List.mem Mf.Config ks
+       | Ok () -> false)
+  | _ -> check "manifests present" false
+;;
+
+let test_witness_holds () =
+  let inverted = fixture (episode ~invert:true t0) in
+  let o = get (Hd.run options (source_of inverted)) in
+  check "inverted sides: witness hold" (has "witness_hold" o);
+  check
+    "inverted sides: unexplained disagreement"
+    (List.exists
+       (function
+         | Hd.Witness_hold { unexplained; _ } -> unexplained > 0
+         | _ -> false)
+       (holds o));
+  let no_hash = fixture (episode ~hash:false t0) in
+  let o = get (Hd.run options (source_of no_hash)) in
+  check "unreadable leg: rejected-lines hold" (has "witness_rejected_lines" o);
+  check
+    "the replay itself still accepts the line"
+    (path o.report [ "replay"; "validity" ] = `List [])
+;;
+
+let test_errors () =
+  (match Hd.run { options with code = { code with dirty = true } } (source_of base) with
+   | Error (Hd.Bad_options _) -> check "dirty tree refused before reading" true
+   | _ -> check "dirty tree refused before reading" false);
+  (match
+     Hd.run { options with code = { code with target = "path:." } } (source_of base)
+   with
+   | Error (Hd.Bad_options _) -> check "raw path target refused" true
+   | _ -> check "raw path target refused" false);
+  let protected_file = { R.kind = R.Fills; date = date 2026 11 1; hour = 0 } in
+  let src =
+    { Hd.files = protected_file :: List.map fst base
+    ; read =
+        (fun f -> if f = protected_file then failwith "opened" else List.assoc f base)
+    }
+  in
+  (match Hd.run options src with
+   | Error (Hd.Bad_options _) -> check "protected file refused unopened" true
+   | _ -> check "protected file refused unopened" false);
+  (* The second read of a session's fill file differs from the first. *)
+  let reads = Hashtbl.create 16 in
+  let src =
+    { Hd.files = List.map fst base
+    ; read =
+        (fun f ->
+          let n = Option.value ~default:0 (Hashtbl.find_opt reads f) in
+          Hashtbl.replace reads f (n + 1);
+          let s = List.assoc f base in
+          if n > 0 && f.R.kind = R.Fills then s ^ "\n" else s)
+    }
+  in
+  (match Hd.run options src with
+   | Error (Hd.Input_changed _) -> check "input changed between reads" true
+   | _ -> check "input changed between reads" false);
+  (* A record known before its file's hour stops the replay: no report. *)
+  let early = { R.kind = R.Books; date = date 2026 6 10; hour = 23 } in
+  let bad =
+    List.map
+      (fun (f, s) ->
+         if f = early then f, snd (book ~e:t0 ~k:t0 ~bid:1. ~ask:1.) else f, s)
+      base
+  in
+  match Hd.run options (source_of bad) with
+  | Error (Hd.Replay_error _) -> check "boundary violation is an error, not a report" true
+  | _ -> check "boundary violation is an error, not a report" false
+;;
+
+(* ---- File system ---- *)
+
+let test_fs () =
+  let root = Filename.temp_dir "ibit_handoff" "" in
+  let mk p = if not (Sys.file_exists p) then Sys.mkdir p 0o755 in
+  mk (Filename.concat root "fills");
+  mk (Filename.concat root "books");
+  List.iter
+    (fun ((f : R.file), s) ->
+       let dir = Filename.concat root (Filename.dirname (Hd.canonical_path f)) in
+       mk dir;
+       Out_channel.with_open_bin
+         (Filename.concat root (Hd.canonical_path f))
+         (fun oc -> Out_channel.output_string oc s))
+    base;
+  (* A protected day directory that cannot even be listed: the scan must not try. *)
+  let protected_dir = Filename.concat root "books/20261101" in
+  mk protected_dir;
+  Unix.chmod protected_dir 0o000;
+  mk (Filename.concat root "fills/notes");
+  (match Fs.scan ~root with
+   | Error l -> check ("scan: " ^ String.concat "; " l) false
+   | Ok s ->
+     check "scan found 144 hour files" (List.length s.found = 144);
+     check
+       "protected directory skipped by name"
+       (List.mem ("books/20261101", "outside the archival interval") s.skipped);
+     check
+       "non-day directory skipped"
+       (List.mem ("fills/notes", "not a day directory") s.skipped);
+     let o = get (Hd.run options (Fs.source s)) in
+     let mem = get (Hd.run options (source_of base)) in
+     check
+       "files on disk give the in-memory report"
+       (Yojson.Safe.to_string o.report = Yojson.Safe.to_string mem.report);
+     let out = Filename.temp_dir "ibit_handoff_out" "" in
+     Out_channel.with_open_bin (Filename.concat out "report.json") (fun oc ->
+       Out_channel.output_string oc "stale");
+     Fs.clear ~dir:out;
+     check
+       "clear removes an earlier report"
+       (not (Sys.file_exists (Filename.concat out "report.json")));
+     Fs.write ~dir:out o ~skipped:s.skipped;
+     check "report written" (Sys.file_exists (Filename.concat out "report.json"));
+     check "manifest written" (Sys.file_exists (Filename.concat out "manifest.txt"));
+     check
+       "no temporary file left"
+       (Array.for_all (fun n -> not (Filename.check_suffix n ".tmp")) (Sys.readdir out));
+     let j = Yojson.Safe.from_file (Filename.concat out "report.json") in
+     check "written report is complete" (path j [ "complete" ] = `Bool true);
+     check "written report lists skips" (path j [ "skipped" ] <> `Null);
+     (match o.manifest with
+      | Some m ->
+        check
+          "written manifest is the rendering"
+          (Fs.read_file (Filename.concat out "manifest.txt") = Mf.render m)
+      | None -> check "manifest present" false));
+  let alias = Filename.concat root "books/20260701" in
+  Unix.symlink protected_dir alias;
+  check "day symlink refused without listing it" (Result.is_error (Fs.scan ~root));
+  Unix.unlink alias;
+  let scan = Result.get_ok (Fs.scan ~root) in
+  let f, hour = List.hd scan.found in
+  let saved = hour ^ ".saved" in
+  Sys.rename hour saved;
+  Unix.symlink saved hour;
+  check "hour symlink refused during scan" (Result.is_error (Fs.scan ~root));
+  check
+    "hour symlink refused after scan"
+    (match (Fs.source scan).read f with
+     | exception Sys_error _ -> true
+     | _ -> false);
+  Unix.unlink hour;
+  Sys.rename saved hour;
+  (* Two names for one hour are refused. *)
+  mk (Filename.concat root "fills/2026-06-10");
+  Out_channel.with_open_bin (Filename.concat root "fills/2026-06-10/14.jsonl") (fun oc ->
+    Out_channel.output_string oc "");
+  check "two names for one hour refused" (Result.is_error (Fs.scan ~root));
+  Unix.chmod protected_dir 0o755
+;;
+
+let () =
+  test_layout ();
+  test_legs ();
+  test_option_files ();
+  test_run ();
+  test_witness_holds ();
+  test_errors ();
+  test_fs ();
+  if !failures > 0
+  then (
+    Printf.printf "%d ibit_handoff checks FAILED\n" !failures;
+    exit 1)
+  else print_endline "all ibit_handoff checks passed"
+;;

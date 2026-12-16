@@ -1,0 +1,11 @@
+; Point-in-time selection of F3 inputs; see f3_pit.mli.
+
+(library
+ (name f3_pit)
+ (modules f3_pit)
+ (libraries f3_guard f3_input))
+
+(test
+ (name f3_pit_test)
+ (modules f3_pit_test)
+ (libraries f3_guard f3_input f3_pit))

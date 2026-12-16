@@ -1,0 +1,7 @@
+; Independent numerical and date-boundary edge cases for the 13F modules
+; (Wave 21D); see pods/ocaml/numerics_audit for the pod modules.
+
+(test
+ (name numerics_audit_13f_test)
+ (modules numerics_audit_13f_test)
+ (libraries thirteenf thirteenf_pairs))

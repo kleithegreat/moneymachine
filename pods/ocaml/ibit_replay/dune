@@ -1,0 +1,12 @@
+; H-1 historical IBIT replay: hourly archive files through the registered detector, its
+; trace and the shadow replenishment detector; see ibit_replay.mli.
+
+(library
+ (name ibit_replay)
+ (modules ibit_replay)
+ (libraries hl_flow_shock ibit_admit ibit_support))
+
+(test
+ (name ibit_replay_test)
+ (modules ibit_replay_test)
+ (libraries ibit_replay ibit_admit ibit_support hl_flow_shock))

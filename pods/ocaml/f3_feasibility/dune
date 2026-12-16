@@ -1,0 +1,11 @@
+; Feasibility diagnostics over F3 observations; see f3_feasibility.mli.
+
+(library
+ (name f3_feasibility)
+ (modules f3_feasibility)
+ (libraries f3_guard f3_input f3_pit f3_stress))
+
+(test
+ (name f3_feasibility_test)
+ (modules f3_feasibility_test)
+ (libraries f3_feasibility f3_guard f3_input f3_pit f3_reset f3_stress))
