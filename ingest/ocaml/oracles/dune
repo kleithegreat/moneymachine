@@ -1,0 +1,9 @@
+; Wave 21A independent oracle for Thirteenf_family (family_oracle.ml), compared at scale by family_diff on
+; synthetic facts; the IBIT and F3 oracles are in pods/ocaml/oracles. Default run plus mutant self-test.
+
+(test
+ (name family_diff)
+ (modules family_oracle family_diff)
+ (action
+  (run %{test} --self-test))
+ (libraries thirteenf thirteenf_family))
