@@ -90,11 +90,54 @@ let () =
 (* --- Calendar ------------------------------------------------------------- *)
 
 let () =
-  check "Thursday 1970-01-01 in week 0" (week_of_day 0 = 0);
-  check "Sunday 1970-01-04 in week 0" (week_of_day 3 = 0);
-  check "Monday 1970-01-05 starts week 1" (week_of_day 4 = 1);
-  check "Monday 1969-12-29 in week 0" (week_of_day (-3) = 0);
-  check "Sunday 1969-12-28 in week -1" (week_of_day (-4) = -1)
+  check "Thursday 1970-01-01 in week -1" (week_of_day 0 = -1);
+  check "Sunday 1970-01-04 in week -1" (week_of_day 3 = -1);
+  check "Monday 1970-01-05 starts week 0" (week_of_day 4 = 0);
+  check "Monday 1969-12-29 in week -1" (week_of_day (-3) = -1);
+  check "Sunday 1969-12-28 in week -2" (week_of_day (-4) = -2);
+  (* Copy of Ibit_admit.week_of_date at PR 24 eedf5a2 (not a dependency of this
+     branch); ids must agree everywhere. *)
+  let admit_week d =
+    let x = d - 4 in
+    if x >= 0 then x / 7 else -((-x + 6) / 7)
+  in
+  for d = -1000 to 30000 do
+    if week_of_day d <> admit_week d
+    then check (Printf.sprintf "day %d matches Ibit_admit" d) false
+  done;
+  (* Independent oracle: from Monday 1970-01-05 (week 0), each later Monday up to d
+     adds one; each Monday from 1970-01-05 back to just after d takes one away. *)
+  let rec count_up acc k d = if k > d then acc else count_up (acc + 1) (k + 7) d in
+  let rec count_down acc k d = if k <= d then acc else count_down (acc + 1) (k - 7) d in
+  let mondays_since d = if d >= 4 then count_up 0 11 d else -count_down 0 4 d in
+  List.iter
+    (fun d ->
+       check
+         (Printf.sprintf "day %d matches Monday count" d)
+         (week_of_day d = mondays_since d))
+    (List.init 60 (fun i -> i - 30));
+  List.iter
+    (fun (label, d) ->
+       check (label ^ " matches Ibit_admit") (week_of_day d = admit_week d);
+       check (label ^ " matches Monday count") (week_of_day d = mondays_since d))
+    [ "Sat 2026-03-07", 20519
+    ; "Sun 2026-03-08 (US DST start)", 20520
+    ; "Mon 2026-03-09", 20521
+    ; "Sat 2026-10-31", 20757
+    ; "Sun 2026-11-01 (US DST end)", 20758
+    ; "Mon 2026-11-02", 20759
+    ; "Sun 2025-12-28", 20450
+    ; "Mon 2025-12-29", 20451
+    ; "Sun 2026-12-27", 20814
+    ; "Mon 2026-12-28", 20815
+    ; "Thu 2026-12-31", 20818
+    ; "Fri 2027-01-01", 20819
+    ; "Sun 2027-01-03", 20821
+    ; "Mon 2027-01-04", 20822
+    ];
+  check "Sunday and the next Monday differ" (week_of_day 20821 + 1 = week_of_day 20822);
+  check "Monday and its Sunday share" (week_of_day 20815 = week_of_day 20821);
+  check "year boundary inside one week" (week_of_day 20818 = week_of_day 20819)
 ;;
 
 (* --- Clustered mean: hand computation -------------------------------------- *)
@@ -233,6 +276,74 @@ let () =
   | Error (Degenerate_se _) -> ()
   | Error f -> check ("exact fit: " ^ failure_to_string f) false
   | Ok r -> check (Printf.sprintf "exact fit accepted with SE %g" r.reg_week.se) false
+;;
+
+(* PR 43 adversarial: finite outcomes near 1e155 square past max_float. The exact
+   cluster sums stay finite, so the float sd and MDE used to come back infinite in an
+   Ok result. Every outcome must be an error or a result with every field finite. *)
+let () =
+  let big c =
+    List.init 100 (fun i ->
+      let day = monday + (7 * (i / 4)) + (i mod 4) in
+      ob (if i mod 2 = 0 then c else 1. +. (0.01 *. float i)) day)
+  in
+  let all_finite (m : mean_inference) =
+    List.for_all
+      Float.is_finite
+      [ m.mean
+      ; m.sd
+      ; m.sd_pop
+      ; m.by_day.se
+      ; m.by_day.lcb
+      ; m.by_week.se
+      ; m.by_week.lcb
+      ; m.se_star
+      ; m.lcb95
+      ; m.n_eff
+      ; m.n_eff_sample_sd
+      ; m.mde_bps
+      ]
+  in
+  let refused name r =
+    match r with
+    | Error (Invalid_input _) -> ()
+    | Error f -> check (name ^ ": " ^ failure_to_string f) false
+    | Ok _ -> check (name ^ ": overflow accepted") false
+  in
+  List.iter
+    (fun c ->
+       refused (Printf.sprintf "mean of %g" c) (mean_inference (big c));
+       (* No sd here: theta and the exact cluster SEs fit in a float at 1e155, so the
+          contract is an error or a result with every field finite. *)
+       (match
+          difference_inference
+            ~a:(big c)
+            ~b:(List.mapi (fun i o -> { o with z = float (i * i mod 7) }) (big 0.))
+        with
+        | Error _ -> ()
+        | Ok r ->
+          check
+            (Printf.sprintf "difference of %g has finite fields" c)
+            (List.for_all
+               Float.is_finite
+               [ r.theta; r.diff_day.se; r.diff_day.lcb; r.diff_week.se; r.diff_week.lcb ]));
+       refused
+         (Printf.sprintf "regression of %g" c)
+         (structural_regression
+            (List.mapi
+               (fun i o ->
+                  { d = o.z
+                  ; dx = [| float (i mod 3) |]
+                  ; pday = o.day
+                  ; pweek = o.week
+                  ; pera = o.era
+                  })
+               (big c))))
+    [ -1e155; 1e155; 1.7e308 ];
+  (* Large but representable outcomes are still measured, with every field finite. *)
+  match mean_inference (big 1e150) with
+  | Ok m -> check "1e150 outcomes give finite fields" (all_finite m)
+  | Error f -> check ("1e150 outcomes: " ^ failure_to_string f) false
 ;;
 
 (* --- Wrong-sign difference -------------------------------------------------- *)
