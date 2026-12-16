@@ -242,7 +242,22 @@ let () =
        check
          ("section count " ^ spelled ^ " refused")
          (Result.is_error (parse (edit header ("section config " ^ spelled)))))
-    [ "0x" ^ count; "+" ^ count; "0" ^ count; count ^ "_" ];
+    [ "0x" ^ count
+    ; "0b" ^ count
+    ; "0o" ^ count
+    ; "0u" ^ count
+    ; "+" ^ count
+    ; "0" ^ count
+    ; count ^ "_"
+    ; "-0"
+    ];
+  (* Input-row integers share the reader: bytes 1024 respelled. *)
+  List.iter
+    (fun spelled ->
+       check
+         ("input bytes " ^ spelled ^ " refused")
+         (Result.is_error (parse (edit "\t1024\t" ("\t" ^ spelled ^ "\t")))))
+    [ "0x400"; "0b10000000000"; "0o2000"; "0u1024"; "+1024"; "01024"; "1_024" ];
   List.iter
     (fun target ->
        check
