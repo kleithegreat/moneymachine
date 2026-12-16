@@ -8,4 +8,11 @@
 (test
  (name thirteenf_gates_test)
  (modules thirteenf_gates_test)
- (libraries thirteenf_pairs thirteenf_gates support yojson))
+ (libraries
+  thirteenf
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_pairs
+  thirteenf_gates
+  support
+  yojson))
