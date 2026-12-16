@@ -255,6 +255,9 @@ type dtally =
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
+    (** check depth not strictly below [refill_frac] of the prior. A check depth within
+        float rounding ([64 * epsilon_float] relative) of that bound counts as on it,
+        so a decimal-exact 0.80 is refilled *)
   ; mutable not_aligned : int
   ; mutable no_check_book : int
     (** a pending check expired: its first confirmation book was stale, or none was
