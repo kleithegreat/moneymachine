@@ -105,6 +105,7 @@ let to_input specs =
   ; managers = List.map (fun s -> manager ~cik:s.cik ~day:s.day s.ps) specs
   ; issuers
   ; family_at = None
+  ; family_changes = None
   }
 ;;
 
