@@ -311,28 +311,66 @@ let cost_5_76 () =
 ;;
 
 let cost_large_price_no_overflow () =
-  (* price_of_string accepts up to 9 whole digits; 20_000 * (exit bid - entry
-     ask) in native ints wraps past 4.6e18 micro-dollar units. *)
-  match
-    Ibit_cost.round_trip
-      ~entry:{ bid = price "1"; ask = price "1.01" }
-      ~exit:{ bid = price "500000000"; ask = price "500000001" }
-      ~additions:[]
-  with
-  | Ok b ->
-    (* exact: 20,000 x (500,000,000,000,000 - 1,010,000) / 2,010,000 *)
-    let want =
-      Q.make
-        (Z.mul (Z.of_int 20_000) (Z.of_int (500_000_000_000_000 - 1_010_000)))
-        (Z.of_int 2_010_000)
-    in
-    holds
-      (Q.equal b.touch want)
-      (Printf.sprintf
-         "touch %s bp, want %s"
-         (Ibit_cost.to_decimal ~digits:2 b.touch)
-         (Ibit_cost.to_decimal ~digits:2 want))
-  | Error _ -> Fail "rejected"
+  (* PR 25 bf6ca69 caps prices at $10,000 (max_micros). Check the cap holds at the
+     boundary and that the extreme accepted books give the exact Q answer, so
+     nothing accepted can wrap 20_000 * (exit bid - entry ask) in native ints. *)
+  let refused s =
+    match Ibit_cost.price_of_string s with
+    | Error (Ibit_cost.Too_large _) -> true
+    | _ -> false
+  in
+  let exact ~eb ~ea ~xb ~xa =
+    let z = Z.of_int in
+    let den = Z.add (z eb) (z ea) in
+    ( Q.make (Z.mul (z 20_000) (Z.sub (z xb) (z ea))) den
+    , Q.make (Z.mul (z 10_000) (Z.sub (Z.add (z xb) (z xa)) den)) den )
+  in
+  let book ~eb ~ea ~xb ~xa =
+    match
+      Ibit_cost.round_trip
+        ~entry:{ bid = price eb; ask = price ea }
+        ~exit:{ bid = price xb; ask = price xa }
+        ~additions:[]
+    with
+    | Error e -> Error (Ibit_cost.cost_error_name e)
+    | Ok b -> Ok b
+  in
+  let check_book (eb, ea, xb, xa) =
+    let m s = Ibit_cost.micros (price s) in
+    let touch, gross = exact ~eb:(m eb) ~ea:(m ea) ~xb:(m xb) ~xa:(m xa) in
+    match book ~eb ~ea ~xb ~xa with
+    | Error e -> Some ("rejected " ^ e)
+    | Ok b when Q.equal b.touch touch && Q.equal b.gross_mid gross -> None
+    | Ok b ->
+      Some
+        (Printf.sprintf
+           "touch %s bp, want %s"
+           (Ibit_cost.to_decimal ~digits:2 b.touch)
+           (Ibit_cost.to_decimal ~digits:2 touch))
+  in
+  let bad_refusals =
+    List.filter
+      (fun s -> not (refused s))
+      [ "500000000"; "500000001"; "10000.000001"; "999999999.999999" ]
+  in
+  let bad_accepts =
+    List.filter
+      (fun s -> Result.is_error (Ibit_cost.price_of_string s))
+      [ "10000"; "0.000001" ]
+  in
+  let books =
+    [ "0.000001", "0.000002", "9999.999999", "10000"
+    ; "9999.999999", "10000", "0.000001", "0.000002"
+    ; "0.000001", "10000", "9999.999999", "10000"
+    ]
+  in
+  match bad_refusals, bad_accepts, List.filter_map check_book books with
+  | [], [], [] -> Pass
+  | r, a, b ->
+    Fail
+      (String.concat
+         "; "
+         (List.map (fun s -> "accepted " ^ s) r @ List.map (fun s -> "refused " ^ s) a @ b))
 ;;
 
 (* ---- IBIT inference (PR 31, ibit_infer) ------------------------------------- *)
@@ -419,7 +457,7 @@ let cases =
   ; "S4", "PR25", "cost key 5.76 bp exactly", cost_5_76
   ; ( "D6"
     , "PR25"
-    , "cost key does not overflow on accepted prices"
+    , "price cap refuses overflow and extreme accepted books are exact"
     , cost_large_price_no_overflow )
   ; "S5", "PR31", "p = 0.025 exactly passes", p_boundary
   ; "S6", "PR31", "p = 251/10000 fails", p_just_above
@@ -431,7 +469,7 @@ let cases =
   ]
 ;;
 
-let known_defects = [ "D1"; "D2"; "D12"; "D3"; "D4"; "D5"; "D6"; "D7" ]
+let known_defects = [ "D1"; "D2"; "D12"; "D5"; "D7" ]
 
 let () =
   let bad = ref [] in

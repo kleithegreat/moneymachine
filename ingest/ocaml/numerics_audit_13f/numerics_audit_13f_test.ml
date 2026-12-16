@@ -39,7 +39,7 @@ let filing_day_build filing_date =
     ; decide_until = 20392 * 86400
     ; outcome_span = 86400
     }
-    ~families:[ "0000000001", "F" ]
+    ~families:(P.families_known_since ~known_at:0 [ "0000000001", "F" ])
     [ { sub = submission ~filing_date
       ; cusip = "AAAAAAAA8"
       ; issuer = Some "X"
