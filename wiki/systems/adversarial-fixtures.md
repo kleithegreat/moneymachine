@@ -20,6 +20,8 @@ Seeded random inputs that try to break the F3, IBIT and 13F libraries from outsi
 | `adv_match_test` | `Ibit_match` | aggressor and price mirror symmetry, week translation, exact label thresholds |
 | `adv_witness_test` | `Ibit_witness` | permutation of generated legs, planted faults hold, malformed fields |
 | `adv_replay_test` | `Ibit_replay` on random worlds written as hour files | streaming equals batch under random interleaving, damaged and duplicated lines, file and clock errors |
+| `adv_manifest_test` | `Ibit_manifest` | hostile cells round trip, digest collisions, argument order, exact change naming, every prefix and byte edit, protected and malformed identities |
+| `adv_handoff_test` | `Ibit_handoff` | day and hour names against a calendar oracle, fill-line prefixes and damage, protected times in any leg or clock, noisy option files, shuffled file lists, unopened refusals, bytes changed between reads |
 | `adv_f3_test` | `F3_input` | permuted and faulted rosters, guarded equals float bit for bit, hostile returns, receipt edges |
 | `adv_f3_stress_test` | `F3_stress` | leg and comparison permutation, sign mirror, power-of-two rescaling, padded positions, malformed contracts, extreme legs |
 | `adv_f3_pit_test` | `F3_pit` | permuted and copied archives, latest visible revision wins, revision locality, receipt and window edges |

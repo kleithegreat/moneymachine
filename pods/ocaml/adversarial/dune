@@ -59,3 +59,20 @@
  (name adv_f3_pit_test)
  (modules adv_f3_pit_test)
  (libraries adv f3_guard f3_input f3_pit))
+
+(test
+ (name adv_manifest_test)
+ (modules adv_manifest_test)
+ (libraries adv hl_flow_shock ibit_manifest))
+
+(test
+ (name adv_handoff_test)
+ (modules adv_handoff_test)
+ (libraries
+  adv
+  hl_flow_shock
+  ibit_handoff
+  ibit_manifest
+  ibit_replay
+  ibit_witness
+  yojson))
