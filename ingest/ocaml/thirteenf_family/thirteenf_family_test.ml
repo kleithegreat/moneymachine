@@ -600,9 +600,7 @@ let test_perf_scale () =
     let x = c (Random.int m) in
     if lookup ~known_at:t x <> label_of (family_at g ~known_at:t x) then agree := false
   done;
-  expect
-    "perf: random instants across many epochs agree with family_at"
-    !agree;
+  expect "perf: random instants across many epochs agree with family_at" !agree;
   expect
     "perf: answers change across epochs"
     (Array.exists (fun (_, l) -> l <> snd first.(0)) first
