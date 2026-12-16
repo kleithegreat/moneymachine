@@ -1,0 +1,11 @@
+; Frozen H-1 inference and structural design diagnostics for historical IBIT; see ibit_infer.mli.
+
+(library
+ (name ibit_infer)
+ (modules ibit_infer)
+ (libraries digestif zarith))
+
+(test
+ (name ibit_infer_test)
+ (modules ibit_infer_test)
+ (libraries ibit_infer))
