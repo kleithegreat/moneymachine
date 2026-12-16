@@ -135,6 +135,7 @@ type trace =
   ; cfg : H.config
   ; flow : (int * float) Queue.t
   ; mutable flow_sum : float
+  ; mutable flow_ps : H.Exact_sum.t
   ; mutable latest : depth option (* latest valid book known by the reference instant *)
   ; later : depth Queue.t (* valid books known after it, in order *)
   ; mutable open_k : int option
@@ -154,6 +155,7 @@ let trace ?(reuse = []) pol cfg =
   ; cfg
   ; flow = Queue.create ()
   ; flow_sum = 0.
+  ; flow_ps = H.Exact_sum.empty
   ; latest = None
   ; later = Queue.create ()
   ; open_k = None
@@ -272,7 +274,11 @@ let prior_at tr p =
 ;;
 
 let refold tr =
-  tr.flow_sum <- H.fsum (List.rev (Queue.fold (fun acc (_, x) -> x :: acc) [] tr.flow))
+  if not (H.Exact_sum.finite tr.flow_ps)
+  then
+    tr.flow_ps
+    <- H.Exact_sum.of_list (List.rev (Queue.fold (fun acc (_, x) -> x :: acc) [] tr.flow));
+  tr.flow_sum <- H.Exact_sum.total tr.flow_ps
 ;;
 
 let evict_flow tr k =
@@ -280,11 +286,11 @@ let evict_flow tr k =
   while
     (not (Queue.is_empty tr.flow)) && fst (Queue.peek tr.flow) <= k - tr.cfg.window_ms
   do
-    ignore (Queue.take tr.flow);
+    tr.flow_ps <- H.Exact_sum.add tr.flow_ps (-.snd (Queue.take tr.flow));
     dropped := true
   done;
-  (* As in PR 19: the window sum is recomputed exactly ({!H.fsum}) whenever the window
-     changes, so it depends only on the entries still in it. *)
+  (* As in PR 19: the window sum is the exact sum of the entries still in it
+     ({!H.Exact_sum}), so it depends only on those entries. *)
   if !dropped then refold tr
 ;;
 
@@ -390,7 +396,12 @@ let process tr k rs =
   | [] -> ()
   | ts ->
     (* one entry per trade, as in PR 19 *)
-    List.iter (fun t -> Queue.add (k, signed_usd t) tr.flow) ts;
+    List.iter
+      (fun t ->
+         let v = signed_usd t in
+         Queue.add (k, v) tr.flow;
+         tr.flow_ps <- H.Exact_sum.add tr.flow_ps v)
+      ts;
     refold tr;
     try_trigger tr k
 ;;

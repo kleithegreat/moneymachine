@@ -388,10 +388,24 @@ val traces : detector -> trace list
 (** [order_by_known], [step] over all records, then {!finish}. *)
 val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
 
-(** Exact sum of floats, rounded once at the end (Shewchuk's partials): offsetting
-    values cancel exactly in any order. The window flow is this sum of the trades still in
+(** Exact sum of floats, rounded once and correctly at the end (Shewchuk's partials,
+    with math.fsum's half-way correction): offsetting values cancel exactly in any order. The window flow is this sum of the trades still in
     the window. *)
 val fsum : float list -> float
+
+(** Exact sliding-window sum: add a value on push and its negation on eviction, each in
+    O(partials). [total] is the correctly rounded exact sum of the values still added, so
+    it depends only on the window's contents. If [finite] is false (an intermediate sum
+    overflowed near [max_float]), rebuild with [of_list] from the window's values. *)
+module Exact_sum : sig
+  type t
+
+  val empty : t
+  val add : t -> float -> t
+  val of_list : float list -> t
+  val finite : t -> bool
+  val total : t -> float
+end
 
 (** The detector's own eligibility rules, exported so that a replay can apply them
     without copying them. Using them changes nothing in the detector. *)

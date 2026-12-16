@@ -975,6 +975,59 @@ type trace =
   ; result : check_result
   }
 
+(* Exact sliding-window sum. The partials (Shewchuk's, non-overlapping, increasing
+   magnitude) always hold the exact sum of the entries still in the window: an entry is
+   added on push and its negation on eviction, both exactly, so an evicted trade leaves no
+   residue. Each change costs O(partials), not O(window). [total] rounds once, correctly
+   (math.fsum's final step with its half-way correction), so the result depends only on
+   the window's contents. *)
+module Exact_sum = struct
+  type t = float list
+
+  let empty = []
+
+  let add ps x0 =
+    let x, keep =
+      List.fold_left
+        (fun (x, keep) y ->
+           let a, b = if Float.abs x < Float.abs y then y, x else x, y in
+           let hi = a +. b in
+           let lo = b -. (hi -. a) in
+           hi, if lo <> 0. then lo :: keep else keep)
+        (x0, [])
+        ps
+    in
+    List.rev (if x <> 0. then x :: keep else keep)
+  ;;
+
+  let of_list xs = List.fold_left add empty xs
+
+  (* An intermediate sum overflows only with entries near [max_float]; it leaves a
+     non-finite partial, and the caller rebuilds from the window's entries. *)
+  let finite ps = List.for_all Float.is_finite ps
+
+  let total ps =
+    match List.rev ps with
+    | [] -> 0.
+    | hi :: rest ->
+      let rec go hi = function
+        | [] -> hi, 0., []
+        | y :: more ->
+          let x = hi in
+          let hi = x +. y in
+          let lo = y -. (hi -. x) in
+          if lo <> 0. then hi, lo, more else go hi more
+      in
+      let hi, lo, more = go hi rest in
+      (match more with
+       | p :: _ when (lo < 0. && p < 0.) || (lo > 0. && p > 0.) ->
+         let y = lo *. 2. in
+         let x = hi +. y in
+         if y = x -. hi then x else hi
+       | _ -> hi)
+  ;;
+end
+
 (* Records arrive one at a time but are evaluated per known-time group: every record with
    the same known time [k] (typically one fills block) is buffered until a record known
    later, or [flush], shows the group is complete. [sealed] is the latest completed group's
@@ -984,6 +1037,7 @@ type detector =
   ; t : dtally
   ; flow : (int * float) Fifo.t
   ; mutable flow_sum : float
+  ; mutable flow_ps : Exact_sum.t (* exact partials of [flow]'s values *)
   ; hist : summary Fifo.t
   ; mutable group_k : int option
   ; mutable group : record list (* newest first *)
@@ -1023,6 +1077,7 @@ let detector ?(reuse = []) cfg =
       }
   ; flow = Fifo.create ()
   ; flow_sum = 0.
+  ; flow_ps = Exact_sum.empty
   ; hist = Fifo.create ()
   ; group_k = None
   ; group = []
@@ -1077,40 +1132,27 @@ let prior d p =
 ;;
 
 (* Sum of floats with no intermediate rounding (Shewchuk's partials, as in Python's
-   math.fsum): the partials hold the exact running sum, and only the final total is
-   rounded. So offsetting values cancel exactly whatever their size or order. The final
-   largest-first fold is nearly always the correctly rounded total. *)
-let fsum xs =
-  let partials =
-    List.fold_left
-      (fun ps x0 ->
-         let x, keep =
-           List.fold_left
-             (fun (x, keep) y ->
-                let a, b = if Float.abs x < Float.abs y then y, x else x, y in
-                let hi = a +. b in
-                let lo = b -. (hi -. a) in
-                hi, if lo <> 0. then lo :: keep else keep)
-             (x0, [])
-             ps
-         in
-         List.rev (x :: keep))
-      []
-      xs
-  in
-  List.fold_left ( +. ) 0. (List.rev partials)
-;;
+   math.fsum), rounded once and correctly at the end: offsetting values cancel exactly
+   whatever their size or order. Same rule as the window total. *)
+let fsum xs = Exact_sum.total (Exact_sum.of_list xs)
 
-(* [flow_sum] is always the exact sum of the entries still in the window, recomputed
-   whenever the window changes. A running sum would keep an evicted entry's rounding
-   residue, so a trade that has left the window could still move the [min_usd] gate. *)
+(* [flow_sum] is always the correctly rounded exact sum of the entries still in the
+   window, updated whenever the window changes. A plain running sum would keep an evicted
+   entry's rounding residue, so a trade that has left the window could still move the
+   [min_usd] gate; the exact partials keep none. *)
 let refold_flow d =
-  d.flow_sum <- fsum (List.init (Fifo.length d.flow) (fun i -> snd (Fifo.get d.flow i)))
+  if not (Exact_sum.finite d.flow_ps)
+  then
+    d.flow_ps
+    <- Exact_sum.of_list
+         (List.init (Fifo.length d.flow) (fun i -> snd (Fifo.get d.flow i)));
+  d.flow_sum <- Exact_sum.total d.flow_ps
 ;;
 
 let evict_flow d k =
   let dropped = ref false in
   while Fifo.length d.flow > 0 && fst (Fifo.get d.flow 0) <= k - d.cfg.window_ms do
+    d.flow_ps <- Exact_sum.add d.flow_ps (-.snd (Fifo.get d.flow 0));
     Fifo.drop d.flow;
     dropped := true
   done;
@@ -1313,7 +1355,12 @@ let process_group d k rs =
    | [] -> ()
    | ts ->
      (* one entry per trade, so the window total is exact across groups too *)
-     List.iter (fun tr -> Fifo.push d.flow (k, signed_usd tr)) ts;
+     List.iter
+       (fun tr ->
+          let v = signed_usd tr in
+          Fifo.push d.flow (k, v);
+          d.flow_ps <- Exact_sum.add d.flow_ps v)
+       ts;
      refold_flow d;
      maybe_trigger d k);
   shock
