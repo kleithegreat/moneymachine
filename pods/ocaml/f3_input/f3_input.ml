@@ -399,6 +399,22 @@ let exposure_of f =
     (F3_guard.sum (List.map (fun s -> F3_guard.input s.amount) f.swaps))
 ;;
 
+(* Positive, finite and bounded away from zero by its own conversion bound, so
+   the guarded division by it ([beta0], every score's / ADV) cannot raise. A
+   subnormal value is positive but fails this. *)
+let positive_amount v =
+  Float.is_finite v && v > 0. && F3_guard.away_from_zero (F3_guard.input v)
+;;
+
+(* The guarded ADV a checked roster stores: the float's conversion bound plus
+   any supplied bound. Shared by validation and construction so they agree. *)
+let guarded_adv adv supplied =
+  let conversion = F3_guard.input adv in
+  match supplied with
+  | None -> conversion
+  | Some e -> F3_guard.with_error ~value:adv ~err:(conversion.err +. e)
+;;
+
 let check_fund d add (e : roster_entry) f =
   let t = f.f_ticker in
   if f.f_issuer <> e.issuer
@@ -408,7 +424,7 @@ let check_fund d add (e : roster_entry) f =
     add (Wrong_underlying { ticker = t; expected = e.underlying; got = f.f_underlying });
   if not (Float.equal f.f_lev e.lev)
   then add (Wrong_leverage { ticker = t; expected = e.lev; got = f.f_lev });
-  if not (Float.is_finite f.net_assets && f.net_assets > 0.)
+  if not (positive_amount f.net_assets)
   then add (Invalid_net_assets { ticker = t; value = f.net_assets });
   let finite = ref true
   and accepted = ref true in
@@ -469,7 +485,7 @@ let check_adv d add a =
   if not (List.mem u roster_underlyings)
   then add (Unknown_adv_underlying u)
   else (
-    if not (Float.is_finite a.adv && a.adv > 0.)
+    if not (positive_amount a.adv)
     then add (Invalid_adv { underlying = u; value = a.adv });
     let subject = "ADV " ^ u in
     if not (valid_date a.adv_window_end)
@@ -497,8 +513,9 @@ let header_notes =
   @ [ Adv_window_length_unspecified ]
 ;;
 
-(* A supplied ADV error bound must be finite, nonnegative and smaller than the
-   ADV itself, or the ADV could not be divided by. *)
+(* A supplied ADV error bound must be finite and nonnegative, and the ADV must
+   stay bounded away from zero with it added, or the guarded division by the
+   ADV would raise at scoring time. An invalid ADV is reported on its own. *)
 let check_adv_errors add advs adv_errors =
   let errs = counts fst adv_errors in
   Hashtbl.iter (fun u n -> if n > 1 then add (Duplicate_adv_error u)) errs;
@@ -507,7 +524,12 @@ let check_adv_errors add advs adv_errors =
        match List.filter (fun a -> a.adv_underlying = u) advs with
        | [] -> add (Unknown_adv_error u)
        | a :: _ ->
-         if not (Float.is_finite e && e >= 0. && e < Float.abs a.adv)
+         if
+           positive_amount a.adv
+           && not
+                (Float.is_finite e
+                 && e >= 0.
+                 && F3_guard.away_from_zero (guarded_adv a.adv (Some e)))
          then add (Invalid_adv_error { underlying = u; value = e }))
     adv_errors
 ;;
@@ -577,13 +599,7 @@ let check ?(adv_errors = []) d funds advs =
       List.map
         (fun u ->
            let a = List.find (fun a -> a.adv_underlying = u) advs in
-           (* The supplied bound adds to the conversion bound of the float. *)
-           let conversion = F3_guard.input a.adv in
-           let dollar_adv =
-             match List.assoc_opt u adv_errors with
-             | None -> conversion
-             | Some e -> F3_guard.with_error ~value:a.adv ~err:(conversion.err +. e)
-           in
+           let dollar_adv = guarded_adv a.adv (List.assoc_opt u adv_errors) in
            { ca_underlying = u
            ; ca_dollar_adv = dollar_adv
            ; ca_window_end = a.adv_window_end

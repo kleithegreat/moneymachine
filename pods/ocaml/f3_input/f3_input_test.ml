@@ -358,7 +358,45 @@ let test_adv_mean_near_tie () =
     (errs [ "SPY", 0.1 ] = [ "unknown_adv_error\tSPY\t" ]);
   expect
     "duplicate ADV error bound is rejected"
-    (errs [ "AAPL", 0.1; "AAPL", 0.2 ] = [ "duplicate_adv_error\tAAPL\t" ])
+    (errs [ "AAPL", 0.1; "AAPL", 0.2 ] = [ "duplicate_adv_error\tAAPL\t" ]);
+  (* Integration review edge: a bound below the ADV but within one rounding
+     step of it leaves the ADV not bounded away from zero, so the guarded
+     division would refuse it. It must come back as a typed issue from
+     [check], never as an exception at scoring time. *)
+  let near = Float.pred 1. in
+  expect "near bound is below the ADV" (near < 1.);
+  expect
+    "ADV error bound within one rounding step of the ADV is rejected"
+    (List.map (fun t -> List.hd (String.split_on_char '\t' t)) (errs [ "AAPL", near ])
+     = [ "invalid_adv_error" ]);
+  (* Every accepted bound can be scored without raising. *)
+  let c =
+    match check ~adv_errors:[ "AAPL", 0.999 ] decision full_rows full_advs with
+    | Ok c -> c
+    | Error is -> failwith (String.concat "\n" (List.map issue_to_tsv is))
+  in
+  expect
+    "a large accepted ADV bound still scores without raising"
+    (F3_guard.sign (delta_s_guarded c "AAPL" ~r_a:0. ~r_late:0.004) <> Negative
+     && (stress_radius_guarded c "AAPL").err > 0.
+     && not (rank_survives c ~x:aapl ~y:coin));
+  (* The same edge on a plain entry: a subnormal ADV or AUM is positive and
+     finite but not bounded away from zero by its own conversion bound. *)
+  let tiny = Float.succ 0. in
+  expect
+    "subnormal ADV is rejected"
+    (codes
+       (errors
+          ~advs:
+            (List.map
+               (fun a -> if a.adv_underlying = "AAPL" then { a with adv = tiny } else a)
+               full_advs)
+          full_rows)
+     = [ "invalid_adv" ]);
+  expect
+    "subnormal net assets are rejected"
+    (codes (errors (replace "AAPU" (fun r -> { r with net_assets = tiny }) full_rows))
+     = [ "invalid_net_assets" ])
 ;;
 
 let test_consistency () =

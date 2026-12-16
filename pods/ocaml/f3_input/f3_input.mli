@@ -258,9 +258,12 @@ type checked
     added to the conversion bound of the float itself. Without an entry an ADV
     carries only that conversion bound, which understates the error of a
     computed mean and can let a near-tie read as strict. Each bound must be
-    finite, nonnegative and smaller than the ADV ([invalid_adv_error]), name
-    an underlying with an ADV row ([unknown_adv_error]) and appear once
-    ([duplicate_adv_error]). *)
+    finite and nonnegative, and leave the ADV bounded away from zero once
+    added ({!F3_guard.away_from_zero}; [invalid_adv_error]), so scoring never
+    raises. It must also name an underlying with an ADV row
+    ([unknown_adv_error]) and appear once ([duplicate_adv_error]). A positive
+    ADV or net assets too small to be bounded away from zero (a subnormal) is
+    [invalid_adv] or [invalid_net_assets]. *)
 val check
   :  ?adv_errors:(string * float) list
   -> decision

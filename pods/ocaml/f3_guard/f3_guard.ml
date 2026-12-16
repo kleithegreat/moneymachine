@@ -47,10 +47,13 @@ let mul a b =
   { value; err = up (prop +. rounding value) }
 ;;
 
+let away_from_zero x = Float.abs x.value -. x.err > 0.
+
 (* |a/b - x/y| <= (ea + |x/y| eb) / (|y| - eb) when |y| > eb. *)
 let div a b =
+  if not (away_from_zero b)
+  then invalid_arg "F3_guard.div: divisor not bounded away from zero";
   let d = Float.abs b.value -. b.err in
-  if not (d > 0.) then invalid_arg "F3_guard.div: divisor not bounded away from zero";
   let value = a.value /. b.value in
   let prop =
     (a.err +. (Float.abs value *. b.err)) /. (d *. (1. -. (4. *. epsilon_float)))
