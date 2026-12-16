@@ -224,7 +224,9 @@ type step =
 
 (** [run input c]. Raises [Invalid_argument] for a malformed period end, a repeated CIK, a filing of another CIK,
     a current filing of another period, or prior filings of more than one period or not before the current one;
-    {!Thirteenf.Fatal} for anything reaching the protected window. *)
+    {!Thirteenf.Fatal} for anything reaching the protected window: any filing (used or not) whose availability or
+    filing date reaches it, days compared as numbers, an impossible date counted where a reader that rolls it
+    forward would put it. Under [Filing_day] an impossible filing date places no raw disclosure. *)
 val run : input -> convention -> step
 
 (** {1 Waterfall} *)
