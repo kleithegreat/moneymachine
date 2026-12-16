@@ -262,6 +262,12 @@ type dtally =
   ; mutable pending_at_end : int
     (** a check still pending at {!finish}: counted as expired, apart from
         [no_check_book], since the replay ended before any check book could arrive *)
+  ; mutable cross_day_prior : int
+    (** flow passed [min_usd] but the prior book's event or known time is on another UTC
+        day than the trigger: no candidate *)
+  ; mutable cross_day_check : int
+    (** the first check book's event or known time is on another UTC day than the
+        trigger: the check ends without a shock *)
   ; mutable shocks : int
   ; mutable groups : int (** complete known-time groups evaluated *)
   ; mutable dup_tid : int (** copies matching an identity's known content, dropped *)
@@ -301,8 +307,48 @@ type dtally =
     eligible). So a stale book ends the pending check even when a fresher valid book shares
     its known time, because the stale one has the earlier event time. Whether "eligible"
     should also include freshness is an open spec question; this is the reading used.
+
+    UTC days: the spec resets detector state at UTC midnight (§3.1). The detector does not
+    reset itself: flow, cooldown, pending check and identity table all carry across
+    midnight, so resetting (a new {!detector} and {!new_dedup} per UTC day, or {!finish}
+    before the boundary) is the caller's job. Whether it should be the detector's is an
+    open convention. As a narrowing guard, a prior or check book whose event or known time
+    is on another UTC day than the trigger never confirms ([cross_day_prior],
+    [cross_day_check]); records within one day are unaffected.
     Phase 2 spec §2.1-2.3. *)
 type detector
+
+(** How a check raised by a trigger ended. Each maps to one counter: [Confirmed] to
+    [shocks], [Refilled] to [refilled], [Not_aligned] to [not_aligned], [Cross_day_check] to
+    [cross_day_check], [Stale_check] (the first check book was stale) and
+    [No_book_by_deadline] (no valid book known by
+    [trigger + refill_ms + stale_ms]) to [no_check_book], [Cancelled_by_conflict] to the
+    pending-trigger part of [ambiguous], and [Open_at_end] to [pending_at_end]. *)
+type check_result =
+  | Confirmed
+  | Refilled
+  | Not_aligned
+  | Stale_check
+  | Cross_day_check
+  | No_book_by_deadline
+  | Cancelled_by_conflict
+  | Open_at_end
+
+(** One trigger (a [candidates] increment) and its first check, for replay audits. Times
+    are known ([_known_ms]) and exchange event ([_event_ms]) milliseconds. The prior is the
+    book [b_0] the trigger's ratio used; the check is the first valid book known at or after
+    [trigger_ms + refill_ms], absent when none was ([No_book_by_deadline],
+    [Cancelled_by_conflict], [Open_at_end]). Observation only: recording it changes no
+    shock or counter. *)
+type trace =
+  { trigger_ms : int (** the trigger group's known time [u] *)
+  ; trigger_sign : int
+  ; prior_known_ms : int
+  ; prior_event_ms : int
+  ; check_known_ms : int option
+  ; check_event_ms : int option
+  ; result : check_result
+  }
 
 (** [reuse] as in {!new_dedup}. *)
 val detector : ?reuse:trade_key list -> config -> detector
@@ -329,8 +375,19 @@ val identities : detector -> int
 
 val dtally : detector -> dtally
 
+(** Every trigger whose check has ended so far, oldest first. A check still pending is not
+    listed until it ends ({!finish} ends it as [Open_at_end]). *)
+val traces : detector -> trace list
+
 (** [order_by_known], [step] over all records, then {!finish}. *)
 val detect : ?reuse:trade_key list -> config -> record list -> shock list * dtally
+
+(** {!detect} plus {!traces}: the same shocks and counters. *)
+val detect_traced
+  :  ?reuse:trade_key list
+  -> config
+  -> record list
+  -> shock list * dtally * trace list
 
 (** Phase 2 spec §3.4 (Gate 1A): a replay is valid only with no conflicting duplicate in
     either the ingest tally or the detector tally. [Error] lists them all, ingest first.
