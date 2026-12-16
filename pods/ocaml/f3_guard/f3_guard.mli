@@ -55,6 +55,14 @@ val neg : t -> t
     [List.fold_left ( +. ) 0.]. *)
 val sum : t list -> t
 
+(** Sum whose result does not depend on the order of [xs]: the value is the
+    exact sum of the values rounded once to nearest (Shewchuk's algorithm), and
+    the bound is the correctly rounded sum of the bounds plus that one rounding,
+    inflated like every other bound. Use it for rows whose order carries no
+    meaning, such as a fund's swap amounts. On intermediate overflow the value
+    is NaN and the bound infinite, so {!sign} gives [Within_guard]. *)
+val sum_exact : t list -> t
+
 (** Arithmetic mean: [div (sum xs) (exact n)], for example of daily dollar
     volumes read with {!input}. Raises [Invalid_argument] on an empty list. *)
 val mean : t list -> t

@@ -466,12 +466,12 @@ let counts key xs =
   h
 ;;
 
-(* Same operations, in the same order, as
-   [f.direct_equity +. List.fold_left (fun a s -> a +. s.amount) 0. f.swaps]. *)
+(* Direct equity plus every swap amount, rounded once from the exact sum, so
+   the order of a fund's swap rows cannot change its exposure or beta0
+   (numerics audit, PR 39 D5). *)
 let exposure_of f =
-  F3_guard.add
-    (F3_guard.input f.direct_equity)
-    (F3_guard.sum (List.map (fun s -> F3_guard.input s.amount) f.swaps))
+  F3_guard.sum_exact
+    (List.map F3_guard.input (f.direct_equity :: List.map (fun s -> s.amount) f.swaps))
 ;;
 
 (* Positive, finite and bounded away from zero by its own conversion bound, so
