@@ -1,0 +1,753 @@
+(* Paired-denominator diagnostics: thirteenf_pairs.mli. Votes are per family and issuer; nothing reads a price. *)
+
+module T = Thirteenf
+
+type direction =
+  | Increase
+  | Decrease
+  | Unchanged
+
+type disclosure =
+  { sub : T.submission
+  ; cusip : string
+  ; issuer : string option
+  ; direction : direction
+  }
+
+type clock =
+  | Known_at
+  | Filing_day
+
+type config =
+  { clock : clock
+  ; threshold : int
+  ; decide_from : int
+  ; decide_until : int
+  ; outcome_span : int
+  }
+
+type side =
+  | Up
+  | Down
+
+type timing =
+  | Received_known_at
+  | Acceptance_time
+  | Interval_unresolved
+  | Filing_day_only
+
+type outcome =
+  | Positive
+  | Negative
+  | Zero
+  | Uncertain
+
+type event_flag =
+  | Same_instant_group
+  | Family_split
+  | Possibly_disclosed_at_decision
+  | Outcome_boundary_uncertain
+  | Amendment_before_decision
+  | Late_amendment
+  | Amendment_in_outcome
+  | Later_crossing_suppressed
+
+let all_event_flags =
+  [ Same_instant_group
+  ; Family_split
+  ; Possibly_disclosed_at_decision
+  ; Outcome_boundary_uncertain
+  ; Amendment_before_decision
+  ; Late_amendment
+  ; Amendment_in_outcome
+  ; Later_crossing_suppressed
+  ]
+;;
+
+let event_flag_code = function
+  | Same_instant_group -> "same_instant_group"
+  | Family_split -> "family_split"
+  | Possibly_disclosed_at_decision -> "possibly_disclosed_at_decision"
+  | Outcome_boundary_uncertain -> "outcome_boundary_uncertain"
+  | Amendment_before_decision -> "amendment_before_decision"
+  | Late_amendment -> "late_amendment"
+  | Amendment_in_outcome -> "amendment_in_outcome"
+  | Later_crossing_suppressed -> "later_crossing_suppressed"
+;;
+
+type votes =
+  { up : int
+  ; down : int
+  ; zero : int
+  ; split : int
+  }
+
+type event =
+  { issuer : string
+  ; decided_at : int
+  ; side : side
+  ; timing : timing
+  ; breadth : votes
+  ; rows : int
+  ; cusips : int
+  ; managers : int
+  ; outcome : outcome
+  ; outcome_votes : votes
+  ; e_flags : event_flag list
+  }
+
+type reason =
+  | Unlabeled_manager
+  | Conflicting_family_label
+  | Unmapped_cusip
+  | Filing_day_unconvertible
+
+let reason_code = function
+  | Unlabeled_manager -> "unlabeled_manager"
+  | Conflicting_family_label -> "conflicting_family_label"
+  | Unmapped_cusip -> "unmapped_cusip"
+  | Filing_day_unconvertible -> "filing_day_unconvertible"
+;;
+
+type exclusion =
+  { x_accession : string
+  ; x_cik : string
+  ; x_cusip : string
+  ; reason : reason
+  }
+
+type built =
+  { events : event list
+  ; before_window : string list
+  ; no_crossing : string list
+  ; exclusions : exclusion list
+  }
+
+module SM = Map.Make (String)
+module SS = Set.Make (String)
+
+(* --- Protected window ---------------------------------------------------------------------------------- *)
+
+let days_from_civil y m d =
+  let y = if m <= 2 then y - 1 else y in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - (era * 400) in
+  let mp = (m + 9) mod 12 in
+  let doy = (((153 * mp) + 2) / 5) + d - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  (era * 146097) + doe - 719468
+;;
+
+(* The earliest instant of the embargo date in any zone: its UTC midnight less 14 hours (UTC+14). *)
+let embargo_utc =
+  Scanf.sscanf T.embargo_start "%4d-%2d-%2d" (fun y m d ->
+    (days_from_civil y m d * 86400) - (14 * 3600))
+;;
+
+(* The [Filing_day] clock's time for a [YYYY-MM-DD] date: its day number times 86,400, a date label rather than
+   an instant, so that [n * 86400] is exactly [n] calendar days whatever the daylight-saving changes between. *)
+let filing_day_label s =
+  try
+    Scanf.sscanf s "%4d-%2d-%2d%!" (fun y m d -> Some (days_from_civil y m d * 86400))
+  with
+  | Scanf.Scan_failure _ | Failure _ | End_of_file -> None
+;;
+
+let refuse_protected (d : disclosure) =
+  if d.sub.filing_date >= T.embargo_start || d.sub.availability.hi >= embargo_utc
+  then
+    raise
+      (T.Fatal
+         (Printf.sprintf "accession %s reaches the protected window" d.sub.accession))
+;;
+
+(* --- Votes --------------------------------------------------------------------------------------------- *)
+
+type vote =
+  | V_up
+  | V_down
+  | V_zero
+  | V_split
+
+(* One vote from several: unanimous or split. [None] for no input. *)
+let combine = function
+  | [] -> None
+  | v :: rest -> Some (if List.for_all (( = ) v) rest then v else V_split)
+;;
+
+let vote_of_direction = function
+  | Increase -> V_up
+  | Decrease -> V_down
+  | Unchanged -> V_zero
+;;
+
+let no_votes = { up = 0; down = 0; zero = 0; split = 0 }
+
+let add_vote t = function
+  | V_up -> { t with up = t.up + 1 }
+  | V_down -> { t with down = t.down + 1 }
+  | V_zero -> { t with zero = t.zero + 1 }
+  | V_split -> { t with split = t.split + 1 }
+;;
+
+(* A disclosure placed on the configured clock, with its family. *)
+type placed =
+  { d : disclosure
+  ; family : string
+  ; lo : int
+  ; hi : int
+  }
+
+let is_original p = p.d.sub.amendment = T.Original
+let point p = p.lo = p.hi
+
+(* Family votes of [ps] (originals): rows -> manager vote -> family vote. *)
+let family_votes ps =
+  let by_family =
+    List.fold_left
+      (fun m p ->
+         let mgrs = Option.value (SM.find_opt p.family m) ~default:SM.empty in
+         let rows = Option.value (SM.find_opt p.d.sub.cik mgrs) ~default:[] in
+         SM.add
+           p.family
+           (SM.add p.d.sub.cik (vote_of_direction p.d.direction :: rows) mgrs)
+           m)
+      SM.empty
+      ps
+  in
+  SM.map
+    (fun mgrs ->
+       let mv = SM.fold (fun _ rows acc -> Option.get (combine rows) :: acc) mgrs [] in
+       Option.get (combine mv))
+    by_family
+;;
+
+let tally_votes fv = SM.fold (fun _ v t -> add_vote t v) fv no_votes
+let net t = t.up - t.down
+let sort_uniq_ints l = List.sort_uniq compare l
+
+(* --- One issuer ---------------------------------------------------------------------------------------- *)
+
+type issuer_result =
+  | Decision of event
+  | Before_window
+  | No_crossing
+
+let decide config issuer (ps : placed list) =
+  let originals = List.filter is_original ps in
+  let amendments = List.filter (fun p -> not (is_original p)) ps in
+  let known_by t = List.filter (fun p -> p.hi <= t) originals in
+  let net_at t = net (tally_votes (family_votes (known_by t))) in
+  let crosses t = abs (net_at t) >= config.threshold in
+  (* Breadth changes only when a filing becomes certainly known, so the candidate instants are the [hi]s. *)
+  let times = sort_uniq_ints (List.map (fun p -> p.hi) originals) in
+  match List.find_opt crosses times with
+  | None -> No_crossing
+  | Some t when t < config.decide_from -> Before_window
+  | Some t when t > config.decide_until -> No_crossing
+  | Some t ->
+    let known = known_by t in
+    let fv = family_votes known in
+    let breadth = tally_votes fv in
+    let side = if net breadth > 0 then Up else Down in
+    let voters = List.fold_left (fun s p -> SS.add p.d.sub.cik s) SS.empty known in
+    let possibly_known_at t = List.filter (fun p -> p.lo <= t && p.hi > t) originals in
+    let may_be_known = List.filter (fun p -> p.lo <= t) ps in
+    let timing =
+      match config.clock with
+      | Filing_day -> Filing_day_only
+      | Known_at ->
+        if not (List.for_all point may_be_known)
+        then Interval_unresolved
+        else if
+          List.for_all
+            (fun p -> p.d.sub.availability.basis = T.Local_receipt)
+            may_be_known
+        then Received_known_at
+        else Acceptance_time
+    in
+    (* Outcome: families with nothing of this issuer, original or amendment, possibly known at [t]. *)
+    let touched_by_t =
+      List.fold_left
+        (fun s p -> SS.add p.family s)
+        SS.empty
+        (List.filter (fun p -> p.lo <= t) ps)
+    in
+    let w_end = t + config.outcome_span in
+    let later = List.filter (fun p -> not (SS.mem p.family touched_by_t)) originals in
+    let families_of l = List.fold_left (fun s p -> SS.add p.family s) SS.empty l in
+    let straddle = List.filter (fun p -> p.lo <= w_end && p.hi > w_end) later in
+    let in_window = List.filter (fun p -> p.hi <= w_end) later in
+    (* A family votes from its in-window disclosures; one certainly after the window ([lo > w_end]) is never
+       read, so a later filing cannot erase an eligible vote. A straddle makes the outcome Uncertain. *)
+    let uncertain_families = families_of straddle in
+    let outcome_votes =
+      tally_votes
+        (family_votes
+           (List.filter (fun p -> not (SS.mem p.family uncertain_families)) in_window))
+    in
+    let possibly = possibly_known_at t <> [] in
+    let outcome =
+      if possibly || straddle <> []
+      then Uncertain
+      else (
+        let n = net outcome_votes in
+        if n > 0 then Positive else if n < 0 then Negative else Zero)
+    in
+    (* Re-crossing: breadth reaches the threshold again after leaving it, or flips side at one instant. *)
+    let later_crossing =
+      let state u =
+        let n = net_at u in
+        if abs n >= config.threshold then compare n 0 else 0
+      in
+      let rec go prev = function
+        | [] -> false
+        | u :: _ when u > config.decide_until -> false
+        | u :: rest ->
+          let s = state u in
+          if s <> 0 && s <> prev then true else go s rest
+      in
+      go (if side = Up then 1 else -1) (List.filter (fun u -> u > t) times)
+    in
+    let instant_accessions =
+      List.sort_uniq
+        compare
+        (List.filter_map
+           (fun p -> if p.hi = t then Some p.d.sub.accession else None)
+           originals)
+    in
+    let flags =
+      [ List.length instant_accessions > 1, Same_instant_group
+      ; breadth.split > 0, Family_split
+      ; possibly, Possibly_disclosed_at_decision
+      ; straddle <> [], Outcome_boundary_uncertain
+      ; List.exists (fun p -> p.lo <= t) amendments, Amendment_before_decision
+      ; ( List.exists (fun p -> p.hi > t && SS.mem p.d.sub.cik voters) amendments
+        , Late_amendment )
+      ; ( List.exists
+            (fun p -> p.lo > t && p.hi <= w_end && not (SS.mem p.d.sub.cik voters))
+            amendments
+        , Amendment_in_outcome )
+      ; later_crossing, Later_crossing_suppressed
+      ]
+    in
+    Decision
+      { issuer
+      ; decided_at = t
+      ; side
+      ; timing
+      ; breadth
+      ; rows = List.length known
+      ; cusips =
+          List.length (List.sort_uniq compare (List.map (fun p -> p.d.cusip) known))
+      ; managers = SS.cardinal voters
+      ; outcome
+      ; outcome_votes
+      ; e_flags =
+          List.filter
+            (fun f -> List.exists (fun (b, g) -> b && g = f) flags)
+            all_event_flags
+      }
+;;
+
+let build config ~families disclosures =
+  if config.threshold < 1 then invalid_arg "Thirteenf_pairs.build: threshold below one";
+  if config.decide_until < config.decide_from
+  then invalid_arg "Thirteenf_pairs.build: inverted window";
+  if config.outcome_span < 0
+  then invalid_arg "Thirteenf_pairs.build: negative outcome span";
+  if
+    config.decide_until >= embargo_utc
+    || config.outcome_span >= embargo_utc - config.decide_until
+  then raise (T.Fatal "decision or outcome window reaches the protected window");
+  List.iter refuse_protected disclosures;
+  (match List.sort_uniq compare (List.map (fun d -> d.sub.period) disclosures) with
+   | [] | [ _ ] -> ()
+   | _ -> invalid_arg "Thirteenf_pairs.build: more than one report period");
+  let labels =
+    List.fold_left
+      (fun m (cik, fam) ->
+         SM.update cik (fun l -> Some (SS.add fam (Option.value l ~default:SS.empty))) m)
+      SM.empty
+      families
+  in
+  let exclusions = ref [] in
+  let exclude (d : disclosure) reason =
+    exclusions
+    := { x_accession = d.sub.accession; x_cik = d.sub.cik; x_cusip = d.cusip; reason }
+       :: !exclusions;
+    None
+  in
+  let placed =
+    List.filter_map
+      (fun (d : disclosure) ->
+         match SM.find_opt d.sub.cik labels with
+         | None -> exclude d Unlabeled_manager
+         | Some s when SS.cardinal s > 1 -> exclude d Conflicting_family_label
+         | Some s ->
+           (match d.issuer with
+            | None -> exclude d Unmapped_cusip
+            | Some issuer ->
+              let family = SS.choose s in
+              (match config.clock with
+               | Known_at ->
+                 Some
+                   ( issuer
+                   , { d; family; lo = d.sub.availability.lo; hi = d.sub.availability.hi }
+                   )
+               | Filing_day ->
+                 (match filing_day_label d.sub.filing_date with
+                  | Some t -> Some (issuer, { d; family; lo = t; hi = t })
+                  | None -> exclude d Filing_day_unconvertible))))
+      disclosures
+  in
+  let by_issuer =
+    List.fold_left
+      (fun m (i, p) -> SM.update i (fun l -> Some (p :: Option.value l ~default:[])) m)
+      SM.empty
+      placed
+  in
+  let events, before, none =
+    SM.fold
+      (fun issuer ps (ev, bw, nc) ->
+         match decide config issuer (List.rev ps) with
+         | Decision e -> e :: ev, bw, nc
+         | Before_window -> ev, issuer :: bw, nc
+         | No_crossing -> ev, bw, issuer :: nc)
+      by_issuer
+      ([], [], [])
+  in
+  { events =
+      List.sort
+        (fun a b -> compare (a.decided_at, a.issuer) (b.decided_at, b.issuer))
+        events
+  ; before_window = List.rev before
+  ; no_crossing = List.rev none
+  ; exclusions = List.sort compare !exclusions
+  }
+;;
+
+(* --- JSON ---------------------------------------------------------------------------------------------- *)
+
+let timing_code = function
+  | Received_known_at -> "received_known_at"
+  | Acceptance_time -> "acceptance_time"
+  | Interval_unresolved -> "interval_unresolved"
+  | Filing_day_only -> "filing_day_only"
+;;
+
+let outcome_code = function
+  | Positive -> "positive"
+  | Negative -> "negative"
+  | Zero -> "zero"
+  | Uncertain -> "uncertain"
+;;
+
+let votes_json v =
+  `Assoc
+    [ "up", `Int v.up; "down", `Int v.down; "zero", `Int v.zero; "split", `Int v.split ]
+;;
+
+let event_to_json e =
+  `Assoc
+    [ "issuer", `String e.issuer
+    ; "decided_at", `String (T.iso_of_utc e.decided_at)
+    ; ( "side"
+      , `String
+          (match e.side with
+           | Up -> "up"
+           | Down -> "down") )
+    ; "timing", `String (timing_code e.timing)
+    ; "breadth", votes_json e.breadth
+    ; "rows", `Int e.rows
+    ; "cusips", `Int e.cusips
+    ; "managers", `Int e.managers
+    ; "outcome", `String (outcome_code e.outcome)
+    ; "outcome_votes", votes_json e.outcome_votes
+    ; "flags", `List (List.map (fun f -> `String (event_flag_code f)) e.e_flags)
+    ]
+;;
+
+let exclusion_to_json x =
+  `Assoc
+    [ "accession", `String x.x_accession
+    ; "cik", `String x.x_cik
+    ; "cusip", `String x.x_cusip
+    ; "reason", `String (reason_code x.reason)
+    ]
+;;
+
+(* --- Pairing ------------------------------------------------------------------------------------------- *)
+
+type prediction =
+  | Predict_up
+  | Predict_down
+  | Abstain
+
+type problem =
+  | Missing of
+      { arm : string
+      ; issuer : string
+      }
+  | Unknown_event of
+      { arm : string
+      ; issuer : string
+      }
+  | Duplicate of
+      { arm : string
+      ; issuer : string
+      }
+
+let problem_to_string = function
+  | Missing { arm; issuer } -> Printf.sprintf "%s: no prediction for %s" arm issuer
+  | Unknown_event { arm; issuer } ->
+    Printf.sprintf "%s: prediction for %s, which is not a decision" arm issuer
+  | Duplicate { arm; issuer } ->
+    Printf.sprintf "%s: more than one prediction for %s" arm issuer
+;;
+
+type tally =
+  { correct : int
+  ; wrong : int
+  ; abstain : int
+  }
+
+type on_zero =
+  { z_up : int
+  ; z_down : int
+  ; z_abstain : int
+  }
+
+type stratum =
+  { s_timing : timing
+  ; events : int
+  ; positive : int
+  ; negative : int
+  ; zero : int
+  ; uncertain : int
+  ; a : tally
+  ; b : tally
+  ; a_zero : on_zero
+  ; b_zero : on_zero
+  ; both_correct : int
+  ; a_only : int
+  ; b_only : int
+  ; neither : int
+  }
+
+type report =
+  { arm_a : string
+  ; arm_b : string
+  ; strata : stratum list
+  }
+
+let index_predictions decisions (arm, preds) =
+  let problems = ref [] in
+  let m =
+    List.fold_left
+      (fun m (issuer, p) ->
+         if not (SS.mem issuer decisions)
+         then (
+           problems := Unknown_event { arm; issuer } :: !problems;
+           m)
+         else if SM.mem issuer m
+         then (
+           problems := Duplicate { arm; issuer } :: !problems;
+           m)
+         else SM.add issuer p m)
+      SM.empty
+      preds
+  in
+  SS.iter
+    (fun issuer ->
+       if not (SM.mem issuer m) then problems := Missing { arm; issuer } :: !problems)
+    decisions;
+  m, List.rev !problems
+;;
+
+let empty_tally = { correct = 0; wrong = 0; abstain = 0 }
+let empty_zero = { z_up = 0; z_down = 0; z_abstain = 0 }
+
+let empty_stratum s_timing =
+  { s_timing
+  ; events = 0
+  ; positive = 0
+  ; negative = 0
+  ; zero = 0
+  ; uncertain = 0
+  ; a = empty_tally
+  ; b = empty_tally
+  ; a_zero = empty_zero
+  ; b_zero = empty_zero
+  ; both_correct = 0
+  ; a_only = 0
+  ; b_only = 0
+  ; neither = 0
+  }
+;;
+
+(* [Some true] right, [Some false] wrong, [None] abstained; only on a decided outcome. *)
+let score outcome p =
+  match outcome, p with
+  | _, Abstain -> None
+  | Positive, Predict_up | Negative, Predict_down -> Some true
+  | _ -> Some false
+;;
+
+let add_tally t = function
+  | None -> { t with abstain = t.abstain + 1 }
+  | Some true -> { t with correct = t.correct + 1 }
+  | Some false -> { t with wrong = t.wrong + 1 }
+;;
+
+let add_zero z = function
+  | Predict_up -> { z with z_up = z.z_up + 1 }
+  | Predict_down -> { z with z_down = z.z_down + 1 }
+  | Abstain -> { z with z_abstain = z.z_abstain + 1 }
+;;
+
+let add_event s e pa pb =
+  let s = { s with events = s.events + 1 } in
+  match e.outcome with
+  | Uncertain -> { s with uncertain = s.uncertain + 1 }
+  | Zero ->
+    { s with
+      zero = s.zero + 1
+    ; a_zero = add_zero s.a_zero pa
+    ; b_zero = add_zero s.b_zero pb
+    }
+  | Positive | Negative ->
+    let s =
+      if e.outcome = Positive
+      then { s with positive = s.positive + 1 }
+      else { s with negative = s.negative + 1 }
+    in
+    let ra = score e.outcome pa
+    and rb = score e.outcome pb in
+    let s = { s with a = add_tally s.a ra; b = add_tally s.b rb } in
+    (match ra = Some true, rb = Some true with
+     | true, true -> { s with both_correct = s.both_correct + 1 }
+     | true, false -> { s with a_only = s.a_only + 1 }
+     | false, true -> { s with b_only = s.b_only + 1 }
+     | false, false -> { s with neither = s.neither + 1 })
+;;
+
+let timings = [ Received_known_at; Acceptance_time; Interval_unresolved; Filing_day_only ]
+
+let pair events ~a ~b =
+  if fst a = fst b then invalid_arg "Thirteenf_pairs.pair: arms share a name";
+  let decisions =
+    List.fold_left
+      (fun s e ->
+         if SS.mem e.issuer s then invalid_arg "Thirteenf_pairs.pair: repeated issuer";
+         SS.add e.issuer s)
+      SS.empty
+      events
+  in
+  let ma, pa = index_predictions decisions a in
+  let mb, pb = index_predictions decisions b in
+  match pa @ pb with
+  | _ :: _ as problems -> Error problems
+  | [] ->
+    let strata =
+      List.filter_map
+        (fun t ->
+           let s =
+             List.fold_left
+               (fun s e ->
+                  if e.timing = t
+                  then add_event s e (SM.find e.issuer ma) (SM.find e.issuer mb)
+                  else s)
+               (empty_stratum t)
+               events
+           in
+           if s.events = 0 then None else Some s)
+        timings
+    in
+    Ok { arm_a = fst a; arm_b = fst b; strata }
+;;
+
+(* --- Percentages --------------------------------------------------------------------------------------- *)
+
+let percent num den =
+  if den <= 0 || num < 0 || num > den then invalid_arg "Thirteenf_pairs.percent";
+  (* hundredths of a percent, half up: floor((20000 num + den) / (2 den)) *)
+  let h = ((20000 * num) + den) / (2 * den) in
+  Printf.sprintf "%d.%02d" (h / 100) (h mod 100)
+;;
+
+let parse_percent s =
+  let bad () = invalid_arg ("Thirteenf_pairs.consistent_numerators: " ^ s) in
+  let digits x = x <> "" && String.for_all (fun c -> c >= '0' && c <= '9') x in
+  match String.split_on_char '.' s with
+  | [ w ] when digits w && String.length w <= 6 -> int_of_string w, 0
+  | [ w; f ] when digits w && digits f && String.length w <= 6 && String.length f <= 9 ->
+    ( (int_of_string w * int_of_float (10. ** float_of_int (String.length f)))
+      + int_of_string f
+    , String.length f )
+  | _ -> bad ()
+;;
+
+let consistent_numerators ~percent ~denominator =
+  if denominator <= 0
+  then invalid_arg "Thirteenf_pairs.consistent_numerators: denominator";
+  let p, d = parse_percent percent in
+  let scale = int_of_float (10. ** float_of_int d) in
+  (* |100 m / n - p / scale| <= 1 / (2 scale)  <=>  |200 scale m - 2 p n| <= n *)
+  List.filter
+    (fun m -> abs ((200 * scale * m) - (2 * p * denominator)) <= denominator)
+    (List.init (denominator + 1) Fun.id)
+;;
+
+(* --- Report JSON --------------------------------------------------------------------------------------- *)
+
+let tally_json t =
+  `Assoc [ "correct", `Int t.correct; "wrong", `Int t.wrong; "abstain", `Int t.abstain ]
+;;
+
+let zero_json z =
+  `Assoc [ "up", `Int z.z_up; "down", `Int z.z_down; "abstain", `Int z.z_abstain ]
+;;
+
+let accuracy t decided =
+  if decided = 0
+  then `Null
+  else
+    `Assoc
+      [ "numerator", `Int t.correct
+      ; "denominator", `Int decided
+      ; "percent", `String (percent t.correct decided)
+      ]
+;;
+
+let stratum_json s =
+  let decided = s.positive + s.negative in
+  `Assoc
+    [ "timing", `String (timing_code s.s_timing)
+    ; "events", `Int s.events
+    ; "positive", `Int s.positive
+    ; "negative", `Int s.negative
+    ; "zero", `Int s.zero
+    ; "uncertain", `Int s.uncertain
+    ; "decided", `Int decided
+    ; "a", tally_json s.a
+    ; "b", tally_json s.b
+    ; "a_accuracy", accuracy s.a decided
+    ; "b_accuracy", accuracy s.b decided
+    ; "a_on_zero", zero_json s.a_zero
+    ; "b_on_zero", zero_json s.b_zero
+    ; "both_correct", `Int s.both_correct
+    ; "a_only", `Int s.a_only
+    ; "b_only", `Int s.b_only
+    ; "neither", `Int s.neither
+    ]
+;;
+
+let report_to_json r =
+  `Assoc
+    [ "format", `String "thirteenf_pairs/1"
+    ; "arm_a", `String r.arm_a
+    ; "arm_b", `String r.arm_b
+    ; "strata", `List (List.map stratum_json r.strata)
+    ]
+;;
