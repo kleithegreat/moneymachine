@@ -123,6 +123,25 @@ let test_soundness () =
   expect "the guard still decides most random comparisons" (!decided > 19_000)
 ;;
 
+(* Lean review (PR 40): when the quotient underflows, |a/b| can exceed the
+   rounded |value| by up to eta/2, so propagating with |value| alone could
+   understate the bound. Here a = eta and b may be as small as 0.125, so the
+   exact quotient may be 8 eta while the rounded one is 0. *)
+let test_div_underflow () =
+  let eta = Float.succ 0. in
+  let q = div (exact eta) (with_error ~value:2. ~err:1.875) in
+  expect "underflowed quotient rounds to 0" (q.value = 0.);
+  expect
+    "underflowed quotient's bound covers the largest consistent quotient (8 eta)"
+    (q.value +. q.err >= 8. *. eta);
+  let scaled =
+    sub (mul q (exact (Float.ldexp 1. 1000))) (exact (3. *. Float.ldexp 1. (-73)))
+  in
+  expect
+    "scaled-up underflowed quotient is not certified negative"
+    (sign scaled <> Negative)
+;;
+
 let test_away_from_zero () =
   expect "1 is away from zero" (away_from_zero (i 1.));
   expect "exact 0 is not" (not (away_from_zero (exact 0.)));
@@ -190,6 +209,7 @@ let () =
   test_values_unchanged ();
   test_soundness ();
   test_away_from_zero ();
+  test_div_underflow ();
   test_mean ();
   test_edges ()
 ;;
