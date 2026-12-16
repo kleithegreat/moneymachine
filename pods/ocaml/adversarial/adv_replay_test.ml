@@ -273,8 +273,7 @@ let test_midnight_retransmission () =
   in
   match batch [ before ], batch [ before; after ] with
   | Ok one, Ok two ->
-    known
-      ~pr:"PR34 ibit-replay"
+    check
       "a retransmitted fills block filed after midnight still counts as the same trade"
       (trades_in two = trades_in one)
   | _ -> check "midnight retransmission inputs replay" false

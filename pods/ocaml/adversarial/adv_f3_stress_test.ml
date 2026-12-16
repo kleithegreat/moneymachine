@@ -305,8 +305,7 @@ let test_malformed () =
   check
     "600 malformed contracts: every one invalid, none raised"
     (List.for_all (fun (a, b) -> invalid a <> None && invalid b <> None) results);
-  known
-    ~pr:"PR22 f3-stress"
+  check
     "malformed contracts: the sorted issue list does not depend on comparison order"
     (List.for_all (fun (a, b) -> invalid a = invalid b) results)
 ;;

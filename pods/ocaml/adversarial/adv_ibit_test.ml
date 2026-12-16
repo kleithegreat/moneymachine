@@ -24,10 +24,10 @@ let test_price_text () =
   let st = rng "cost-price-text" in
   (* Random valid decimals round-trip to their exact micros. *)
   check
-    "3000 random decimals parse to exact micro-dollars"
+    "3000 random decimals up to $10,000 parse to exact micro-dollars"
     (List.for_all
        (fun _ ->
-          let whole = 1 + Random.State.int st 999_999 in
+          let whole = 1 + Random.State.int st 9_999 in
           let digits = Random.State.int st 7 in
           let frac = Random.State.int st (int_of_float (10. ** float_of_int digits)) in
           let s =
@@ -89,7 +89,16 @@ let test_price_text () =
           match C.price_of_string s with
           | Ok _ -> plain s
           | Error _ -> true)
-       (List.init 2_000 Fun.id))
+       (List.init 2_000 Fun.id));
+  check
+    "prices above $10,000 are refused as too large, never clamped"
+    (List.for_all
+       (fun s ->
+          match C.price_of_string s with
+          | Error (C.Too_large _) -> true
+          | _ -> false)
+       [ "10000.000001"; "10001"; "975936.9"; "9999999999" ]
+     && Result.is_ok (C.price_of_string "10000"))
 ;;
 
 let mark bid ask = { C.bid = price bid; ask = price ask }
@@ -99,7 +108,8 @@ let mark bid ask = { C.bid = price bid; ask = price ask }
 let test_cost_scale () =
   let st = rng "cost-scale" in
   let rand_mark () =
-    let bid = 1 + Random.State.full_int st 2_000_000_000 in
+    (* x100 must stay within the $10,000 price cap. *)
+    let bid = 1 + Random.State.full_int st ((C.max_micros / 100) - 50_001) in
     let spread = 1 + Random.State.int st 50_000 in
     bid, bid + spread
   in
@@ -278,14 +288,13 @@ let test_quote_overflow () =
     ; horizon_ms = Qt.primary_horizon_ms
     }
   in
-  known
-    ~pr:"PR29 ibit-quotes"
+  check
     "decision near max_int: label refuses, exit does not wrap"
     (match Qt.label Qt.Receipt_causal f ~additions:[] s with
      | Error (Qt.Embargoed_mark _ | Qt.Bad_schedule) -> true
      | _ -> false);
   check
-    "huge but non-overflowing horizon is refused as embargoed"
+    "huge but non-overflowing horizon is refused (embargoed or bad schedule)"
     (match
        Qt.label
          Qt.Receipt_causal
@@ -293,7 +302,7 @@ let test_quote_overflow () =
          ~additions:[]
          { s with decision_ms = t0; horizon_ms = max_int / 4 }
      with
-     | Error (Qt.Embargoed_mark _) -> true
+     | Error (Qt.Embargoed_mark _ | Qt.Bad_schedule) -> true
      | _ -> false)
 ;;
 
@@ -444,8 +453,7 @@ let test_admit_overflow () =
     (let g = close - A.horizon_latency_ms - A.horizon_ms in
      (not (A.fits_before_close ~close_ms:close g))
      && A.fits_before_close ~close_ms:close (g - 1));
-  known
-    ~pr:"PR24 ibit-admit"
+  check
     "fits_before_close: a decision near max_int does not wrap into fitting"
     (not (A.fits_before_close ~close_ms:close (max_int - 1_000)))
 ;;

@@ -130,8 +130,7 @@ let test_hostile_fields () =
      a protected-window observation whatever its event time. *)
   let late = (days_of_civil 2026 10 31 * day_ms) + 86_399_000 in
   let lt, lm = pair late 2 in
-  known
-    ~pr:"PR28 ibit-witness"
+  check
     "a leg received at the embargo is refused, like the parsers do"
     (match run h1_config [ { lt with receipt_ms = Some (embargo_day * day_ms) }; lm ] with
      | Error _ -> true

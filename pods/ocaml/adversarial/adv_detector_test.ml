@@ -118,7 +118,7 @@ let test_hostile_records () =
       worlds
   in
   List.iter
-    (fun (name, px, sz, owned) ->
+    (fun (name, px, sz) ->
        let finite =
          List.for_all
            (fun w ->
@@ -130,13 +130,13 @@ let test_hostile_records () =
            with_shocks
        in
        let n = Printf.sprintf "%s print fed directly: every shock finite" name in
-       if owned then known ~pr:"PR19 hl-detector" n finite else check n finite)
-    [ "NaN price", nan, 1., false
-    ; "NaN size", 100., nan, false
-    ; "infinite size", 100., infinity, true
-    ; "negative size", 100., -1e9, false
-    ; "zero price", 0., 1e9, false
-    ; "huge size", 100., 1e300, false
+       check n finite)
+    [ "NaN price", nan, 1.
+    ; "NaN size", 100., nan
+    ; "infinite size", 100., infinity
+    ; "negative size", 100., -1e9
+    ; "zero price", 0., 1e9
+    ; "huge size", 100., 1e300
     ];
   (* A NaN print five minutes before a shock: once it has left the 60 s window the later
      shock must be seen as without it. *)
@@ -150,10 +150,7 @@ let test_hostile_records () =
          | [], _, _ -> true)
       with_shocks
   in
-  known
-    ~pr:"PR19 hl-detector"
-    "a NaN print fed directly 5 min earlier does not hide a later shock"
-    survives;
+  check "a NaN print fed directly 5 min earlier does not hide a later shock" survives;
   let rel a b = Float.abs (a -. b) <= 1e-9 *. Float.max 1. (Float.abs b) in
   let same_shocks a b =
     List.length a = List.length b
@@ -189,7 +186,7 @@ let test_hostile_records () =
        let name =
          Printf.sprintf "offsetting $%g pair in the trigger block changes no shock" x
        in
-       if x <= 1e12 then check name ok else known ~pr:"PR19 hl-detector" name ok)
+       check name ok)
     [ 1e9; 1e12; 1e22; 1e300 ];
   let zero_book =
     match book (utc 2026 6 1 14 0) (Some (utc 2026 6 1 14 0)) ~bid:1e6 ~ask:1e6 with

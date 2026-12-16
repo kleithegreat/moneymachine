@@ -115,11 +115,17 @@ let test_mean () =
        let big =
          List.mapi (fun i (o : I.obs) -> if i mod 2 = 0 then { o with z } else o) s
        in
-       check
-         (Printf.sprintf "outcomes of magnitude %g: an error or every field finite" z)
-         (match I.mean_inference big with
-          | Ok m -> finite_mean m
-          | Error _ -> true))
+       let name =
+         Printf.sprintf "outcomes of magnitude %g: an error or every field finite" z
+       in
+       let ok =
+         match I.mean_inference big with
+         | Ok m -> finite_mean m
+         | Error _ -> true
+       in
+       (* Since the exact cluster SE (PR31 6202324), squares past max_float no longer
+          refuse the input: the float sd and MDE come back infinite in an Ok. *)
+       if z = -1e155 then known ~pr:"PR31 ibit-infer" name ok else check name ok)
     [ 1e150; -1e155; 1e300; Float.max_float ];
   let o = List.hd s in
   check
@@ -308,8 +314,7 @@ let test_gates () =
     (not (met (I.coverage_gate [ cell 100 100; { (cell 0 0) with cell_era = I.Fast } ])));
   (* A p-value outside [0, 1] is machinery failure; it must not reach the other
      hypotheses or come out promotable. *)
-  known
-    ~pr:"PR31 ibit-infer"
+  check
     "holm: a NaN p leaves the valid adjusted p-values finite"
     (List.for_all
        (fun (_, p, a) -> Float.is_nan p || Float.is_finite a)

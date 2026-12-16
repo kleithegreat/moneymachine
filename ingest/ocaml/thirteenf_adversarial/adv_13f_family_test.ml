@@ -282,8 +282,7 @@ let boundary () =
     | exception T.Fatal _ -> "fatal"
     | exception F.Invalid_fact _ -> "invalid"
   in
-  known
-    ~pr:"PR30 family"
+  check
     "a protected fact beside a malformed one is refused the same way in either order"
     (kind [ protected; bad ] = kind [ bad; protected ]);
   let ok_exn = function
