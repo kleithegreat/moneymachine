@@ -1,0 +1,10 @@
+; Historical IBIT archive identity and sign witness (19A); see ibit_witness.mli.
+
+(library
+ (name ibit_witness)
+ (modules ibit_witness))
+
+(test
+ (name ibit_witness_test)
+ (modules ibit_witness_test)
+ (libraries ibit_witness))
