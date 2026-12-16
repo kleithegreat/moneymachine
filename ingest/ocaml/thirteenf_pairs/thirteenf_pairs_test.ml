@@ -63,7 +63,7 @@ let cfg
 let fams ciks = List.map (fun n -> Printf.sprintf "%010d" n, Printf.sprintf "F%d" n) ciks
 
 let build ?(families = fams (List.init 50 succ)) c ds =
-  P.build c ~families (List.concat ds)
+  P.build c ~families:(P.families_known_since ~known_at:min_int families) (List.concat ds)
 ;;
 
 let only (b : P.built) =
@@ -537,6 +537,8 @@ let () =
     ; outcome = P.Positive
     ; outcome_votes = P.{ up = 1; down = 0; zero = 0; split = 0 }
     ; e_flags = []
+    ; families = []
+    ; filing_day = "2025-02-14"
     }
   in
   let evs =
@@ -911,6 +913,218 @@ let () =
   expect "half credit: 1,217/2,222 prints 54.77" (P.percent 1217 2222 = "54.77");
   invalid "huge percent refused as invalid" (fun () ->
     P.consistent_numerators ~percent:"99999999999999999999.5" ~denominator:10);
+  (* --- Families as known at each decision (leakage audit, PR 36). ----------------------------------------- *)
+  (* Managers 1, 2 and 3 buy on 2025-02-10, 11 and 12 at 10:00 ET, threshold 2. A shared-discretion link between
+     1 and 2, valid all along, is first known at [t_link]. *)
+  let ta = et "2025-02-10" 10
+  and tb = et "2025-02-11" 10
+  and tc = et "2025-02-12" 10 in
+  let pit_input =
+    [ one ~cik:1 ta P.Increase; one ~cik:2 tb P.Increase; one ~cik:3 tc P.Increase ]
+  in
+  let cik n = Printf.sprintf "%010d" n in
+  let linked ~t_link : P.families =
+    fun ~known_at c ->
+    if known_at >= t_link && (c = cik 1 || c = cik 2)
+    then P.Family "F1+2"
+    else P.Family ("F" ^ c)
+  in
+  let pit ?(c = cfg ()) families ds = P.build c ~families (List.concat ds) in
+  let decided b = Option.map (fun (e : P.event) -> e.decided_at) (only b) in
+  let after = pit (linked ~t_link:(et "2025-02-13" 10)) pit_input in
+  expect
+    "audit fixture: a link first known after the crossing leaves the 2025-02-11 decision"
+    (decided after = Some tb);
+  expect
+    "audit fixture: same decision as with no link at all"
+    (json_events after
+     = json_events (pit (fun ~known_at:_ c -> P.Family ("F" ^ c)) pit_input));
+  expect
+    "audit fixture: a link known before 2025-02-11 merges 1 and 2, so the decision moves \
+     to 2025-02-12"
+    (decided (pit (linked ~t_link:(et "2025-02-11" 9)) pit_input) = Some tc);
+  invalid
+    "a snapshot taken at the period end is refused for the earlier decisions"
+    (fun () ->
+       P.build
+         (cfg ())
+         ~families:
+           (P.families_known_since
+              ~known_at:(et "2025-02-28" 0)
+              [ cik 1, "F1"; cik 2, "F1"; cik 3, "F3" ])
+         (List.concat pit_input));
+  (* A lookup that rewrites every family after the decision (all one family) changes no decision or outcome
+     field: only the later-crossing flag may read later family knowledge. *)
+  let fields (b : P.built) =
+    List.map
+      (fun (e : P.event) ->
+         ( e.decided_at
+         , e.side
+         , e.timing
+         , e.breadth
+         , e.rows
+         , e.cusips
+         , e.managers
+         , e.outcome
+         , e.outcome_votes
+         , e.families
+         , e.filing_day ))
+      b.events
+  in
+  let outcome_input = pit_input @ [ one ~cik:4 (tb + day) P.Decrease ] in
+  let honest : P.families = fun ~known_at:_ c -> P.Family ("F" ^ c) in
+  let rewritten : P.families =
+    fun ~known_at c -> if known_at > tb then P.Family "ALL" else P.Family ("F" ^ c)
+  in
+  expect
+    "family knowledge after the decision changes no decision or outcome field"
+    (fields (pit rewritten outcome_input) = fields (pit honest outcome_input)
+     && fields (pit honest outcome_input) <> []);
+  (* The outcome uses families as known at the decision: a link between manager 4 (outcome window) and voter 1
+     learned after the decision leaves 4 an independent outcome vote; one known before makes 4's family a voter. *)
+  let link14 ~t_link : P.families =
+    fun ~known_at c ->
+    if known_at >= t_link && (c = cik 1 || c = cik 4)
+    then P.Family "F1+4"
+    else P.Family ("F" ^ c)
+  in
+  let two_up = [ one ~cik:1 ta P.Increase; one ~cik:2 tb P.Increase ] in
+  let with4 = two_up @ [ one ~cik:4 (tb + day) P.Decrease ] in
+  expect
+    "outcome: a link learned in the window leaves the outcome vote"
+    (match only (pit (link14 ~t_link:(tb + (2 * day))) with4) with
+     | Some e -> e.outcome = P.Negative && e.outcome_votes.down = 1
+     | None -> false);
+  expect
+    "outcome: a link known before the decision makes the family a voter, not an outcome \
+     vote"
+    (match only (pit (link14 ~t_link:(ta - day)) with4) with
+     | Some e ->
+       e.outcome = P.Zero && e.outcome_votes = { P.up = 0; down = 0; zero = 0; split = 0 }
+     | None -> false);
+  (* A filer without a family at first gets one later: it does not vote while unlabeled, and its exclusion
+     records the first instant the build needed its family. *)
+  let late_label : P.families =
+    fun ~known_at c ->
+    if c = cik 2 && known_at < tc then P.Unlabeled else P.Family ("F" ^ c)
+  in
+  let ll = pit late_label pit_input in
+  expect
+    "unlabeled until 2025-02-12: manager 2 counts only once its family is known"
+    (decided ll = Some tc
+     &&
+     match only ll with
+     | Some e -> e.breadth.up = 3
+     | None -> false);
+  expect
+    "its exclusion is dated at the first instant it was needed"
+    (match ll.exclusions with
+     | [ x ] -> x.reason = P.Unlabeled_manager && x.x_at = Some tb && x.x_cik = cik 2
+     | _ -> false);
+  expect
+    "mapping exclusions carry no instant"
+    (List.for_all
+       (fun (x : P.exclusion) -> x.x_at = None)
+       (build (cfg ()) [ [ dis ~issuer:None (sub ~cik:1 t0) P.Increase ] ]).exclusions);
+  (* Family-change instants between filings take effect at the next filing instant. *)
+  let split_late : P.families =
+    fun ~known_at c ->
+    if (c = cik 1 || c = cik 2) && known_at < tb + 3600
+    then P.Family "F1+2"
+    else P.Family ("F" ^ c)
+  in
+  expect
+    "a split known between filings takes effect at the next filing"
+    (decided (pit split_late pit_input) = Some tc);
+  invalid "families_known_since refuses an earlier instant" (fun () ->
+    (P.families_known_since ~known_at:tb [ cik 1, "F1" ]) ~known_at:(tb - 1) (cik 1));
+  expect
+    "families_known_since maps two labels to Conflicting and an absent CIK to Unlabeled"
+    (let f =
+       P.families_known_since
+         ~known_at:0
+         [ cik 1, "A"; cik 1, "B"; cik 2, "C"; cik 2, "C" ]
+     in
+     f ~known_at:1 (cik 1) = P.Conflicting
+     && f ~known_at:1 (cik 2) = P.Family "C"
+     && f ~known_at:1 (cik 3) = P.Unlabeled);
+  (* --- The families and filing day behind each decision (for PR 37 and PR 32). --------------------------- *)
+  let fd_input =
+    [ one ~fd:"2025-02-10" ~cik:1 ta P.Increase
+    ; filing
+        ~fd:"2025-02-11"
+        ~cik:2
+        tb
+        [ "AAAAAAAA8", "ISSUER-A", P.Increase; "BBBBBBBB6", "ISSUER-A", P.Increase ]
+    ; one ~fd:"2025-02-11" ~cik:5 tb P.Decrease
+    ; one ~fd:"2025-02-11" ~cik:3 tb P.Increase
+    ]
+  in
+  let fd_fams : P.families =
+    fun ~known_at:_ c -> if c = cik 5 then P.Family ("F" ^ cik 1) else P.Family ("F" ^ c)
+  in
+  expect
+    "event families: one entry per family, managers and rows as counted at the decision"
+    (match only (pit ~c:(cfg ~threshold:1 ()) fd_fams fd_input) with
+     | Some e ->
+       e.decided_at = ta
+       && e.families
+          = [ { P.f_label = "F" ^ cik 1
+              ; f_ciks = [ cik 1 ]
+              ; f_rows = 1
+              ; f_vote = P.Vote_up
+              }
+            ]
+       && e.filing_day = "2025-02-10"
+     | None -> false);
+  expect
+    "event families at a later crossing include a split family and the crossing filing's \
+     day"
+    (match only (pit fd_fams fd_input) with
+     | Some e ->
+       e.decided_at = tb
+       && e.families
+          = [ { P.f_label = "F" ^ cik 1
+              ; f_ciks = [ cik 1; cik 5 ]
+              ; f_rows = 2
+              ; f_vote = P.Vote_split
+              }
+            ; { P.f_label = "F" ^ cik 2
+              ; f_ciks = [ cik 2 ]
+              ; f_rows = 2
+              ; f_vote = P.Vote_up
+              }
+            ; { P.f_label = "F" ^ cik 3
+              ; f_ciks = [ cik 3 ]
+              ; f_rows = 1
+              ; f_vote = P.Vote_up
+              }
+            ]
+       && e.filing_day = "2025-02-11"
+     | None -> false);
+  expect
+    "filing-day clock: the event's filing day is its own date"
+    (match
+       only
+         (build
+            (cfg
+               ~clock:P.Filing_day
+               ~from:(lbl "2025-02-01")
+               ~until:(lbl "2025-03-01")
+               ())
+            [ one ~fd:"2025-02-12" ~cik:1 ta P.Increase
+            ; one ~fd:"2025-02-13" ~cik:2 ta P.Increase
+            ])
+     with
+     | Some e -> e.filing_day = "2025-02-13" && e.decided_at = lbl "2025-02-13"
+     | None -> false);
+  expect
+    "event JSON carries families and filing day"
+    (match json_events (pit fd_fams fd_input) with
+     | [ j ] ->
+       let has s = contains j s in
+       has {|"filing_day":"2025-02-11"|} && has {|"vote":"split"|} && has {|"rows":2|}
+     | _ -> false);
   (* --- Refusals. ----------------------------------------------------------------------------------------- *)
   fatal "protected filing date refused" (fun () ->
     build (cfg ()) [ one ~fd:"2026-11-01" ~cik:1 t0 P.Increase ]);
