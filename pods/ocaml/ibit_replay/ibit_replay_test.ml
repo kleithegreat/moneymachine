@@ -429,6 +429,28 @@ let () =
      && (expiries Registered c).cross_day_check = 1)
 ;;
 
+(* PR 43: a fills block filed just before midnight and retransmitted in the next date's
+   hour-0 file (same event time and tids) is one trade, not two. *)
+let () =
+  let m = at (fast_day + 1) 0 0 0 in
+  let tid = next_tid () in
+  let first = fills ~k:(m - 300) ~e:(m - 900) [ "B", 1., tid, 100_000. ] in
+  let retx =
+    ( { kind = Fills; date = fast_day + 1; hour = 0 }
+    , snd (fills ~k:(m + 400) ~e:(m - 900) [ "B", 1., tid, 100_000. ]) )
+  in
+  let warm = book ~e:(m - 5_000) ~k:(m - 4_000) ~bid:1. ~ask:1. () in
+  let trades r = List.fold_left (fun a (d : day) -> a + d.dtally.trades) 0 r.days in
+  let one = run_batch [ warm; first ] in
+  let both = run_batch [ warm; first; retx ] in
+  check
+    "midnight retransmission: counted once, as with the first copy alone"
+    (valid both && trades both = trades one && trades one = 1 && both.tally.dup_tid = 1);
+  check
+    "midnight retransmission: streaming equals batch"
+    (run_stream [ warm; first; retx ] = both)
+;;
+
 (* ---- UTC midnight reset and final flush ---- *)
 
 let () =

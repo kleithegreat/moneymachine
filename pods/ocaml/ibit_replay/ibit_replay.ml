@@ -725,7 +725,9 @@ type state =
   ; reuse : H.trade_key list
   ; tally : H.tally
   ; mutable dedup_date : int
-  ; mutable dedup : H.dedup
+  ; mutable dedup : H.dedup (* identities from the previous and current file dates *)
+  ; mutable dedup_today : H.dedup (* identities from the current file date only *)
+  ; scratch : H.tally (* absorbs [dedup_today]'s second ingest; never reported *)
   ; mutable never_known : int
   ; mutable cross_midnight : int
   ; mutable max_buffered : int
@@ -737,6 +739,8 @@ let new_state ~reuse ~cfg =
   ; tally = H.new_tally ()
   ; dedup_date = min_int
   ; dedup = H.new_dedup ~reuse ()
+  ; dedup_today = H.new_dedup ~reuse ()
+  ; scratch = H.new_tally ()
   ; never_known = 0
   ; cross_midnight = 0
   ; max_buffered = 0
@@ -753,14 +757,22 @@ let ingest_hour st (files : (file * string list) list) =
   let rec go acc = function
     | [] -> Ok acc
     | ((f : file), lines) :: rest ->
+      (* The identity table spans two file dates, so a retransmission filed just after
+         midnight still meets the copy filed just before it (PR 43); memory stays
+         bounded by two days of identities. *)
       if f.date <> st.dedup_date
       then (
-        st.dedup_date <- f.date;
-        st.dedup <- H.new_dedup ~reuse:st.reuse ());
+        st.dedup
+        <- (if f.date = st.dedup_date + 1
+            then st.dedup_today
+            else H.new_dedup ~reuse:st.reuse ());
+        st.dedup_today <- H.new_dedup ~reuse:st.reuse ();
+        st.dedup_date <- f.date);
       let rec lines_go acc i = function
         | [] -> Ok acc
         | line :: more ->
           let rs = H.ingest ~coin:"BTC" st.tally ~dedup:st.dedup line in
+          ignore (H.ingest ~coin:"BTC" st.scratch ~dedup:st.dedup_today line);
           let rec recs acc j = function
             | [] -> Ok acc
             | r :: tl ->
