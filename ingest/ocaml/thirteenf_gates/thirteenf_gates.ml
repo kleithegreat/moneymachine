@@ -80,7 +80,7 @@ type window =
   ; events : P.event list
   ; baseline : string * (string * P.prediction) list
   ; structural : string * (string * P.prediction) list
-  ; attribution : attribution list
+  ; attribution : attribution list option
   }
 
 type n_eff_value =
@@ -275,7 +275,17 @@ let check_attribution (w : window) stratum_events =
          if a.day = "" then add ("attribution has an empty day for " ^ a.a_issuer);
          SM.add a.a_issuer a m)
       SM.empty
-      w.attribution
+      (match w.attribution with
+       | Some given -> given
+       | None ->
+         (* each decision's own families and crossing filing date, as Thirteenf_pairs recorded them *)
+         List.map
+           (fun (e : P.event) ->
+              { a_issuer = e.issuer
+              ; families = List.map (fun (f : P.family_vote) -> f.f_label) e.families
+              ; day = e.filing_day
+              })
+           stratum_events)
   in
   List.iter
     (fun (e : P.event) ->

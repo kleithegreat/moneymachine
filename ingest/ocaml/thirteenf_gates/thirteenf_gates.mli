@@ -102,9 +102,12 @@ val unresolved : conventions
 
 (** {1 Inputs} *)
 
-(** The families and filing-day label the caller attributes to one decision. Which families count (those voting
-    at the decision, or also those voting in the outcome window) and which day labels a decision (its filing date,
-    in which time zone) are the caller's; {!Thirteenf_pairs.event} carries neither. *)
+(** The families and day label attributed to one decision, for the concentration gate. By default ([attribution =
+    None]) they come from the event itself: the labels of {!Thirteenf_pairs.event.families} (the families behind
+    breadth, as known at the decision) and its [filing_day] (the crossing filing's EDGAR date). Those labels are
+    compared across events here, although {!Thirteenf_pairs} promises a label only within one event (it is the
+    lookup's label at that instant); a caller whose family identities are stable across time, or who reads
+    "families" more widely (for example including outcome-window voters), passes its own list instead. *)
 type attribution =
   { a_issuer : string
   ; families : string list (** non-empty, distinct labels *)
@@ -112,15 +115,17 @@ type attribution =
   }
 
 (** One registered window. [events] and both arms are exactly what {!Thirteenf_pairs.pair} takes; [timing] names
-    the one stratum the gates score, since {!Thirteenf_pairs} never totals across timings. [attribution] must
-    cover every event of that stratum and name no issuer outside [events]; only the concentration gate reads it. *)
+    the one stratum the gates score, since {!Thirteenf_pairs} never totals across timings. A given
+    [attribution] must cover every event of that stratum and name no issuer outside [events]; only the
+    concentration gate reads it. *)
 type window =
   { label : string
   ; timing : Thirteenf_pairs.timing
   ; events : Thirteenf_pairs.event list
   ; baseline : string * (string * Thirteenf_pairs.prediction) list
   ; structural : string * (string * Thirteenf_pairs.prediction) list
-  ; attribution : attribution list
+  ; attribution : attribution list option
+    (** [None]: from each event's families and filing day *)
   }
 
 (** A measured planning [N_eff], computed by the caller. The registration names no formula and no scope, so

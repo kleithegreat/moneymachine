@@ -30,7 +30,8 @@ type spec =
   ; day : int -> string
   }
 
-(* [count] events with one outcome and one prediction per arm. By default each event is its own family and the
+(* Fixture events carry their families and filing day, so windows leave [attribution] to the events.
+   [count] events with one outcome and one prediction per arm. By default each event is its own family and the
    days cycle over 28 labels. [k] passed to [fams] and [day] counts within the group. *)
 let g ?(timing = P.Received_known_at) ?fams ?day count outcome a b =
   let fams = Option.value fams ~default:(fun _ -> [ Printf.sprintf "S%d" !next ]) in
@@ -42,7 +43,7 @@ let g ?(timing = P.Received_known_at) ?fams ?day count outcome a b =
 
 let votes = { P.up = 0; down = 0; zero = 0; split = 0 }
 
-let event i timing outcome : P.event =
+let event i timing outcome fams day : P.event =
   { issuer = Printf.sprintf "ISSUER-%06d" i
   ; decided_at = 1_740_000_000 + i
   ; side = P.Up
@@ -54,6 +55,11 @@ let event i timing outcome : P.event =
   ; outcome
   ; outcome_votes = votes
   ; e_flags = []
+  ; families =
+      List.map
+        (fun l -> { P.f_label = l; f_ciks = []; f_rows = 1; f_vote = P.Vote_up })
+        (List.sort compare fams)
+  ; filing_day = day
   }
 ;;
 
@@ -63,20 +69,28 @@ let window ?(label = "W1") ?(timing = P.Received_known_at) specs =
       (fun s ->
          List.init s.count (fun k ->
            incr next;
-           let e = event !next s.timing s.outcome in
-           ( e
-           , (e.issuer, s.a)
-           , (e.issuer, s.b)
-           , { G.a_issuer = e.issuer; families = s.fams k; day = s.day k } )))
+           let e = event !next s.timing s.outcome (s.fams k) (s.day k) in
+           e, (e.issuer, s.a), (e.issuer, s.b)))
       specs
   in
   { G.label
   ; timing
-  ; events = List.map (fun (e, _, _, _) -> e) rows
-  ; baseline = "raw", List.map (fun (_, a, _, _) -> a) rows
-  ; structural = "graph", List.map (fun (_, _, b, _) -> b) rows
-  ; attribution = List.map (fun (_, _, _, at) -> at) rows
+  ; events = List.map (fun (e, _, _) -> e) rows
+  ; baseline = "raw", List.map (fun (_, a, _) -> a) rows
+  ; structural = "graph", List.map (fun (_, _, b) -> b) rows
+  ; attribution = None
   }
+;;
+
+(* The same attribution, given explicitly. *)
+let explicit (w : G.window) =
+  List.map
+    (fun (e : P.event) ->
+       { G.a_issuer = e.issuer
+       ; families = List.map (fun (f : P.family_vote) -> f.f_label) e.families
+       ; day = e.filing_day
+       })
+    w.events
 ;;
 
 let up = P.Predict_up
@@ -341,7 +355,26 @@ let () =
 
 let () =
   let w = concentrated () in
-  let missing = { w with attribution = List.tl w.attribution } in
+  let given = explicit w in
+  let r0 = run [ w ] in
+  let r1 = run [ { w with attribution = Some given } ] in
+  expect
+    "explicit attribution equal to the events' changes nothing"
+    (G.report_to_json r0 = G.report_to_json r1);
+  (* a caller identity that merges two event labels across time *)
+  let merged =
+    List.map
+      (fun (a : G.attribution) ->
+         { a with families = List.map (fun f -> if f = "F2" then "F1" else f) a.families })
+      given
+  in
+  let r = run [ { w with attribution = Some merged } ] in
+  expect
+    "explicit attribution overrides event labels"
+    (match (List.hd r.diagnostics).top_families with
+     | "F1" :: "F3" :: "F4" :: "F5" :: _ as top -> not (List.mem "F2" top)
+     | _ -> false);
+  let missing = { w with attribution = Some (List.tl given) } in
   let r = run [ missing ] in
   expect
     "missing attribution invalidates concentration"
@@ -349,21 +382,21 @@ let () =
   expect "improvement still scored" (status G.Improvement r = G.Pass);
   let extra =
     { w with
-      attribution =
-        { G.a_issuer = "NOPE"; families = [ "X" ]; day = "d" } :: w.attribution
+      attribution = Some ({ G.a_issuer = "NOPE"; families = [ "X" ]; day = "d" } :: given)
     }
   in
   expect
     "unknown attributed issuer invalid"
     (status G.Concentration (run [ extra ]) = G.Invalid);
-  let dup = { w with attribution = List.hd w.attribution :: w.attribution } in
+  let dup = { w with attribution = Some (List.hd given :: given) } in
   expect "repeated attribution invalid" (status G.Concentration (run [ dup ]) = G.Invalid);
   let empty_fams =
     { w with
       attribution =
-        (match w.attribution with
-         | a :: rest -> { a with families = [] } :: rest
-         | [] -> [])
+        Some
+          (match given with
+           | a :: rest -> { a with families = [] } :: rest
+           | [] -> [])
     }
   in
   expect
@@ -374,9 +407,10 @@ let () =
   let other =
     { other with
       attribution =
-        List.filter
-          (fun a -> a.G.a_issuer <> (List.hd other.events).issuer)
-          other.attribution
+        Some
+          (List.filter
+             (fun a -> a.G.a_issuer <> (List.hd other.events).issuer)
+             (explicit other))
     }
   in
   expect
@@ -486,7 +520,7 @@ let () =
       events = List.rev w.events
     ; baseline = fst w.baseline, List.rev (snd w.baseline)
     ; structural = fst w.structural, List.rev (snd w.structural)
-    ; attribution = List.rev w.attribution
+    ; attribution = Option.map List.rev (Some (explicit w))
     }
   in
   let j w = Yojson.Safe.to_string (G.report_to_json (run ?n_eff:(neff 460.5) [ w ])) in
@@ -534,6 +568,7 @@ let () =
   let families =
     List.map (fun n -> Printf.sprintf "%010d" n, Printf.sprintf "F%d" n) [ 1; 2; 3 ]
   in
+  let families = P.families_known_since ~known_at:(t0 - 86400) families in
   let built = P.build cfg ~families [ d 1 t0; d 2 (t0 + 60); d 3 (t0 + 86400) ] in
   match built.events with
   | [ e ] ->
@@ -543,14 +578,16 @@ let () =
       ; events = built.events
       ; baseline = "raw", [ e.issuer, P.Predict_up ]
       ; structural = "graph", [ e.issuer, P.Predict_up ]
-      ; attribution =
-          [ { G.a_issuer = e.issuer; families = [ "F1"; "F2" ]; day = "2025-02-10" } ]
+      ; attribution = None
       }
     in
     let r = run ~c:{ all with removal = Some G.Each_separately } [ w ] in
     expect "a built event is one decision" (status ~window:"B" G.Decisions r = G.Fail);
     expect "counted as one" (value ~window:"B" G.Decisions r = Some "1");
-    expect "with no improvement" (value ~window:"B" G.Improvement r = Some "0.00")
+    expect "with no improvement" (value ~window:"B" G.Improvement r = Some "0.00");
+    let d = List.hd r.diagnostics in
+    expect "families come from the built event" (d.top_families = [ "F1"; "F2" ]);
+    expect "the day is the crossing filing's date" (d.busiest = Some "2025-02-14")
   | _ -> expect "build yields one event" false
 ;;
 
