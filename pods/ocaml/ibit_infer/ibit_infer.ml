@@ -282,6 +282,20 @@ let groups keys =
 let distinct keys = Array.length (groups keys)
 let finite x = Float.is_finite x
 
+(* Finite inputs can still overflow in float sums (|z| near 1e155 squares past
+   max_float). Such a result is refused like a non-finite input, never returned. *)
+let require_finite what fields =
+  match List.filter (fun (_, x) -> not (finite x)) fields with
+  | [] -> Ok ()
+  | bad ->
+    Error
+      (Invalid_input
+         (Printf.sprintf
+            "%s overflows floating point: %s not finite"
+            what
+            (String.concat ", " (List.map fst bad))))
+;;
+
 (* A day must sit in its own Monday-start week and in one era. *)
 let check_calendar days weeks eras =
   let n = Array.length days in
@@ -394,6 +408,7 @@ let mean_inference (os : obs list) =
   let ss = Array.fold_left (fun acc x -> acc +. ((x -. mean) *. (x -. mean))) 0. z in
   let sd = sqrt (ss /. (fn -. 1.))
   and sd_pop = sqrt (ss /. fn) in
+  let* () = require_finite "mean" [ "mean", mean; "sd", sd; "sd_pop", sd_pop ] in
   let* by_day = mean_cluster ~level:"day" z mean days in
   let* by_week = mean_cluster ~level:"week" z mean weeks in
   let se_star = Float.max by_day.se by_week.se in
@@ -404,6 +419,19 @@ let mean_inference (os : obs list) =
     |> List.filter (fun (o : obs) -> o.era = Slow)
     |> List.map (fun o -> o.day)
   in
+  let lcb95 = Float.min by_day.lcb by_week.lcb
+  and n_eff = n_eff_of sd_pop
+  and mde_bps = 2.80 *. sd /. sqrt n_eff_sample_sd in
+  let* () =
+    require_finite
+      "mean"
+      [ "se_star", se_star
+      ; "lcb95", lcb95
+      ; "n_eff", n_eff
+      ; "n_eff_sample_sd", n_eff_sample_sd
+      ; "mde_bps", mde_bps
+      ]
+  in
   Ok
     { n
     ; mean
@@ -412,10 +440,10 @@ let mean_inference (os : obs list) =
     ; by_day
     ; by_week
     ; se_star
-    ; lcb95 = Float.min by_day.lcb by_week.lcb
-    ; n_eff = n_eff_of sd_pop
+    ; lcb95
+    ; n_eff
     ; n_eff_sample_sd
-    ; mde_bps = 2.80 *. sd /. sqrt n_eff_sample_sd
+    ; mde_bps
     ; dates = distinct days
     ; weeks = distinct weeks
     ; slow_dates = distinct (Array.of_list slow_days)
@@ -459,6 +487,7 @@ let difference_inference ~a ~b =
   let ma = mean a'
   and mb = mean b' in
   let theta = ma -. mb in
+  let* () = require_finite "difference" [ "mean_a", ma; "mean_b", mb; "theta", theta ] in
   let contrib =
     List.map (fun (o : obs) -> o, (o.z -. ma) /. float n_a) a'
     @ List.map (fun (o : obs) -> o, -.(o.z -. mb) /. float n_b) b'
@@ -486,6 +515,15 @@ let difference_inference ~a ~b =
   in
   let* diff_day = level "day" (fun (o : obs) -> o.day) in
   let* diff_week = level "week" (fun (o : obs) -> o.week) in
+  let* () =
+    require_finite
+      "difference"
+      [ "day se", diff_day.se
+      ; "day lcb", diff_day.lcb
+      ; "week se", diff_week.se
+      ; "week lcb", diff_week.lcb
+      ]
+  in
   Ok
     { theta
     ; n_a
@@ -751,6 +789,13 @@ let structural_regression ps =
   in
   let norm v = sqrt (Array.fold_left (fun s x -> s +. (x *. x)) 0. v) in
   let* () =
+    require_finite
+      "regression"
+      ((("beta", beta)
+        :: Array.to_list (Array.mapi (fun j g -> Printf.sprintf "gamma%d" j, g) gamma))
+       @ [ "resid_sd", resid_sd; "norm d", norm y; "norm resid", norm u ])
+  in
+  let* () =
     if norm u <= rounding_floor ds.rows (norm y)
     then Error (Degenerate_se "residuals are rounding noise: d is exactly fitted")
     else Ok ()
@@ -767,6 +812,15 @@ let structural_regression ps =
   in
   let* reg_day = level "day" (fun p -> p.pday) in
   let* reg_week = level "week" (fun p -> p.pweek) in
+  let* () =
+    require_finite
+      "regression"
+      [ "day se", reg_day.se
+      ; "day lcb", reg_day.lcb
+      ; "week se", reg_week.se
+      ; "week lcb", reg_week.lcb
+      ]
+  in
   Ok
     { beta
     ; gamma
