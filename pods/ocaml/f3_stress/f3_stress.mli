@@ -111,6 +111,10 @@ type selection =
 type unresolved =
   | Missing_selector (** no selection contract was supplied *)
   | Empty_selection of string (** the named selector supplied no comparison *)
+  | Input_refused of string list
+  (** [F3_input.check] refused the checked input; its issues, as
+      [F3_input.issue_to_tsv], e.g. a decision not at 15:25 ET or one that
+      touches the protected window *)
 
 (** Malformed contract or legs. *)
 type issue =
@@ -185,6 +189,17 @@ type certificate =
     missing contract is [Unresolved Missing_selector] even when legs are
     supplied. *)
 val certify : selection option -> scored list -> certificate
+
+(** [certify] over the result of [F3_input.check]. On [Ok c] each builder is
+    applied to [c] (typically [fun c -> of_checked c leg]). On [Error issues]
+    no leg is scored and the certificate is [Unresolved (Input_refused _)],
+    with execution unresolved: a refusal is reported, never raised, and takes
+    precedence over a missing selector. *)
+val certify_check
+  :  selection option
+  -> (F3_input.checked, F3_input.issue list) result
+  -> (F3_input.checked -> scored) list
+  -> certificate
 
 (** True only for [Evaluated] with every comparison [Survives]. Read
     [provenance] before treating it as more than a synthetic exercise. *)
