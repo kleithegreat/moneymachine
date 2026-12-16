@@ -78,7 +78,9 @@ type below_threshold =
 
 type families =
   | Cik_is_family (** every filer is its own family *)
-  | Supplied_families (** the input's family labels; unlabeled filers are excluded *)
+  | Supplied_families
+  (** the input's {!input.family_at}, asked at each decision instant; a filer without a family there does
+      not vote at it *)
 
 type tie_credit =
   | Tie_wrong (** an abstention on a decided outcome counts as wrong *)
@@ -150,7 +152,10 @@ type input =
   ; managers : manager list
   ; issuers : (string * string) list
     (** CUSIP to issuer, as the mapping was known; an unmapped CUSIP is excluded by {!Thirteenf_pairs} *)
-  ; family_labels : (string * string) list (** CIK to family, for [Supplied_families] *)
+  ; family_at : Thirteenf_pairs.families option
+    (** filer families as known at each instant, for [Supplied_families] (required there, ignored otherwise).
+        Both arms ask it at the decision instant, so a link first known later moves nothing. A time-free list
+        goes through {!Thirteenf_pairs.families_known_since}. *)
   }
 
 (** {1 Running one convention} *)
@@ -212,6 +217,8 @@ type step =
   ; before_window : int
   ; no_crossing : int
   ; report : Thirteenf_pairs.report (** arms ["adjusted_breadth"] and ["raw_breadth"] *)
+  ; events : Thirteenf_pairs.event list
+    (** the decisions behind [report], each with its families as known at the decision and its filing day *)
   ; scores : stratum_score list (** one per stratum of [report] *)
   }
 

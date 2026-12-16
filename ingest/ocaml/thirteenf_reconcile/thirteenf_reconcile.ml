@@ -438,7 +438,7 @@ type input =
   { period_end : string
   ; managers : manager list
   ; issuers : (string * string) list
-  ; family_labels : (string * string) list
+  ; family_at : P.families option
   }
 
 type manager_reason =
@@ -508,6 +508,7 @@ type step =
   ; before_window : int
   ; no_crossing : int
   ; report : P.report
+  ; events : P.event list
   ; scores : stratum_score list
   }
 
@@ -771,9 +772,10 @@ let vote = function
   | P.Unchanged -> `Zero
 ;;
 
-(* Raw breadth at [t]: the families of raw disclosures certainly known by [t] (as [Thirteenf_pairs] counts the
-   decision side), each one vote from its managers, each manager one vote from its rows. *)
-let raw_prediction c (raw : (string * P.disclosure) list) t =
+(* Raw breadth at [t]: the families, as known at [t], of raw disclosures certainly known by [t] (as
+   [Thirteenf_pairs] counts the decision side), each one vote from its managers, each manager one vote from its
+   rows. A filer with no single family at [t] does not vote. *)
+let raw_prediction c ~(families : P.families) (raw : P.disclosure list) t =
   let time (d : P.disclosure) =
     match c.clock with
     | P.Known_at -> Some d.sub.availability.hi
@@ -787,9 +789,9 @@ let raw_prediction c (raw : (string * P.disclosure) list) t =
   in
   let fams =
     List.fold_left
-      (fun m (family, (d : P.disclosure)) ->
-         match time d with
-         | Some hi when hi <= t ->
+      (fun m (d : P.disclosure) ->
+         match time d, families ~known_at:t d.sub.cik with
+         | Some hi, P.Family family when hi <= t ->
            let mgrs = Option.value (SM.find_opt family m) ~default:SM.empty in
            let rows = Option.value (SM.find_opt d.sub.cik mgrs) ~default:[] in
            SM.add family (SM.add d.sub.cik (vote d.direction :: rows) mgrs) m
@@ -906,30 +908,23 @@ let run (input : input) c =
       (fun (cur, (cusip, _, r)) -> if keep r then Some (disclosure cur cusip r) else None)
       used
   in
-  let labels =
-    match c.families with
-    | Cik_is_family -> List.map (fun s -> s.cur.cik, s.cur.cik) screened
-    | Supplied_families -> input.family_labels
+  (* A CIK is itself at every instant, so the identity lookup knows nothing early. *)
+  let families : P.families =
+    match c.families, input.family_at with
+    | Cik_is_family, _ -> fun ~known_at:_ cik -> P.Family cik
+    | Supplied_families, Some f -> f
+    | Supplied_families, None ->
+      invalid_arg "Thirteenf_reconcile.run: supplied_families needs input.family_at"
   in
-  let built = P.build (pairs_config c pe) ~families:labels adjusted_ds in
-  (* Raw disclosures placed as [Thirteenf_pairs] places them: one family label, a mapped CUSIP. *)
-  let label_sets =
-    List.fold_left
-      (fun m (cik, fam) ->
-         SM.update cik (fun l -> Some (SS.add fam (Option.value l ~default:SS.empty))) m)
-      SM.empty
-      labels
-  in
+  let built = P.build (pairs_config c pe) ~families adjusted_ds in
+  (* Raw disclosures with a mapped CUSIP; their families are asked at each decision, as the adjusted side's. *)
   let raw_by_issuer =
     List.fold_left
       (fun m (d : P.disclosure) ->
-         match SM.find_opt d.sub.cik label_sets, d.issuer with
-         | Some s, Some issuer when SS.cardinal s = 1 ->
-           SM.update
-             issuer
-             (fun l -> Some ((SS.choose s, d) :: Option.value l ~default:[]))
-             m
-         | _ -> m)
+         match d.issuer with
+         | Some issuer ->
+           SM.update issuer (fun l -> Some (d :: Option.value l ~default:[])) m
+         | None -> m)
       SM.empty
       raw_ds
   in
@@ -943,7 +938,7 @@ let run (input : input) c =
     List.map
       (fun (e : P.event) ->
          let raw = Option.value (SM.find_opt e.issuer raw_by_issuer) ~default:[] in
-         e.issuer, raw_prediction c raw e.decided_at)
+         e.issuer, raw_prediction c ~families raw e.decided_at)
       built.events
   in
   let report =
@@ -974,6 +969,7 @@ let run (input : input) c =
   ; before_window = List.length built.before_window
   ; no_crossing = List.length built.no_crossing
   ; report
+  ; events = built.events
   ; scores =
       List.map
         (fun (s : P.stratum) ->
@@ -1176,6 +1172,7 @@ let step_to_json ?published s =
      ; "before_window", `Int s.before_window
      ; "no_crossing", `Int s.no_crossing
      ; "pairs", P.report_to_json s.report
+     ; "events", `List (List.map P.event_to_json s.events)
      ; ( "scores"
        , `List
            (List.map
