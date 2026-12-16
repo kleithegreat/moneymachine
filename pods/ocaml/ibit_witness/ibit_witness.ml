@@ -192,9 +192,15 @@ type error =
       { source : source
       ; day : int
       }
+  | Known_in_protected_window of
+      { source : source
+      ; ms : int
+      }
 
-let error_name (Outside_archive { day; _ }) =
-  if day >= embargo_day then "embargoed_leg" else "before_archive"
+let error_name = function
+  | Outside_archive { day; _ } ->
+    if day >= embargo_day then "embargoed_leg" else "before_archive"
+  | Known_in_protected_window _ -> "embargoed_receipt"
 ;;
 
 (* ---- validation ---- *)
@@ -350,9 +356,14 @@ let sort_uniq_ints l = List.sort_uniq compare l
 
 let run config legs =
   let n_legs = List.length legs in
-  (* Validate. Dating comes first so protected legs refuse the input whatever else. *)
+  (* Validate. Dating comes first so protected legs refuse the input whatever else: a
+     receipt or known time at or after the embargo instant refuses even when the event
+     itself is earlier (equality refuses). *)
+  let embargo_ms = embargo_day * day_ms in
   let rec validate acc ds = function
     | [] -> Ok (acc, ds)
+    | { receipt_ms = Some r; source; _ } :: _ when r >= embargo_ms ->
+      Error (Known_in_protected_window { source; ms = r })
     | leg :: rest ->
       (match event_ms_of leg with
        | None ->
@@ -370,8 +381,10 @@ let run config legs =
              validate acc (Malformed { source = leg.source; reason } :: ds) rest
            | None, None -> validate acc (Never_known leg.source :: ds) rest
            | None, Some r ->
-             let v = { leg; event_ms = e; known = max e r + config.lag_ms; vday = d } in
-             validate (v :: acc) ds rest))
+             let known = max e r + config.lag_ms in
+             if known >= embargo_ms
+             then Error (Known_in_protected_window { source = leg.source; ms = known })
+             else validate ({ leg; event_ms = e; known; vday = d } :: acc) ds rest))
   in
   match validate [] [] legs with
   | Error _ as e -> e
