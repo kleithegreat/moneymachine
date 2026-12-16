@@ -1,8 +1,9 @@
 (* Independent AP-flow stress certificate; see f3_stress.mli for the contract.
    Invariants kept here: only comparisons named by a selection contract are
    evaluated; a worst-case gap counts as surviving only when it exceeds its own
-   floating-point error bound; an executable disagreement needs both a strict
-   naive rank change and a surviving structural gap. *)
+      floating-point error bound; a rank disagreement needs both a strict naive
+   rank change and a surviving structural gap; execution additionally needs a
+   frozen selector with differing positions and every comparison surviving. *)
 
 type provenance =
   | Checked
@@ -122,9 +123,18 @@ type comparison =
   ; below : string
   }
 
+type positions = (string * int) list
+
+type position_pair =
+  { naive_positions : positions
+  ; structural_positions : positions
+  }
+
 type selection =
   { selector : string
+  ; frozen : bool
   ; comparisons : comparison list
+  ; positions : position_pair option
   }
 
 type unresolved =
@@ -138,6 +148,7 @@ type issue =
   | Duplicate_comparison of comparison
   | Contradictory_comparison of comparison
   | Blank_selector
+  | Duplicate_position of string
 
 type verdict =
   | Survives
@@ -158,7 +169,7 @@ type outcome =
   ; guard : float
   ; verdict : verdict
   ; rank_change : rank_change
-  ; executable_disagreement : bool
+  ; rank_disagreement : bool
   }
 
 type status =
@@ -166,8 +177,22 @@ type status =
   | Invalid of issue list
   | Evaluated of outcome list
 
+type execution_reason =
+  | No_selector
+  | Selector_not_frozen
+  | No_positions
+  | Identical_positions
+  | Comparisons_unevaluated
+  | Comparison_not_surviving of comparison
+
+type execution =
+  | Executable
+  | Not_executable of execution_reason list
+  | Execution_unresolved of execution_reason list
+
 type certificate =
   { status : status
+  ; execution : execution
   ; provenance : provenance
   ; notes : string list
   }
@@ -197,6 +222,7 @@ let issue_to_tsv = function
   | Duplicate_comparison c -> "duplicate_comparison\t" ^ pair c
   | Contradictory_comparison c -> "contradictory_comparison\t" ^ pair c
   | Blank_selector -> "blank_selector"
+  | Duplicate_position u -> "duplicate_position\t" ^ clean u
 ;;
 
 let unresolved_to_tsv = function
@@ -212,7 +238,7 @@ let outcome_to_tsv o =
     [ pair o.comparison
     ; verdict_code o.verdict
     ; rank_change_code o.rank_change
-    ; string_of_bool o.executable_disagreement
+    ; string_of_bool o.rank_disagreement
     ; g o.worst_gap
     ; g o.guard
     ]
@@ -256,7 +282,7 @@ let evaluate legs c =
   ; guard
   ; verdict
   ; rank_change
-  ; executable_disagreement = verdict = Survives && rank_change = Rank_change
+  ; rank_disagreement = verdict = Survives && rank_change = Rank_change
   }
 ;;
 
@@ -281,6 +307,18 @@ let issues sel legs =
             then add (Contradictory_comparison c))
          sel.comparisons)
     sel.comparisons;
+  Option.iter
+    (fun p ->
+       List.iter
+         (fun side ->
+            let us = List.map fst side in
+            List.iter
+              (fun u ->
+                 if List.length (List.filter (( = ) u) us) > 1
+                 then add (Duplicate_position u))
+              (List.sort_uniq compare us))
+         [ p.naive_positions; p.structural_positions ])
+    sel.positions;
   List.sort_uniq (fun x y -> compare (issue_to_tsv x) (issue_to_tsv y)) !found
 ;;
 
@@ -296,6 +334,48 @@ let notes_for legs =
          ]
        else [])
     ]
+;;
+
+(* Positions as maps: an absent underlying and an explicit zero are the same. *)
+let normalize side = List.sort compare (List.filter (fun (_, q) -> q <> 0) side)
+
+(* Unresolved reasons dominate: a decided "not executable" needs a frozen
+   selector with positions, so nothing is claimed about an unfrozen one. *)
+let execution_of sel status =
+  match sel with
+  | None -> Execution_unresolved [ No_selector ]
+  | Some sel ->
+    let unresolved =
+      List.concat
+        [ (if sel.frozen then [] else [ Selector_not_frozen ])
+        ; (if sel.positions = None then [ No_positions ] else [])
+        ; (match status with
+           | Evaluated _ -> []
+           | Unresolved _ | Invalid _ -> [ Comparisons_unevaluated ])
+        ]
+    in
+    if unresolved <> []
+    then Execution_unresolved unresolved
+    else (
+      let identical =
+        match sel.positions with
+        | Some p -> normalize p.naive_positions = normalize p.structural_positions
+        | None -> false
+      in
+      let failing =
+        match status with
+        | Evaluated os ->
+          List.filter_map
+            (fun o ->
+               if o.verdict = Survives
+               then None
+               else Some (Comparison_not_surviving o.comparison))
+            os
+        | Unresolved _ | Invalid _ -> []
+      in
+      match (if identical then [ Identical_positions ] else []) @ failing with
+      | [] -> Executable
+      | rs -> Not_executable rs)
 ;;
 
 let certify sel legs =
@@ -316,7 +396,7 @@ let certify sel legs =
          then Unresolved (Empty_selection sel.selector)
          else Evaluated (List.map (evaluate legs) sel.comparisons))
   in
-  { status; provenance; notes = notes_for legs }
+  { status; execution = execution_of sel status; provenance; notes = notes_for legs }
 ;;
 
 let all_survive c =
@@ -325,8 +405,28 @@ let all_survive c =
   | Unresolved _ | Invalid _ -> false
 ;;
 
-let executable_disagreements c =
+let rank_disagreements c =
   match c.status with
-  | Evaluated os -> List.length (List.filter (fun o -> o.executable_disagreement) os)
+  | Evaluated os -> List.length (List.filter (fun o -> o.rank_disagreement) os)
   | Unresolved _ | Invalid _ -> 0
+;;
+
+let execution_reason_to_tsv = function
+  | No_selector -> "no_selector"
+  | Selector_not_frozen -> "selector_not_frozen"
+  | No_positions -> "no_positions"
+  | Identical_positions -> "identical_positions"
+  | Comparisons_unevaluated -> "comparisons_unevaluated"
+  | Comparison_not_surviving c ->
+    "comparison_not_surviving:" ^ clean c.above ^ ">" ^ clean c.below
+;;
+
+let execution_to_tsv e =
+  let with_reasons head rs =
+    String.concat "\t" (head :: List.map execution_reason_to_tsv rs)
+  in
+  match e with
+  | Executable -> "executable"
+  | Not_executable rs -> with_reasons "not_executable" rs
+  | Execution_unresolved rs -> with_reasons "execution_unresolved" rs
 ;;

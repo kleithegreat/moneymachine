@@ -33,7 +33,13 @@ let pair ?(rx = -10. *. bp) ?(ry = 10. *. bp) flow =
   leg "X" "XU" rx flow, leg "Y" "YU" ry (-.flow)
 ;;
 
-let x_over_y = { selector = "fixture"; comparisons = [ { above = "X"; below = "Y" } ] }
+let x_over_y =
+  { frozen = false
+  ; positions = None
+  ; selector = "fixture"
+  ; comparisons = [ { above = "X"; below = "Y" } ]
+  }
+;;
 
 let only_outcome c =
   match c.status with
@@ -66,7 +72,7 @@ let corner_minimum ~adv ~ds_hat_x ~funds_x ~ds_hat_y ~funds_y =
 
 (* Counterexamples reproduced on the raw arithmetic before the certificate. *)
 let test_raw_hazards () =
-  (* 1. Rank change is not executable disagreement: at +/-$1.1M the naive and
+  (* 1. Rank change is not a rank disagreement: at +/-$1.1M the naive and
      structural orders differ, so q_rank counts full disagreement, but the
      worst-case gap is exactly zero. *)
   let x, y = pair 1.1e6 in
@@ -134,8 +140,11 @@ let test_brief_pair () =
   expect "1.5M: closed form matches corner enumeration" (close brute o.worst_gap);
   expect_eq "1.5M: survives" verdict_code o.verdict Survives;
   expect_eq "1.5M: naive disagrees" rank_change_code o.rank_change Rank_change;
-  expect "1.5M: executable disagreement" o.executable_disagreement;
-  expect "1.5M: count = 1" (executable_disagreements c = 1);
+  expect "1.5M: rank disagreement" o.rank_disagreement;
+  expect "1.5M: count = 1" (rank_disagreements c = 1);
+  expect
+    "1.5M: unfrozen selector without positions is not executable"
+    (c.execution = Execution_unresolved [ Selector_not_frozen; No_positions ]);
   expect "1.5M: all selected comparisons survive" (all_survive c);
   expect "1.5M: guard is negligible against the gap" (o.guard < 1e-12 *. o.worst_gap);
   expect "1.5M: certificate is labelled synthetic" (c.provenance = Synthetic);
@@ -153,15 +162,20 @@ let test_brief_pair () =
     o.verdict
     Within_guard;
   expect_eq "1.1M: rank change still present" rank_change_code o.rank_change Rank_change;
-  expect "1.1M: rank change alone is not executable" (not o.executable_disagreement);
-  expect "1.1M: no executable disagreement" (executable_disagreements c = 0);
+  expect "1.1M: rank change alone is not a rank disagreement" (not o.rank_disagreement);
+  expect "1.1M: no rank disagreement" (rank_disagreements c = 0);
   expect "1.1M: certificate does not pass" (not (all_survive c));
   (* Selecting the naive direction instead fails outright. *)
   let x, y = pair 1.5e6 in
   let o =
     only_outcome
       (certify
-         (Some { selector = "fixture"; comparisons = [ { above = "Y"; below = "X" } ] })
+         (Some
+            { frozen = false
+            ; positions = None
+            ; selector = "fixture"
+            ; comparisons = [ { above = "Y"; below = "X" } ]
+            })
          [ x; y ])
   in
   expect_eq "1.5M: naive direction Y over X fails" verdict_code o.verdict Fails;
@@ -196,7 +210,10 @@ let test_selector () =
   let c = certify None [ x; y ] in
   expect "no selector is unresolved" (c.status = Unresolved Missing_selector);
   expect "no selector never passes" (not (all_survive c));
-  expect "no selector has no executable disagreement" (executable_disagreements c = 0);
+  expect "no selector has no rank disagreement" (rank_disagreements c = 0);
+  expect
+    "no selector leaves execution unresolved"
+    (c.execution = Execution_unresolved [ No_selector ]);
   expect_eq
     "missing selector renders"
     Fun.id
@@ -204,7 +221,11 @@ let test_selector () =
      | Unresolved u -> unresolved_to_tsv u
      | _ -> "")
     "missing_selector";
-  let c = certify (Some { selector = "s1"; comparisons = [] }) [ x; y ] in
+  let c =
+    certify
+      (Some { frozen = false; positions = None; selector = "s1"; comparisons = [] })
+      [ x; y ]
+  in
   expect "empty selection is unresolved" (c.status = Unresolved (Empty_selection "s1"));
   expect "empty selection never passes" (not (all_survive c));
   (* Only the contract's comparisons are evaluated, in contract order. *)
@@ -212,7 +233,9 @@ let test_selector () =
     synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:(50. *. bp) [ fund "ZU" 2. 1e8 ]
   in
   let sel =
-    { selector = "s2"
+    { frozen = false
+    ; positions = None
+    ; selector = "s2"
     ; comparisons = [ { above = "Z"; below = "Y" }; { above = "X"; below = "Y" } ]
     }
   in
@@ -232,18 +255,32 @@ let test_selector () =
   expect_eq
     "unknown leg"
     (String.concat "; ")
-    (issues { selector = "s"; comparisons = [ { above = "X"; below = "Q" } ] } [ x; y ])
+    (issues
+       { frozen = false
+       ; positions = None
+       ; selector = "s"
+       ; comparisons = [ { above = "X"; below = "Q" } ]
+       }
+       [ x; y ])
     [ "unknown_leg\tQ" ];
   expect_eq
     "self comparison"
     (String.concat "; ")
-    (issues { selector = "s"; comparisons = [ { above = "X"; below = "X" } ] } [ x; y ])
+    (issues
+       { frozen = false
+       ; positions = None
+       ; selector = "s"
+       ; comparisons = [ { above = "X"; below = "X" } ]
+       }
+       [ x; y ])
     [ "self_comparison\tX" ];
   expect_eq
     "duplicate comparison"
     (String.concat "; ")
     (issues
-       { selector = "s"
+       { frozen = false
+       ; positions = None
+       ; selector = "s"
        ; comparisons = [ { above = "X"; below = "Y" }; { above = "X"; below = "Y" } ]
        }
        [ x; y ])
@@ -252,7 +289,9 @@ let test_selector () =
     "contradictory comparison"
     (String.concat "; ")
     (issues
-       { selector = "s"
+       { frozen = false
+       ; positions = None
+       ; selector = "s"
        ; comparisons = [ { above = "X"; below = "Y" }; { above = "Y"; below = "X" } ]
        }
        [ x; y ])
@@ -261,12 +300,18 @@ let test_selector () =
     "duplicate leg and blank selector, sorted"
     (String.concat "; ")
     (issues
-       { selector = " "; comparisons = [ { above = "X"; below = "Y" } ] }
+       { frozen = false
+       ; positions = None
+       ; selector = " "
+       ; comparisons = [ { above = "X"; below = "Y" } ]
+       }
        [ x; y; x ])
     [ "blank_selector"; "duplicate_leg\tX" ];
   (* Issue order does not depend on leg or comparison order. *)
   let bad =
-    { selector = "s"
+    { frozen = false
+    ; positions = None
+    ; selector = "s"
     ; comparisons = [ { above = "Q"; below = "X" }; { above = "Y"; below = "R" } ]
     }
   in
@@ -398,7 +443,11 @@ let test_checked_path () =
     (F3_input.rank_survives c ~x:aapl ~y:coin);
   let legs = [ of_checked c aapl; of_checked c coin ] in
   let sel =
-    { selector = "fixture"; comparisons = [ { above = "AAPL"; below = "COIN" } ] }
+    { frozen = false
+    ; positions = None
+    ; selector = "fixture"
+    ; comparisons = [ { above = "AAPL"; below = "COIN" } ]
+    }
   in
   let cert = certify (Some sel) legs in
   let o = only_outcome cert in
@@ -414,14 +463,14 @@ let test_checked_path () =
   expect
     "checked: missing selector unresolved"
     ((certify None legs).status = Unresolved Missing_selector);
-  (* A clear margin survives but is never an executable disagreement without
+  (* A clear margin survives but is never a rank disagreement without
      a naive score. *)
   let coin' = { coin with r_late = -190. *. bp } in
   let o = only_outcome (certify (Some sel) [ of_checked c aapl; of_checked c coin' ]) in
   expect_eq "checked: 4 bp margin survives" verdict_code o.verdict Survives;
   expect
-    "checked: survivor is not executable without naive"
-    (not o.executable_disagreement);
+    "checked: survivor is not a rank disagreement without naive"
+    (not o.rank_disagreement);
   (* Mixed legs fall back to synthetic provenance. *)
   let z = synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:bp [ fund "ZU" 2. 1e8 ] in
   expect
@@ -500,7 +549,11 @@ let test_tie_grid () =
          and y = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = rc } in
          if F3_input.rank_survives c ~x ~y then incr raw_passes;
          let sel =
-           { selector = "grid"; comparisons = [ { above = "AAPL"; below = "COIN" } ] }
+           { frozen = false
+           ; positions = None
+           ; selector = "grid"
+           ; comparisons = [ { above = "AAPL"; below = "COIN" } ]
+           }
          in
          match
            (only_outcome (certify (Some sel) [ of_checked c x; of_checked c y ])).verdict
@@ -515,6 +568,73 @@ let test_tie_grid () =
     (!raw_passes > 0);
   expect "checked tie grid: no tie survives" (!survives = 0);
   expect "checked tie grid: no tie fails by rounding" (!fails = 0)
+;;
+
+(* Execution needs a frozen selector, differing feasible positions and every
+   required comparison surviving; a surviving reversal alone is not enough. *)
+let test_execution () =
+  let x, y = pair 1.5e6 in
+  let differ =
+    { naive_positions = [ "Y", 1 ]; structural_positions = [ "X", 1; "Y", -1 ] }
+  in
+  let frozen = { x_over_y with frozen = true; positions = Some differ } in
+  let c = certify (Some frozen) [ x; y ] in
+  expect "frozen, differing, surviving: executable" (c.execution = Executable);
+  expect_eq "executable renders" Fun.id (execution_to_tsv c.execution) "executable";
+  let c = certify (Some { frozen with frozen = false }) [ x; y ] in
+  expect
+    "unfrozen selector is unresolved"
+    (c.execution = Execution_unresolved [ Selector_not_frozen ]);
+  let c = certify (Some { frozen with positions = None }) [ x; y ] in
+  expect
+    "missing positions are unresolved"
+    (c.execution = Execution_unresolved [ No_positions ]);
+  (* Explicit zeros and order do not make positions differ. *)
+  let same =
+    { naive_positions = [ "Y", -1; "X", 1; "Z", 0 ]
+    ; structural_positions = [ "X", 1; "Y", -1 ]
+    }
+  in
+  let c = certify (Some { frozen with positions = Some same }) [ x; y ] in
+  expect
+    "identical positions: rank disagreement but not executable"
+    (rank_disagreements c = 1 && c.execution = Not_executable [ Identical_positions ]);
+  (* At +/-$1.1M the comparison is within guard, so nothing executes. *)
+  let x', y' = pair 1.1e6 in
+  let c = certify (Some frozen) [ x'; y' ] in
+  expect
+    "tie blocks execution"
+    (c.execution
+     = Not_executable [ Comparison_not_surviving { above = "X"; below = "Y" } ]);
+  expect_eq
+    "not executable renders"
+    Fun.id
+    (execution_to_tsv c.execution)
+    "not_executable\tcomparison_not_surviving:X>Y";
+  (* Every required comparison must pass, not just one. *)
+  let z =
+    synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:(50. *. bp) [ fund "ZU" 2. 1e8 ]
+  in
+  let two =
+    { frozen with
+      comparisons = [ { above = "X"; below = "Y" }; { above = "Z"; below = "Y" } ]
+    }
+  in
+  expect
+    "one failing required comparison blocks execution"
+    ((certify (Some two) [ x; y; z ]).execution
+     = Not_executable [ Comparison_not_surviving { above = "Z"; below = "Y" } ]);
+  (* Invalid or empty contracts never execute. *)
+  expect
+    "empty frozen selection is unresolved"
+    ((certify (Some { frozen with comparisons = [] }) [ x; y ]).execution
+     = Execution_unresolved [ Comparisons_unevaluated ]);
+  let dup = { differ with naive_positions = [ "Y", 1; "Y", 2 ] } in
+  let c = certify (Some { frozen with positions = Some dup }) [ x; y ] in
+  expect
+    "duplicate position is invalid"
+    (c.status = Invalid [ Duplicate_position "Y" ]
+     && c.execution = Execution_unresolved [ Comparisons_unevaluated ])
 ;;
 
 let test_render () =
@@ -541,6 +661,7 @@ let () =
   test_independent_funds ();
   test_checked_path ();
   test_tie_grid ();
+  test_execution ();
   test_render ();
   print_endline "f3_stress tests passed"
 ;;

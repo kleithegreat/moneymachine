@@ -14,9 +14,12 @@
     - Equality fails, and so does any worst-case gap within the numerical
       guard of zero. A raw float [>] can certify an exact tie (a rounding
       residue of about 2e-19 passes; see f3_stress_test.ml).
-    - A rank change between the naive and structural scores is not by itself
-      an executable disagreement. A disagreement counts only when the
-      structural ordering also survives the stress.
+        - A rank change between the naive and structural scores is not by itself
+      a rank disagreement: one counts only when the structural ordering also
+      survives the stress. A rank disagreement is still not execution.
+      {!execution} is [Executable] only for a frozen selector whose feasible
+      naive and structural positions differ and whose every required
+      comparison survives; without a selector it stays unresolved.
     - Synthetic legs are labelled synthetic, so a synthetic certificate can
       never be read as a real pass.
 
@@ -75,11 +78,26 @@ type comparison =
   ; below : string
   }
 
-(** The explicit selection contract: who selected and every comparison
-    needed to preserve the selection. *)
+(** Signed position units per underlying, as the selector sized them. An
+    underlying left out holds zero. Feasibility (limits, borrow, lot sizes)
+    is the selector's claim and is not checked here. *)
+type positions = (string * int) list
+
+(** The feasible positions the naive baseline and the structural model would
+    each take at this decision. *)
+type position_pair =
+  { naive_positions : positions
+  ; structural_positions : positions
+  }
+
+(** The explicit selection contract: who selected, whether the selector was
+    frozen before evaluation data, every comparison needed to preserve the
+    selection, and the positions it produced. *)
 type selection =
   { selector : string
+  ; frozen : bool
   ; comparisons : comparison list
+  ; positions : position_pair option
   }
 
 (** Why no verdict can be given yet. *)
@@ -96,6 +114,7 @@ type issue =
   | Contradictory_comparison of comparison
   (** both [a above b] and [b above a] were selected *)
   | Blank_selector
+  | Duplicate_position of string (** one underlying listed twice in a side *)
 
 type verdict =
   | Survives (** worst-case gap > guard *)
@@ -119,8 +138,9 @@ type outcome =
   ; guard : float (** floating-point error bound on [worst_gap] *)
   ; verdict : verdict
   ; rank_change : rank_change
-  ; executable_disagreement : bool
-    (** [verdict = Survives] and [rank_change = Rank_change] *)
+  ; rank_disagreement : bool
+    (** [verdict = Survives] and [rank_change = Rank_change]: a surviving
+      pairwise reversal, not an execution *)
   }
 
 type status =
@@ -128,8 +148,27 @@ type status =
   | Invalid of issue list (** sorted, so independent of input order *)
   | Evaluated of outcome list (** in contract order *)
 
+(** Why the selection is not executable, or why that cannot be decided. *)
+type execution_reason =
+  | No_selector
+  | Selector_not_frozen
+  | No_positions
+  | Identical_positions (** naive and structural positions are the same *)
+  | Comparisons_unevaluated (** contract invalid or without comparisons *)
+  | Comparison_not_surviving of comparison
+
+type execution =
+  | Executable
+  (** frozen selector, differing feasible positions, every comparison
+      survives *)
+  | Not_executable of execution_reason list
+  (** decided: identical positions or a comparison that does not survive *)
+  | Execution_unresolved of execution_reason list
+  (** no selector, not frozen, no positions or nothing evaluated *)
+
 type certificate =
   { status : status
+  ; execution : execution
   ; provenance : provenance
     (** [Checked] only when legs were supplied and every one is checked *)
   ; notes : string list
@@ -145,8 +184,14 @@ val certify : selection option -> scored list -> certificate
     [provenance] before treating it as more than a synthetic exercise. *)
 val all_survive : certificate -> bool
 
-(** Number of selected comparisons that are executable disagreements. *)
-val executable_disagreements : certificate -> int
+(** Number of selected comparisons that are rank disagreements. *)
+val rank_disagreements : certificate -> int
+
+val execution_reason_to_tsv : execution_reason -> string
+
+(** ["executable"], ["not_executable"] or ["execution_unresolved"], then the
+    reasons, tab-separated. *)
+val execution_to_tsv : execution -> string
 
 (** Stable machine-readable codes and one-line TSV renderings. *)
 val verdict_code : verdict -> string
@@ -155,6 +200,6 @@ val rank_change_code : rank_change -> string
 val issue_to_tsv : issue -> string
 val unresolved_to_tsv : unresolved -> string
 
-(** [above \t below \t verdict \t rank_change \t executable \t worst_gap \t
+(** [above \t below \t verdict \t rank_change \t rank_disagreement \t worst_gap \t
     guard], floats with %.17g. *)
 val outcome_to_tsv : outcome -> string
