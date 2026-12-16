@@ -208,6 +208,9 @@ type reason =
   | Put_call_malformed
   | Discretion_malformed
   | Split_malformed
+  | Amendment_number_out_of_range
+  (** [AMENDMENTNO] is all digits but has more than nine significant digits (leading zeros aside), too many to
+      read as an amendment number *)
 
 val reason_code : reason -> string
 
