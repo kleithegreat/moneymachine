@@ -737,6 +737,41 @@ let day_number s =
   | _ -> None
 ;;
 
+(* The [Filing_day] clock's label for a filing date, read strictly: an impossible date such as 2025-09-31 is no
+   date (the disclosure is not placed), never rolled to the next day. *)
+let filing_day_label s = Option.map (fun dn -> dn * 86400) (day_number s)
+
+let embargo_day =
+  match day_number T.embargo_start with
+  | Some d -> d
+  | None -> invalid_arg "Thirteenf_reconcile: embargo start"
+;;
+
+(* The earliest instant of the embargo date in any zone: its UTC midnight less 14 hours (UTC+14). *)
+let embargo_utc = (embargo_day * 86400) - (14 * 3600)
+
+(* Where a lenient reader would put a date-shaped string, impossible days rolled forward. Used only to refuse:
+   2026-10-32 names no day, but a reader that rolls it lands inside the protected window. *)
+let rolled_day s =
+  try Scanf.sscanf s "%4d-%2d-%2d%!" (fun y m d -> Some (days_from_civil y m d)) with
+  | Scanf.Scan_failure _ | Failure _ | End_of_file -> None
+;;
+
+(* Days are compared as numbers, never as strings. *)
+let refuse_protected (s : T.submission) =
+  let reaches = function
+    | Some dn -> dn >= embargo_day
+    | None -> false
+  in
+  if
+    reaches (day_number s.filing_date)
+    || reaches (rolled_day s.filing_date)
+    || s.availability.hi >= embargo_utc
+  then
+    raise
+      (T.Fatal (Printf.sprintf "accession %s reaches the protected window" s.accession))
+;;
+
 let eastern_midnight dn =
   match T.utc_of_eastern (civil_from_days dn) 0 0 0 with
   | Ok t -> t
@@ -779,13 +814,7 @@ let raw_prediction c ~(families : P.families) (raw : P.disclosure list) t =
   let time (d : P.disclosure) =
     match c.clock with
     | P.Known_at -> Some d.sub.availability.hi
-    | P.Filing_day ->
-      (* Read as Thirteenf_pairs reads it, so both arms place a disclosure alike. *)
-      (try
-         Scanf.sscanf d.sub.filing_date "%4d-%2d-%2d%!" (fun y m d ->
-           Some (days_from_civil y m d * 86400))
-       with
-       | Scanf.Scan_failure _ | Failure _ | End_of_file -> None)
+    | P.Filing_day -> filing_day_label d.sub.filing_date
   in
   let fams =
     List.fold_left
@@ -819,6 +848,11 @@ let validate (input : input) pe =
   let ciks = List.map (fun (m : manager) -> m.cik) input.managers in
   if List.length (List.sort_uniq compare ciks) <> List.length ciks
   then invalid_arg "Thirteenf_reconcile.run: repeated CIK";
+  (* Every filing, including ones no arm would use, before anything else reads it. *)
+  List.iter
+    (fun (m : manager) ->
+       List.iter (fun (s, _) -> refuse_protected s) (m.current @ m.prior))
+    input.managers;
   List.iter
     (fun (m : manager) ->
        let all = m.current @ m.prior in
