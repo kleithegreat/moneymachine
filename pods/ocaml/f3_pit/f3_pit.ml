@@ -157,32 +157,9 @@ let days_of d =
 
 let compare_date a b = compare (days_of a) (days_of b)
 
-(* Sunday = 0; 1970-01-01 was a Thursday. *)
-let weekday days = ((days mod 7) + 11) mod 7
-
-(* Day number of the [n]th Sunday of [month]. *)
-let nth_sunday year month n =
-  let first = days_of { year; month; day = 1 } in
-  first + ((7 - weekday first) mod 7) + (7 * (n - 1))
-;;
-
-let decision_at_1525_et ~session ~prior_close =
-  if not (valid_date session)
-  then Error "session is not a calendar date"
-  else if not (valid_date prior_close)
-  then Error "prior_close is not a calendar date"
-  else if session.year < 2007
-  then Error "daylight-saving rule before 2007 not implemented"
-  else if compare_date prior_close session >= 0
-  then Error "prior_close is not before session"
-  else (
-    let d = days_of session in
-    (* 15:25 is never in a transition hour, so the date alone decides. *)
-    let edt = d >= nth_sunday session.year 3 2 && d < nth_sunday session.year 11 1 in
-    let offset = if edt then 4 else 5 in
-    let at = (d * 86400) + (((15 + offset) * 3600) + (25 * 60)) in
-    Ok { F3_input.session; prior_close; at })
-;;
+(* One clock for the whole F3 path: PR 18 owns the 15:25 ET rule and the
+   protected-window refusal. *)
+let decision_at_1525_et = F3_input.decision_at_1525_et
 
 (* Formatting. *)
 
@@ -361,14 +338,13 @@ let select (decision : F3_input.decision) ~adv_window ~holdings ~aum ~volume =
   let session = decision.session
   and prior = decision.prior_close
   and at = decision.at in
+  (* A decision whose instant is not 15:25 ET on its session would move the
+     visibility cutoff (W21C audit, PR 36), so it selects nothing. *)
   let invalid =
-    if not (valid_date session)
-    then Some "session is not a calendar date"
-    else if not (valid_date prior)
-    then Some "prior_close is not a calendar date"
-    else if compare_date prior session >= 0
-    then Some "prior_close is not before session"
-    else None
+    match decision_at_1525_et ~session ~prior_close:prior with
+    | Error m -> Some m
+    | Ok d when d.at <> at -> Some "at is not 15:25 America/New_York on session"
+    | Ok _ -> None
   in
   match invalid with
   | Some m -> { empty with issues = [ Invalid_decision m ] }

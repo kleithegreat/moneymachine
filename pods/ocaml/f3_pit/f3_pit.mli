@@ -35,11 +35,10 @@ type date = F3_input.date =
 
 type instant = F3_input.instant
 
-(** The 15:25 America/New_York decision for [session], as UTC seconds, under
-    the US daylight-saving rule in force since 2007 (second Sunday of March to
-    first Sunday of November). [prior_close] is the caller's previous session:
-    no exchange calendar is assumed. [Error] for an invalid date, a year
-    before 2007, or [prior_close] not before [session]. *)
+(** [F3_input.decision_at_1525_et]: the 15:25 America/New_York decision for
+    [session] (US DST rule since 2007), refused for invalid or misordered
+    dates, sessions before 2007 and spans meeting the protected window.
+    {!select} and {!check} accept only a decision equal to what this builds. *)
 val decision_at_1525_et
   :  session:date
   -> prior_close:date
@@ -175,8 +174,10 @@ type selection =
   ; issues : issue list (** sorted by {!issue_to_tsv} *)
   }
 
-(** Select the knowable inputs. The result does not depend on input order
-    or on any record whose receipt is after [decision.at]. [adv_window] is
+(** Select the knowable inputs. A decision that {!decision_at_1525_et} would
+    refuse, or whose [at] is not 15:25 ET on its session, selects nothing and
+    is reported as [Invalid_decision]. The result does not depend on input
+    order or on any record whose receipt is after [decision.at]. [adv_window] is
     the full list of sessions averaged, strictly increasing and ending at
     [decision.prior_close]; its length is the caller's convention. *)
 val select
