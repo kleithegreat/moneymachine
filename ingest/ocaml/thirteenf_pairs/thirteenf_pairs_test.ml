@@ -1125,6 +1125,81 @@ let () =
        let has s = contains j s in
        has {|"filing_day":"2025-02-11"|} && has {|"vote":"split"|} && has {|"rows":2|}
      | _ -> false);
+  (* --- Dates are read as real calendar days; percents above 100 have no count (numerics review, PR 39). --- *)
+  let fdc =
+    cfg
+      ~clock:P.Filing_day
+      ~threshold:1
+      ~from:(lbl "2025-09-01")
+      ~until:(lbl "2025-11-01")
+      ()
+  in
+  let unconvertible (b : P.built) =
+    b.events = []
+    && List.exists
+         (fun (x : P.exclusion) -> x.reason = P.Filing_day_unconvertible)
+         b.exclusions
+  in
+  expect
+    "D8: 2025-09-31 is excluded on the filing-day clock, never a 2025-10-01 decision"
+    (unconvertible
+       (build fdc [ one ~fd:"2025-09-31" ~cik:1 (et "2025-10-01" 10) P.Increase ]));
+  expect
+    "D8: 2025-09-31 is excluded on the known-at clock too"
+    (unconvertible
+       (build
+          (cfg ~threshold:1 ~from:(et "2025-09-01" 0) ~until:(et "2025-10-30" 0) ())
+          [ one ~fd:"2025-09-31" ~cik:1 (et "2025-10-01" 10) P.Increase ]));
+  expect
+    "D9: 2026-10-32 is excluded, never read as 2026-11-01"
+    (unconvertible
+       (build fdc [ one ~fd:"2026-10-32" ~cik:1 (et "2025-10-01" 10) P.Increase ]));
+  expect
+    "non-canonical spellings are excluded"
+    (List.for_all
+       (fun fd ->
+          unconvertible (build fdc [ one ~fd ~cik:1 (et "2025-10-01" 10) P.Increase ]))
+       [ "2025-9-30"; "2025-09-30 "; "30-SEP-2025"; "2025-02-29"; "" ]);
+  expect
+    "a leap day is a date"
+    (match
+       only
+         (build
+            (cfg
+               ~clock:P.Filing_day
+               ~threshold:1
+               ~from:(lbl "2024-02-01")
+               ~until:(lbl "2024-03-31")
+               ())
+            [ one ~fd:"2024-02-29" ~cik:1 t0 P.Increase ])
+     with
+     | Some e -> e.decided_at = lbl "2024-02-29" && e.filing_day = "2024-02-29"
+     | None -> false);
+  fatal "D9: a protected day in the data sets' spelling is refused" (fun () ->
+    build (cfg ()) [ one ~fd:"01-NOV-2026" ~cik:1 t0 P.Increase ]);
+  fatal "D9: 2026-12-01 is refused" (fun () ->
+    build (cfg ()) [ one ~fd:"2026-12-01" ~cik:1 t0 P.Increase ]);
+  expect
+    "2026-10-31 is a date before the protected day, not refused"
+    (match build (cfg ()) [ one ~fd:"2026-10-31" ~cik:1 t0 P.Increase ] with
+     | _ -> true
+     | exception T.Fatal _ -> false);
+  expect
+    "D11: 922337.203685478% of 5,000 has no count (no overflow)"
+    (P.consistent_numerators ~percent:"922337.203685478" ~denominator:5000 = []);
+  expect
+    "D11: just above 100% has no count"
+    (P.consistent_numerators ~percent:"100.01" ~denominator:10 = []
+     && P.consistent_numerators ~percent:"100.000000001" ~denominator:3 = []);
+  expect
+    "100% is the whole count"
+    (P.consistent_numerators ~percent:"100" ~denominator:10 = [ 10 ]
+     && P.consistent_numerators ~percent:"100.000000000" ~denominator:7 = [ 7 ]);
+  expect
+    "999999.999999999% at the largest denominator is empty without overflow"
+    (P.consistent_numerators ~percent:"999999.999999999" ~denominator:10_000_000 = []);
+  invalid "denominator above ten million refused" (fun () ->
+    P.consistent_numerators ~percent:"50" ~denominator:10_000_001);
   (* --- Refusals. ----------------------------------------------------------------------------------------- *)
   fatal "protected filing date refused" (fun () ->
     build (cfg ()) [ one ~fd:"2026-11-01" ~cik:1 t0 P.Increase ]);
