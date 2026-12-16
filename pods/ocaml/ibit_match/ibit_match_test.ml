@@ -70,6 +70,20 @@ let test_exact () =
   check
     "ratio just under 0.80 is depleted"
     (label { s with opp_now = Float.pred 80. } = Depleted);
+  check
+    "ratio one rounding step above 0.80 is replenished"
+    (label { s with opp_now = Float.succ 80. } = Replenished);
+  check
+    "non-integer depths at exactly 0.80 are replenished"
+    (label { s with opp_now = 0.5; opp_prior = 0.625 } = Replenished);
+  (* The boundary is the exact rational 4/5, with no tolerance band. Here the rounded
+     product 0.8 x prior is itself just below 4/5 x prior, so a rule that compares against
+     that product would call this depth replenished; the exact rule calls it depleted. *)
+  let b = 0x1.43d70a3d70a26p+1 in
+  let a = 0.8 *. b in
+  check
+    "label uses exact 4/5, not the rounded product 0.8 x prior"
+    (label { s with opp_now = a; opp_prior = b } = Depleted && not (a < 0.8 *. b));
   check "zero refill is depleted" (label { s with opp_now = 0. } = Depleted);
   (* Exact rational cross-check near the 0.80 boundary. *)
   Random.init 19;

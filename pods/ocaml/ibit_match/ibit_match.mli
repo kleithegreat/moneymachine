@@ -174,7 +174,11 @@ type label =
   | Depleted (** [opp_now < 0.80 opp_prior]: S-like *)
   | Replenished (** [opp_now >= 0.80 opp_prior], equality included: R *)
 
-(** Exact: the sign of [5 opp_now - 4 opp_prior] with one rounding (fused multiply-add). *)
+(** Exact: the sign of [5 opp_now - 4 opp_prior] with one rounding (fused multiply-add),
+    so the boundary is the rational 4/5 of the given depths, with no tolerance band.
+    Strictly below is [Depleted]; exactly 0.80 is [Replenished]. This is not the same as
+    comparing against the rounded product [0.8 *. opp_prior], which can sit one rounding
+    step either side of 4/5. *)
 val label : structural -> label
 
 val shadow_cooldown_ms : int
