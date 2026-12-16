@@ -771,6 +771,46 @@ let test_decision_instant () =
     (List.mem window_msg (List.map issue_to_tsv (decision_issues inside)))
 ;;
 
+(* Numerics audit (PR 39, D5): swap row order must not change the exposure.
+   NVDL with A = 1e9, direct equity 1e9 and swaps that cancel to 1. *)
+let test_swap_order () =
+  let nvdl swaps =
+    replace
+      "NVDL"
+      (fun r ->
+         { r with
+           net_assets = 1e9
+         ; direct_equity = 1e9
+         ; swaps =
+             List.map (fun amount -> { field = Gs_daily_market_notional; amount }) swaps
+         })
+      full_rows
+  in
+  let rec perms = function
+    | [] -> [ [] ]
+    | xs ->
+      List.concat_map
+        (fun x -> List.map (fun p -> x :: p) (perms (List.filter (( <> ) x) xs)))
+        xs
+  in
+  let results =
+    List.map
+      (fun l ->
+         let c = ok_checked (nvdl l) in
+         let e = (fund c "NVDL").cf_exposure in
+         Int64.bits_of_float e.value, Int64.bits_of_float e.err, beta0 c "NVDL")
+      (perms [ 1e16; 1.; -1e16; 2.5e7 ])
+  in
+  let first = List.hd results in
+  expect
+    "every swap row order (24) gives identical exposure, bound and beta0"
+    (List.length results = 24 && List.for_all (( = ) first) results);
+  let _, _, b = first in
+  expect
+    "the exposure is the exact 1e9 + 1 + 2.5e7"
+    (Float.equal b ((1e9 +. 1. +. 2.5e7) /. 1e9))
+;;
+
 let test_receipts () =
   only
     "receipt exactly at the decision is allowed"
@@ -878,6 +918,7 @@ let () =
   test_permutation ();
   test_identity ();
   test_exposure ();
+  test_swap_order ();
   test_dates ();
   test_decision_instant ();
   test_receipts ();
