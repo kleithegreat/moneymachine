@@ -735,6 +735,106 @@ let test_families_as_known () =
      true)
 ;;
 
+(* --- Dates are read strictly and compared as numbers ------------------------------------------------------- *)
+
+let with_filing_date (m : R.manager) fd =
+  { m with
+    current =
+      List.map
+        (fun ((s : T.submission), rows) ->
+           let s = { s with filing_date = fd } in
+           s, List.map (fun (h : T.holding) -> { h with sub = s }) rows)
+        m.current
+  }
+;;
+
+let test_dates () =
+  let fatal name i =
+    expect
+      name
+      (match R.run i base with
+       | _ -> false
+       | exception T.Fatal _ -> true)
+  in
+  let m = mgr ~cik:40 ~day:3 (filler 40) in
+  fatal "a protected filing date" (input [ with_filing_date m "2026-11-01" ]);
+  (* An impossible date is no date: never refused for itself, even if a rolling reader would land in the window,
+     but still refused when its availability reaches the window. *)
+  let near =
+    R.run
+      (input
+         [ with_filing_date
+             (mgr ~cik:44 ~day:3 (pos x (Some "100") (Some "200") :: filler 44))
+             "2026-10-32"
+         ])
+      base
+  in
+  expect
+    "an impossible date near the window is set aside on both arms, not refused"
+    (near.screen.eligible = 1
+     && near.pairs_exclusions = 1
+     && near.raw_unreadable_dates = 1);
+  fatal
+    "an impossible date with availability in the window"
+    (input
+       [ with_filing_date
+           (mgr
+              ~basis:T.Filing_date_proxy
+              ~interval:(et "2025-04-03" 0, et "2026-11-01" 0)
+              ~cik:43
+              ~day:3
+              (filler 43))
+           "2026-10-32"
+       ]);
+  expect
+    "the day before the window is read"
+    ((R.run (input [ with_filing_date m "2026-10-31" ]) base).screen.eligible = 1);
+  fatal
+    "a filing no arm uses still counts"
+    (input
+       [ m
+       ; { (mgr ~cik:41 ~day:3 (filler 41)) with
+           prior =
+             [ sub ~cik:41 ~period:prior_pe ~fd:"2026-11-02" (et "2025-02-10" 10), [] ]
+         }
+       ]);
+  fatal
+    "an availability reaching the window"
+    (input
+       [ mgr
+           ~basis:T.Filing_date_proxy
+           ~interval:(et "2025-04-03" 0, et "2026-11-01" 0)
+           ~cik:42
+           ~day:3
+           (filler 42)
+       ]);
+  (* Manager 30 is raw up and adjusted unchanged (omitted), filed "2025-03-32". A reader that rolls it puts it on
+     April 1, before the April 4 decision, and breaks the raw tie; read strictly it is not placed. *)
+  let m30 =
+    with_filing_date
+      (mgr ~cik:30 ~day:1 (pos x (Some "100") (Some "125") :: filler ~cur:"1300" 30))
+      "2025-03-32"
+  in
+  let s = R.run (input (tie_managers () @ [ m30 ])) { base with clock = P.Filing_day } in
+  expect
+    "an impossible filing date places no raw disclosure"
+    (s.raw_unreadable_dates = 1
+     &&
+     match s.report.strata with
+     | [ st ] -> st.b.abstain = 1 && st.events = 1
+     | _ -> false);
+  (* Thirteenf_pairs sets such a disclosure aside on either clock; so does the raw arm. *)
+  let s = R.run (input (tie_managers () @ [ m30 ])) base in
+  expect
+    "nor on the known-at clock"
+    (match s.report.strata with
+     | [ st ] -> st.b.abstain = 1 && st.events = 1
+     | _ -> false);
+  fatal
+    "a protected date in the data sets' spelling"
+    (input [ with_filing_date m "01-NOV-2026" ])
+;;
+
 (* The ratio rule's down threshold is 9/10 of the median, not 10/11: with a median of 0.8, 0.725 is 0.90625 of
    it (between the two) and 0.72 is exactly 0.9. *)
 let test_ratio_down () =
@@ -822,6 +922,7 @@ let () =
   test_later_filings ();
   test_raw_arm ();
   test_families_as_known ();
+  test_dates ();
   test_ratio_down ();
   test_strata ();
   test_validation ();

@@ -216,6 +216,10 @@ type step =
   ; pairs_exclusions : int (** disclosures {!Thirteenf_pairs.build} set aside *)
   ; before_window : int
   ; no_crossing : int
+  ; raw_unreadable_dates : int
+    (** raw-arm disclosures of mapped CUSIPs set aside because their filing date names no real day (an unmapped
+        CUSIP is set aside first, as {!Thirteenf_pairs} does); the adjusted arm's show in
+        [pairs_exclusions] *)
   ; report : Thirteenf_pairs.report (** arms ["adjusted_breadth"] and ["raw_breadth"] *)
   ; events : Thirteenf_pairs.event list
     (** the decisions behind [report], each with its families as known at the decision and its filing day *)
@@ -224,7 +228,9 @@ type step =
 
 (** [run input c]. Raises [Invalid_argument] for a malformed period end, a repeated CIK, a filing of another CIK,
     a current filing of another period, or prior filings of more than one period or not before the current one;
-    {!Thirteenf.Fatal} for anything reaching the protected window. *)
+    {!Thirteenf.Fatal} for anything reaching the protected window: any filing (used or not) whose availability or
+    filing date reaches it, days compared as numbers. A filing date that names no real day (such as 2026-10-32)
+    raises nothing: that filing's disclosures are set aside on both arms, as {!Thirteenf_pairs} excludes them. *)
 val run : input -> convention -> step
 
 (** {1 Waterfall} *)

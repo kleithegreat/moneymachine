@@ -507,6 +507,7 @@ type step =
   ; pairs_exclusions : int
   ; before_window : int
   ; no_crossing : int
+  ; raw_unreadable_dates : int
   ; report : P.report
   ; events : P.event list
   ; scores : stratum_score list
@@ -737,6 +738,37 @@ let day_number s =
   | _ -> None
 ;;
 
+(* The [Filing_day] clock's label for a filing date, read strictly: an impossible date such as 2025-09-31 is no
+   date (the disclosure is not placed), never rolled to the next day. *)
+let filing_day_label s = Option.map (fun dn -> dn * 86400) (day_number s)
+
+let embargo_day =
+  match day_number T.embargo_start with
+  | Some d -> d
+  | None -> invalid_arg "Thirteenf_reconcile: embargo start"
+;;
+
+(* The earliest instant of the embargo date in any zone: its UTC midnight less 14 hours (UTC+14). *)
+let embargo_utc = (embargo_day * 86400) - (14 * 3600)
+
+(* The rule Thirteenf_pairs applies to the filings it is given (it keeps that check private): the filing date as a
+   parsed day, in any spelling {!Thirteenf.parse_date} reads, never compared as a string, and the availability
+   against the embargo's earliest instant. Here it runs over every filing, including ones only the raw arm reads,
+   which Thirteenf_pairs never sees. A filing date that names no real day is not a date: the filing is set aside
+   (as Thirteenf_pairs excludes it), never refused for it, though its availability is still checked. *)
+let refuse_protected (s : T.submission) =
+  let reaches = function
+    | Some dn -> dn >= embargo_day
+    | None -> false
+  in
+  if
+    reaches (Option.bind (T.parse_date s.filing_date) day_number)
+    || s.availability.hi >= embargo_utc
+  then
+    raise
+      (T.Fatal (Printf.sprintf "accession %s reaches the protected window" s.accession))
+;;
+
 let eastern_midnight dn =
   match T.utc_of_eastern (civil_from_days dn) 0 0 0 with
   | Ok t -> t
@@ -776,16 +808,13 @@ let vote = function
    [Thirteenf_pairs] counts the decision side), each one vote from its managers, each manager one vote from its
    rows. A filer with no single family at [t] does not vote. *)
 let raw_prediction c ~(families : P.families) (raw : P.disclosure list) t =
+  (* As Thirteenf_pairs places a disclosure: one whose filing date is no real [YYYY-MM-DD] day is set aside on
+     either clock, so both arms count the same filings. *)
   let time (d : P.disclosure) =
-    match c.clock with
-    | P.Known_at -> Some d.sub.availability.hi
-    | P.Filing_day ->
-      (* Read as Thirteenf_pairs reads it, so both arms place a disclosure alike. *)
-      (try
-         Scanf.sscanf d.sub.filing_date "%4d-%2d-%2d%!" (fun y m d ->
-           Some (days_from_civil y m d * 86400))
-       with
-       | Scanf.Scan_failure _ | Failure _ | End_of_file -> None)
+    match c.clock, filing_day_label d.sub.filing_date with
+    | _, None -> None
+    | P.Known_at, Some _ -> Some d.sub.availability.hi
+    | P.Filing_day, label -> label
   in
   let fams =
     List.fold_left
@@ -819,6 +848,11 @@ let validate (input : input) pe =
   let ciks = List.map (fun (m : manager) -> m.cik) input.managers in
   if List.length (List.sort_uniq compare ciks) <> List.length ciks
   then invalid_arg "Thirteenf_reconcile.run: repeated CIK";
+  (* Every filing, including ones no arm would use, before anything else reads it. *)
+  List.iter
+    (fun (m : manager) ->
+       List.iter (fun (s, _) -> refuse_protected s) (m.current @ m.prior))
+    input.managers;
   List.iter
     (fun (m : manager) ->
        let all = m.current @ m.prior in
@@ -968,6 +1002,12 @@ let run (input : input) c =
   ; pairs_exclusions = List.length built.exclusions
   ; before_window = List.length built.before_window
   ; no_crossing = List.length built.no_crossing
+  ; raw_unreadable_dates =
+      List.length
+        (List.filter
+           (fun (d : P.disclosure) ->
+              d.issuer <> None && filing_day_label d.sub.filing_date = None)
+           raw_ds)
   ; report
   ; events = built.events
   ; scores =
@@ -1171,6 +1211,7 @@ let step_to_json ?published s =
      ; "pairs_exclusions", `Int s.pairs_exclusions
      ; "before_window", `Int s.before_window
      ; "no_crossing", `Int s.no_crossing
+     ; "raw_unreadable_dates", `Int s.raw_unreadable_dates
      ; "pairs", P.report_to_json s.report
      ; "events", `List (List.map P.event_to_json s.events)
      ; ( "scores"
