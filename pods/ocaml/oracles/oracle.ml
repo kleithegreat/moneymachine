@@ -1230,3 +1230,117 @@ let q_opportunity = function
   | L_unresolved _ -> Some None
   | L_bad_schedule | L_embargoed _ | L_negative_addition -> None
 ;;
+
+(* {1 F3 stress certificate (PR 22)}
+
+   Astra Run 1 Phase 2 sections 1.2, 2.1 and 3.1 (audit/context/2026-12-15-astra-run1-phase2-f3.md),
+   in exact rationals over the decimal inputs:
+
+   dS_j = sum_i [A_i b_i (L_i - 1)(1 + r_a) r_late + L_i (dM_i + dF_i) - dK_i] / ADV_j
+   S^N_j = sum_i A_i L_i (L_i - 1) r_late / ADV_j
+   J_j = 0.01 sum_i |L_i| A_i / ADV_j
+
+   and X above Y survives every independent adverse 1%-of-AUM shock only if
+   dS_X - dS_Y > J_X + J_Y. Exact equality is not survival. *)
+
+type f3fund =
+  { f_ticker : string
+  ; f_lev : Q.t
+  ; f_a0 : Q.t
+  ; f_beta : Q.t
+  ; f_dm : Q.t
+  ; f_df : Q.t
+  ; f_dk : Q.t
+  }
+
+type f3leg =
+  { g_name : string
+  ; g_adv : Q.t
+  ; g_ra : Q.t
+  ; g_rlate : Q.t
+  ; g_funds : f3fund list
+  }
+
+let f3_scores g =
+  let sum f = List.fold_left (fun a x -> Q.add a (f x)) Q.zero g.g_funds in
+  let one = Q.one in
+  let ds =
+    sum (fun f ->
+      Q.sub
+        (Q.add
+           (Q.mul
+              (Q.mul (Q.mul f.f_a0 f.f_beta) (Q.sub f.f_lev one))
+              (Q.mul (if is "f3_ra" then one else Q.add one g.g_ra) g.g_rlate))
+           (Q.mul f.f_lev (Q.add f.f_dm f.f_df)))
+        f.f_dk)
+  in
+  let naive =
+    sum (fun f -> Q.mul (Q.mul f.f_a0 f.f_lev) (Q.mul (Q.sub f.f_lev one) g.g_rlate))
+  in
+  let j =
+    Q.mul
+      (Q.of_ints (1 + off "f3_radius") 100)
+      (sum (fun f -> Q.mul (Q.abs f.f_lev) f.f_a0))
+  in
+  Q.div ds g.g_adv, Q.div naive g.g_adv, Q.div j g.g_adv
+;;
+
+(* A synthetic leg the module must refuse: no funds, a repeated ticker, or a
+   non-positive ADV or net assets. *)
+let f3_leg_invalid g =
+  g.g_funds = []
+  || Q.leq g.g_adv Q.zero
+  || List.exists (fun f -> Q.leq f.f_a0 Q.zero) g.g_funds
+  || List.length (List.sort_uniq compare (List.map (fun f -> f.f_ticker) g.g_funds))
+     <> List.length g.g_funds
+;;
+
+type f3issue =
+  | I_duplicate_leg of string
+  | I_unknown_leg of string
+  | I_self of string
+  | I_duplicate_comparison of string * string
+  | I_contradictory of string * string
+  | I_blank_selector
+  | I_duplicate_position of string
+
+(* Every contract defect, as a set. *)
+let f3_issues ~selector ~comparisons ~positions legs =
+  let names = List.map (fun g -> g.g_name) legs in
+  let dup l = List.filter (fun x -> List.length (List.filter (( = ) x) l) > 1) l in
+  List.sort_uniq
+    compare
+    (List.map (fun n -> I_duplicate_leg n) (dup names)
+     @ List.concat_map
+         (fun (a, b) ->
+            (if a = b then [ I_self a ] else [])
+            @ List.filter_map
+                (fun n -> if List.mem n names then None else Some (I_unknown_leg n))
+                [ a; b ])
+         comparisons
+     @ List.map (fun (a, b) -> I_duplicate_comparison (a, b)) (dup comparisons)
+     @ List.filter_map
+         (fun (a, b) ->
+            if a <> b && List.mem (b, a) comparisons
+            then (
+              let c = (if is "f3_contra" then max else min) (a, b) (b, a) in
+              Some (I_contradictory (fst c, snd c)))
+            else None)
+         comparisons
+     @ (if String.trim selector = "" then [ I_blank_selector ] else [])
+     @
+     match positions with
+     | None -> []
+     | Some (n, s) ->
+       List.map
+         (fun u -> I_duplicate_position u)
+         (dup (List.map fst n) @ dup (List.map fst s)))
+;;
+
+(* Positions as a map: an underlying left out holds zero. *)
+let f3_same_positions a b =
+  let norm l =
+    List.sort compare (List.filter (fun (_, q) -> q <> 0 || is "f3_positions") l)
+  in
+  norm a = norm b
+;;

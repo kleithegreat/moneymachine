@@ -1822,32 +1822,18 @@ let same_mark (o : O.qmark) (m : O.qmark) =
   && (m.m_known = o.m_known || m.m_known = o.m_known_alt)
 ;;
 
-(* Two known divergences, tallied rather than failed (see the PR 29 comment):
-   - a refusal named [Availability_unknown s] for an unavailable event [s] dated by the
-     mark, where the oracle refuses for another rule: only the reason differs;
-   - [Availability_unknown s] for an unavailable halt or resume that could not change the
-     mark (a resume with no halt in force), where the oracle accepts: an over-refusal that
-     costs coverage, never a leak. *)
-let unavailable events x s ~halt_only =
-  List.exists
-    (fun (e : O.qevent) ->
-       e.seq = s
-       && e.av = None
-       && e.ev <= x
-       &&
-       match e.qk with
-       | O.Q_halt | O.Q_resume -> true
-       | _ -> not halt_only)
-    events
+(* One known divergence, tallied rather than failed (see the PR 29 comment): a refusal
+   named [Availability_unknown s] for an unavailable event [s] dated by the mark, where the
+   oracle refuses for another rule, so only the reason differs. Since PR 29 at 2a50e2c an
+   over-refusal (the module refuses where the oracle accepts) is a hard mismatch. *)
+let unavailable events x s =
+  List.exists (fun (e : O.qevent) -> e.seq = s && e.av = None && e.ev <= x) events
 ;;
 
-let tolerated events x ~accepted (r : QT.refusal) =
+let tolerated events x (r : QT.refusal) =
   match r with
-  | QT.Availability_unknown s when unavailable events x s ~halt_only:accepted ->
-    bump
-      (if accepted
-       then "quotes known over-refusal (hidden halt/resume)"
-       else "quotes known reason (availability named)");
+  | QT.Availability_unknown s when unavailable events x s ->
+    bump "quotes known reason (availability named)";
     true
   | _ -> false
 ;;
@@ -1861,7 +1847,6 @@ let mark_agree events clock x oracle (got : (QT.mark, QT.refusal) result) =
      | Error e -> Some e
      | Ok mm when same_mark om mm -> None
      | Ok mm -> Some (Printf.sprintf "oracle %s, module %s" (show_mark om) (show_mark mm)))
-  | Ok _, Error r when tolerated events x ~accepted:true r -> None
   | Ok om, Error r ->
     Some
       (Printf.sprintf
@@ -1877,7 +1862,7 @@ let mark_agree events clock x oracle (got : (QT.mark, QT.refusal) result) =
           | Ok m -> show_mark m
           | Error e -> e))
   | Error rs, Error r ->
-    if List.mem (of_refusal r) rs || tolerated events x ~accepted:false r
+    if List.mem (of_refusal r) rs || tolerated events x r
     then None
     else
       Some
@@ -2073,15 +2058,7 @@ let label_agree events clock ~d ~l ~h oracle got =
     | Ok m -> same_mark om m
     | Error _ -> false
   in
-  let tol = ref false in
-  let refused rs x r =
-    List.mem (of_refusal r) rs || tolerated events x ~accepted:false r
-  in
-  let over x r =
-    let t = tolerated events x ~accepted:true r in
-    if t then tol := true;
-    t
-  in
+  let refused rs x r = List.mem (of_refusal r) rs || tolerated events x r in
   let ok =
     match oracle, (got : (QT.label, QT.label_error) result) with
     | O.L_bad_schedule, Error QT.Bad_schedule -> true
@@ -2096,9 +2073,6 @@ let label_agree events clock ~d ~l ~h oracle got =
       && mark exit ox mx
       && cost_agree op primary
       && cost_agree ot touch_only
-    | (O.L_unresolved _ | O.L_complete _), Ok (QT.No_fill r) -> over entry r
-    | O.L_complete (oe, _, _, _), Ok (QT.Unresolved_exit { entry = mm; refusal }) ->
-      mark entry oe mm && over exit refusal
     | _ -> false
   in
   let opp =
@@ -2107,7 +2081,7 @@ let label_agree events clock ~d ~l ~h oracle got =
     | None, Error _ -> true
     | _ -> false
   in
-  if ok && (opp || !tol)
+  if ok && opp
   then None
   else
     Some
@@ -2406,11 +2380,623 @@ let run_quotes n =
   Printf.printf "quotes: %d feeds through Ibit_quotes\n" !feeds
 ;;
 
+(* {1 F3 stress certificate (PR 22)} *)
+
+module FS = F3_stress
+module FR = F3_reset
+
+(* A decimal string for n / 10^k, exact. *)
+let dec n k =
+  let neg = n < 0 in
+  let a = abs n in
+  let p = int_of_float (10. ** float_of_int k) in
+  if k = 0
+  then string_of_int n
+  else Printf.sprintf "%s%d.%0*d" (if neg then "-" else "") (a / p) k (a mod p)
+;;
+
+(* An exact decimal rendering of [q] when its denominator has only factors 2 and 5. *)
+let q_dec q =
+  let rec go k =
+    if k > 40
+    then None
+    else (
+      let scaled = Q.mul q (Q.of_bigint (Z.pow (Z.of_int 10) k)) in
+      if Z.equal (Q.den scaled) Z.one
+      then (
+        let z = Q.num scaled in
+        let neg = Z.sign z < 0 in
+        let digits = Z.to_string (Z.abs z) in
+        let digits =
+          if String.length digits <= k
+          then String.make (k - String.length digits + 1) '0' ^ digits
+          else digits
+        in
+        let n = String.length digits in
+        Some
+          ((if neg then "-" else "")
+           ^
+           if k = 0
+           then digits
+           else String.sub digits 0 (n - k) ^ "." ^ String.sub digits (n - k) k))
+      else go (k + 1))
+  in
+  go 0
+;;
+
+(* A leg as decimal strings, so that oracle and module read the same inputs. *)
+type sleg =
+  { s_name : string
+  ; s_adv : string
+  ; s_ra : string
+  ; s_rlate : string
+  ; s_funds : (string * string * string * string * (string * string * string) option) list
+    (** ticker, leverage, net assets, starting exposure ratio, innovation *)
+  }
+
+let to_oleg l : O.f3leg =
+  let q = Q.of_string in
+  { g_name = l.s_name
+  ; g_adv = q l.s_adv
+  ; g_ra = q l.s_ra
+  ; g_rlate = q l.s_rlate
+  ; g_funds =
+      List.map
+        (fun (t, lev, a0, b, inn) ->
+           let dm, df, dk = Option.value inn ~default:("0", "0", "0") in
+           { O.f_ticker = t
+           ; f_lev = q lev
+           ; f_a0 = q a0
+           ; f_beta = q b
+           ; f_dm = q dm
+           ; f_df = q df
+           ; f_dk = q dk
+           })
+        l.s_funds
+  }
+;;
+
+let to_mleg l =
+  let f = float_of_string in
+  let funds =
+    List.map
+      (fun (t, lev, a0, b, _) -> { FR.ticker = t; lev = f lev; a0 = f a0; beta0 = f b })
+      l.s_funds
+  in
+  let innov =
+    List.filter_map
+      (fun (t, _, _, _, inn) ->
+         Option.map (fun (dm, df, dk) -> t, { FR.dm = f dm; df = f df; dk = f dk }) inn)
+      l.s_funds
+  in
+  FS.synthetic
+    ~underlying:l.s_name
+    ~adv:(f l.s_adv)
+    ~r_a:(f l.s_ra)
+    ~r_late:(f l.s_rlate)
+    ~innov
+    funds
+;;
+
+let gen_sleg st name =
+  let n = if chance st 0.03 then 0 else range st 1 3 in
+  let funds =
+    List.init n (fun i ->
+      let lev = pick st [| 2; -1; -2 |] in
+      let t =
+        if chance st 0.03 && i > 0 then name ^ "0" else Printf.sprintf "%s%d" name i
+      in
+      ( t
+      , string_of_int lev
+      , (if chance st 0.02
+         then "0"
+         else dec ((range st 1 900 * 1_000_000) + range st 0 99) 2)
+      , dec ((lev * 100) + range st (-12) 12) 2
+      , if chance st 0.4
+        then
+          Some
+            ( dec (range st (-2_000_000) 2_000_000) 0
+            , dec (range st (-3_000_000) 3_000_000) 0
+            , dec (range st (-2_000_000) 2_000_000) 0 )
+        else None ))
+  in
+  { s_name = name
+  ; s_adv = (if chance st 0.02 then "0" else dec (range st 1 999 * 1_000_000) 0)
+  ; s_ra = dec (range st (-800) 800) 4
+  ; s_rlate =
+      dec
+        (range st (-150) 150 * if chance st 0.3 then 1 else 7)
+        (if chance st 0.3 then 4 else 5)
+  ; s_funds = funds
+  }
+;;
+
+(* Replace leg [a] with one whose worst-case gap over [b] is exactly zero (or nudged by
+   [eps] in r_late), when the exact solution is a finite decimal. *)
+let tie_leg st (a : sleg) (b : sleg) =
+  let ob = to_oleg b in
+  if O.f3_leg_invalid ob
+  then None
+  else (
+    let ds_b, _, j_b = O.f3_scores ob in
+    let lev = pick st [| 2; -1 |] in
+    let a0 = Q.of_int 100_000_000
+    and adv = Q.of_int 1_000_000_000 in
+    let j_a = Q.div (Q.mul (Q.of_ints 1 100) (Q.mul (Q.of_int (abs lev)) a0)) adv in
+    let target = Q.add ds_b (Q.add j_a j_b) in
+    let r = Q.div (Q.mul target adv) (Q.mul a0 (Q.of_int (lev * (lev - 1)))) in
+    let r =
+      Q.add
+        r
+        (pick
+           st
+           [| Q.zero
+            ; Q.zero
+            ; Q.of_ints 1 1_000_000_000_000_000
+            ; Q.of_ints (-1) 1_000_000_000_000
+           |])
+    in
+    match q_dec r with
+    | None -> None
+    | Some rl ->
+      Some
+        { a with
+          s_adv = "1000000000"
+        ; s_ra = "0"
+        ; s_rlate = rl
+        ; s_funds =
+            [ a.s_name ^ "T", string_of_int lev, "100000000", string_of_int lev, None ]
+        })
+;;
+
+let f3_show_issue = function
+  | O.I_duplicate_leg u -> "duplicate leg " ^ u
+  | O.I_unknown_leg u -> "unknown leg " ^ u
+  | O.I_self u -> "self comparison " ^ u
+  | O.I_duplicate_comparison (a, b) -> Printf.sprintf "duplicate %s>%s" a b
+  | O.I_contradictory (a, b) -> Printf.sprintf "contradictory %s>%s" a b
+  | O.I_blank_selector -> "blank selector"
+  | O.I_duplicate_position u -> "duplicate position " ^ u
+;;
+
+let of_fs_issue : FS.issue -> O.f3issue = function
+  | FS.Duplicate_leg u -> O.I_duplicate_leg u
+  | FS.Unknown_leg u -> O.I_unknown_leg u
+  | FS.Self_comparison u -> O.I_self u
+  | FS.Duplicate_comparison c -> O.I_duplicate_comparison (c.above, c.below)
+  | FS.Contradictory_comparison c -> O.I_contradictory (c.above, c.below)
+  | FS.Blank_selector -> O.I_blank_selector
+  | FS.Duplicate_position u -> O.I_duplicate_position u
+;;
+
+type f3case =
+  { legs : sleg list
+  ; selection :
+      (string
+      * bool
+      * (string * string) list
+      * ((string * int) list * (string * int) list) option)
+        option
+  }
+
+let qf x = Q.of_float x
+
+(* Exact checks of one outcome: the float gap is within its guard of the exact gap, the
+   verdict never contradicts the exact sign, a tie is within twice the guard, and the naive
+   rank change agrees with the exact naive order. *)
+let outcome_diff scores (o : FS.outcome) =
+  let a = o.comparison.above
+  and b = o.comparison.below in
+  match List.assoc_opt a scores, List.assoc_opt b scores with
+  | None, _ | _, None -> [ "outcome for a pair without legs" ]
+  | Some (dsa, na, ja), Some (dsb, nb, jb) ->
+    let sep = Q.sub dsa dsb
+    and rad = Q.add ja jb in
+    let gap = Q.sub sep rad in
+    let guard = qf o.guard in
+    let err = Q.abs (Q.sub (qf o.worst_gap) gap) in
+    let near x y =
+      Q.leq
+        (Q.abs (Q.sub (qf x) y))
+        (Q.mul (Q.of_ints 1 1_000_000_000) (Q.add Q.one (Q.abs y)))
+    in
+    let ngap = Q.sub na nb in
+    let nscale = Q.add (Q.abs na) (Q.abs nb) in
+    let bad = ref [] in
+    let say fmt = Printf.ksprintf (fun m -> bad := m :: !bad) fmt in
+    if Q.gt err guard
+    then
+      say
+        "%s>%s: float gap %.17g is %.3g from the exact gap, beyond its guard %.3g"
+        a
+        b
+        o.worst_gap
+        (Q.to_float err)
+        o.guard;
+    (match o.verdict with
+     | FS.Survives when Q.leq gap Q.zero ->
+       say "%s>%s survives with exact gap %s" a b (Q.to_string gap)
+     | FS.Fails when Q.geq gap Q.zero ->
+       say "%s>%s fails with exact gap %s" a b (Q.to_string gap)
+     | FS.Within_guard when Q.gt (Q.abs gap) (Q.mul (Q.of_int 2) guard) ->
+       say "%s>%s within guard %.3g but exact gap %s" a b o.guard (Q.to_string gap)
+     | _ -> ());
+    (match o.rank_change with
+     | FS.Rank_change when Q.geq ngap Q.zero ->
+       say "%s>%s: rank change with exact naive gap %s" a b (Q.to_string ngap)
+     | FS.No_rank_change when Q.leq ngap Q.zero ->
+       say "%s>%s: no rank change with exact naive gap %s" a b (Q.to_string ngap)
+     | FS.Naive_tie when Q.gt (Q.abs ngap) (Q.mul (Q.of_ints 1 1_000_000_000) nscale) ->
+       say "%s>%s: naive tie with exact naive gap %s" a b (Q.to_string ngap)
+     | _ -> ());
+    if o.rank_disagreement <> (o.verdict = FS.Survives && o.rank_change = FS.Rank_change)
+    then say "%s>%s: rank disagreement flag inconsistent" a b;
+    if not (near o.separation sep && near o.radius rad)
+    then say "%s>%s: separation or radius off" a b;
+    if Q.equal gap Q.zero then bump "f3 exact tie";
+    if Q.lt (Q.abs gap) (Q.of_ints 1 1_000_000_000) then bump "f3 near tie (|gap| < 1e-9)";
+    bump
+      ("f3 verdict "
+       ^
+       match o.verdict with
+       | FS.Survives -> "survives"
+       | FS.Fails -> "fails"
+       | FS.Within_guard -> "within guard");
+    if o.rank_disagreement then bump "f3 rank disagreement";
+    List.rev !bad
+;;
+
+let f3_diff (c : f3case) =
+  let olegs = List.map to_oleg c.legs in
+  (* Leg construction: the module must refuse exactly the invalid legs. *)
+  let built =
+    List.map2
+      (fun l o ->
+         let m =
+           try Ok (to_mleg l) with
+           | Invalid_argument e -> Error e
+         in
+         l.s_name, O.f3_leg_invalid o, m)
+      c.legs
+      olegs
+  in
+  let construction =
+    List.filter_map
+      (fun (n, inv, m) ->
+         match inv, m with
+         | true, Ok _ -> Some ("invalid leg accepted: " ^ n)
+         | false, Error e -> Some (Printf.sprintf "valid leg %s refused: %s" n e)
+         | _ -> None)
+      built
+  in
+  let valid = List.filter (fun o -> not (O.f3_leg_invalid o)) olegs in
+  let scored = List.filter_map (fun (_, _, m) -> Result.to_option m) built in
+  let scores = List.map (fun o -> o.O.g_name, O.f3_scores o) valid in
+  let selection =
+    Option.map
+      (fun (selector, frozen, cs, pos) ->
+         { FS.selector
+         ; frozen
+         ; comparisons = List.map (fun (above, below) -> { FS.above; below }) cs
+         ; positions =
+             Option.map
+               (fun (n, s) -> { FS.naive_positions = n; structural_positions = s })
+               pos
+         })
+      c.selection
+  in
+  let cert = FS.certify selection scored in
+  let status, evaluated =
+    match c.selection, cert.status with
+    | None, FS.Unresolved FS.Missing_selector -> [], None
+    | None, _ -> [ "no selector, but not Unresolved Missing_selector" ], None
+    | Some (selector, _, cs, pos), st ->
+      let issues = O.f3_issues ~selector ~comparisons:cs ~positions:pos valid in
+      (match st with
+       | FS.Invalid is ->
+         let got = List.map of_fs_issue is in
+         (* The interface promises a sorted list independent of input order; which
+            order is the module's own, so check invariance under reversal. *)
+         let reversed =
+           FS.certify
+             (Option.map
+                (fun (sl : FS.selection) ->
+                   { sl with
+                     comparisons = List.rev sl.comparisons
+                   ; positions =
+                       Option.map
+                         (fun (p : FS.position_pair) ->
+                            { FS.naive_positions = List.rev p.naive_positions
+                            ; structural_positions = List.rev p.structural_positions
+                            })
+                         sl.positions
+                   })
+                selection)
+             (List.rev scored)
+         in
+         if reversed.status <> FS.Invalid is
+         then [ "issue list depends on input order" ], None
+         else if List.sort_uniq compare got = issues
+         then (
+           bump "f3 status invalid";
+           List.iter
+             (fun i ->
+                bump
+                  ("f3 issue "
+                   ^
+                   match i with
+                   | O.I_duplicate_leg _ -> "duplicate leg"
+                   | O.I_unknown_leg _ -> "unknown leg"
+                   | O.I_self _ -> "self comparison"
+                   | O.I_duplicate_comparison _ -> "duplicate comparison"
+                   | O.I_contradictory _ -> "contradictory"
+                   | O.I_blank_selector -> "blank selector"
+                   | O.I_duplicate_position _ -> "duplicate position"))
+             issues;
+           [], None)
+         else
+           ( [ Printf.sprintf
+                 "issues: oracle [%s], module [%s]"
+                 (String.concat "; " (List.map f3_show_issue issues))
+                 (String.concat "; " (List.map f3_show_issue got))
+             ]
+           , None )
+       | FS.Unresolved (FS.Empty_selection s) when cs = [] && s = selector ->
+         bump "f3 status empty selection";
+         [], None
+       | FS.Evaluated os when issues = [] && cs <> [] ->
+         let pairs =
+           List.map (fun (o : FS.outcome) -> o.comparison.above, o.comparison.below) os
+         in
+         if pairs <> cs
+         then [ "outcomes not in contract order" ], None
+         else (
+           bump "f3 status evaluated";
+           List.concat_map (outcome_diff scores) os, Some os)
+       | _ ->
+         ( [ Printf.sprintf
+               "status disagrees: oracle %s"
+               (if issues <> []
+                then "invalid: " ^ String.concat "; " (List.map f3_show_issue issues)
+                else if cs = []
+                then "empty selection"
+                else "evaluated")
+           ]
+         , None ))
+  in
+  let execution =
+    let module E = struct
+      type t =
+        | U of FS.execution_reason list
+        | N of FS.execution_reason list
+        | X
+    end
+    in
+    let want =
+      match c.selection with
+      | None -> E.U [ FS.No_selector ]
+      | Some (_, frozen, _, pos) ->
+        let unresolved =
+          (if frozen then [] else [ FS.Selector_not_frozen ])
+          @ (if pos = None then [ FS.No_positions ] else [])
+          @ if evaluated = None then [ FS.Comparisons_unevaluated ] else []
+        in
+        if unresolved <> []
+        then E.U unresolved
+        else (
+          let decided =
+            (match pos with
+             | Some (n, s) when O.f3_same_positions n s -> [ FS.Identical_positions ]
+             | _ -> [])
+            @ List.filter_map
+                (fun (o : FS.outcome) ->
+                   if o.verdict = FS.Survives
+                   then None
+                   else Some (FS.Comparison_not_surviving o.comparison))
+                (Option.value evaluated ~default:[])
+          in
+          if decided = [] then E.X else E.N decided)
+    in
+    let got =
+      match cert.execution with
+      | FS.Executable -> E.X
+      | FS.Not_executable r -> E.N r
+      | FS.Execution_unresolved r -> E.U r
+    in
+    let norm = function
+      | E.U r -> E.U (List.sort_uniq compare r)
+      | E.N r -> E.N (List.sort_uniq compare r)
+      | E.X -> E.X
+    in
+    let show = function
+      | E.X -> "executable"
+      | (E.N r | E.U r) as e ->
+        (match e with
+         | E.N _ -> "not executable: "
+         | _ -> "unresolved: ")
+        ^ String.concat ", " (List.map FS.execution_reason_to_tsv r)
+    in
+    bump
+      ("f3 execution "
+       ^
+       match want with
+       | E.X -> "executable"
+       | E.N _ -> "not executable"
+       | E.U _ -> "unresolved");
+    if norm want = norm got
+    then []
+    else [ Printf.sprintf "execution: oracle %s, module %s" (show want) (show got) ]
+  in
+  let summary =
+    let all =
+      match evaluated with
+      | Some os -> List.for_all (fun (o : FS.outcome) -> o.verdict = FS.Survives) os
+      | None -> false
+    in
+    let rd =
+      match evaluated with
+      | Some os ->
+        List.length (List.filter (fun (o : FS.outcome) -> o.rank_disagreement) os)
+      | None -> 0
+    in
+    (if FS.all_survive cert <> all then [ "all_survive disagrees" ] else [])
+    @ (if FS.rank_disagreements cert <> rd then [ "rank_disagreements disagrees" ] else [])
+    @
+    if cert.provenance <> FS.Synthetic
+    then [ "synthetic legs not labelled synthetic" ]
+    else []
+  in
+  construction @ status @ execution @ summary
+;;
+
+let gen_f3 st =
+  let names =
+    List.init
+      (if chance st 0.1 then 1 else range st 2 6)
+      (fun i -> String.make 1 (Char.chr (65 + i)))
+  in
+  let names = if chance st 0.05 then names @ [ List.hd names ] else names in
+  let legs = List.map (gen_sleg st) names in
+  let pool = Array.of_list (List.sort_uniq compare names) in
+  let cs =
+    List.init (range st 0 4) (fun _ ->
+      let a = pick st pool in
+      let others = List.filter (( <> ) a) (Array.to_list pool) in
+      if others = [] || chance st 0.04 then a, a else a, pick st (Array.of_list others))
+  in
+  (* Mostly a clean contract; the injections below add each issue kind. *)
+  let cs =
+    if chance st 0.8
+    then
+      List.fold_left
+        (fun acc (a, b) ->
+           if a = b || List.mem (a, b) acc || List.mem (b, a) acc
+           then acc
+           else acc @ [ a, b ])
+        []
+        cs
+    else cs
+  in
+  let cs = if chance st 0.03 then cs @ [ "Z", "A" ] else cs in
+  let cs = if cs <> [] && chance st 0.04 then cs @ [ List.hd cs ] else cs in
+  let cs =
+    if cs <> [] && chance st 0.04
+    then (
+      let a, b = List.hd cs in
+      cs @ [ b, a ])
+    else cs
+  in
+  (* Ties on the first comparison. *)
+  let legs =
+    match cs with
+    | (a, b) :: _ when a <> b && chance st 0.3 ->
+      (match List.find_opt (fun l -> l.s_name = b) legs with
+       | Some lb ->
+         (* Leg [b] keeps an ADV that makes the solved r_late a finite decimal. *)
+         let lb =
+           { lb with s_adv = pick st [| "1000000000"; "2000000000"; "500000000" |] }
+         in
+         List.map
+           (fun l ->
+              if l.s_name = a
+              then Option.value (tie_leg st l lb) ~default:l
+              else if l.s_name = b
+              then lb
+              else l)
+           legs
+       | None -> legs)
+    | _ -> legs
+  in
+  (* Leg b's ADV must be the one tie_leg solved against. *)
+  let positions () =
+    let side () =
+      List.filter_map
+        (fun n ->
+           if chance st 0.6 then Some (n, pick st [| 0; 1; -1; 100; -100 |]) else None)
+        (Array.to_list pool)
+    in
+    let n = side () in
+    let s =
+      if chance st 0.4
+      then if chance st 0.5 then List.rev n else n @ [ "Q", 0 ]
+      else side ()
+    in
+    let s = if s <> [] && chance st 0.05 then s @ [ List.hd s ] else s in
+    n, s
+  in
+  { legs
+  ; selection =
+      (if chance st 0.08
+       then None
+       else
+         Some
+           ( (if chance st 0.06 then pick st [| ""; " " |] else "sel")
+           , chance st 0.8
+           , cs
+           , if chance st 0.85 then Some (positions ()) else None ))
+  }
+;;
+
+let show_sleg l =
+  Printf.sprintf
+    "leg %s adv %s r_a %s r_late %s: %s"
+    l.s_name
+    l.s_adv
+    l.s_ra
+    l.s_rlate
+    (String.concat
+       "; "
+       (List.map
+          (fun (t, lev, a0, b, inn) ->
+             Printf.sprintf
+               "%s L=%s A=%s b=%s%s"
+               t
+               lev
+               a0
+               b
+               (match inn with
+                | Some (m, f, k) -> Printf.sprintf " dM=%s dF=%s dK=%s" m f k
+                | None -> ""))
+          l.s_funds))
+;;
+
+let run_f3 n =
+  for i = 0 to n - 1 do
+    let s = !seed + i in
+    let st = Random.State.make [| 0xf3; s |] in
+    let c = gen_f3 st in
+    match f3_diff c with
+    | [] -> ()
+    | d ->
+      let small =
+        { c with legs = shrink (fun legs -> f3_diff { c with legs } <> []) c.legs }
+      in
+      report
+        "f3"
+        s
+        (List.map show_sleg small.legs
+         @ (match small.selection with
+            | None -> [ "no selection" ]
+            | Some (sel, frozen, cs, _) ->
+              [ Printf.sprintf
+                  "selector %S frozen %b comparisons %s"
+                  sel
+                  frozen
+                  (String.concat ", " (List.map (fun (a, b) -> a ^ ">" ^ b) cs))
+              ])
+         @ f3_diff small
+         @ ("(full case:)" :: d))
+  done;
+  Printf.printf "f3: %d certificates through F3_stress\n" n
+;;
+
 let () =
   Arg.parse
     [ "--cases", Arg.Set_int cases, "N  case multiplier (default 1)"
     ; "--seed", Arg.Set_int seed, "S  first seed (default 1)"
-    ; "--only", Arg.Set_string only, "NAME  detector|replay|admit|support|session|quotes"
+    ; ( "--only"
+      , Arg.Set_string only
+      , "NAME  detector|replay|admit|support|session|quotes|f3" )
     ; "--heavy", Arg.Set heavy, " larger counts and full-session grids every case"
     ; "--self-test", Arg.Set self_test, " check each oracle boundary mutant is caught"
     ]
@@ -2461,6 +3047,10 @@ let () =
         ; "q_cross", run_quotes, 300
         ; "q_cost", run_quotes, 300
         ; "q_embargo", run_quotes, 300
+        ; "f3_radius", run_f3, 1_000
+        ; "f3_ra", run_f3, 1_000
+        ; "f3_contra", run_f3, 1_000
+        ; "f3_positions", run_f3, 1_000
         ]
     in
     Oracle.mutant := "";
@@ -2472,6 +3062,7 @@ let () =
   run "support" run_support (300 * k);
   run "session" run_session (3 * k);
   run "quotes" run_quotes (300 * k);
+  run "f3" run_f3 (1_000 * k);
   Hashtbl.fold (fun k v acc -> (k, v) :: acc) tally []
   |> List.sort compare
   |> List.iter (fun (k, v) -> Printf.printf "coverage %-28s %d\n" k v);
