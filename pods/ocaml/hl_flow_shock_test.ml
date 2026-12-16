@@ -1557,19 +1557,26 @@ let () =
   let shocks, t, tr = detect_traced p2 (day_case (midnight - 5_000)) in
   check "R6 repro: a check book from the next UTC day cannot confirm" (shocks = []);
   check
-    "a cross-day check has its own counter and trace result"
-    (t.cross_day_check = 1
+    "a check still pending at UTC midnight is dropped by the reset"
+    (t.pending_at_end = 1
+     && t.day_resets = 1
+     && t.cross_day_check = 0
      && t.no_check_book = 0
      && t.candidates = 1
      &&
      match tr with
-     | [ x ] -> x.result = Cross_day_check && x.check_known_ms = Some (midnight + 5_000)
+     | [ x ] -> x.result = Open_at_end && x.check_known_ms = None
      | _ -> false);
-  (* Prior from the previous day: trigger 30 s after midnight, prior known by u - 60 s. *)
+  (* Trigger 30 s after midnight: the reset re-arms the 60 s warm-up at the first group
+     of the new day, so nothing is raised and no previous-day book is consulted. *)
   let shocks, t = detect p2 (day_case (midnight + 30_000)) in
   check
-    "a prior book from the previous UTC day raises no candidate"
-    (shocks = [] && t.cross_day_prior = 1 && t.candidates = 0);
+    "a trigger within the re-armed warm-up after midnight raises nothing"
+    (shocks = []
+     && t.candidates = 0
+     && t.cross_day_prior = 0
+     && t.stale_prior = 0
+     && t.day_resets = 1);
   (* A check book known after midnight with an event time before it is still cross-day. *)
   let at = midnight - 9_000 in
   let rs =
@@ -1582,7 +1589,7 @@ let () =
   let shocks, t = detect p2 rs in
   check
     "a check book known after midnight cannot confirm even with a same-day event time"
-    (shocks = [] && t.cross_day_check = 1);
+    (shocks = [] && t.pending_at_end = 1 && t.cross_day_check = 0);
   (* Within one day the guard never fires: the same fixture away from midnight. *)
   let day_shift at = detect p2 (day_case at) in
   let a, ta = day_shift (midnight + 43_200_000) in
@@ -1679,8 +1686,7 @@ let () =
   check "D2: the window's $3,000,000.00 passes the gate in both streams" (a = 1 && b = 1)
 ;;
 
-(* D1 boundary neighbours: clearly below 0.80 still confirms; a one-ulp binary miss
-   (PR 39 D12) is within rounding of the bound, so it is refilled here. *)
+(* D1 boundary neighbours: clearly below 0.80 still confirms, clearly above refills. *)
 let () =
   let scaled f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
   let run asks =
@@ -1696,23 +1702,90 @@ let () =
   check "a refill of 0.7999 is still a shock" (t.shocks = 1 && t.refilled = 0);
   let t = run (scaled 0.8001) in
   check "a refill of 0.8001 is refilled" (t.shocks = 0 && t.refilled = 1);
-  let book_worth total =
-    let small = [| lv 1025. 0.5; lv 1026. 0.5; lv 1027. 0.5; lv 1028. 0.5 |] in
-    Array.append [| lv 1024. ((total -. 2053.) /. 1024.) |] small
+  (* Kevin's rule at the boundary, one size changed by one float step: below 0.80 is
+     depleted, exactly 0.80 replenished, with no tolerance either way. *)
+  let nudge f =
+    Array.mapi (fun i l -> if i = 3 then { l with lsz = f l.lsz } else l) asks_check
   in
-  let p = 375313.9052734375 in
-  let bids = Array.init 5 (fun i -> lv (999. -. float_of_int i) 1000.) in
-  let _, t =
-    detect
-      h1
-      [ nbook 0 bids (book_worth p)
-      ; nbuy 60_000 900_202 100000. 80.
-      ; nbook 70_000 bids (book_worth (0.8 *. p))
-      ]
-  in
+  let t = run (nudge Float.pred) in
   check
-    "a check depth one rounding step below 0.80 of the prior is refilled (tie band)"
-    (t.candidates = 1 && t.refilled = 1 && t.shocks = 0)
+    "one float step below exactly 0.80 is depleted: a shock"
+    (t.shocks = 1 && t.refilled = 0);
+  let t = run (nudge Float.succ) in
+  check "one float step above exactly 0.80 is refilled" (t.shocks = 0 && t.refilled = 1);
+  let t = run asks_check in
+  check "exactly 0.80 in decimal is refilled" (t.shocks = 0 && t.refilled = 1)
+;;
+
+(* ---- UTC-midnight reset inside the detector (closeout) ---- *)
+let () =
+  (* One detector over two days equals a fresh detector per UTC day: a shock 10 min
+     before midnight would hold a 15 min cooldown past the second trigger, but the
+     reset clears it. *)
+  let day1 = day_case (midnight - 600_000)
+  and day2 = day_case (midnight + 120_000) in
+  let both, t = detect p2 (day1 @ day2) in
+  let a, _ = detect p2 day1
+  and b, _ = detect p2 day2 in
+  check
+    "one detector across midnight equals a fresh detector per UTC day"
+    (List.length both = 2 && both = a @ b && t.day_resets = 1);
+  (* Deduplication covers the previous UTC date: a copy of a pre-midnight print known
+     after midnight is still a duplicate, and a conflicting one is still a conflict. *)
+  let print ?(px = 100.) rcv =
+    Trade
+      { coin = "BTC"
+      ; px
+      ; sz = 10.
+      ; aggressor = Buy
+      ; event_ms = midnight - 1_000
+      ; receipt_ms = Some (midnight - 1_000 + rcv)
+      ; tid = 7_777_001
+      ; tsource = Archive_fills
+      }
+  in
+  let _, t = detect p2 [ print 500; print 5_000 ] in
+  check
+    "a copy known after midnight is still deduplicated"
+    (t.dup_tid = 1 && t.day_resets = 1);
+  let _, t = detect p2 [ print 500; print ~px:101. 5_000 ] in
+  check
+    "a conflicting copy known after midnight is still a conflict"
+    (t.dup_conflict >= 1 && t.conflicts <> []);
+  (* Identities older than the previous UTC date are dropped at the reset. *)
+  let d = detector p2 in
+  let at day_off =
+    Trade
+      { coin = "BTC"
+      ; px = 100.
+      ; sz = 1.
+      ; aggressor = Buy
+      ; event_ms = midnight + (day_off * day)
+      ; receipt_ms = Some (midnight + (day_off * day))
+      ; tid = 7_777_100 + day_off
+      ; tsource = Archive_fills
+      }
+  in
+  ignore (step d (at 0));
+  ignore (step d (at 1));
+  ignore (flush d);
+  let after_one = identities d in
+  ignore (step d (at 2));
+  ignore (flush d);
+  check
+    "the reset keeps the previous date's identities and drops older ones"
+    (after_one = 2 && identities d = 2)
+;;
+
+(* PR 33's edge case: the rounded [0.8 *. prior] lies below 4/5 of the prior, so a plain
+   [opp < 0.8 *. prior] calls this check refilled; exactly, it is depleted, as PR 33's
+   label says. *)
+let () =
+  let p = Float.of_string "0x1.43d70a3d70a26p+1" in
+  let side px = Array.init 5 (fun _ -> { lpx = px; lsz = 1. }) in
+  check
+    "PR 33 edge: a check at the rounded 0.8 * prior is depleted"
+    (Hl_flow_shock.depleted h1 ~opp:(side (0.8 *. p)) ~prior:(side p))
 ;;
 
 (* ---- Hostile trade values (PR 43 adversarial suite) ---- *)
@@ -1884,15 +1957,19 @@ let () =
      && (not (trade_ok (tr 1000. (-1.))))
      && not (trade_ok (tr 1e10 1e300)));
   check
-    "depleted is strict at 0.80 with the float tie band"
-    (Hl_flow_shock.depleted h1 ~opp:79. ~prior:100.
-     && (not (Hl_flow_shock.depleted h1 ~opp:80. ~prior:100.))
-     && (not
-           (Hl_flow_shock.depleted
-              h1
-              ~opp:(0.8 *. 100. *. (1. -. epsilon_float))
-              ~prior:100.))
-     && not (Hl_flow_shock.depleted h1 ~opp:81. ~prior:100.))
+    "depleted decides 0.80 exactly on decimal depths"
+    (let sz f = Array.map (fun l -> { l with lsz = l.lsz *. f }) asks_prior in
+     (not (Hl_flow_shock.depleted h1 ~opp:asks_check ~prior:asks_prior))
+     && Hl_flow_shock.depleted h1 ~opp:(sz 0.79) ~prior:asks_prior
+     && (not (Hl_flow_shock.depleted h1 ~opp:(sz 0.81) ~prior:asks_prior))
+     && (not (Hl_flow_shock.depleted h1 ~opp:asks_prior ~prior:asks_prior))
+     && Hl_flow_shock.depleted
+          h1
+          ~opp:
+            (Array.mapi
+               (fun i l -> if i = 0 then { l with lsz = Float.pred l.lsz } else l)
+               asks_check)
+          ~prior:asks_prior)
 ;;
 
 (* ---- Incremental exact window sum (21E perf patch) ---- *)

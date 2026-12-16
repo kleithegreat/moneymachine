@@ -46,7 +46,8 @@ type policy =
       starts the cooldown *)
   | Shadow
   (** a fresh aligned check is S below [refill_frac] of prior depth, R at or above it
-      (exactly 0.80 is R); either starts the cooldown *)
+      (exactly 0.80 is R, decided on the decimal depths by {!Hl_flow_shock.depleted});
+      either starts the cooldown *)
 
 type label =
   | S
@@ -180,7 +181,21 @@ type report =
   ; max_buffered : int (** largest number of records held awaiting release *)
   ; signals : signal list
   ; validity : (unit, issue list) result
+  ; registered_levels :
+      (int, Hl_flow_shock.level array * Hl_flow_shock.level array) Hashtbl.t
+  ; shadow_levels : (int, Hl_flow_shock.level array * Hl_flow_shock.level array) Hashtbl.t
+    (** per checked trigger [u] of each trace: the prior and check books' opposite-side
+        levels, best first, as parsed; read them with {!check_levels} *)
   }
+
+(** [check_levels r ~shadow u]: the opposite-side levels (prior, check) behind the check of
+    trigger [u] in the shadow or registered trace, for an exact decimal label downstream.
+    [None] when that trigger had no check. *)
+val check_levels
+  :  report
+  -> shadow:bool
+  -> int
+  -> (Hl_flow_shock.level array * Hl_flow_shock.level array) option
 
 (** {1 Replay} *)
 
@@ -190,7 +205,9 @@ type report =
     or chunks were pushed changes nothing. Memory holds one hour of lines plus records
     known after their hour. The ingest identity table holds the current and previous UTC
     file dates, so a retransmission just across midnight is still recognised; each UTC
-    known-time date gets fresh detector and trace state. *)
+    known-time date gets fresh detector and trace state, which is what PR 19's detector
+    does itself at the first group known on a new UTC day (tested: one detector over all
+    days gives the same shocks, triggers and counters). *)
 type t
 
 (** [reuse] documents composite identities as distinct fills sharing a [tid]

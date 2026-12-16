@@ -99,6 +99,8 @@ type depth =
   ; ask : float
   ; dmid : float
   ; dspread : float
+  ; dbids : H.level array (* levels as parsed, for PR 19's exact refill test *)
+  ; dasks : H.level array
   }
 
 (* Validity and five-level depth are PR 19's own ({!H.book_depth}); freshness and the
@@ -117,6 +119,8 @@ let depth_of (b : H.book) ~known =
       ; ask = au
       ; dmid = m
       ; dspread = (ba -. bb) /. m *. 1e4
+      ; dbids = b.bids
+      ; dasks = b.asks
       }
 ;;
 
@@ -126,6 +130,7 @@ type pend =
   ; pflow : float
   ; pratio : float
   ; popp : float
+  ; popp_levels : H.level array (* prior book's opposite side *)
   ; pb0 : depth
   ; mutable pinter : int list (* newest first *)
   }
@@ -147,10 +152,12 @@ type trace =
   ; mutable amb_until : int
   ; dedup : H.dedup
   ; mutable done_rev : trigger list
+  ; lv : (int, H.level array * H.level array) Hashtbl.t
+    (* per checked trigger [u]: prior and check books' opposite levels *)
   ; mutable tl : trace_tally
   }
 
-let trace ?(reuse = []) pol cfg =
+let trace ?(reuse = []) ?(lv = Hashtbl.create 64) pol cfg =
   { pol
   ; cfg
   ; flow = Queue.create ()
@@ -167,6 +174,7 @@ let trace ?(reuse = []) pol cfg =
   ; amb_until = min_int
   ; dedup = H.new_dedup ~reuse ()
   ; done_rev = []
+  ; lv
   ; tl =
       { groups = 0
       ; books = 0
@@ -223,8 +231,11 @@ let classify tr p k (b : depth) =
     ; spread_bps = b.dspread
     }
   in
-  (* PR 19's test, 0.80 tie band included: not depleted means refilled, or R. *)
-  let depleted = H.depleted c ~opp ~prior:p.popp in
+  (* PR 19's exact decimal test: strictly below 4/5 of the prior depth is depleted;
+     exactly 4/5 is replenished, refilled or R. *)
+  let depleted =
+    H.depleted c ~opp:(if p.psign > 0 then b.dasks else b.dbids) ~prior:p.popp_levels
+  in
   let outcome =
     if not (same_utc_day b ~known:b.known p.pu)
     then Cross_day_check
@@ -244,6 +255,7 @@ let classify tr p k (b : depth) =
   (match outcome with
    | Event _ -> tr.cool_until <- k + c.cooldown_ms
    | _ -> ());
+  Hashtbl.replace tr.lv p.pu (p.popp_levels, if p.psign > 0 then b.dasks else b.dbids);
   finish_pending tr p (Some chk) outcome
 ;;
 
@@ -331,6 +343,7 @@ let try_trigger tr k =
                ; pflow = tr.flow_sum
                ; pratio = ratio
                ; popp = opp
+               ; popp_levels = (if sign > 0 then b0.dasks else b0.dbids)
                ; pb0 = b0
                ; pinter = []
                })
@@ -650,7 +663,13 @@ type report =
   ; max_buffered : int
   ; signals : signal list
   ; validity : (unit, issue list) result
+  ; registered_levels : (int, H.level array * H.level array) Hashtbl.t
+  ; shadow_levels : (int, H.level array * H.level array) Hashtbl.t
   }
+
+let check_levels r ~shadow u =
+  Hashtbl.find_opt (if shadow then r.shadow_levels else r.registered_levels) u
+;;
 
 (* ---- Driver: known-ordered records to per-day detector and traces ---- *)
 
@@ -668,15 +687,18 @@ type driver =
   ; mutable cur : today option
   ; mutable days_rev : day list
   ; mutable mismatched_rev : int list
+  ; reg_lv : (int, H.level array * H.level array) Hashtbl.t
+  ; sh_lv : (int, H.level array * H.level array) Hashtbl.t
   }
 
 let new_today dv date =
   { tdate = date
   ; det = H.detector ~reuse:dv.dreuse dv.dcfg
-  ; reg = trace ~reuse:dv.dreuse Registered dv.dcfg
+  ; reg = trace ~reuse:dv.dreuse ~lv:dv.reg_lv Registered dv.dcfg
   ; sh =
       trace
         ~reuse:dv.dreuse
+        ~lv:dv.sh_lv
         Shadow
         { dv.dcfg with cooldown_ms = shadow_config.cooldown_ms }
   ; got_rev = []
@@ -878,6 +900,8 @@ let build_report st dv =
   ; max_buffered = st.max_buffered
   ; signals
   ; validity = (if issues = [] then Ok () else Error issues)
+  ; registered_levels = dv.reg_lv
+  ; shadow_levels = dv.sh_lv
   }
 ;;
 
@@ -895,7 +919,15 @@ type t =
 
 let create ?(reuse = []) ?(config = h1_config) () =
   { st = new_state ~reuse ~cfg:config
-  ; dv = { dcfg = config; dreuse = reuse; cur = None; days_rev = []; mismatched_rev = [] }
+  ; dv =
+      { dcfg = config
+      ; dreuse = reuse
+      ; cur = None
+      ; days_rev = []
+      ; mismatched_rev = []
+      ; reg_lv = Hashtbl.create 64
+      ; sh_lv = Hashtbl.create 64
+      }
   ; hour = None
   ; files = []
   ; buf = Kmap.empty
@@ -1022,6 +1054,8 @@ let batch ?(reuse = []) ?(config = h1_config) files =
             ; cur = None
             ; days_rev = []
             ; mismatched_rev = []
+            ; reg_lv = Hashtbl.create 64
+            ; sh_lv = Hashtbl.create 64
             }
           in
           List.iter (fun (k, r) -> drive dv k.kk r) recs;

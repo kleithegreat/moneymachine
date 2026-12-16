@@ -164,11 +164,11 @@ type dedup
     Documentation is applied before admission, so it never waives a conflict. *)
 val new_dedup : ?reuse:trade_key list -> unit -> dedup
 
-(** Number of (coin, tid) entries held. The table is never evicted by time: the spec
-    (§2.1) deduplicates by [tid] with no horizon, and a copy dropped from the table could
-    later be readmitted and counted twice. Its size is bounded by one replay's distinct
-    trades; a caller bounds memory by starting a new table at the spec's daily reset
-    (§3.1, UTC midnight). A shorter dedup horizon would be a spec decision. *)
+(** Number of (coin, tid) entries held. A table from {!new_dedup} is never evicted by
+    time. The detector's own table keeps every identity whose event time is on the
+    current or the previous UTC date and drops older ones at its UTC-midnight reset (see
+    {!detector}); no shorter horizon is used, since a copy dropped too early could be
+    readmitted and counted twice. *)
 val dedup_size : dedup -> int
 
 type admitted =
@@ -258,22 +258,22 @@ type dtally =
   ; mutable stale_prior : int (** flow passed [min_usd] but no fresh prior book *)
   ; mutable candidates : int
   ; mutable refilled : int
-    (** check depth not strictly below [refill_frac] of the prior. A check depth within
-        float rounding ([64 * epsilon_float] relative) of that bound counts as on it,
-        so a decimal-exact 0.80 is refilled *)
+    (** check depth not strictly below [refill_frac] of the prior, decided exactly on
+        the decimal depths ({!depleted}): exactly 0.80 is refilled *)
   ; mutable not_aligned : int
   ; mutable no_check_book : int
     (** a pending check expired: its first confirmation book was stale, or none was
         known by [trigger + refill_ms + stale_ms] *)
   ; mutable pending_at_end : int
-    (** a check still pending at {!finish}: counted as expired, apart from
-        [no_check_book], since the replay ended before any check book could arrive *)
+    (** a check still pending at {!finish} or at the UTC-midnight reset: dropped, apart
+        from [no_check_book], since no check book could arrive in its day *)
   ; mutable cross_day_prior : int
     (** flow passed [min_usd] but the prior book's event or known time is on another UTC
         day than the trigger: no candidate *)
   ; mutable cross_day_check : int
     (** the first check book's event or known time is on another UTC day than the
         trigger: the check ends without a shock *)
+  ; mutable day_resets : int (** UTC-midnight resets (groups known on a later UTC day) *)
   ; mutable shocks : int
   ; mutable groups : int (** complete known-time groups evaluated *)
   ; mutable dup_tid : int (** copies matching an identity's known content, dropped *)
@@ -304,23 +304,25 @@ type dtally =
     triggers for one [window_ms] and drops a pending trigger, since the flow it contributes
     is unknown. A conflict that arrives after a confirmation cannot recall the shock: the
     replay is then invalid through {!replay_check}. The identity table lives as long as
-    the detector (the spec resets daily; see {!dedup_size}).
+    the detector, less identities older than the previous UTC date (see below).
 
     Within one known-time group, books are ordered as spec §2.1 orders records: event time,
     then source order. The first valid book known at or after [trigger + refill_ms] is the
     check, and its freshness is a requirement on that check, not a condition for being the
     check (§2.3: "first eligible check is definitive"; validity is what makes a book
     eligible). So a stale book ends the pending check even when a fresher valid book shares
-    its known time, because the stale one has the earlier event time. Whether "eligible"
-    should also include freshness is an open spec question; this is the reading used.
+    its known time, because the stale one has the earlier event time. Settled on the
+    conservative side: a later book is never searched for a confirmation the first check
+    did not give.
 
-    UTC days: the spec resets detector state at UTC midnight (§3.1). The detector does not
-    reset itself: flow, cooldown, pending check and identity table all carry across
-    midnight, so resetting (a new {!detector} and {!new_dedup} per UTC day, or {!finish}
-    before the boundary) is the caller's job. Whether it should be the detector's is an
-    open convention. As a narrowing guard, a prior or check book whose event or known time
-    is on another UTC day than the trigger never confirms ([cross_day_prior],
-    [cross_day_check]); records within one day are unaffected.
+    UTC days: the detector resets itself at UTC midnight (§3.1), on known time. When a
+    group is known on a later UTC day than the previous one, a pending check is dropped
+    ([pending_at_end], [Open_at_end]) and the flow window, book history, warm-up,
+    cooldown and conflict block start over, as with a fresh detector per UTC day of known
+    time. Only deduplication carries over: identities with an event time on the previous
+    UTC date or later are kept, older ones are dropped. As a narrowing guard, a prior or
+    check book whose event or known time is on another UTC day than the trigger never
+    confirms ([cross_day_prior], [cross_day_check]).
     Phase 2 spec §2.1-2.3. *)
 type detector
 
@@ -422,10 +424,14 @@ val book_valid : book -> bool
     detector's order; [None] if not {!book_valid}. *)
 val book_depth : book -> (float * float) option
 
-(** [depleted cfg ~opp ~prior]: a check's opposite depth [opp] confirms against the prior
-    depth [prior] only below [cfg.refill_frac * prior] by more than float rounding
-    (64 [epsilon_float] relative); the boundary itself counts as refilled. *)
-val depleted : config -> opp:float -> prior:float -> bool
+(** [depleted cfg ~opp ~prior]: the check's opposite side [opp] confirms against the
+    prior book's opposite side [prior] only if its depth is strictly below
+    [cfg.refill_frac] of the prior depth; exactly the boundary is replenished. Depth is
+    the best five levels' sum of price times size, decided exactly on decimals: each
+    price, size and [refill_frac] is read as the shortest decimal that parses to the same
+    float (the exchange's own string when it has at most 15 significant digits), then
+    multiplied, summed and compared as exact rationals. No tolerance. *)
+val depleted : config -> opp:level array -> prior:level array -> bool
 
 (** {!detect} plus {!traces}: the same shocks and counters. *)
 val detect_traced
