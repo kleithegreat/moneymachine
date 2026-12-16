@@ -50,6 +50,10 @@ val neg : t -> t
     [List.fold_left ( +. ) 0.]. *)
 val sum : t list -> t
 
+(** Arithmetic mean: [div (sum xs) (exact n)], for example of daily dollar
+    volumes read with {!input}. Raises [Invalid_argument] on an empty list. *)
+val mean : t list -> t
+
 type sign =
   | Positive (** value > err: the exact value is positive *)
   | Within_guard (** |value| <= err: zero cannot be excluded, a tie *)

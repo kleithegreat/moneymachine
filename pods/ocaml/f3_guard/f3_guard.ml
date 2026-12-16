@@ -60,6 +60,12 @@ let div a b =
 
 let sum xs = List.fold_left add (exact 0.) xs
 
+(* [float_of_int n] is exact for every list length that fits in memory. *)
+let mean = function
+  | [] -> invalid_arg "F3_guard.mean: empty list"
+  | xs -> div (sum xs) (exact (float_of_int (List.length xs)))
+;;
+
 type sign =
   | Positive
   | Within_guard
