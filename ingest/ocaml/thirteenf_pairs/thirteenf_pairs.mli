@@ -37,13 +37,22 @@ type disclosure =
 type clock =
   | Known_at (** each filing's availability interval, as {!Thirteenf} derived it *)
   | Filing_day
-  (** 00:00 US Eastern of the EDGAR filing date: a separate stratum, never known-at *)
+  (** the EDGAR filing date alone, as its day number times 86,400 (UTC midnight of that date, a date label and
+        not an instant): a separate stratum, never known-at *)
 
-(** Times are UTC seconds. A decision is the first time the net family breadth reaches [threshold] in absolute
-    value; it counts only if that time lies in [[decide_from, decide_until]]. Its outcome is the net vote of the
-    families with nothing of the issuer (original or amendment) possibly known at the decision whose original
-    disclosures of it all fall in [(t, t + outcome_span]]; a family with some in the window and some certainly
-    after it is left out and flagged. *)
+(** Times are UTC seconds on [Known_at], so a span is elapsed time; on [Filing_day] they are date labels, so
+    [n * 86400] is exactly [n] calendar days across daylight-saving changes. A decision is the first time the net
+    family breadth reaches [threshold] in absolute value; it counts only if that time lies in
+    [[decide_from, decide_until]]. Its outcome is the net vote of the families with nothing of the issuer
+    (original or amendment) possibly known at the decision, each voting from its original disclosures in
+    [(t, t + outcome_span]]. A disclosure certainly after the window ([lo > t + outcome_span]) is never read, so
+    it cannot erase an in-window vote; one whose interval straddles the window's end makes the outcome
+    [Uncertain].
+
+    {b Invariance.} Adding filings that cannot have been known by [t] (their [lo > t]) changes no decision field
+    ([decided_at], [side], [timing], [breadth], [rows], [cusips], [managers]); adding filings certainly after the
+    window also leaves [outcome] and [outcome_votes] unchanged. Only [Late_amendment] and
+    [Later_crossing_suppressed], which describe later filings by definition, may change. *)
 type config =
   { clock : clock
   ; threshold : int
@@ -92,8 +101,6 @@ type event_flag =
   | Later_crossing_suppressed
   (** breadth later re-reached the threshold after leaving it, or flipped side at one instant; only the first
         crossing counts *)
-  | Family_partly_after_window
-  (** a family had disclosures both in the outcome window and certainly after it: left out of the outcome *)
 
 val event_flag_code : event_flag -> string
 
@@ -115,8 +122,6 @@ type event =
   ; managers : int
   ; outcome : outcome
   ; outcome_votes : votes
-  ; partial_families : int
-    (** families left out of the outcome as [Family_partly_after_window] *)
   ; e_flags : event_flag list
   }
 
@@ -126,7 +131,7 @@ type reason =
   | Conflicting_family_label (** the filer's CIK has more than one family label *)
   | Unmapped_cusip
   | Filing_day_unconvertible
-  (** [Filing_day] clock, filing date not convertible from US Eastern time *)
+  (** [Filing_day] clock, filing date not a valid [YYYY-MM-DD] *)
 
 val reason_code : reason -> string
 

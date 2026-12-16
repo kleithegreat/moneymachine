@@ -51,7 +51,6 @@ type event_flag =
   | Late_amendment
   | Amendment_in_outcome
   | Later_crossing_suppressed
-  | Family_partly_after_window
 
 let all_event_flags =
   [ Same_instant_group
@@ -62,7 +61,6 @@ let all_event_flags =
   ; Late_amendment
   ; Amendment_in_outcome
   ; Later_crossing_suppressed
-  ; Family_partly_after_window
   ]
 ;;
 
@@ -75,7 +73,6 @@ let event_flag_code = function
   | Late_amendment -> "late_amendment"
   | Amendment_in_outcome -> "amendment_in_outcome"
   | Later_crossing_suppressed -> "later_crossing_suppressed"
-  | Family_partly_after_window -> "family_partly_after_window"
 ;;
 
 type votes =
@@ -96,7 +93,6 @@ type event =
   ; managers : int
   ; outcome : outcome
   ; outcome_votes : votes
-  ; partial_families : int
   ; e_flags : event_flag list
   }
 
@@ -146,6 +142,15 @@ let days_from_civil y m d =
 let embargo_utc =
   Scanf.sscanf T.embargo_start "%4d-%2d-%2d" (fun y m d ->
     (days_from_civil y m d * 86400) - (14 * 3600))
+;;
+
+(* The [Filing_day] clock's time for a [YYYY-MM-DD] date: its day number times 86,400, a date label rather than
+   an instant, so that [n * 86400] is exactly [n] calendar days whatever the daylight-saving changes between. *)
+let filing_day_label s =
+  try
+    Scanf.sscanf s "%4d-%2d-%2d%!" (fun y m d -> Some (days_from_civil y m d * 86400))
+  with
+  | Scanf.Scan_failure _ | Failure _ | End_of_file -> None
 ;;
 
 let refuse_protected (d : disclosure) =
@@ -273,14 +278,13 @@ let decide config issuer (ps : placed list) =
     let families_of l = List.fold_left (fun s p -> SS.add p.family s) SS.empty l in
     let straddle = List.filter (fun p -> p.lo <= w_end && p.hi > w_end) later in
     let in_window = List.filter (fun p -> p.hi <= w_end) later in
-    let after = families_of (List.filter (fun p -> p.lo > w_end) later) in
-    (* A family counts only when every disclosure it makes of the issuer lies in the window. *)
+    (* A family votes from its in-window disclosures; one certainly after the window ([lo > w_end]) is never
+       read, so a later filing cannot erase an eligible vote. A straddle makes the outcome Uncertain. *)
     let uncertain_families = families_of straddle in
-    let partial = SS.diff (SS.inter (families_of in_window) after) uncertain_families in
-    let excluded = SS.union uncertain_families partial in
     let outcome_votes =
       tally_votes
-        (family_votes (List.filter (fun p -> not (SS.mem p.family excluded)) in_window))
+        (family_votes
+           (List.filter (fun p -> not (SS.mem p.family uncertain_families)) in_window))
     in
     let possibly = possibly_known_at t <> [] in
     let outcome =
@@ -325,7 +329,6 @@ let decide config issuer (ps : placed list) =
             amendments
         , Amendment_in_outcome )
       ; later_crossing, Later_crossing_suppressed
-      ; not (SS.is_empty partial), Family_partly_after_window
       ]
     in
     Decision
@@ -340,7 +343,6 @@ let decide config issuer (ps : placed list) =
       ; managers = SS.cardinal voters
       ; outcome
       ; outcome_votes
-      ; partial_families = SS.cardinal partial
       ; e_flags =
           List.filter
             (fun f -> List.exists (fun (b, g) -> b && g = f) flags)
@@ -394,9 +396,9 @@ let build config ~families disclosures =
                    , { d; family; lo = d.sub.availability.lo; hi = d.sub.availability.hi }
                    )
                | Filing_day ->
-                 (match T.utc_of_eastern d.sub.filing_date 0 0 0 with
-                  | Ok t -> Some (issuer, { d; family; lo = t; hi = t })
-                  | Error _ -> exclude d Filing_day_unconvertible))))
+                 (match filing_day_label d.sub.filing_date with
+                  | Some t -> Some (issuer, { d; family; lo = t; hi = t })
+                  | None -> exclude d Filing_day_unconvertible))))
       disclosures
   in
   let by_issuer =
@@ -462,7 +464,6 @@ let event_to_json e =
     ; "managers", `Int e.managers
     ; "outcome", `String (outcome_code e.outcome)
     ; "outcome_votes", votes_json e.outcome_votes
-    ; "partial_families", `Int e.partial_families
     ; "flags", `List (List.map (fun f -> `String (event_flag_code f)) e.e_flags)
     ]
 ;;

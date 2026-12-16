@@ -7,6 +7,9 @@ module P = Thirteenf_pairs
 
 let et date h = Result.get_ok (T.utc_of_eastern date h 0 0)
 let day = 86400
+
+(* The Filing_day clock's label for a date: its UTC midnight. Noon Eastern is the same UTC date. *)
+let lbl date = et date 12 / day * day
 let t0 = et "2025-02-10" 10
 let acc_n = ref 0
 
@@ -519,7 +522,7 @@ let () =
    | Some e ->
      expect
        "filing-day clock is its own timing"
-       (e.timing = P.Filing_day_only && e.decided_at = et "2025-02-10" 0);
+       (e.timing = P.Filing_day_only && e.decided_at = lbl "2025-02-10");
      expect "filing-day outcome by filing date" (e.outcome = P.Negative)
    | None -> expect "filing-day event" false);
   let mixed =
@@ -533,7 +536,6 @@ let () =
     ; managers = 2
     ; outcome = P.Positive
     ; outcome_votes = P.{ up = 1; down = 0; zero = 0; split = 0 }
-    ; partial_families = 0
     ; e_flags = []
     }
   in
@@ -591,11 +593,9 @@ let () =
   (match only part with
    | Some e ->
      expect
-       "a family partly after the window is left out"
-       (e.outcome = P.Zero
-        && e.outcome_votes.up = 0
-        && e.partial_families = 1
-        && has P.Family_partly_after_window e)
+       "day +1 up, day +30 down: the in-window vote stands"
+       (e.outcome = P.Positive
+        && e.outcome_votes = { P.up = 1; down = 0; zero = 0; split = 0 })
    | None -> expect "partial event" false);
   let whole =
     build
@@ -607,8 +607,7 @@ let () =
   expect
     "a family wholly in the window counts once"
     (match only whole with
-     | Some e ->
-       e.outcome = P.Positive && e.outcome_votes.up = 1 && e.partial_families = 0
+     | Some e -> e.outcome = P.Positive && e.outcome_votes.up = 1
      | None -> false);
   let amended_family =
     build
@@ -678,6 +677,238 @@ let () =
     "several issuers: input order does not change decisions"
     (json_events (build (cfg ()) multi)
      = json_events (build (cfg ()) (List.rev_map List.rev multi)));
+  (* --- Round 3: future-mutation invariance. ------------------------------------------------------------- *)
+  let decision_fields (e : P.event) =
+    e.issuer, e.decided_at, e.side, e.timing, e.breadth, e.rows, e.cusips, e.managers
+  in
+  let outcome_fields (e : P.event) = e.issuer, e.outcome, e.outcome_votes in
+  let fam_m = fams (List.init 30 succ) @ [ "0000000031", "F3"; "0000000032", "F4" ] in
+  let base_m =
+    List.concat_map
+      (fun i ->
+         let issuer = Printf.sprintf "ISSUER-M%d" i in
+         let at = t0 + (i * 3600) in
+         [ one ~issuer ~cik:1 at P.Increase
+         ; one ~issuer ~cik:2 at P.Increase
+         ; one ~issuer ~cik:3 (at + day) P.Decrease
+         ; one ~issuer ~cik:4 (at + (2 * day)) P.Increase
+         ; one ~issuer ~cik:5 (at + (3 * day)) P.Decrease
+         ])
+      [ 0; 1; 2 ]
+  in
+  let b0 = build ~families:fam_m (cfg ()) base_m in
+  let tof issuer =
+    (List.find (fun (e : P.event) -> e.issuer = issuer) b0.events).decided_at
+  in
+  (* Later filings: existing voters, undisclosed managers, a new family, a manager of a voting family, amendments,
+     opposite directions, and intervals that start after the decision. *)
+  let after_decision issuer t =
+    [ one ~issuer ~cik:1 (t + 1) P.Decrease
+    ; one ~issuer ~cik:31 (t + 2) P.Decrease
+    ; one ~issuer ~cik:20 (t + day) P.Decrease
+    ; one ~issuer ~cik:21 (t + day) P.Decrease
+    ; one ~amend:true ~issuer ~cik:2 (t + 60) P.Decrease
+    ; one
+        ~basis:T.Filing_date_proxy
+        ~interval:(t + 1, t + (9 * day))
+        ~issuer
+        ~cik:22
+        (t + (9 * day))
+        P.Decrease
+    ]
+  in
+  let after_window issuer t =
+    let w = t + (7 * day) in
+    [ one ~issuer ~cik:3 (w + 1) P.Increase
+    ; one ~issuer ~cik:32 (w + 1) P.Decrease
+    ; one ~issuer ~cik:23 (w + (30 * day)) P.Decrease
+    ; one ~amend:true ~issuer ~cik:4 (w + day) P.Decrease
+    ; one
+        ~basis:T.Filing_date_proxy
+        ~interval:(w + 1, w + (8 * day))
+        ~issuer
+        ~cik:24
+        (w + (8 * day))
+        P.Decrease
+    ]
+  in
+  let mutate f =
+    List.concat_map (fun (e : P.event) -> f e.issuer (tof e.issuer)) b0.events
+  in
+  let b1 = build ~families:fam_m (cfg ()) (base_m @ mutate after_decision) in
+  let b2 = build ~families:fam_m (cfg ()) (base_m @ mutate after_window) in
+  expect "three base decisions" (List.length b0.events = 3);
+  expect
+    "filings unknown at the decision change no decision field"
+    (List.map decision_fields b1.events = List.map decision_fields b0.events);
+  expect
+    "filings after the window change no decision or outcome field"
+    (List.map decision_fields b2.events = List.map decision_fields b0.events
+     && List.map outcome_fields b2.events = List.map outcome_fields b0.events);
+  expect
+    "each later filing alone leaves the decision unchanged"
+    (List.for_all
+       (fun extra ->
+          List.map
+            decision_fields
+            (build ~families:fam_m (cfg ()) (base_m @ [ extra ])).events
+          = List.map decision_fields b0.events)
+       (mutate after_decision @ mutate after_window));
+  (* --- Round 3: boundaries. ------------------------------------------------------------------------------ *)
+  let w = t0 + (7 * day) in
+  let with_ extra = only (build (cfg ()) (two_up @ extra)) in
+  let outcome_of extra = Option.map (fun (e : P.event) -> e.outcome) (with_ extra) in
+  expect
+    "a point at t + span counts"
+    (outcome_of [ one ~cik:3 w P.Decrease ] = Some P.Negative);
+  expect
+    "a point at t + span + 1 is not read"
+    (outcome_of [ one ~cik:3 (w + 1) P.Decrease ] = Some P.Zero);
+  expect
+    "an interval ending exactly at t + span counts"
+    (outcome_of
+       [ one ~basis:T.Filing_date_proxy ~interval:(t0 + 1, w) ~cik:3 w P.Decrease ]
+     = Some P.Negative);
+  expect
+    "an interval from t + span straddles: uncertain"
+    (outcome_of
+       [ one ~basis:T.Filing_date_proxy ~interval:(w, w + 10) ~cik:3 (w + 10) P.Decrease ]
+     = Some P.Uncertain);
+  expect
+    "an interval from t + span + 1 is not read"
+    (outcome_of
+       [ one
+           ~basis:T.Filing_date_proxy
+           ~interval:(w + 1, w + 10)
+           ~cik:3
+           (w + 10)
+           P.Decrease
+       ]
+     = Some P.Zero);
+  expect
+    "an interval starting at t is possibly known: uncertain"
+    (match
+       with_
+         [ one
+             ~basis:T.Filing_date_proxy
+             ~interval:(t0, t0 + 10)
+             ~cik:3
+             (t0 + 10)
+             P.Decrease
+         ]
+     with
+     | Some e -> e.outcome = P.Uncertain && has P.Possibly_disclosed_at_decision e
+     | None -> false);
+  expect
+    "an interval ending exactly at t is known at t"
+    (match
+       only
+         (build
+            (cfg ())
+            [ one ~cik:1 t0 P.Increase
+            ; one ~basis:T.Filing_date_proxy ~interval:(t0 - 10, t0) ~cik:2 t0 P.Increase
+            ])
+     with
+     | Some e -> e.decided_at = t0 && e.breadth.up = 2 && e.timing = P.Interval_unresolved
+     | None -> false);
+  expect
+    "a later filing by an in-window family's other manager does not erase the vote"
+    (match
+       only
+         (build
+            ~families:g
+            (cfg ())
+            (two_up @ [ one ~cik:3 (t0 + day) P.Increase; one ~cik:4 (w + 1) P.Decrease ]))
+     with
+     | Some e -> e.outcome = P.Positive
+     | None -> false);
+  expect
+    "a family split inside the window stays a counted split"
+    (match
+       only
+         (build
+            ~families:g
+            (cfg ())
+            (two_up
+             @ [ one ~cik:3 (t0 + day) P.Increase
+               ; one ~cik:4 (t0 + (2 * day)) P.Decrease
+               ]))
+     with
+     | Some e -> e.outcome = P.Zero && e.outcome_votes.split = 1
+     | None -> false);
+  (* --- Round 3: calendar and daylight saving. ------------------------------------------------------------ *)
+  let fday ~from ~until ds =
+    only (build (cfg ~clock:P.Filing_day ~from:(lbl from) ~until:(lbl until) ()) ds)
+  in
+  let fd_case decide later =
+    fday
+      ~from:decide
+      ~until:decide
+      [ one ~fd:decide ~cik:1 t0 P.Increase
+      ; one ~fd:decide ~cik:2 t0 P.Increase
+      ; one ~fd:later ~cik:3 t0 P.Decrease
+      ]
+  in
+  expect
+    "filing day is a date label"
+    (match fd_case "2025-03-07" "2025-03-14" with
+     | Some e -> T.iso_of_utc e.decided_at = "2025-03-07T00:00:00Z"
+     | None -> false);
+  expect
+    "filing day: seventh calendar day across the spring change counts"
+    (match fd_case "2025-03-07" "2025-03-14" with
+     | Some e -> e.outcome = P.Negative
+     | None -> false);
+  expect
+    "filing day: eighth calendar day across the spring change is not read"
+    (match fd_case "2025-03-07" "2025-03-15" with
+     | Some e -> e.outcome = P.Zero
+     | None -> false);
+  expect
+    "filing day: seventh calendar day across the autumn change counts"
+    (match fd_case "2025-10-31" "2025-11-07" with
+     | Some e -> e.outcome = P.Negative
+     | None -> false);
+  expect
+    "filing day: eighth calendar day across the autumn change is not read"
+    (match fd_case "2025-10-31" "2025-11-08" with
+     | Some e -> e.outcome = P.Zero
+     | None -> false);
+  expect
+    "filing day: across a year end"
+    (match fd_case "2025-12-29" "2026-01-05" with
+     | Some e -> e.outcome = P.Negative
+     | None -> false);
+  let ka decide_h later =
+    let td = et "2025-03-07" decide_h in
+    only
+      (build
+         (cfg ~from:(td - 1) ~until:(td + 1) ())
+         [ one ~cik:1 td P.Increase
+         ; one ~cik:2 td P.Increase
+         ; one ~cik:3 later P.Decrease
+         ])
+  in
+  let td = et "2025-03-07" 10 in
+  expect
+    "known-at: elapsed seven days across the spring change counts"
+    (match ka 10 (td + (7 * day)) with
+     | Some e -> e.outcome = P.Negative
+     | None -> false);
+  expect
+    "known-at: same wall-clock hour seven days later is one hour early, counts"
+    (et "2025-03-14" 10 = td + (7 * day) - 3600
+     &&
+     match ka 10 (et "2025-03-14" 10) with
+     | Some e -> e.outcome = P.Negative
+     | None -> false);
+  expect
+    "known-at: one second past seven elapsed days is not read"
+    (match ka 10 (td + (7 * day) + 1) with
+     | Some e -> e.outcome = P.Zero
+     | None -> false);
+  (* --- Fractional tie credit could produce the reported figure: 608.5 of 1,111. -------------------------- *)
+  expect "half credit: 1,217/2,222 prints 54.77" (P.percent 1217 2222 = "54.77");
   invalid "huge percent refused as invalid" (fun () ->
     P.consistent_numerators ~percent:"99999999999999999999.5" ~denominator:10);
   (* --- Refusals. ----------------------------------------------------------------------------------------- *)
