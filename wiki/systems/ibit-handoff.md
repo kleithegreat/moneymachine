@@ -26,7 +26,7 @@ git status --porcelain                              # must print nothing
   --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG"
 ```
 
-`--out` must be an existing directory outside the repository. The optional flags are:
+Use a dedicated, empty `--out` directory outside the repository. The tool clears previous reports and manifests there before scanning. The optional flags are:
 
 | Flag | Meaning |
 |---|---|
