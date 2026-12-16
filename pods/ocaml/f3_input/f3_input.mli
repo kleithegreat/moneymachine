@@ -117,6 +117,15 @@ type decision =
   ; at : instant
   }
 
+(** Whether a date lies in the protected forward window [2026-11-01, 2027-01-31). *)
+val in_protected_window : date -> bool
+
+(** The decision at 15:25 America/New_York on [session] (US DST rule since 2007),
+    as [at] seconds since the Unix epoch. [Error] with the reason {!check} would give
+    as [invalid_decision]: an invalid or misordered date, a session before 2007, or a
+    [prior_close, session] span that meets the protected window. *)
+val decision_at_1525_et : session:date -> prior_close:date -> (decision, string) result
+
 type field_problem =
   | Fair_value (** Direxion N-PORT valUSD *)
   | Inception_notional (** GraniteShares N-PORT notionalAmt *)
@@ -251,6 +260,11 @@ type checked
 
 (** Every issue is reported, sorted by {!issue_to_tsv}, so the result does not
     depend on input order. [Ok] only when there are none.
+
+    The decision itself must be the one {!decision_at_1525_et} builds: [at]
+    exactly 15:25 ET on [session], and its [prior_close, session] span clear of the protected
+    window. Otherwise each problem is an [invalid_decision] issue, so a decision
+    dated a day late cannot admit rows received after the real 15:25 ET.
 
     [adv_errors] gives, per underlying, an absolute bound on the distance
     between the ADV float and the exact ADV it stands for, for example the

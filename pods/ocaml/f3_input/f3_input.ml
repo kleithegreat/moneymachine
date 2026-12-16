@@ -365,6 +365,81 @@ let valid_date d =
   d.year >= 1 && d.day >= 1 && d.day <= days
 ;;
 
+(* ---- Decision instant and protected window ---- *)
+
+(* Days since 1970-01-01 (H. Hinnant's days_from_civil). *)
+let days_of d =
+  let y = if d.month <= 2 then d.year - 1 else d.year in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - (era * 400) in
+  let mp = (d.month + 9) mod 12 in
+  let doy = (((153 * mp) + 2) / 5) + d.day - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  (era * 146_097) + doe - 719_468
+;;
+
+(* Day number of the [n]th Sunday of [month]; Sunday = 0, 1970-01-01 a Thursday.
+   Only called for years from 2007, where day numbers are positive. *)
+let nth_sunday year month n =
+  let first = days_of { year; month; day = 1 } in
+  let weekday = ((first mod 7) + 11) mod 7 in
+  first + ((7 - weekday) mod 7) + (7 * (n - 1))
+;;
+
+let protected_start = { year = 2026; month = 11; day = 1 }
+let protected_end = { year = 2027; month = 1; day = 31 }
+
+let in_protected_window d =
+  compare_date protected_start d <= 0 && compare_date d protected_end < 0
+;;
+
+(* US rule since 2007: EDT from the second Sunday of March to the first Sunday of
+   November. 15:25 is never in a transition hour, so the session date decides. *)
+let instant_1525_et session =
+  let d = days_of session in
+  let edt = d >= nth_sunday session.year 3 2 && d < nth_sunday session.year 11 1 in
+  (d * 86_400) + (((if edt then 19 else 20) * 3600) + (25 * 60))
+;;
+
+(* Problems with a decision's dates, in a fixed order; [at] is checked when given.
+   The window refusal covers any decision whose [prior_close, session] span meets
+   [2026-11-01, 2027-01-31): its rows would reflect or be received in the window. *)
+let decision_problems ~session ~prior_close at =
+  let ok_session = valid_date session
+  and ok_prior = valid_date prior_close in
+  let both = ok_session && ok_prior in
+  List.filter_map
+    (fun (bad, msg) -> if Lazy.force bad then Some (Lazy.force msg) else None)
+    [ lazy (not ok_session), lazy "session is not a calendar date"
+    ; lazy (not ok_prior), lazy "prior_close is not a calendar date"
+    ; ( lazy (both && compare_date prior_close session >= 0)
+      , lazy "prior_close is not before session" )
+    ; ( lazy
+          (both
+           && compare_date prior_close protected_end < 0
+           && compare_date session protected_start >= 0)
+      , lazy "session or prior close is in the protected window [2026-11-01, 2027-01-31)"
+      )
+    ; ( lazy (ok_session && session.year < 2007)
+      , lazy "daylight-saving rule before 2007 not implemented" )
+    ; ( lazy
+          (match at with
+           | Some t -> ok_session && session.year >= 2007 && t <> instant_1525_et session
+           | None -> false)
+      , lazy
+          (Printf.sprintf
+             "at=%d is not 15:25 ET on session (expected %d)"
+             (Option.get at)
+             (instant_1525_et session)) )
+    ]
+;;
+
+let decision_at_1525_et ~session ~prior_close =
+  match decision_problems ~session ~prior_close None with
+  | [] -> Ok { session; prior_close; at = instant_1525_et session }
+  | m :: _ -> Error m
+;;
+
 (* Issuer-specific meaning of each field (reconciliation section 3 and row 3).
    Ok means the amount is signed underlying exposure in USD. *)
 let field_status issuer field =
@@ -537,12 +612,9 @@ let check_adv_errors add advs adv_errors =
 let check ?(adv_errors = []) d funds advs =
   let issues = ref [] in
   let add i = issues := i :: !issues in
-  let ok_session = valid_date d.session
-  and ok_prior = valid_date d.prior_close in
-  if not ok_session then add (Invalid_decision "session is not a calendar date");
-  if not ok_prior then add (Invalid_decision "prior_close is not a calendar date");
-  if ok_session && ok_prior && compare_date d.prior_close d.session >= 0
-  then add (Invalid_decision "prior_close is not before session");
+  List.iter
+    (fun m -> add (Invalid_decision m))
+    (decision_problems ~session:d.session ~prior_close:d.prior_close (Some d.at));
   let tickers = counts (fun f -> f.f_ticker) funds in
   Hashtbl.iter (fun t n -> if n > 1 then add (Duplicate_ticker t)) tickers;
   List.iter

@@ -677,6 +677,100 @@ let test_dates () =
        (bad_decision { decision with session = { year = 2025; month = 13; day = 1 } }))
 ;;
 
+(* Leakage audit (PR 36): [at] must be 15:25 ET on [session], and no decision may
+   reach into the protected window. Window dates below are synthetic calendar
+   placeholders used only to test the refusal; no data is read. *)
+let test_decision_instant () =
+  let d y m dd = { year = y; month = m; day = dd } in
+  (* Independent civil-day count (Hinnant), so the expected instants do not
+     reuse the code under test. *)
+  let utc (s : date) hh mm =
+    let y = if s.month <= 2 then s.year - 1 else s.year in
+    let era = (if y >= 0 then y else y - 399) / 400 in
+    let yoe = y - (era * 400) in
+    let mp = (s.month + 9) mod 12 in
+    let doy = (((153 * mp) + 2) / 5) + s.day - 1 in
+    let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+    (((era * 146_097) + doe - 719_468) * 86_400) + (hh * 3600) + (mm * 60)
+  in
+  let built s p =
+    match decision_at_1525_et ~session:s ~prior_close:p with
+    | Ok x -> Some x.at
+    | Error _ -> None
+  in
+  expect
+    "decision_at_1525_et gives the fixture decision"
+    (decision_at_1525_et ~session ~prior_close = Ok decision);
+  expect
+    "15:25 ET across 2025 and 2026 DST changes (EDT 19:25Z, EST 20:25Z)"
+    (List.for_all
+       (fun (s, p, h) -> built s p = Some (utc s h 25))
+       [ d 2026 3 6, d 2026 3 5, 20
+       ; d 2026 3 9, d 2026 3 6, 19
+       ; d 2026 10 30, d 2026 10 29, 19
+       ; d 2025 10 31, d 2025 10 30, 19
+       ; d 2025 11 3, d 2025 10 31, 20
+       ; d 2025 3 7, d 2025 3 6, 20
+       ; d 2025 3 10, d 2025 3 7, 19
+       ]);
+  let decision_issues dec =
+    match check dec full_rows full_advs with
+    | Ok _ -> []
+    | Error is -> List.filter (fun i -> issue_code i = "invalid_decision") is
+  in
+  let late_by k = { decision with at = at + k } in
+  expect "decision at 15:25 ET is accepted" (decision_issues decision = []);
+  expect
+    "decision instant one day after its session is refused"
+    (List.map issue_to_tsv (decision_issues (late_by 86_400))
+     = [ Printf.sprintf
+           "invalid_decision\tdecision\tat=%d is not 15:25 ET on session (expected %d)"
+           (at + 86_400)
+           at
+       ]);
+  expect
+    "decision instant one second off is refused"
+    (decision_issues (late_by 1) <> [] && decision_issues (late_by (-1)) <> []);
+  (* The audit's case: a row received at 16:25 ET on the session day. *)
+  let late_row =
+    replace "MSFD" (fun r -> { r with received = Some (at + 3600) }) full_rows
+  in
+  expect
+    "a mis-dated decision cannot admit a row received after the real 15:25 ET"
+    (match check (late_by 86_400) late_row full_advs with
+     | Ok _ -> false
+     | Error is -> List.exists (fun i -> issue_code i = "invalid_decision") is);
+  expect
+    "sessions before 2007 are refused (DST rule not implemented)"
+    (built (d 2006 7 5) (d 2006 7 3) = None
+     && decision_issues { session = d 2006 7 5; prior_close = d 2006 7 3; at = 0 } <> []);
+  let refused s p = built s p = None in
+  let window_msg =
+    "invalid_decision\tdecision\tsession or prior close is in the protected window \
+     [2026-11-01, 2027-01-31)"
+  in
+  expect
+    "protected window: decisions touching [2026-11-01, 2027-01-31) are refused"
+    (refused (d 2026 11 16) (d 2026 11 13)
+     && refused (d 2026 11 2) (d 2026 10 30)
+     && refused (d 2027 2 1) (d 2027 1 29)
+     && refused (d 2027 2 1) (d 2026 10 30));
+  expect
+    "protected window: decisions just outside it are built"
+    (built (d 2026 10 30) (d 2026 10 29) <> None
+     && built (d 2027 2 1) (d 2027 1 31) <> None
+     && in_protected_window (d 2026 11 1)
+     && in_protected_window (d 2027 1 30)
+     && (not (in_protected_window (d 2026 10 31)))
+     && not (in_protected_window (d 2027 1 31)));
+  let inside =
+    { session = d 2026 11 16; prior_close = d 2026 11 13; at = utc (d 2026 11 16) 20 25 }
+  in
+  expect
+    "check refuses a decision in the protected window with a typed issue"
+    (List.mem window_msg (List.map issue_to_tsv (decision_issues inside)))
+;;
+
 let test_receipts () =
   only
     "receipt exactly at the decision is allowed"
@@ -785,6 +879,7 @@ let () =
   test_identity ();
   test_exposure ();
   test_dates ();
+  test_decision_instant ();
   test_receipts ();
   test_adv ();
   test_codes ();
