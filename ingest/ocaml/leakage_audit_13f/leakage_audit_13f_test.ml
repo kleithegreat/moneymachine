@@ -19,6 +19,10 @@ let check name ok =
     Printf.printf "FAIL %s\n" name)
 ;;
 
+let judgment name reproduced =
+  Printf.printf "%s %s\n" (if reproduced then "JUDGE" else "fixed") name
+;;
+
 let gap name reproduced =
   Printf.printf "%s %s\n" (if reproduced then "GAP  " else "fixed") name
 ;;
@@ -167,6 +171,36 @@ let () =
     "family_pairs/PR30: links documented after 2025-02-11 leave every decision up to it \
      unchanged"
     (List.filter (fun (d, _, _, _) -> d <= t2) (decisions late_links) = earlier)
+;;
+
+(* --- Filing-date handling after PR 23 5d9dd98 / PR 32 1deca6e ------------------------------------------------ *)
+
+(* A filing whose date reaches the protected window is refused whatever its spelling or its availability, and an
+   impossible date is never rolled into a day it doesn't name. A date-shaped impossible day that a rolling reader
+   would put in the window ("2026-10-32") is refused by Thirteenf_reconcile; Thirteenf_pairs only excludes it. *)
+let () =
+  let base = [ dis (sub ~manager:1 t1) P.Increase; dis (sub ~manager:2 t2) P.Increase ] in
+  let families =
+    P.families_known_since ~known_at:0 [ cik 1, "F1"; cik 2, "F2"; cik 3, "F3" ]
+  in
+  let with_date date = dis { (sub ~manager:3 t1) with T.filing_date = date } P.Increase in
+  let outcome date =
+    match P.build config ~families (base @ [ with_date date ]) with
+    | exception T.Fatal _ -> `Refused
+    | b -> `Built (List.map (fun (e : P.event) -> e.decided_at) b.events)
+  in
+  let without =
+    List.map (fun (e : P.event) -> e.decided_at) (P.build config ~families base).events
+  in
+  check "pairs: a 2026-11-16 filing date is refused" (outcome "2026-11-16" = `Refused);
+  check "pairs: a 16-NOV-2026 filing date is refused" (outcome "16-NOV-2026" = `Refused);
+  check
+    "pairs: an impossible 2025-02-30 filing date is not placed (no roll to 2025-03-02)"
+    (outcome "2025-02-30" = `Built without);
+  judgment
+    "pairs/PR23: a 2026-10-32 filing date (rolled, inside the window) is excluded, not \
+     refused as Thirteenf_reconcile refuses it"
+    (outcome "2026-10-32" <> `Refused)
 ;;
 
 (* --- Later filings and Thirteenf_pairs' own invariance -------------------------------------------------------- *)

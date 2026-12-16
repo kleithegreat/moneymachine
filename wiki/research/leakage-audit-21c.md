@@ -15,7 +15,7 @@ Every module that takes a decision, label, admission or match at a time was give
 
 ## Findings
 
-Status on 2026-12-16, on the heads merged into `duet/w21-leakage-audit`.
+Status on 2026-12-16, on the heads merged into `duet/w21-leakage-audit` (last: PR 18 840e9e8, 19 3f71a0f, 22 5edb8af, 23 5d9dd98, 27 633763f, 30 0384fcc, 32 1deca6e). The new filing-date handling in PRs 23 and 32 refuses protected dates in either spelling and never rolls an impossible date into a real day; the audit checks both.
 
 | # | Gap | Owning PR | Severity | Status |
 |---|-----|-----------|----------|--------|
@@ -25,6 +25,7 @@ Status on 2026-12-16, on the heads merged into `duet/w21-leakage-audit`.
 | 4 | One `Hl_flow_shock` detector fed two UTC days confirmed a trigger raised before midnight using the previous day's book. | 19 | Low | Fixed in PR 19 (4bd1997). |
 | 5 | Judgment: in `Ibit_quotes` a halt dated before a mark but documented as disseminated after it is ignored at that mark, so a fill is labelled during a halt, while the same halt with unknown availability refuses the mark. Not leakage, since using the halt would be; it is an executable-fill question. | 29 | Medium (specification) | Open specification question. |
 | 6 | Judgment: `Ibit_admit` breaks equal `decision_ms` ties by input order. | 24 | Info | Open specification question. |
+| 7 | Judgment: after the date-handling changes, `Thirteenf_pairs` excludes an impossible date-shaped filing date that a rolling reader would place in the protected window (`2026-10-32`) instead of refusing it, while `Thirteenf_reconcile` refuses it. Nothing reads the date, so it is not a leak; the two modules differ on refuse versus exclude. | 23 | Info | Open; found on PR 23 5d9dd98. |
 
 Each fixed finding keeps its `gap` line, which now prints `fixed`, and gains a `check` so a regression fails the suite.
 
