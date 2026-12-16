@@ -123,7 +123,9 @@ type issue =
   | Self_comparison of string
   | Duplicate_comparison of comparison
   | Contradictory_comparison of comparison
-  (** both [a above b] and [b above a] were selected *)
+  (** both [a above b] and [b above a] were selected; carries the pair in
+      canonical order, the smaller [(above, below)], whatever the contract
+      order *)
   | Blank_selector
   | Duplicate_position of string (** one underlying listed twice in a side *)
 
