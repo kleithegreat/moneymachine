@@ -123,9 +123,7 @@ let test_mean () =
          | Ok m -> finite_mean m
          | Error _ -> true
        in
-       (* Since the exact cluster SE (PR31 6202324), squares past max_float no longer
-          refuse the input: the float sd and MDE come back infinite in an Ok. *)
-       if z = -1e155 then known ~pr:"PR31 ibit-infer" name ok else check name ok)
+       check name ok)
     [ 1e150; -1e155; 1e300; Float.max_float ];
   let o = List.hd s in
   check
