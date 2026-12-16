@@ -30,6 +30,7 @@ let holding
       ?(id = "")
       ?(dating = As_of prior)
       ?(known = Some early)
+      ?(a0 = 1.)
       (e : F3_input.roster_entry)
   =
   let field : F3_input.swap_field =
@@ -47,7 +48,7 @@ let holding
         ; underlying = e.underlying
         ; lev = e.lev
         ; direct_equity = 0.
-        ; swaps = [ { field; amount = e.lev } ]
+        ; swaps = [ { field; amount = e.lev *. a0 } ]
         ; effective = session
         }
   }
@@ -399,6 +400,103 @@ let test_dst_visibility () =
   same "summer 19:30Z is after 15:25 EDT" (gaps (sel ~a ())) [ "missing\taum:NVDL\t" ]
 ;;
 
+(* Daily dollar volumes, each a multiple of 2^-20, whose exact mean is $1B but
+   whose float mean rounds below it (same construction as PR 18's
+   f3_input_test.ml; synthetic and adversarial). *)
+let adversarial_volumes n =
+  let q = ldexp 1. (-20) in
+  let base = 1_000_000_000 lsl 20 in
+  let to_float k = ldexp (float_of_int k) (-20) in
+  let s = ref 0.
+  and exact = ref 0
+  and acc = ref [] in
+  for _ = 1 to n - 1 do
+    let s_q = int_of_float (!s /. q) in
+    let ulp = int_of_float ((Float.succ (!s +. 1e9) -. (!s +. 1e9)) /. q) in
+    let d =
+      if ulp >= 4 then ((ulp / 2) - 1 - ((s_q + base) mod ulp) + ulp) mod ulp else 0
+    in
+    let v = base + d in
+    acc := to_float v :: !acc;
+    exact := !exact + v;
+    s := !s +. to_float v
+  done;
+  List.rev (to_float ((n * base) - !exact) :: !acc)
+;;
+
+let prev_day x =
+  if x.day > 1
+  then { x with day = x.day - 1 }
+  else if x.month > 1
+  then (
+    let m = x.month - 1 in
+    let last =
+      match m with
+      | 2 -> if x.year mod 4 = 0 then 29 else 28
+      | 4 | 6 | 9 | 11 -> 30
+      | _ -> 31
+    in
+    { x with month = m; day = last })
+  else { year = x.year - 1; month = 12; day = 31 }
+;;
+
+(* AAPL +40 bp against COIN -170 bp at $100M AUM is an exact tie when both
+   ADVs are exactly $1B. COIN's ADV is the mean of 1,000 adversarial days, so
+   its float is below $1B; the adapter must carry the mean's bound into
+   F3_input.check so the tie is not read as a strict pass. *)
+let test_adv_mean_near_tie () =
+  print_endline "ADV mean near-tie through the adapter";
+  let n = 1000 in
+  let w =
+    let rec back k x acc = if k = 0 then acc else back (k - 1) (prev_day x) (x :: acc) in
+    back n prior []
+  in
+  let coin = adversarial_volumes n in
+  let v =
+    List.concat_map
+      (fun u ->
+         if u = "COIN"
+         then
+           List.map2
+             (fun day x ->
+                vol
+                  ~body:(Value x)
+                  (Printf.sprintf "c-%04d-%02d-%02d" day.year day.month day.day)
+                  u
+                  day)
+             w
+             coin
+         else List.map (fun day -> vol ~body:(Value 1e9) "flat" u day) w)
+      F3_input.roster_underlyings
+  in
+  let h = List.map (fun e -> holding ~a0:1e8 e) roster in
+  let a = List.map (fun (r : aum_record) -> { r with body = Value 1e8 }) base_a in
+  let x = { F3_input.leg_underlying = "AAPL"; r_a = 0.; r_late = 0.004 }
+  and y = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = -0.017 }
+  and y' = { F3_input.leg_underlying = "COIN"; r_a = 0.; r_late = -0.0171 } in
+  match check decision ~adv_window:w ~holdings:h ~aum:a ~volume:v with
+  | Error f ->
+    failwith
+      ("unexpected: "
+       ^ String.concat "; " (List.map F3_input.issue_to_tsv f.check_issues)
+       ^ String.concat "; " (List.map gap_to_tsv f.gaps))
+  | Ok (c, s) ->
+    let g = List.assoc "COIN" s.adv_guarded in
+    expect "COIN float mean is below the exact $1B" (F3_input.dollar_adv c "COIN" < 1e9);
+    expect "mean bound covers the true error" (1e9 -. g.value <= g.err);
+    (match F3_input.check decision s.funds s.advs with
+     | Ok plain ->
+       expect
+         "control: without the bound the tie reads as strict"
+         (F3_input.rank_survives plain ~x ~y)
+     | Error _ -> failwith "FAIL plain check");
+    expect
+      "with the bound the tie is within the guard"
+      (F3_guard.sign (F3_input.rank_gap c ~x ~y) = Within_guard);
+    expect "the tie does not survive" (not (F3_input.rank_survives c ~x ~y));
+    expect "a clear separation still survives" (F3_input.rank_survives c ~x ~y:y')
+;;
+
 (* Deterministic generators for invariance checks. *)
 
 let pick st xs = List.nth xs (Random.State.int st (List.length xs))
@@ -520,6 +618,7 @@ let () =
   test_issues ();
   test_adv_mean ();
   test_dst_visibility ();
+  test_adv_mean_near_tie ();
   test_invariance ();
   print_endline "f3_pit: all tests passed"
 ;;

@@ -167,10 +167,9 @@ type selection =
     (** roster order, only funds with holdings and AUM selected *)
   ; advs : F3_input.adv_input list (** roster underlying order, only complete windows *)
   ; adv_guarded : (string * F3_guard.t) list
-    (** each ADV with the rounding bound of its mean over decimal inputs.
-        [.value] equals the [adv] passed on bit for bit. [F3_input.check]
-        re-wraps that float as one decimal input (err = u|x|), which can
-        understate this bound by the mean's accumulation. *)
+    (** each ADV as {!F3_guard.mean} of its daily volumes read as decimal
+        inputs; [.value] equals the [adv] passed on bit for bit. {!check}
+        passes [.err] to [F3_input.check] as that underlying's ADV error. *)
   ; provenance : provenance list
   ; gaps : gap list (** sorted by {!gap_to_tsv} *)
   ; issues : issue list (** sorted by {!issue_to_tsv} *)
@@ -194,8 +193,10 @@ type failure =
   ; check_issues : F3_input.issue list (** [F3_input.check] on the selection *)
   }
 
-(** {!select}, then [F3_input.check] on the rows it built. [Ok] only when
-    there are no gaps, no issues and no check issues. *)
+(** {!select}, then [F3_input.check] on the rows it built, with each ADV's
+    mean bound from [adv_guarded] as its [adv_errors] entry, so a near-tie
+    caused by averaging is not read as strict. [Ok] only when there are no
+    gaps, no issues and no check issues. *)
 val check
   :  F3_input.decision
   -> adv_window:date list
