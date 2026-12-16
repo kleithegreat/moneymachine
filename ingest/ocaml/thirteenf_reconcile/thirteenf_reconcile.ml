@@ -439,6 +439,7 @@ type input =
   ; managers : manager list
   ; issuers : (string * string) list
   ; family_at : P.families option
+  ; family_changes : int list option
   }
 
 type manager_reason =
@@ -507,6 +508,7 @@ type step =
   ; pairs_exclusions : int
   ; before_window : int
   ; no_crossing : int
+  ; raw_unreadable_dates : int
   ; report : P.report
   ; events : P.event list
   ; scores : stratum_score list
@@ -750,18 +752,11 @@ let embargo_day =
 (* The earliest instant of the embargo date in any zone: its UTC midnight less 14 hours (UTC+14). *)
 let embargo_utc = (embargo_day * 86400) - (14 * 3600)
 
-(* Where a lenient reader would put a date-shaped string, impossible days rolled forward. Used only to refuse:
-   2026-10-32 names no day, but a reader that rolls it lands inside the protected window. *)
-let rolled_day s =
-  try Scanf.sscanf s "%4d-%2d-%2d%!" (fun y m d -> Some (days_from_civil y m d)) with
-  | Scanf.Scan_failure _ | Failure _ | End_of_file -> None
-;;
-
 (* The rule Thirteenf_pairs applies to the filings it is given (it keeps that check private): the filing date as a
    parsed day, in any spelling {!Thirteenf.parse_date} reads, never compared as a string, and the availability
    against the embargo's earliest instant. Here it runs over every filing, including ones only the raw arm reads,
-   which Thirteenf_pairs never sees, and also refuses an impossible date that a rolling reader would put inside
-   the window. *)
+   which Thirteenf_pairs never sees. A filing date that names no real day is not a date: the filing is set aside
+   (as Thirteenf_pairs excludes it), never refused for it, though its availability is still checked. *)
 let refuse_protected (s : T.submission) =
   let reaches = function
     | Some dn -> dn >= embargo_day
@@ -769,7 +764,6 @@ let refuse_protected (s : T.submission) =
   in
   if
     reaches (Option.bind (T.parse_date s.filing_date) day_number)
-    || reaches (rolled_day s.filing_date)
     || s.availability.hi >= embargo_utc
   then
     raise
@@ -950,14 +944,14 @@ let run (input : input) c =
       used
   in
   (* A CIK is itself at every instant, so the identity lookup knows nothing early. *)
-  let families : P.families =
+  let families, family_changes =
     match c.families, input.family_at with
-    | Cik_is_family, _ -> fun ~known_at:_ cik -> P.Family cik
-    | Supplied_families, Some f -> f
+    | Cik_is_family, _ -> (fun ~known_at:_ cik -> P.Family cik), Some []
+    | Supplied_families, Some f -> f, input.family_changes
     | Supplied_families, None ->
       invalid_arg "Thirteenf_reconcile.run: supplied_families needs input.family_at"
   in
-  let built = P.build (pairs_config c pe) ~families adjusted_ds in
+  let built = P.build ?family_changes (pairs_config c pe) ~families adjusted_ds in
   (* Raw disclosures with a mapped CUSIP; their families are asked at each decision, as the adjusted side's. *)
   let raw_by_issuer =
     List.fold_left
@@ -1009,6 +1003,12 @@ let run (input : input) c =
   ; pairs_exclusions = List.length built.exclusions
   ; before_window = List.length built.before_window
   ; no_crossing = List.length built.no_crossing
+  ; raw_unreadable_dates =
+      List.length
+        (List.filter
+           (fun (d : P.disclosure) ->
+              d.issuer <> None && filing_day_label d.sub.filing_date = None)
+           raw_ds)
   ; report
   ; events = built.events
   ; scores =
@@ -1212,6 +1212,7 @@ let step_to_json ?published s =
      ; "pairs_exclusions", `Int s.pairs_exclusions
      ; "before_window", `Int s.before_window
      ; "no_crossing", `Int s.no_crossing
+     ; "raw_unreadable_dates", `Int s.raw_unreadable_dates
      ; "pairs", P.report_to_json s.report
      ; "events", `List (List.map P.event_to_json s.events)
      ; ( "scores"
