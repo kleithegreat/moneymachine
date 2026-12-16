@@ -17,3 +17,20 @@
  (modules thirteenf_family_test)
  (deps mm13ffamily.exe)
  (libraries thirteenf thirteenf_family support unix yojson))
+
+; Thirteenf_pairs' as-of family lookup from the graph (thirteenf_family_pairs.mli).
+
+(library
+ (name thirteenf_family_pairs)
+ (modules thirteenf_family_pairs)
+ (libraries thirteenf_family thirteenf_pairs))
+
+(test
+ (name thirteenf_family_pairs_test)
+ (modules thirteenf_family_pairs_test)
+ (libraries
+  thirteenf
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_pairs
+  support))
