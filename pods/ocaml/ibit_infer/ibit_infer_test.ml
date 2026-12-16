@@ -177,6 +177,64 @@ let () =
       | _ -> false)
 ;;
 
+(* Numerics audit D7: every day and week holds {0.1, 0.3}, so each cluster's deviations
+   cancel exactly and the clustered SE is zero. Float sums leave a ~6e-17 residue that
+   used to read as a positive SE and a finite N_eff. *)
+let d7 =
+  List.concat_map
+    (fun w ->
+       List.concat_map
+         (fun dd ->
+            let day = monday + (7 * w) + dd in
+            let era = if w mod 2 = 0 then Fast else Slow in
+            [ ob ~era 0.1 day; ob ~era 0.3 day ])
+         [ 0; 1 ])
+    (List.init 30 Fun.id)
+;;
+
+let () =
+  (match mean_inference d7 with
+   | Error (Degenerate_se _) -> ()
+   | Error f -> check ("D7 mean: " ^ failure_to_string f) false
+   | Ok m -> check (Printf.sprintf "D7 mean accepted with SE %g" m.se_star) false);
+  (match
+     structural_regression
+       (List.map
+          (fun o -> { d = o.z; dx = [||]; pday = o.day; pweek = o.week; pera = o.era })
+          d7)
+   with
+   | Error (Degenerate_se _) -> ()
+   | Error f -> check ("D7 regression: " ^ failure_to_string f) false
+   | Ok r ->
+     check (Printf.sprintf "D7 regression accepted with SE %g" r.reg_week.se) false);
+  (* Cluster means equal across sides: buy-minus-sell SE is zero too. *)
+  (match
+     difference_inference ~a:d7 ~b:(List.map (fun o -> { o with z = o.z +. 1. }) d7)
+   with
+   | Error (Degenerate_se _) -> ()
+   | Error f -> check ("D7 difference: " ^ failure_to_string f) false
+   | Ok r ->
+     check (Printf.sprintf "D7 difference accepted with SE %g" r.diff_day.se) false);
+  (* A tiny but genuine SE is still measured. *)
+  let nudged =
+    List.mapi (fun i o -> if i = 0 then { o with z = o.z +. 1e-9 } else o) d7
+  in
+  check "tiny genuine SE kept" (Result.is_ok (mean_inference nudged))
+;;
+
+(* d exactly linear in one control: residuals are rounding noise. *)
+let () =
+  let ps =
+    List.init 40 (fun i ->
+      let x = float (i mod 7) -. 3.25 in
+      pr (0.5 +. (0.1 *. x)) [| x |] (monday + (7 * (i / 5)) + (i mod 5)))
+  in
+  match structural_regression ps with
+  | Error (Degenerate_se _) -> ()
+  | Error f -> check ("exact fit: " ^ failure_to_string f) false
+  | Ok r -> check (Printf.sprintf "exact fit accepted with SE %g" r.reg_week.se) false
+;;
+
 (* --- Wrong-sign difference -------------------------------------------------- *)
 
 let () =
@@ -623,7 +681,39 @@ let () =
     "holm caps at 1"
     (match holm [ "x", 0.6; "y", 0.7 ] with
      | [ (_, _, a); (_, _, b) ] -> a = 1. && b = 1.
-     | _ -> false)
+     | _ -> false);
+  (* PR 43 adversarial repro: one NaN made every adjusted p NaN. A refused p is
+     unmeasurable, counts in m = 3 and ranks last, so a gets 3 * 0.01 and c gets
+     max(0.03, 2 * 0.03), exactly as with b's p set to 1. *)
+  let bad = [ "a", 0.01; "b", nan; "c", 0.03 ] in
+  (match holm_checked bad with
+   | [ ("a", _, Some a); ("b", _, None); ("c", _, Some c) ] ->
+     close "holm with NaN: a" a 0.03;
+     close "holm with NaN: c" c 0.06
+   | _ -> check "holm with NaN flags only b" false);
+  List.iter2
+    (fun (_, _, x) (_, _, y) -> close "refused p adjusts like p = 1" x y)
+    (List.filter (fun (n, _, _) -> n <> "b") (holm bad))
+    (List.filter (fun (n, _, _) -> n <> "b") (holm [ "a", 0.01; "b", 1.; "c", 0.03 ]));
+  check
+    "holm never rejects a refused p"
+    (List.for_all (fun (n, _, a) -> n <> "b" || a = 1.) (holm bad));
+  let odd =
+    [ "n", -0.5; "i", infinity; "j", neg_infinity; "o", 1.5; "v", 0.04; "z", 0. ]
+  in
+  check "holm_invalid lists every refused p" (holm_invalid odd = [ "n"; "i"; "j"; "o" ]);
+  check "boundary p-values 0 and 1 are valid" (holm_invalid [ "z", 0.; "u", 1. ] = []);
+  check
+    "every valid adjusted p is finite and in [0, 1]"
+    (List.for_all
+       (fun (_, _, a) ->
+          match a with
+          | None -> true
+          | Some a -> Float.is_finite a && a >= 0. && a <= 1.)
+       (holm_checked odd));
+  check
+    "all refused gives all None"
+    (List.for_all (fun (_, _, a) -> a = None) (holm_checked [ "x", nan; "y", nan ]))
 ;;
 
 let () =

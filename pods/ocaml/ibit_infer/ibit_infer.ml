@@ -341,20 +341,40 @@ type mean_inference =
 let sum a = Array.fold_left ( +. ) 0. a
 
 (* 10.2: SE^2 = G/(G-1) sum_g U_g^2 / N^2, with U_g = sum_{i in g} (z_i - mean). *)
-let mean_cluster ~level z mean keys =
-  let n = float (Array.length z) in
+(* Cluster sums of squares are taken in exact rationals over the inputs' binary values:
+   in floats, clusters whose deviations cancel exactly leave a rounding residue that
+   reads as a small positive SE (numerics audit D7). [contrib] holds each observation's
+   exact contribution to its cluster sum. *)
+let exact_cluster_var ~level ~estimate ~scale keys (contrib : Q.t array) =
   let gs = groups keys in
   let g = Array.length gs in
   let ss =
     Array.fold_left
       (fun acc (_, is) ->
-         let u = Array.fold_left (fun a i -> a +. (z.(i) -. mean)) 0. is in
-         acc +. (u *. u))
-      0.
+         let u = Array.fold_left (fun a i -> Q.add a contrib.(i)) Q.zero is in
+         Q.add acc (Q.mul u u))
+      Q.zero
       gs
   in
-  let var = if g < 2 then 0. else float g /. float (g - 1) *. ss /. (n *. n) in
-  cluster_of ~level ~estimate:mean ~g ~var
+  if g < 2
+  then Error (Too_few_clusters (level, g))
+  else if Q.sign ss = 0
+  then Error (Degenerate_se (level ^ "-cluster SE is exactly zero"))
+  else (
+    let var = Q.to_float (Q.mul (Q.of_ints g (g - 1)) (Q.mul scale ss)) in
+    cluster_of ~level ~estimate ~g ~var)
+;;
+
+let mean_cluster ~level z mean keys =
+  let n = Array.length z in
+  let zq = Array.map Q.of_float z in
+  let mq = Q.div (Array.fold_left Q.add Q.zero zq) (Q.of_int n) in
+  exact_cluster_var
+    ~level
+    ~estimate:mean
+    ~scale:(Q.of_ints 1 (n * n))
+    keys
+    (Array.map (fun x -> Q.sub x mq) zq)
 ;;
 
 let mean_inference (os : obs list) =
@@ -443,20 +463,26 @@ let difference_inference ~a ~b =
     List.map (fun (o : obs) -> o, (o.z -. ma) /. float n_a) a'
     @ List.map (fun (o : obs) -> o, -.(o.z -. mb) /. float n_b) b'
   in
+  let exact_mean l =
+    Q.div
+      (List.fold_left (fun s (o : obs) -> Q.add s (Q.of_float o.z)) Q.zero l)
+      (Q.of_int (List.length l))
+  in
+  let qa = exact_mean a'
+  and qb = exact_mean b' in
+  let exact =
+    Array.of_list
+      (List.map (fun (o : obs) -> Q.div (Q.sub (Q.of_float o.z) qa) (Q.of_int n_a)) a'
+       @ List.map (fun (o : obs) -> Q.div (Q.sub qb (Q.of_float o.z)) (Q.of_int n_b)) b')
+  in
   let level name key =
     let c = Array.of_list contrib in
-    let gs = groups (Array.map (fun (o, _) -> key o) c) in
-    let g = Array.length gs in
-    let ss =
-      Array.fold_left
-        (fun acc (_, is) ->
-           let u = Array.fold_left (fun s i -> s +. snd c.(i)) 0. is in
-           acc +. (u *. u))
-        0.
-        gs
-    in
-    let var = if g < 2 then 0. else float g /. float (g - 1) *. ss in
-    cluster_of ~level:name ~estimate:theta ~g ~var
+    exact_cluster_var
+      ~level:name
+      ~estimate:theta
+      ~scale:Q.one
+      (Array.map (fun (o, _) -> key o) c)
+      exact
   in
   let* diff_day = level "day" (fun (o : obs) -> o.day) in
   let* diff_week = level "week" (fun (o : obs) -> o.week) in
@@ -675,19 +701,28 @@ let factor ~intercept (a : pair array) k =
 ;;
 
 (* CR1 intercept variance from per-cluster sums of a_i u_i. *)
+(* Rounding floor for a float sum of [n] terms: 16 n eps times the sum of magnitudes. *)
+let rounding_floor n mag = 16. *. float n *. epsilon_float *. mag
+
+(* CR1 intercept variance, or [None] when every cluster sum of a_i u_i is within its
+   rounding floor: the clusters cancel and the SE is zero in exact arithmetic (D7). *)
 let cr1 ~rows ~cols ~gs ~(w : float array) ~(u : float array) =
   let g = Array.length gs in
-  let s =
+  let s, floor =
     Array.fold_left
-      (fun acc (_, is) ->
+      (fun (acc, fl) (_, is) ->
          let t = Array.fold_left (fun t i -> t +. (w.(i) *. u.(i))) 0. is in
-         acc +. (t *. t))
-      0.
+         let mag = Array.fold_left (fun m i -> m +. Float.abs (w.(i) *. u.(i))) 0. is in
+         let b = rounding_floor rows mag in
+         acc +. (t *. t), fl +. (b *. b))
+      (0., 0.)
       gs
   in
   if g < 2 || rows <= cols
-  then Float.nan
-  else float g /. float (g - 1) *. (float (rows - 1) /. float (rows - cols)) *. s
+  then Some Float.nan
+  else if s <= floor
+  then None
+  else Some (float g /. float (g - 1) *. (float (rows - 1) /. float (rows - cols)) *. s)
 ;;
 
 let fit_full (ps : pair list) =
@@ -714,14 +749,21 @@ let structural_regression ps =
   let resid_sd =
     sqrt (Array.fold_left (fun s x -> s +. (x *. x)) 0. u /. float (ds.rows - ds.cols))
   in
+  let norm v = sqrt (Array.fold_left (fun s x -> s +. (x *. x)) 0. v) in
+  let* () =
+    if norm u <= rounding_floor ds.rows (norm y)
+    then Error (Degenerate_se "residuals are rounding noise: d is exactly fitted")
+    else Ok ()
+  in
   let level name key =
     let gs = groups (Array.map key a) in
-    let var = cr1 ~rows:ds.rows ~cols:ds.cols ~gs ~w:ds.intercept_weights ~u in
-    cluster_of
-      ~level:name
-      ~estimate:beta
-      ~g:(Array.length gs)
-      ~var:(if Float.is_nan var then 0. else var)
+    let g = Array.length gs in
+    match cr1 ~rows:ds.rows ~cols:ds.cols ~gs ~w:ds.intercept_weights ~u with
+    | None when g >= 2 ->
+      Error (Degenerate_se (name ^ "-cluster sums cancel to rounding: SE is zero"))
+    | None -> cluster_of ~level:name ~estimate:beta ~g ~var:0.
+    | Some var ->
+      cluster_of ~level:name ~estimate:beta ~g ~var:(if Float.is_nan var then 0. else var)
   in
   let* reg_day = level "day" (fun p -> p.pday) in
   let* reg_week = level "week" (fun p -> p.pweek) in
@@ -892,7 +934,7 @@ let wild_bootstrap ?(seed = parent_seed) ?(reps = replications) ps =
         (Array.make (Array.length wgs) 1.)
     in
     let u = full.resid ystar in
-    let var = cr1 ~rows ~cols ~gs:wgs ~w:iw ~u in
+    let var = Option.value ~default:0. (cr1 ~rows ~cols ~gs:wgs ~w:iw ~u) in
     let se = sqrt var in
     if finite se && se > 0. then b /. se else Float.nan
   in
@@ -1104,17 +1146,32 @@ let concentration_gate name (os : obs list) =
   all [ slow_r; week_r ]
 ;;
 
-let holm ps =
+let valid_p p = Float.is_finite p && p >= 0. && p <= 1.
+
+let holm_checked ps =
   let a = Array.of_list (List.mapi (fun i (name, p) -> i, name, p) ps) in
   let m = Array.length a in
+  (* Refused p-values sort after every valid one (polymorphic [compare] would put NaN
+     first and the running max would carry it to every hypothesis). *)
+  let key p = if valid_p p then 0, p else 1, 0. in
   let sorted = Array.copy a in
-  Array.stable_sort (fun (_, _, p) (_, _, q) -> compare p q) sorted;
-  let adj = Array.make m 0. in
+  Array.stable_sort (fun (_, _, p) (_, _, q) -> compare (key p) (key q)) sorted;
+  let adj = Array.make m None in
   let run = ref 0. in
   Array.iteri
     (fun j (i, _, p) ->
-       run := Float.max !run (Float.min 1. (float (m - j) *. p));
-       adj.(i) <- !run)
+       if valid_p p
+       then (
+         run := Float.max !run (Float.min 1. (float (m - j) *. p));
+         adj.(i) <- Some !run))
     sorted;
   Array.to_list (Array.map (fun (i, name, p) -> name, p, adj.(i)) a)
+;;
+
+let holm_invalid ps =
+  List.filter_map (fun (name, p) -> if valid_p p then None else Some name) ps
+;;
+
+let holm ps =
+  List.map (fun (name, p, a) -> name, p, Option.value ~default:1. a) (holm_checked ps)
 ;;
