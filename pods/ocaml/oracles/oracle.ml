@@ -136,6 +136,7 @@ type dcounts =
   ; mutable expired : int (** stale first check, no check by u + 16 s, or day end *)
   ; mutable cross_day_prior : int (** fresh prior book with event time on another day *)
   ; mutable cross_day_check : int (** fresh check book with event time on another day *)
+  ; mutable labelled_at : int list (** known times of retained checks, latest first *)
   ; mutable shocks : int
   ; mutable conflict : bool (** a tid seen with two contents or event times *)
   ; mutable trigger_list : (int * bool) list
@@ -251,6 +252,7 @@ let detect ?(policy = Registered) records =
     ; expired = 0
     ; cross_day_prior = 0
     ; cross_day_check = 0
+    ; labelled_at = []
     ; shocks = 0
     ; conflict = false
     ; trigger_list = []
@@ -338,7 +340,8 @@ let detect ?(policy = Registered) records =
                in
                ended p (if depleted then "S" else "R");
                c.shocks <- c.shocks + 1;
-               last_shock := Some k))
+               last_shock := Some k;
+               c.labelled_at <- k :: c.labelled_at))
            else (
              let opp, same =
                if p.pup then depth b.asks, depth b.bids else depth b.bids, depth b.asks
@@ -361,6 +364,7 @@ let detect ?(policy = Registered) records =
                c.shocks <- c.shocks + 1;
                ended p "S";
                last_shock := Some k;
+               c.labelled_at <- k :: c.labelled_at;
                shocks
                := { decision = k
                   ; trigger = p.pu

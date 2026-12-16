@@ -352,8 +352,11 @@ let sharpen st recs =
          if k mod O.day_ms < 600_000 then Some (k - (k mod O.day_ms)) else None)
       ordered
   in
+  (* One uniform draw picks the edge, so each kept a share large enough for the
+     self-test's boundary mutants. *)
+  let x = range st 0 99 in
   match c.trigger_list, shocks with
-  | _ when midnight <> None && chance st 0.3 ->
+  | _ when x < 12 && midnight <> None ->
     (* UTC-midnight edge: a thin-ask book dated up to 5 s before midnight and known just
        after it, then a large buy 60 s after its known time (1 ms either side). *)
     let m = Option.get midnight in
@@ -380,7 +383,53 @@ let sharpen st recs =
           ; tid = 9_999_997
           }
       ]
-  | _ when chance st 0.15 ->
+  | _ when x < 24 && (snd (O.detect ~policy:O.Shadow recs)).labelled_at <> [] ->
+    (* Shadow cooldown edge: a sweep exactly 60 s after a shadow label's check, or 1 ms
+       either side. *)
+    let ds = (snd (O.detect ~policy:O.Shadow recs)).labelled_at in
+    let d = List.nth ds (Random.State.int st (List.length ds)) in
+    let t = d + 60_000 + pick st [| -1; 0; 0; 1 |] in
+    let thin = Array.init 5 (fun k -> 70_000. +. float k, 1. /. 32.) in
+    let deep = Array.init 5 (fun k -> 69_999. -. float k, 8.) in
+    let r = t - 60_000 in
+    recs
+    @ [ O.Book { b_event = r; b_receipt = Some r; bids = deep; asks = thin }
+      ; O.Trade
+          { t_event = t
+          ; t_receipt = Some t
+          ; px = 65_000.
+          ; sz = 64.
+          ; buy = true
+          ; tid = 9_999_995
+          }
+      ]
+  | _ when x < 32 ->
+    (* Prior-age edge: a thin-ask book whose age at the flow reference is exactly the
+       6 s limit, or 1 ms either side. *)
+    let e = first_known + range st 120_000 600_000 in
+    let r = e + pick st [| 0; 1_000 |] in
+    let t = e + 66_000 + pick st [| -1; 0; 0; 1 |] in
+    let thin = Array.init 5 (fun k -> 70_000. +. float k, 1. /. 32.) in
+    let deep = Array.init 5 (fun k -> 69_999. -. float k, 8.) in
+    List.filter
+      (function
+        | O.Book _ as x ->
+          (match known_of x with
+           | Some kx -> not (kx >= r && kx <= t)
+           | None -> true)
+        | _ -> true)
+      recs
+    @ [ O.Book { b_event = e; b_receipt = Some r; bids = deep; asks = thin }
+      ; O.Trade
+          { t_event = t
+          ; t_receipt = Some t
+          ; px = 65_000.
+          ; sz = 64.
+          ; buy = true
+          ; tid = 9_999_996
+          }
+      ]
+  | _ when x < 44 ->
     (* Warm-up edge: a new first record (a thin-ask book) and a large buy exactly
        60 s later, or 1 ms either side. *)
     let a = first_known - range st 1 5_000 in
@@ -397,14 +446,17 @@ let sharpen st recs =
          ; tid = 9_999_998
          }
     :: recs
-  | (_ :: _ as trig), _ when chance st 0.6 ->
+  | (_ :: _ as trig), _ when x < 90 ->
     let u, up = List.nth trig (Random.State.int st (List.length trig)) in
     (match prior u with
      | None -> recs
      | Some b0 ->
        let k = u + pick st [| 9_999; 10_000; 10_001; 15_999; 16_000; 16_001 |] in
        let age = pick st [| 0; 5_999; 6_000; 6_001 |] in
-       let scale f = Array.map (fun (p, s) -> p, s *. f) in
+       (* Scaled sizes as their exact decimal, so 0.8 is exactly 4/5 on the decimals. *)
+       let scale f =
+         Array.map (fun (p, s) -> p, float_of_string (Printf.sprintf "%.6f" (s *. f)))
+       in
        let f = pick st [| 0.8; 0.5; 1.0 |] in
        let bids, asks =
          if up
@@ -3141,9 +3193,9 @@ let () =
         ; "prior_age", run_detector, 300
         ; "warm", run_detector, 300
         ; "reset", run_detector, 300
-        ; "binary_depth", run_detector, 300
-        ; "shadow_label", run_replay, 40
-        ; "shadow_cd", run_replay, 40
+        ; "binary_depth", run_detector, 600
+        ; "shadow_label", run_replay, 120
+        ; "shadow_cd", run_replay, 120
         ; "block", run_admit, 300
         ; "share", run_support, 300
         ; "j", run_support, 300
