@@ -238,32 +238,27 @@ let test_damage () =
     check "no accepted edit carries an invalid input or a dirty tree" (!invalid = 0)
 ;;
 
-(* Section counts are written as plain decimals; [int_of_string] also reads [0x], [0b],
-   [0o], [0u], [+] and [_] forms, so an edited count can carry a different text for the
-   same manifest. Digests are unaffected (they are computed from rows), so this is about
-   [parse] being the exact inverse of [render], not about change detection. *)
+(* Section counts are written as plain decimals. [int_of_string] also reads [0x], [0b],
+   [0o], [0u], [+], [_] and leading-zero forms, which must be refused so that no two texts
+   parse to the same manifest (fixed in PR 38 d2fa8cc). *)
 let test_counts () =
   let st = rng "manifest-counts" in
   match make_ok (code0 st) [] (List.map (fun k -> k, [ [ "x" ] ]) caller_kinds) with
   | None -> check "count fixture builds" false
   | Some m ->
     let text = Mf.render m in
-    let variants = [ "0x1"; "0b1"; "0o1"; "0u1"; "+1"; "1_"; "01" ] in
-    let accepted =
-      List.filter
-        (fun v ->
-           let edited =
-             String.concat
-               "\n"
-               (List.map
-                  (fun l -> if l = "section Config 1" then "section Config " ^ v else l)
-                  (String.split_on_char '\n' text))
-           in
-           Result.is_ok (Mf.parse edited))
-        variants
+    let header = "section " ^ Mf.kind_name Mf.Config ^ " " in
+    let edit v =
+      String.concat
+        "\n"
+        (List.map
+           (fun l -> if l = header ^ "1" then header ^ v else l)
+           (String.split_on_char '\n' text))
     in
-    known
-      ~pr:"PR38"
+    let variants = [ "0x1"; "0b1"; "0o1"; "0u1"; "+1"; "1_"; "01" ] in
+    check "the count edit reaches the config header" (edit "2" <> text);
+    let accepted = List.filter (fun v -> Result.is_ok (Mf.parse (edit v))) variants in
+    check
       ("row counts must be plain decimals; also accepted: " ^ String.concat " " accepted)
       (accepted = [])
 ;;
@@ -350,16 +345,16 @@ let test_hostile_identity () =
     "bad revisions, raw-path or malformed targets and dirty trees are refused"
     (List.for_all (fun c -> Result.is_error (Mf.make c [] g)) bad_code);
   let odd_targets =
-    [ ".#mm\tpods"; ".#mm\npods"; ".#mm\rpods"; ".#\000"; ".#mm\\pods" ]
+    [ ".#mm\tpods"; ".#mm\npods"; ".#mm\rpods"; ".#\000"; ".#mm\\pods"; ".#mm\195\169" ]
   in
   let accepted =
     List.filter
       (fun t -> Result.is_ok (Mf.make { c with Mf.target = t } [] g))
       odd_targets
   in
-  known
-    ~pr:"PR38"
-    ("targets with control characters or backslashes are refused; accepted: "
+  check
+    ("targets with control characters, backslashes or non-ASCII bytes are refused; \
+      accepted: "
      ^ String.concat " " (List.map String.escaped accepted))
     (accepted = []);
   let sections =
