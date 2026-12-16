@@ -843,6 +843,8 @@ type dtally =
   ; mutable not_aligned : int
   ; mutable no_check_book : int
   ; mutable pending_at_end : int
+  ; mutable cross_day_prior : int
+  ; mutable cross_day_check : int
   ; mutable shocks : int
   ; mutable groups : int
   ; mutable dup_tid : int
@@ -953,6 +955,7 @@ type check_result =
   | Refilled
   | Not_aligned
   | Stale_check
+  | Cross_day_check
   | No_book_by_deadline
   | Cancelled_by_conflict
   | Open_at_end
@@ -1003,6 +1006,8 @@ let detector ?(reuse = []) cfg =
       ; not_aligned = 0
       ; no_check_book = 0
       ; pending_at_end = 0
+      ; cross_day_prior = 0
+      ; cross_day_check = 0
       ; shocks = 0
       ; groups = 0
       ; dup_tid = 0
@@ -1049,6 +1054,14 @@ let evict_hist d p =
   done
 ;;
 
+(* A book belongs to trigger [u]'s UTC day only if both its event and known times do. The
+   detector itself never resets at midnight (see the mli); this guard only removes
+   confirmations, so behaviour within one day is unchanged. *)
+let same_utc_day s u =
+  let day t = floor_div t day_ms in
+  day s.s_event = day u && day s.s_known = day u
+;;
+
 let prior d p =
   if Fifo.length d.hist = 0
   then None
@@ -1083,6 +1096,8 @@ let maybe_trigger d k =
     match prior d (k - c.window_ms) with
     | _ when k < d.ambiguous_until -> d.t.ambiguous <- d.t.ambiguous + 1
     | None -> d.t.stale_prior <- d.t.stale_prior + 1
+    | Some pr when not (same_utc_day pr k) ->
+      d.t.cross_day_prior <- d.t.cross_day_prior + 1
     | Some pr ->
       let opp = if sign > 0 then pr.ask_usd else pr.bid_usd in
       let ratio = Float.abs d.flow_sum /. opp in
@@ -1106,7 +1121,12 @@ let resolve d k s =
   match d.pending with
   | Some p when k >= p.p_trigger + c.refill_ms ->
     d.pending <- None;
-    if k - s.s_event > c.stale_ms
+    if not (same_utc_day s p.p_trigger)
+    then (
+      d.t.cross_day_check <- d.t.cross_day_check + 1;
+      note d p ~check:s Cross_day_check;
+      None)
+    else if k - s.s_event > c.stale_ms
     then (
       d.t.no_check_book <- d.t.no_check_book + 1;
       note d p ~check:s Stale_check;
