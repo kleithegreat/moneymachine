@@ -177,10 +177,18 @@ let test_grid_symmetry () =
        tapes)
 ;;
 
-(* Label: R exactly when 5 opp_now >= 4 opp_prior in real arithmetic, decided with
-   neighbours of 0.8 x prior in the last bit and checked against exact rationals. *)
+(* Label: R exactly when 5 depth(opp_now) >= 4 depth(opp_prior) on the exchange's decimals
+   (PR 33 2472f89, PR 19's rule). Books are drawn as cent prices and thousandth sizes, so
+   each float reads back as its decimal and the oracle is integer arithmetic; the now
+   side is the prior with every size times 4/5 (exactly 0.80), then one thousandth more
+   or less on one level. Float sums of these decimals are not exact. *)
 let test_label () =
   let st = rng "match-label" in
+  let lv p s =
+    { M.lpx = float_of_string (Printf.sprintf "%d.%02d" (p / 100) (p mod 100))
+    ; lsz = float_of_string (Printf.sprintf "%d.%03d" (s / 1000) (s mod 1000))
+    }
+  in
   let s0 =
     { M.sid = 0
     ; u = 0
@@ -188,32 +196,36 @@ let test_label () =
     ; ssign = A.Up
     ; flow_usd = 3e6
     ; ratio = 20.
-    ; opp_prior = 1.
-    ; opp_now = 1.
+    ; opp_prior = [| lv 100 1000 |]
+    ; opp_now = [| lv 100 1000 |]
     ; fresh = true
     ; aligned = true
     }
   in
-  let exact prior now =
-    Q.geq (Q.mul (Q.of_int 5) (Q.of_float now)) (Q.mul (Q.of_int 4) (Q.of_float prior))
-  in
+  let depth ls = List.fold_left (fun a (p, s) -> a + (p * s)) 0 ls in
   check
-    "6000 last-bit neighbours of 0.8 x prior label as exact rationals decide"
+    "2000 decimal books at and one thousandth around 0.80 label as exact integers decide"
     (List.for_all
        (fun _ ->
+          let n = 1 + Random.State.int st 5 in
           let prior =
-            Float.ldexp (0.5 +. Random.State.float st 0.5) (Random.State.int st 60 - 10)
+            List.init n (fun _ ->
+              1 + Random.State.int st 10_000_000, 5 * (1 + Random.State.int st 200_000))
           in
-          let c = 0.8 *. prior in
+          let at = List.map (fun (p, s) -> p, s * 4 / 5) prior in
+          let k = Random.State.int st n in
+          let bump d = List.mapi (fun i (p, s) -> if i = k then p, s + d else p, s) at in
           List.for_all
             (fun now ->
-               let l = M.label { s0 with opp_prior = prior; opp_now = now } in
-               l = M.Replenished = exact prior now)
-            [ Float.pred c; c; Float.succ c ])
+               let arr l = Array.of_list (List.map (fun (p, s) -> lv p s) l) in
+               let l = M.label { s0 with opp_prior = arr prior; opp_now = arr now } in
+               l = M.Replenished = (5 * depth now >= 4 * depth prior))
+            (List.filter (List.for_all (fun (_, s) -> s >= 0)) [ bump (-1); at; bump 1 ]))
        (List.init 2_000 Fun.id));
   check
     "prior 5, now 4: exactly 0.80 is Replenished"
-    (M.label { s0 with opp_prior = 5.; opp_now = 4. } = M.Replenished)
+    (M.label { s0 with opp_prior = [| lv 100 5000 |]; opp_now = [| lv 100 4000 |] }
+     = M.Replenished)
 ;;
 
 let () =
