@@ -181,7 +181,21 @@ type report =
   ; max_buffered : int (** largest number of records held awaiting release *)
   ; signals : signal list
   ; validity : (unit, issue list) result
+  ; registered_levels :
+      (int, Hl_flow_shock.level array * Hl_flow_shock.level array) Hashtbl.t
+  ; shadow_levels : (int, Hl_flow_shock.level array * Hl_flow_shock.level array) Hashtbl.t
+    (** per checked trigger [u] of each trace: the prior and check books' opposite-side
+        levels, best first, as parsed; read them with {!check_levels} *)
   }
+
+(** [check_levels r ~shadow u]: the opposite-side levels (prior, check) behind the check of
+    trigger [u] in the shadow or registered trace, for an exact decimal label downstream.
+    [None] when that trigger had no check. *)
+val check_levels
+  :  report
+  -> shadow:bool
+  -> int
+  -> (Hl_flow_shock.level array * Hl_flow_shock.level array) option
 
 (** {1 Replay} *)
 
