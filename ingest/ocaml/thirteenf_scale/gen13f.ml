@@ -4,7 +4,8 @@
           [--clean] [--crlf] [--bom] [--amendment-overflow]
    gen13f --out DIR --amendment-chain N
 
-   Writes DIR/submissions.tsv, DIR/holdings.tsv and DIR/splits.tsv and prints the line counts as JSON. *)
+   Writes DIR/submissions.tsv, DIR/holdings.tsv and DIR/splits.tsv and prints the line counts as JSON. Refuses,
+   exiting 2 before writing anything, if any of them exists. *)
 
 let () =
   let c = ref Synth13f.default
@@ -41,11 +42,17 @@ let () =
   then (
     prerr_endline "gen13f: --out is required";
     exit 2);
-  if !chain > 0
-  then (
-    Synth13f.write_amendment_chain !chain !out;
-    Printf.printf "{\"submission_lines\": %d, \"holding_lines\": %d}\n" !chain !chain)
-  else (
-    let ns, nh = Synth13f.write_files ~crlf:!crlf ~bom:!bom !c !out in
-    Printf.printf "{\"submission_lines\": %d, \"holding_lines\": %d}\n" ns nh)
+  let ns, nh =
+    try
+      if !chain > 0
+      then (
+        Synth13f.write_amendment_chain !chain !out;
+        !chain, !chain)
+      else Synth13f.write_files ~crlf:!crlf ~bom:!bom !c !out
+    with
+    | Sys_error msg ->
+      prerr_endline ("gen13f: " ^ msg);
+      exit 2
+  in
+  Printf.printf "{\"submission_lines\": %d, \"holding_lines\": %d}\n" ns nh
 ;;

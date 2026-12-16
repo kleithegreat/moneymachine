@@ -12,6 +12,7 @@ Synthetic scale, streaming and equivalence checks for the 13F ingest in `ingest/
 
 ## Generator
 
+- Use a fresh output directory. Both generator modes refuse to overwrite existing extracts.
 - One accession group at a time from a SplitMix64 stream seeded per manager and quarter, with integer-only size draws, so the bytes depend on the seed and options alone. `next_group` keeps one group in memory.
 - Manager sizes are heavy-tailed (most filings small, a few thousand rows, capped by `--max-rows`). Positions walk a CUSIP universe of `--cusips` entries.
 - With anomalies on (the default), it plants every holding flag and every exclusion reason `mm13f` emits: amendments (restatement, new holdings, blank type, repeated number, same second as the original), notices with stray rows, second originals, verbatim and conflicting submission rows, unknown accessions, bad dates and orders, availability ties, malformed and placeholder CUSIPs, duplicate rows, keys and ids, identity conflicts, class variants and splits. `--clean` turns them all off.

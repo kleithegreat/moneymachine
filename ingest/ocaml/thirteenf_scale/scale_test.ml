@@ -441,5 +441,49 @@ let () =
        (peak small)
        (rows small))
     (peak large <= (1.5 *. peak small) +. 8.);
+  (* --- The generator never overwrites: one existing name refuses the whole write, library and CLI. ---------- *)
+  let refuses name existing write =
+    let d = tmp_dir () in
+    let p n = Filename.concat d n in
+    write_file (p existing) "real data\n";
+    let raised =
+      match write d with
+      | _ -> false
+      | exception Sys_error _ -> true
+    in
+    expect (name ^ ": raises Sys_error") raised;
+    expect (name ^ ": existing file untouched") (read_file (p existing) = "real data\n");
+    expect
+      (name ^ ": nothing else written")
+      (List.for_all
+         (fun n -> n = existing || not (Sys.file_exists (p n)))
+         [ "submissions.tsv"; "holdings.tsv"; "splits.tsv" ])
+  in
+  let small_cfg = { g1 with managers = 2; quarters = 1 } in
+  refuses "write_files" "holdings.tsv" (fun d ->
+    ignore (Synth13f.write_files small_cfg d));
+  refuses "write_files" "splits.tsv" (fun d -> ignore (Synth13f.write_files small_cfg d));
+  refuses "write_amendment_chain" "submissions.tsv" (Synth13f.write_amendment_chain 10);
+  refuses "write_amendment_chain" "splits.tsv" (Synth13f.write_amendment_chain 10);
+  let d = tmp_dir () in
+  write_file (Filename.concat d "splits.tsv") "real data\n";
+  let gen args =
+    Sys.command
+      (Filename.quote_command
+         "./gen13f.exe"
+         ~stdout:Filename.null
+         ~stderr:Filename.null
+         ([ "--out"; d ] @ args))
+  in
+  expect
+    "gen13f: exits 2 on an existing file"
+    (gen [ "--managers"; "2"; "--quarters"; "1" ] = 2);
+  expect
+    "gen13f --amendment-chain: exits 2 on an existing file"
+    (gen [ "--amendment-chain"; "10" ] = 2);
+  expect
+    "gen13f: existing file untouched, nothing else written"
+    (read_file (Filename.concat d "splits.tsv") = "real data\n"
+     && not (Sys.file_exists (Filename.concat d "submissions.tsv")));
   finish ()
 ;;

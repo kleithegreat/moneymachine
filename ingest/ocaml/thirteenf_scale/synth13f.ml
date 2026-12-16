@@ -716,38 +716,72 @@ let source header side cfg =
 let submission_source cfg = source submission_header fst cfg
 let holding_source cfg = source holding_header snd cfg
 
+(* Creates submissions.tsv, holdings.tsv and splits.tsv under [dir] exclusively and runs [f] on their channels,
+   closing them whatever happens. Raises [Sys_error] before writing anything if any of the names exists; files
+   this call created before a failed open are removed. *)
+let with_new_files dir f =
+  let paths =
+    List.map (Filename.concat dir) [ "submissions.tsv"; "holdings.tsv"; "splits.tsv" ]
+  in
+  List.iter
+    (fun p ->
+       if Sys.file_exists p then raise (Sys_error (p ^ ": exists; refusing to overwrite")))
+    paths;
+  let rec open_all acc = function
+    | [] -> List.rev acc
+    | p :: tl ->
+      (match
+         Out_channel.open_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o666 p
+       with
+       | oc -> open_all ((p, oc) :: acc) tl
+       | exception e ->
+         List.iter
+           (fun (p, oc) ->
+              Out_channel.close_noerr oc;
+              try Sys.remove p with
+              | Sys_error _ -> ())
+           acc;
+         raise e)
+  in
+  match List.map snd (open_all [] paths) with
+  | [ os; oh; ox ] as ocs ->
+    Fun.protect
+      ~finally:(fun () -> List.iter Out_channel.close_noerr ocs)
+      (fun () ->
+         let r = f os oh ox in
+         List.iter Out_channel.close ocs;
+         r)
+  | _ -> assert false
+;;
+
 let write_files ?(crlf = false) ?(bom = false) cfg dir =
   let eol = if crlf then "\r\n" else "\n" in
-  let open_ name header =
-    let oc = Out_channel.open_bin (Filename.concat dir name) in
-    if bom then Out_channel.output_string oc "\xEF\xBB\xBF";
-    Out_channel.output_string oc (header ^ eol);
-    oc
-  in
   let line oc l =
     Out_channel.output_string oc l;
     Out_channel.output_string oc eol
   in
-  let os = open_ "submissions.tsv" submission_header
-  and oh = open_ "holdings.tsv" holding_header
-  and ox = open_ "splits.tsv" split_header in
-  let t = create cfg in
-  let ns = ref 0
-  and nh = ref 0 in
-  let rec loop () =
-    match next_group t with
-    | None -> ()
-    | Some (s, h) ->
-      List.iter (line os) s;
-      List.iter (line oh) h;
-      ns := !ns + List.length s;
-      nh := !nh + List.length h;
-      loop ()
-  in
-  loop ();
-  List.iter (line ox) (split_lines cfg);
-  List.iter Out_channel.close [ os; oh; ox ];
-  !ns, !nh
+  with_new_files dir (fun os oh ox ->
+    List.iter
+      (fun (oc, header) ->
+         if bom then Out_channel.output_string oc "\xEF\xBB\xBF";
+         line oc header)
+      [ os, submission_header; oh, holding_header; ox, split_header ];
+    let t = create cfg in
+    let ns = ref 0
+    and nh = ref 0 in
+    let rec loop () =
+      match next_group t with
+      | None -> ()
+      | Some (s, h) ->
+        List.iter (line os) s;
+        List.iter (line oh) h;
+        ns := !ns + List.length s;
+        nh := !nh + List.length h;
+        loop ()
+    in
+    loop ();
+    List.iter (line ox) (split_lines cfg);
+    !ns, !nh)
 ;;
 
 (* --- One long amendment chain ------------------------------------------------------------------------- *)
@@ -788,11 +822,9 @@ let amendment_chain_line i =
 let write_amendment_chain n dir =
   if n < 1 || chain_day (n - 1) > last_day
   then invalid_arg "Synth13f.write_amendment_chain: n out of range";
-  let write name header lines =
-    Out_channel.with_open_bin (Filename.concat dir name) (fun oc ->
-      List.iter (fun l -> Out_channel.output_string oc (l ^ "\n")) (header :: lines))
+  let write oc header lines =
+    List.iter (fun l -> Out_channel.output_string oc (l ^ "\n")) (header :: lines)
   in
-  write "submissions.tsv" submission_header (List.init n amendment_chain_line);
   let holding i =
     Printf.sprintf
       "9100000000-21-%06d\t%d\t%s\t%s\t%s\t100\tSH\t\tSOLE\t\t"
@@ -802,6 +834,8 @@ let write_amendment_chain n dir =
       (class_of 0)
       (cusip_of 0)
   in
-  write "holdings.tsv" holding_header (List.init n holding);
-  write "splits.tsv" split_header []
+  with_new_files dir (fun os oh ox ->
+    write os submission_header (List.init n amendment_chain_line);
+    write oh holding_header (List.init n holding);
+    write ox split_header [])
 ;;

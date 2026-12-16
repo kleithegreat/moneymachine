@@ -49,12 +49,14 @@ val holding_source : config -> unit -> string option
 
 (** Writes [submissions.tsv], [holdings.tsv] and [splits.tsv] under [dir], one line at a time. [crlf] ends lines
     with CR LF and [bom] puts a UTF-8 byte-order mark before each header. Returns (submission lines, holding
-    lines), headers excluded. *)
+    lines), headers excluded. The files are created exclusively: if any of the three exists, raises [Sys_error]
+    before writing anything. *)
 val write_files : ?crlf:bool -> ?bom:bool -> config -> string -> int * int
 
 (** Writes one manager's [n] filings for one report period, one holdings row each, and an empty split file: an
     original every 400 filings, the rest restatements numbered 1 to 997 and repeating, 25 filings a day, a fifth
     at the same 16:00:00, one in 1,000 dated by filing date only and the rest at distinct seconds. It
     exercises the checks that compare a manager's filings for one period with each other. [n] is at most about
-    53,000 so that every date stays before the protected window. *)
+    53,000 so that every date stays before the protected window. Creates the files exclusively, as
+    {!write_files} does. *)
 val write_amendment_chain : int -> string -> unit
