@@ -95,8 +95,13 @@ let x = "XXXXXXXX"
 let y = "YYYYYYYY"
 let z = "ZZZZZZZZ"
 
+(* Synthetic families, all taken as known from the start of 2025, before any instant asked. *)
 let input ?(families = []) managers =
-  { R.period_end = pe; managers; issuers; family_labels = families }
+  { R.period_end = pe
+  ; managers
+  ; issuers
+  ; family_at = Some (P.families_known_since ~known_at:(et "2025-01-01" 0) families)
+  }
 ;;
 
 (* Every dimension at a frozen or first-listed variant: departs from nothing. *)
@@ -676,6 +681,60 @@ let test_raw_arm () =
     (st.s_timing = P.Filing_day_only && st.b.abstain = 1 && st.a.correct = 1)
 ;;
 
+(* --- Families as known at each decision ----------------------------------------------------------------------- *)
+
+(* Managers 29 and 21 increase X on April 2 and 3, 22 on April 4, 23 on April 6. Linked as one family, they cross
+   on April 4; separate, on April 3. A link first known on April 5 must leave the April 3 decision alone, on both
+   arms: a single time-free map holding it would move the decision (the leakage audit's case). *)
+let test_families_as_known () =
+  let ms =
+    [ mgr ~cik:29 ~day:2 (pos x (Some "100") (Some "200") :: filler 29)
+    ; mgr ~cik:21 ~day:3 (pos x (Some "100") (Some "200") :: filler 21)
+    ; mgr ~cik:22 ~day:4 (pos x (Some "100") (Some "85") :: filler ~cur:"500" 22)
+    ; mgr ~cik:23 ~day:6 (pos x (Some "100") (Some "200") :: filler 23)
+    ]
+  in
+  let sup = { base with families = R.Supplied_families } in
+  let own = List.map (fun n -> n, Printf.sprintf "F%d" n) [ 21; 22; 23; 29 ] in
+  let linked = fam [ 21, "F1"; 29, "F1"; 22, "F22"; 23, "F23" ] in
+  let learned = et "2025-04-05" 0 in
+  let late_link : P.families =
+    fun ~known_at cik ->
+    match List.assoc_opt cik linked with
+    | Some l when known_at >= learned -> P.Family l
+    | _ -> P.Family ("own-" ^ cik)
+  in
+  let decided_at (s : R.step) = List.map (fun (e : P.event) -> e.decided_at) s.events in
+  let separate = R.run (input ~families:(fam own) ms) sup in
+  let merged = R.run (input ~families:linked ms) sup in
+  let late = R.run { (input ms) with family_at = Some late_link } sup in
+  expect
+    "separate families cross on April 3"
+    (decided_at separate = [ et "2025-04-03" 10 ]);
+  expect "linked families cross on April 4" (decided_at merged = [ et "2025-04-04" 10 ]);
+  expect
+    "a link learned after the decision moves nothing"
+    (decided_at late = decided_at separate);
+  let st (s : R.step) = List.hd s.report.strata in
+  expect
+    "nor raw breadth, which counts two families up at the decision"
+    ((st late).b = (st separate).b && (st late).b.correct = 1);
+  expect
+    "events carry their families and filing day"
+    (match late.events with
+     | [ e ] ->
+       e.filing_day = "2025-04-03"
+       && List.map (fun (f : P.family_vote) -> f.f_ciks) e.families
+          = [ [ "0000000021" ]; [ "0000000029" ] ]
+     | _ -> false);
+  invalid "supplied families need a lookup" (fun () ->
+    R.run { (input ms) with family_at = None } sup);
+  expect
+    "CIK families need none"
+    (R.run { (input ms) with family_at = None } base |> ignore;
+     true)
+;;
+
 (* The ratio rule's down threshold is 9/10 of the median, not 10/11: with a median of 0.8, 0.725 is 0.90625 of
    it (between the two) and 0.72 is exactly 0.9. *)
 let test_ratio_down () =
@@ -742,7 +801,7 @@ let test_validation () =
   in
   invalid "prior period not before current" (fun () -> R.run (input [ late ]) base);
   let embargoed =
-    { R.period_end = "2026-09-30"; managers = []; issuers = []; family_labels = [] }
+    { R.period_end = "2026-09-30"; managers = []; issuers = []; family_at = None }
   in
   expect
     "a window reaching the protected period is refused"
@@ -762,6 +821,7 @@ let () =
   test_path ();
   test_later_filings ();
   test_raw_arm ();
+  test_families_as_known ();
   test_ratio_down ();
   test_strata ();
   test_validation ();
