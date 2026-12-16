@@ -429,6 +429,60 @@ let () =
      && (expiries Registered c).cross_day_check = 1)
 ;;
 
+(* PR 43: a fills block filed just before midnight and retransmitted in the next date's
+   hour-0 file (same event time and tids) is one trade, not two. *)
+let () =
+  let m = at (fast_day + 1) 0 0 0 in
+  let tid = next_tid () in
+  let first = fills ~k:(m - 300) ~e:(m - 900) [ "B", 1., tid, 100_000. ] in
+  let retx =
+    ( { kind = Fills; date = fast_day + 1; hour = 0 }
+    , snd (fills ~k:(m + 400) ~e:(m - 900) [ "B", 1., tid, 100_000. ]) )
+  in
+  let warm = book ~e:(m - 5_000) ~k:(m - 4_000) ~bid:1. ~ask:1. () in
+  let trades r = List.fold_left (fun a (d : day) -> a + d.dtally.trades) 0 r.days in
+  let one = run_batch [ warm; first ] in
+  let both = run_batch [ warm; first; retx ] in
+  check
+    "midnight retransmission: counted once, as with the first copy alone"
+    (valid both && trades both = trades one && trades one = 1 && both.tally.dup_tid = 1);
+  check
+    "midnight retransmission: streaming equals batch"
+    (run_stream [ warm; first; retx ] = both)
+;;
+
+(* PR 19's print rules: the window flow is an exact sum, so offsetting $1e22 prints in the
+   burst's own block cancel and leave exactly $3.2M; a print whose value overflows is
+   refused (zero or negative prices are already rejected by the parser as malformed). *)
+let () =
+  let u = u_slow in
+  let huge =
+    fills
+      ~k:u
+      ~e:(u - 30)
+      [ "B", 1e17, next_tid (), 100_000.
+      ; "B", 32., next_tid (), 100_000.
+      ; "A", 1e17, next_tid (), 100_000.
+      ]
+  in
+  let items = List.mapi (fun i x -> if i = 2 then huge else x) (episode u) in
+  let r = run_batch items in
+  check
+    "exact flow: offsetting $1e22 prints cancel, the shock's flow is exactly $3.2M"
+    (valid r
+     && n_signals r = 1
+     && Float.equal (List.hd r.signals).shock.H.signed_usd 3_200_000.);
+  let bad = fills ~k:(u + 20_000) ~e:(u + 19_970) [ "B", 1e200, next_tid (), 1e200 ] in
+  let r = run_batch (episode u @ [ bad ]) in
+  let bt = List.fold_left (fun a (d : day) -> a + d.dtally.bad_trade) 0 r.days in
+  let tt =
+    List.fold_left (fun a (d : day) -> a + d.registered_tally.bad_trade) 0 r.days
+  in
+  check
+    "bad print: an overflowing fill is refused by the detector and the trace alike"
+    (valid r && n_signals r = 1 && bt = 1 && tt = 1)
+;;
+
 (* ---- UTC midnight reset and final flush ---- *)
 
 let () =
@@ -484,24 +538,24 @@ let () =
 
 (* Exact depths: asks 99,998..100,002 at size 1 are $500,000; at 79,998..80,002 they are
    $400,000, exactly 0.80 of it in floating point; 79,997..80,001 is $399,995. *)
-let shadow_episode u ask0 =
+let shadow_episode ?(sz = 1.) ?(btc = 85.) u ask0 =
   let prior =
     book_line
       ~e:(u - 65_000)
       ~k:(u - 61_000)
       (ladder 99_997. (-1.) 10.)
-      (ladder 99_998. 1. 1.)
+      (ladder 99_998. 1. sz)
   in
   let chk =
     book_line
       ~e:(u + 10_500)
       ~k:(u + 11_000)
       (ladder (ask0 -. 1.) (-1.) 10.)
-      (ladder ask0 1. 1.)
+      (ladder ask0 1. sz)
   in
   [ book ~e:(u - 120_000) ~k:(u - 119_950) ~bid:1. ~ask:1. ()
   ; prior
-  ; fills ~k:u ~e:(u - 30) [ "B", 85., next_tid (), 100_000. ]
+  ; fills ~k:u ~e:(u - 30) [ "B", btc, next_tid (), 100_000. ]
   ; chk
   ]
 ;;
@@ -527,6 +581,27 @@ let () =
   check
     "shadow: just below 0.80 is S in both"
     (outcomes (shadow r) = [ Event S ] && n_signals r = 1)
+;;
+
+(* Decimal 0.80 that float sums put a hair below the bound: at size 2.3 the prior's asks
+   are $1,150,000 and the check's $920,000 in decimals, but the check sums to
+   919,999.99999999988 < 0.80 x 1,150,000. Like PR 19, both traces treat it as on the
+   bound: refilled, and R in the shadow. *)
+let () =
+  let fold a =
+    List.fold_left (fun acc (px, sz) -> acc +. (px *. sz)) 0. (ladder a 1. 2.3)
+  in
+  check
+    "exactness: at size 2.3 the decimal 0.80 check sums below 0.80 x prior"
+    (fold 79_998. < 0.80 *. fold 99_998.);
+  let u = at slow_day 18 0 0 in
+  let r = run_batch (shadow_episode ~sz:2.3 ~btc:200. u 79_998.) in
+  check
+    "shadow: decimal 0.80 within float rounding is refilled and R, detector agrees"
+    (valid r
+     && outcomes (triggers r) = [ Refilled ]
+     && outcomes (shadow r) = [ Event R ]
+     && n_signals r = 0)
 ;;
 
 let () =
