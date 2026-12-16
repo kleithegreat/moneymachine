@@ -609,6 +609,41 @@ let families_at g ~known_at ?(valid_at = known_at) ciks =
     (sorted_uniq ciks)
 ;;
 
+type label =
+  | Label of string
+  | Unlabeled of family
+
+(* Keeps only the last instant's snapshot and its per-component families: a later instant replaces it, so an
+   earlier instant asked afterwards is recomputed from its own facts, never answered from a later snapshot. *)
+let label_lookup g =
+  let last = ref None in
+  fun ~known_at cik ->
+    if not (is_cik cik)
+    then invalid_arg "Thirteenf_family.label_lookup: CIK is not ten digits";
+    let s, by_root =
+      match !last with
+      | Some (t, s, by_root) when t = known_at -> s, by_root
+      | _ ->
+        let s = snapshot g ~known_at ~valid_at:known_at in
+        let by_root = Hashtbl.create 64 in
+        last := Some (known_at, s, by_root);
+        s, by_root
+    in
+    let r = s.root cik in
+    let f =
+      match Hashtbl.find_opt by_root r with
+      | Some f -> f
+      | None ->
+        let f = family_of s cik in
+        Hashtbl.replace by_root r f;
+        f
+    in
+    match f with
+    | Assigned a -> Label a.label
+    | Ambiguous x -> Unlabeled (Ambiguous { x with partial = { x.partial with cik } })
+    | Invalid _ -> Unlabeled f
+;;
+
 let labels_at g ~known_at ?valid_at ciks =
   List.fold_right
     (fun (c, f) (ok, other) ->
