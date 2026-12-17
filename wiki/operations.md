@@ -175,21 +175,25 @@ The desktop RTX 3080 (10 GiB) is available for batched embeddings, reranking, an
 
 ## Local Space & Reference Restore
 
-The desktop root filesystem (458 GiB total) sits near the [20% capacity alarm](cluster.md#capacity-guard) (~94 GiB free as of Dec 13, 2026). Never delete original recordings. Verify that desktop notifications are visible before starting large jobs (`nix run .#diskguard -- --test-alarm`).
+The desktop root filesystem (458 GiB total) had 199 GiB free after Stage 6 cleanup on Dec 16, 2026 (EST). Never delete original recordings. Verify that desktop [capacity alarms](cluster.md#capacity-guard) are visible before starting large jobs (`nix run .#diskguard -- --test-alarm`).
 
 - **Hyperliquid archive:** `prodesk7:/home/kevin/terabox_upload/` holds 63.04 GiB in split tar files (`fills_by_block` and `raw` seven parts each, `snapshots` four) plus `hl-archive-meta.tar.zst`. [All 19 checksums passed on December 15](../audit/context/2026-12-15-wave18-local.md#relocated-archive-integrity). Preserve all files and `SHA256SUMS`; recheck with `ionice -c 3 nice -n 19 sha256sum --strict -c SHA256SUMS` there before use. No independent cloud backup established. [IBIT access scope](research/sources.md#live-edge-source-gates).
-- **Stage 6 (`data/stage6/c64-reference` and `c64-reference-mpfr`):** These two frozen synthetic reference runs (12,480 `.zst` files, 47.06 GiB) have distinct numerical semantics, `SHA256SUMS` hashes beginning `1d5456ed` and `975cfa6f`, and 6,516 repeated files (21.59 GiB duplicate content). Avoid in-place hard links across them because their write permissions differ.
+- **Stage 6:** The frozen synthetic runs `c64-reference` and `c64-reference-mpfr` are [archived](#reference-restore). Restore before replay. They have distinct numerical semantics and permissions; avoid hard links between them.
 - **Scratch:** `data/preview`, `data/crossmachine` and empty `data/tmp*` directories are candidates for cleanup under the [December 15 plan](../audit/decisions.md). Preserve `data/holdout`, `data/databento`, live recordings and ledgers.
 - **Secondary candidate (`data/` derived Parquet tables):** 3,379 pre-November 2026 derived book snapshots account for 14.35 GiB. Keep them until offline rebuild from eligible raw hours preserves hours, values, and artifact hashes.
 
 ### Reference restore
 
-`/mnt/shared/moneymachine-c64-wave8` on `/dev/sda3` holds the 25.52 GiB deduplicated SquashFS archive `c64.sqfs` (18,778 files, 7,192 duplicates), the original `source-stat.tsv`, and their `SHA256SUMS` ([restore evidence](../audit/context/2026-12-12-c64-restore.md)). The [reader probe](../audit/context/2026-12-13-c64-reader.md) passed on one item per market. [B4 Part 1](../audit/context/2026-12-15-kernel2-desktop-checks.md) subsequently passed on all non-window streams.
+Under `/mnt/shared/moneymachine/` on `/dev/sda3`:
 
-**Keep the original trees and `restore-a`/`restore-b`.** The v2 seal, both reference checks, strict checksums of `c64.sqfs` and `source-stat.tsv`, and [Kernel2 Part 2](research/confirmation-wall/b4-v2-reference.md#desktop-service) passed on 2026-12-15. Verify an independent backup before retiring originals; both restores share the archive's device.
+- `c64-wave8/` holds the 25.52 GiB deduplicated SquashFS archive `c64.sqfs` (18,778 files, 7,192 duplicates), the original `source-stat.tsv`, and their `SHA256SUMS` ([restore evidence](../audit/context/2026-12-12-c64-restore.md)). The [reader probe](../audit/context/2026-12-13-c64-reader.md) passed on one item per market. [B4 Part 1](../audit/context/2026-12-15-kernel2-desktop-checks.md) subsequently passed on all non-window streams.
+- `c64-reference-v2/` holds the separate 23.59 GiB sealed v2 reference. It is **not** in the Wave 8 archive.
+- `run-records/` holds the [generator and replay logs](research/confirmation-wall/b4-v2-reference.md#desktop-service) and the original launcher for provenance only.
+
+**Keep both archive copies.** `prodesk7:/home/kevin/moneymachine-c64-wave8/` holds the independent backup of all three files. After [Kernel2 Part 2](research/confirmation-wall/b4-v2-reference.md#desktop-service) passed and both copies passed strict SHA-256 checks, the two `data/stage6` trees and `restore-a`/`restore-b` were retired on Dec 16, 2026 (EST).
 
 Restore and verification procedure on a separate device:
-1. Verify `SHA256SUMS` on `c64.sqfs` and extract `c64-reference` and `c64-reference-mpfr` separately under `restore-a` and `restore-b`, then run `sha256sum --quiet --check --strict SHA256SUMS` in each tree.
+1. Check `c64.sqfs` and `source-stat.tsv` against the [recorded digests](../audit/context/2026-12-12-c64-restore.md). Extract `c64-reference` and `c64-reference-mpfr` separately under `restore-a` and `restore-b`. Check each tree's `SHA256SUMS` against its recorded digest, then run `sha256sum --quiet --check --strict SHA256SUMS` in each tree.
 2. Compare the complete path sets against `source-stat.tsv` (path, type, octal mode, numeric `owner:group`, fractional Unix `mtime`, size), resolving only beneath each restore root.
 3. Replay saved modes (`Unix.chmod`) and exact decimal mtimes (`touch -cmh --date=@SECONDS` without float rounding, since SquashFS stores whole seconds and unprivileged extraction strips group-write bits).
-4. Verify zero differences against the originals with `rsync -anric --modify-window=-1 --delete SOURCE/ RESTORE/` (keep `-n` dry-run).
+4. Recheck all restored metadata against `source-stat.tsv`. Use the restored paths in place of the original `data/stage6` paths.
