@@ -1,5 +1,5 @@
 # The live workloads' boundaries (wiki/cluster.md), closed-world. Takes parsed manifests keyed by workload name; returns true
-# only if exactly the six are present and each, less its type-checked free fields, equals its form; otherwise throws one
+# only if exactly the declared workloads are present and each, less its type-checked free fields, equals its form; otherwise throws one
 # "<name>: <violation>" line each. Mounts are judged by the claim their volume resolves to, never by name. The form and claims
 # table are independent of ops/workloads.nix by design.
 { lib }:
@@ -7,17 +7,14 @@ manifests:
 let
   inherit (builtins) isAttrs isList isString isInt isFloat isBool toJSON attrNames length elemAt head filter concatMap match elem;
 
-  names = [ "sources" "datalayer" "ws" "vault" "mirror" "mirror-verify" ];
-
-  recording = { hl = false; sources = false; datalayer = false; thesis = false; agent = false; };
+  names = attrNames table;
   # claims each workload may mount; true where it may mount the claim writable
   table = {
     sources = { sources = true; };
     datalayer = { datalayer = true; };
     ws = { ws = true; };
     vault = { ws = true; };
-    mirror = recording // { thesis = true; agent = true; mirror = true; };
-    "mirror-verify" = recording // { mirror = false; };
+    mirror = { hl = false; sources = false; datalayer = false; thesis = true; agent = true; mirror = true; };
   };
 
   emptyDir = n: { name = n; emptyDir = { sizeLimit = "2Gi"; }; };
@@ -84,12 +81,11 @@ let
         else if kind == "CronJob" then [ "spec" "jobTemplate" "spec" "template" "spec" ]
         else null;
     in
-    if kind != (if elem name [ "mirror" "mirror-verify" "vault" ] then "CronJob" else "StatefulSet")
+    if kind != (if elem name [ "mirror" "vault" ] then "CronJob" else "StatefulSet")
     then [ "unexpected controller kind ${toJSON kind}" ] else
     let
       p = getPath m pp;
       cron = length pp > 3;
-      mv = name == "mirror-verify";
       labels = { app = name; };
       csRaw = get p "containers";
       volsRaw = get p "volumes";
@@ -136,8 +132,7 @@ let
       free =
         [ (pp ++ [ "volumes" ]) (pp ++ [ "terminationGracePeriodSeconds" ]) ]
         ++ map (k: pp ++ [ "containers" 0 k ]) [ "image" "command" "resources" "workingDir" "volumeMounts" ]
-        ++ lib.optionals cron [ [ "spec" "schedule" ] [ "spec" "successfulJobsHistoryLimit" ] ]
-        ++ lib.optionals mv [ (pp ++ [ "activeDeadlineSeconds" ]) [ "spec" "jobTemplate" "spec" "activeDeadlineSeconds" ] ];
+        ++ lib.optionals cron [ [ "spec" "schedule" ] [ "spec" "successfulJobsHistoryLimit" ] ];
 
       formViolations = same (builtins.foldl' delPath m free) form "manifest";
 
@@ -204,15 +199,9 @@ let
           else same mt { name = mn; mountPath = "/${str mn}"; } what)
         mounts;
 
-      invalidDeadline = d: d != null && (!isInt d || d < 1200);
-      mvViolations = lib.optionals mv (
-        lib.optional (isNumber grace && grace < 600) "grace period under 600 s"
-        ++ map (d: "activeDeadlineSeconds ${str d} must be an integer >= 1200")
-          (filter invalidDeadline [ (get p "activeDeadlineSeconds") (getPath m [ "spec" "jobTemplate" "spec" "activeDeadlineSeconds" ]) ])
-      );
     in
     formViolations ++ containerViolations ++ cronViolations ++ graceViolations ++ volumesShape
-    ++ dupViolations ++ volViolations ++ mountViolations ++ mvViolations;
+    ++ dupViolations ++ volViolations ++ mountViolations;
 
   unexpected = map (n: "${n}: not a workload (expected exactly ${lib.concatStringsSep ", " names})")
     (filter (n: !(elem n names)) (attrNames manifests));

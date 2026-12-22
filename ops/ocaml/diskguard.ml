@@ -47,16 +47,31 @@ let () =
          ~alarms:[ "SYNTHETIC TEST: filesystem at 19% available" ]
          ~log:prerr_endline
          ~notify:send);
+  let verified = ref None in
   let data = ref "data"
   and mirror = ref "/srv/moneymachine/mirror" in
   Arg.parse
     [ "--data", Arg.Set_string data, "PATH this PC's data directory (default data)"
+    ; ( "--verified"
+      , Arg.String (fun path -> verified := Some path)
+      , "PATH last successful local verification stamp" )
     ; ( "--mirror"
       , Arg.Set_string mirror
       , "PATH mirror directory (default /srv/moneymachine/mirror)" )
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
-    "diskguard [--data PATH] [--mirror PATH]";
+    "diskguard [--data PATH] [--mirror PATH] [--verified PATH]";
+  let verification =
+    match !verified with
+    | None -> []
+    | Some path ->
+      let stamp =
+        match Unix.lstat path with
+        | { st_kind = Unix.S_REG; st_mtime; _ } -> Some st_mtime
+        | _ | (exception Unix.Unix_error _) -> None
+      in
+      Capacity.verification_problems ~now:(Unix.gettimeofday ()) stamp
+  in
   let alarms =
     Capacity.check
       ~measure
@@ -66,5 +81,5 @@ let () =
       ~data:!data
       ~mirror:!mirror
   in
-  exit (Capacity.run ~alarms ~log:prerr_endline ~notify:send)
+  exit (Capacity.run ~alarms:(verification @ alarms) ~log:prerr_endline ~notify:send)
 ;;

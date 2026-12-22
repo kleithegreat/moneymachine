@@ -19,9 +19,17 @@ type sample =
 type statvfs = int64 * int64 * int64 * int64
 
 let max_age_s = 30. *. 60.
-let title = "moneymachine: recording capacity alarm"
+let title = "moneymachine: recording health alarm"
 let timeout_s = 10
-let advice = "Add capacity or remove only regenerable data; never delete recordings."
+let advice = "Check the affected service or filesystem; never delete recordings."
+
+let verification_problems ~now = function
+  | Some t when t <= now && now -. t <= 26. *. 3600. -> []
+  | _ ->
+    [ "No recent successful desktop mirror verification (missing, future or older than \
+       26 hours). Check mm-mirror-verify.service."
+    ]
+;;
 
 let counter name ~free ~total =
   if

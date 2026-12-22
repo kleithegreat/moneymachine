@@ -62,7 +62,7 @@ let faults_bin =
 let scratch = Unix.realpath (Filename.temp_dir "mm-mirror-test." "")
 let () = at_exit (fun () -> rm_rf scratch)
 
-let spawn_mirror args =
+let spawn_mirror ?(bin = mirror_bin) args =
   let out_file = Filename.temp_file ~temp_dir:scratch "stdout." ".log" in
   let err_file = Filename.temp_file ~temp_dir:scratch "stderr." ".log" in
   let out_fd =
@@ -78,8 +78,8 @@ let spawn_mirror args =
       0o600
   in
   let null = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-  let argv = Array.of_list (mirror_bin :: args) in
-  let pid = Unix.create_process mirror_bin argv null out_fd err_fd in
+  let argv = Array.of_list (bin :: args) in
+  let pid = Unix.create_process bin argv null out_fd err_fd in
   Unix.close out_fd;
   Unix.close err_fd;
   Unix.close null;
@@ -212,7 +212,7 @@ let test_initial_and_append () =
     exec_ok db "INSERT INTO runs VALUES (10)");
   let c1, _, e1 = run_mirror [ "mirror"; app; out ] in
   expect "initial mirror exits 0" (c1 = 0 && e1 = "");
-  let c2, o2, e2 = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c2, o2, e2 = run_mirror [ "verify"; out ] in
   expect
     "initial verify exits 0 and prints verified"
     (c2 = 0 && String.trim o2 = "verified" && e2 = "");
@@ -275,7 +275,7 @@ let test_initial_and_append () =
        (Filename.concat out "agent/agent.sqlite")
        "SELECT id FROM runs ORDER BY id"
      = [ 10; 20 ]);
-  let c4, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c4, _, _ = run_mirror [ "verify"; out ] in
   expect "verify after append + update exits 0" (c4 = 0)
 ;;
 
@@ -298,30 +298,20 @@ let test_day_refusals () =
     "shrinking day file refused"
     (c_shrink <> 0 && contains err_shrink "changed below");
   expect "shrinking preserves manifest" (read_file hl_manifest = saved_manifest);
-  (* Altered historical prefix (same/longer length) refused by mirror AND verify *)
+  (* Only the writer can see a changed source. *)
   write_file day "{\"a\":9}\n{\"a\":2}\n{\"a\":3}\n";
   let c_alt, _, err_alt = run_mirror [ "mirror"; app; out ] in
   expect
     "altered historical day file refused by mirror"
     (c_alt <> 0 && contains err_alt "changed below");
   expect "altered prefix preserves manifest" (read_file hl_manifest = saved_manifest);
-  let c_ver_src, _, err_ver_src = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
-  expect
-    "altered source day prefix refused by verify"
-    (c_ver_src <> 0 && contains err_ver_src "source hl/polls-1.jsonl differs");
-  (* Restore valid content -> verify and mirror recover *)
+  expect "published prefix still verifies" (fst3 (run_mirror [ "verify"; out ]) = 0);
   write_file day "{\"a\":1}\n{\"a\":2}\n";
-  expect
-    "restored day file verifies"
-    (let c, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
-     c = 0);
   (* Vanished day file from source refused *)
   Unix.unlink day;
   let c_van, _, err_van = run_mirror [ "mirror"; app; out ] in
   expect "vanished day file refused by mirror" (c_van <> 0 && contains err_van "vanished");
   expect "vanished day preserves manifest" (read_file hl_manifest = saved_manifest);
-  let c_ver_van, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
-  expect "vanished source day file refused by verify" (c_ver_van <> 0);
   (* Restore source; test mirror lost bytes (mirrored target shrank or vanished) *)
   write_file day "{\"a\":1}\n{\"a\":2}\n";
   let dst_day = Filename.concat out "hl/polls-1.jsonl" in
@@ -399,7 +389,7 @@ let test_verify_refusals () =
     exec_ok db "CREATE TABLE t (x INTEGER)";
     exec_ok db "INSERT INTO t VALUES (1)");
   (* Empty mirror refused *)
-  let c_empty, _, err_empty = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c_empty, _, err_empty = run_mirror [ "verify"; out ] in
   expect
     "empty mirror refused by verify"
     (c_empty <> 0 && contains err_empty "missing manifest");
@@ -409,7 +399,7 @@ let test_verify_refusals () =
      c = 0);
   (* Corrupted mirrored flat file detected *)
   write_file (Filename.concat out "thesis/other") "corrupt!";
-  let c_corrupt, _, err_corrupt = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c_corrupt, _, err_corrupt = run_mirror [ "verify"; out ] in
   expect
     "corrupted mirrored flat file detected by verify"
     (c_corrupt <> 0 && contains err_corrupt "thesis/other");
@@ -421,7 +411,7 @@ let test_verify_refusals () =
      c = 0);
   expect
     "re-verify ok"
-    (let c, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+    (let c, _, _ = run_mirror [ "verify"; out ] in
      c = 0);
   (* Corrupted mirrored SQLite even if manifest matches size/sha256 -> caught by PRAGMA integrity_check *)
   let bad_bytes = String.make 4096 '\000' in
@@ -452,7 +442,7 @@ let test_verify_refusals () =
     | _ -> assert false
   in
   write_file manifest_path (Yojson.Safe.to_string patched_json);
-  let c_bad_sql, _, err_bad_sql = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c_bad_sql, _, err_bad_sql = run_mirror [ "verify"; out ] in
   expect
     "corrupted mirrored sqlite caught by integrity_check even with matching sha256"
     (c_bad_sql <> 0 && contains err_bad_sql "integrity check");
@@ -462,7 +452,7 @@ let test_verify_refusals () =
     (let c, _, _ = run_mirror [ "mirror"; app; out ] in
      c = 0);
   Unix.unlink (Filename.concat out "sources/MANIFEST.json");
-  let c_miss, _, err_miss = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c_miss, _, err_miss = run_mirror [ "verify"; out ] in
   expect
     "missing volume manifest refused by verify"
     (c_miss <> 0 && contains err_miss "sources" && contains err_miss "missing manifest")
@@ -493,7 +483,7 @@ let test_workspace_and_malformed_jsonl () =
   write_file (Filename.concat work "notes.sqlite") "x\n";
   expect
     "verify passes before mirror updates workspace notes"
-    (let c, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+    (let c, _, _ = run_mirror [ "verify"; out ] in
      c = 0);
   expect
     "mirror allows shrinking/rewritten work/ files"
@@ -513,43 +503,52 @@ let test_workspace_and_malformed_jsonl () =
   expect "unlinked work/ files removed from manifest" (thesis_files = []);
   expect
     "verify ok after work/ unlink"
-    (let c, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+    (let c, _, _ = run_mirror [ "verify"; out ] in
      c = 0)
 ;;
 
-(* 6. Verify wait behavior: waits for concurrent healthy manifest, fails fast on preserved corruption *)
-let test_verify_wait_behavior () =
-  let app, out = make_env "verify_wait" in
+(* Stop inside each critical section and probe the other side without timing races. *)
+let test_publication () =
+  let app, out = make_env "publication" in
   let thesis = Filename.concat app "data/thesis" in
+  let target = Filename.concat out "thesis/other" in
+  let manifest = Filename.concat out "thesis/MANIFEST.json" in
+  let lock = Filename.concat out ".thesis.lock" in
   write_file (Filename.concat thesis "other") "original";
-  expect
-    "wait test setup ok"
-    (let c, _, _ = run_mirror [ "mirror"; app; out ] in
-     c = 0);
-  (* Simulate mid-mirror state: target replaced, manifest not yet published *)
+  expect "publication setup" (fst3 (run_mirror [ "mirror"; app; out ]) = 0);
+  let before = read_file manifest in
+  let probe point path args cmd =
+    let ((pid, _, _) as child) =
+      spawn_mirror ~bin:faults_bin ([ point; path; "stop"; path; "--" ] @ args)
+    in
+    match Unix.waitpid [ Unix.WUNTRACED ] pid with
+    | _, Unix.WSTOPPED _ ->
+      Fun.protect
+        ~finally:(fun () -> Unix.kill pid Sys.sigcont)
+        (fun () ->
+           let fd = Unix.openfile lock [ Unix.O_RDWR ] 0 in
+           Fun.protect
+             ~finally:(fun () -> Unix.close fd)
+             (fun () ->
+                expect
+                  (point ^ ": other side excluded")
+                  (match Unix.lockf fd cmd 0 with
+                   | () -> false
+                   | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> true);
+                expect
+                  (point ^ ": original generation intact")
+                  (read_file target = "original" && read_file manifest = before)));
+      expect (point ^ ": completes") (fst3 (wait_mirror child) = 0)
+    | _ -> failwith ("did not stop at " ^ point)
+  in
+  probe "hash" target [ "verify"; out ] Unix.F_TLOCK;
   write_file (Filename.concat thesis "other") "replacement";
-  write_file (Filename.concat out "thesis/other") "replacement";
-  let child1 = spawn_mirror [ "verify"; "--wait"; "5"; app; out ] in
-  Unix.sleepf 0.2;
-  let c_pub, _, _ = run_mirror [ "mirror"; app; out ] in
-  expect "background mirror publish ok" (c_pub = 0);
-  let c_ver1, out_ver1, _ = wait_mirror child1 in
+  probe "publish" manifest [ "mirror"; app; out ] Unix.F_TRLOCK;
   expect
-    "verify waiting for next manifest exits 0"
-    (c_ver1 = 0 && String.trim out_ver1 = "verified");
-  (* Now corrupt thesis/other, run verify --wait 20, publish unrelated file -> fails after 1st poll (< 10s, well before 20s) *)
-  write_file (Filename.concat out "thesis/other") "corrupt_len1";
-  let t0 = Unix.gettimeofday () in
-  let child2 = spawn_mirror [ "verify"; "--wait"; "20"; app; out ] in
-  Unix.sleepf 0.2;
-  write_file (Filename.concat thesis "unrelated") "new file";
-  let c_pub2, _, _ = run_mirror [ "mirror"; app; out ] in
-  expect "unrelated mirror publish ok" (c_pub2 = 0);
-  let c_ver2, _, err_ver2 = wait_mirror child2 in
-  let elapsed = Unix.gettimeofday () -. t0 in
-  expect
-    "verify fails fast on corruption preserved across new manifest"
-    (c_ver2 <> 0 && contains err_ver2 "thesis/other" && elapsed < 10.0)
+    "new generation verifies"
+    (read_file target = "replacement" && fst3 (run_mirror [ "verify"; out ]) = 0);
+  Unix.unlink lock;
+  expect "refuse uncoordinated publisher" (fst3 (run_mirror [ "verify"; out ]) <> 0)
 ;;
 
 (* 7. Read-only mirror mount verify (including WAL-backed ledger) and missing source volume rules *)
@@ -569,7 +568,7 @@ let test_readonly_verify_and_missing_source_vol () =
   let agent_out_db = Filename.concat agent_out "agent.sqlite" in
   Unix.chmod agent_out_db 0o444;
   Unix.chmod agent_out 0o555;
-  let c_ro, _, _ = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+  let c_ro, _, _ = run_mirror [ "verify"; out ] in
   Unix.chmod agent_out 0o755;
   Unix.chmod agent_out_db 0o644;
   expect "verify succeeds on read-only mirror mount with WAL-origin ledger" (c_ro = 0);
@@ -666,7 +665,7 @@ let test_killed_mirror_recovers () =
         | _ -> ());
        let c, _, err = run_mirror [ "mirror"; app; out ] in
        expect (Printf.sprintf "killed after %gs: next mirror ok %s" delay err) (c = 0);
-       let c, _, err = run_mirror [ "verify"; "--wait"; "0"; app; out ] in
+       let c, _, err = run_mirror [ "verify"; out ] in
        expect (Printf.sprintf "killed after %gs: verify ok %s" delay err) (c = 0);
        expect
          (Printf.sprintf "killed after %gs: big.bin is the latest" delay)
@@ -722,7 +721,7 @@ let churn_env name =
 
 let agent_manifest out = Filename.concat out "agent/MANIFEST.json"
 let mirror_ok app out = fst3 (run_mirror [ "mirror"; app; out ]) = 0
-let verify_ok app out = fst3 (run_mirror [ "verify"; "--wait"; "0"; app; out ]) = 0
+let verify_ok out = fst3 (run_mirror [ "verify"; out ]) = 0
 
 let test_plain_source_disappearing () =
   List.iter
@@ -749,7 +748,7 @@ let test_plain_source_disappearing () =
          (if published
           then read_file target = "original"
           else not (Sys.file_exists target));
-       expect (what ^ ": verify") (verify_ok app out))
+       expect (what ^ ": verify") (verify_ok out))
     (List.concat_map
        (fun published ->
           List.concat_map
@@ -787,7 +786,7 @@ let test_plain_directory_disappearing () =
          (what ^ ": omitted, published copy unchanged")
          ((not (List.mem_assoc rel (manifest_files (agent_manifest out))))
           && read_file (Filename.concat out ("agent/" ^ rel)) = "original");
-       expect (what ^ ": verify") (verify_ok app out))
+       expect (what ^ ": verify") (verify_ok out))
     [ "listing"; "copy" ]
 ;;
 
@@ -846,42 +845,18 @@ let test_day_vanishing_after_snapshot () =
     (read_file (agent_manifest out) = before)
 ;;
 
-let test_verify_source_churn_vs_missing_mirror () =
-  List.iter
-    (fun (rel, missing) ->
-       let what = Printf.sprintf "verify, %s missing for %s" missing rel in
-       let app, out, root = churn_env "verify_churn" in
-       let source = put root rel "recorded bytes\n" in
-       expect (what ^ ": setup") (mirror_ok app out);
-       let before = read_file (agent_manifest out) in
-       if missing = "source" || missing = "both" then Unix.unlink source;
-       if missing = "mirror" || missing = "both"
-       then Unix.unlink (Filename.concat out ("agent/" ^ rel));
-       let c, fired =
-         if missing = "source at hash"
-         then (
-           let c, _, _, fired =
-             run_fault
-               ~point:"hash"
-               ~path:source
-               ~action:"unlink"
-               [ "verify"; "--wait"; "0"; app; out ]
-           in
-           c, fired)
-         else fst3 (run_mirror [ "verify"; "--wait"; "0"; app; out ]), false
-       in
-       let plain = rel = plain_rel in
-       let source_only = missing = "source" || missing = "source at hash" in
-       expect
-         (what ^ if plain && source_only then ": passes" else ": refuses")
-         (if plain && source_only then c = 0 else c <> 0);
-       if missing = "source at hash"
-       then expect (what ^ ": only a day source is hashed") (fired = not plain);
-       expect (what ^ ": manifest kept") (read_file (agent_manifest out) = before))
-    (List.concat_map
-       (fun rel ->
-          List.map (fun m -> rel, m) [ "source"; "mirror"; "both"; "source at hash" ])
-       [ plain_rel; "day.jsonl" ])
+let test_local_verify () =
+  let app, out, root = churn_env "local_verify" in
+  ignore (put root "day.jsonl" "published\n");
+  expect "local verify setup" (mirror_ok app out);
+  let day = Filename.concat out "agent/day.jsonl" in
+  rm_rf app;
+  write_file ~append:true day "unpublished\n";
+  expect "no source or uncommitted tail needed" (verify_ok out);
+  write_file day "Published\nunpublished\n";
+  expect "corrupt prefix despite extra tail" (not (verify_ok out));
+  Unix.unlink day;
+  expect "missing target" (not (verify_ok out))
 ;;
 
 let test_missing_destination_is_not_churn () =
@@ -930,10 +905,7 @@ let test_io_errors_are_not_churn () =
          | "stat" -> "stat", source, [ "mirror"; app; out ]
          | "copy" -> "copy", source, [ "mirror"; app; out ]
          | "comparison" -> "hash", source, [ "mirror"; app; out ]
-         | _ ->
-           ( "hash"
-           , Filename.concat out ("agent/" ^ plain_rel)
-           , [ "verify"; "--wait"; "0"; app; out ] )
+         | _ -> "hash", Filename.concat out ("agent/" ^ plain_rel), [ "verify"; out ]
        in
        let c, _, _, fired = run_fault ~point ~path ~action:error cmd in
        expect (what ^ ": refuses") (c <> 0 && fired);
@@ -964,14 +936,14 @@ let test_day_growth_mid_run () =
          (what ^ ": only the captured prefix, no new body")
          (read_file copied = "{\"n\":1}\n"
           && not (List.mem_assoc "raw/new.gz" (manifest_files manifest)));
-       expect (what ^ ": verify") (verify_ok app out);
+       expect (what ^ ": verify") (verify_ok out);
        expect (what ^ ": next mirror") (mirror_ok app out);
        expect
          (what ^ ": next run catches up")
          (read_file copied = "{\"n\":1}\n{\"n\":2}\n"
           && read_file (Filename.concat out "datalayer/raw/new.gz") = "abc"
           && List.mem_assoc "raw/new.gz" (manifest_files manifest));
-       expect (what ^ ": verify again") (verify_ok app out))
+       expect (what ^ ": verify again") (verify_ok out))
     [ "listed", true; "listed", false; "hash", true ]
 ;;
 
@@ -981,7 +953,7 @@ let () =
   test_ledger_refusals ();
   test_verify_refusals ();
   test_workspace_and_malformed_jsonl ();
-  test_verify_wait_behavior ();
+  test_publication ();
   test_readonly_verify_and_missing_source_vol ();
   test_exact_mtime_ns ();
   test_killed_mirror_recovers ();
@@ -989,7 +961,7 @@ let () =
   test_plain_directory_disappearing ();
   test_recording_disappearance_alarms ();
   test_day_vanishing_after_snapshot ();
-  test_verify_source_churn_vs_missing_mirror ();
+  test_local_verify ();
   test_missing_destination_is_not_churn ();
   test_io_errors_are_not_churn ();
   test_day_growth_mid_run ();

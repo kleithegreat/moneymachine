@@ -8,7 +8,7 @@ external mtime_ns : string -> int64 = "mm_mtime_ns"
 
 let default_app = "/app/repo"
 let default_out = "/mirror"
-let default_verify_wait = 2. *. 10. *. 60.
+let desktop_mirror = "/srv/moneymachine/mirror"
 
 let volumes =
   [ "hl", "data/live"
@@ -30,7 +30,6 @@ type entry =
   ; sha256 : string
   }
 
-module StringSet = Set.Make (String)
 module StringMap = Map.Make (String)
 
 exception Mirror_error of string
@@ -167,9 +166,10 @@ let fsync_best_effort fd =
 ;;
 
 let buf_size = 1 lsl 20
+let hash_buffer = Bytes.create buf_size
 
 let sha256_fd ?limit fd =
-  let buf = Bytes.create buf_size in
+  let buf = hash_buffer in
   let ctx = ref (Digestif.SHA256.init ()) in
   let total = ref 0L in
   let rec loop () =
@@ -464,29 +464,6 @@ let parse_json_file path =
   | Yojson.Json_error msg | Failure msg -> fail "%s: invalid JSON (%s)" path msg
 ;;
 
-let rec json_equal a b =
-  match a, b with
-  | `Null, `Null -> true
-  | `Bool x, `Bool y -> x = y
-  | `Int x, `Int y -> x = y
-  | `Intlit x, `Intlit y -> x = y
-  | `Int x, `Intlit y | `Intlit y, `Int x -> Int64.to_string (Int64.of_int x) = y
-  | `Float x, `Float y -> Float.equal x y
-  | `String x, `String y -> String.equal x y
-  | `List xs, `List ys ->
-    List.length xs = List.length ys && List.for_all2 json_equal xs ys
-  | `Assoc xs, `Assoc ys ->
-    let sort = List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2) in
-    let xs = sort xs
-    and ys = sort ys in
-    List.length xs = List.length ys
-    && List.for_all2
-         (fun (k1, v1) (k2, v2) -> String.equal k1 k2 && json_equal v1 v2)
-         xs
-         ys
-  | _ -> false
-;;
-
 let require_nonneg_int64 ~ctx field obj =
   match Capacity.field field obj with
   | Error e -> fail "%s: %s" ctx e
@@ -512,7 +489,7 @@ let require_string ~ctx field obj =
   | Ok _ -> fail "%s: %s must be a string" ctx field
 ;;
 
-let parse_manifest_files ~vol ~require_mtime path =
+let parse_manifest_files ~vol path =
   let json = parse_json_file path in
   let files_obj =
     match Capacity.field "files" json with
@@ -530,12 +507,12 @@ let parse_manifest_files ~vol ~require_mtime path =
          let ctx = Printf.sprintf "mirror %s/%s" vol rel in
          let size = require_nonneg_int64 ~ctx "size" meta in
          let sha256 = require_string ~ctx "sha256" meta in
-         let mtime = if require_mtime then require_int64 ~ctx "mtime" meta else 0L in
+         let mtime = require_int64 ~ctx "mtime" meta in
          StringMap.add rel { size; mtime; sha256 } acc)
       StringMap.empty
       files_obj
   in
-  json, map
+  map
 ;;
 
 let capacity_json src =
@@ -573,6 +550,23 @@ let write_atomic_text ~tmp ~dst text =
   Unix.rename tmp dst
 ;;
 
+(* NFSv4 and the local reader share POSIX record locks. The lock inode must
+   outlive every rename; never lock MANIFEST.json itself. *)
+let with_publication_lock ~out ~vol ~write f =
+  let path = Filename.concat out ("." ^ vol ^ ".lock") in
+  let flags, cmd =
+    if write
+    then [ Unix.O_RDWR; Unix.O_CREAT ], Unix.F_LOCK
+    else [ Unix.O_RDONLY ], Unix.F_RLOCK
+  in
+  let fd = Unix.openfile path (Unix.O_CLOEXEC :: flags) 0o644 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close fd)
+    (fun () ->
+       Unix.lockf fd cmd 0;
+       f ())
+;;
+
 let mirror_volume ~app ~out (vol, path) =
   let src = Filename.concat app path
   and dst = Filename.concat out vol in
@@ -580,7 +574,7 @@ let mirror_volume ~app ~out (vol, path) =
   let old =
     match lstat_opt manifest_path with
     | None -> StringMap.empty
-    | Some _ -> snd (parse_manifest_files ~vol ~require_mtime:true manifest_path)
+    | Some _ -> parse_manifest_files ~vol manifest_path
   in
   let has_recording = StringMap.exists (fun rel _ -> kind_of_rel rel <> Plain) old in
   match lstat_opt src with
@@ -617,6 +611,14 @@ let mirror_volume ~app ~out (vol, path) =
       in
       List.sort_uniq String.compare keys
     in
+    (* Only replacement renames can invalidate an already published prefix.
+       Stage these until publication; never hold the lock during transfer. *)
+    let replacements = ref [] in
+    let stage prev tmp target =
+      match prev with
+      | None -> Unix.rename tmp target
+      | Some _ -> replacements := (tmp, target) :: !replacements
+    in
     let updated =
       List.fold_left
         (fun acc rel ->
@@ -640,18 +642,14 @@ let mirror_volume ~app ~out (vol, path) =
                    when Int64.compare st_size p.size >= 0 -> ()
                  | _ -> fail "%s/%s: the mirror lost bytes its manifest lists" vol rel)
               | None -> ());
-             mkdir_p (Filename.dirname target);
+             if Option.is_none prev then mkdir_p (Filename.dirname target);
              let tmp = target ^ ".tmp" in
              (match kind with
               | Ledger ->
                 snapshot_sqlite ~vol ~rel ~src:full ~dst_tmp:tmp;
-                Unix.rename tmp target;
-                let target_st = Unix.LargeFile.stat target in
-                let digest, _ = sha256_target target in
-                StringMap.add
-                  rel
-                  { size = target_st.st_size; mtime = src_mtime; sha256 = digest }
-                  acc
+                let digest, size = sha256_target tmp in
+                stage prev tmp target;
+                StringMap.add rel { size; mtime = src_mtime; sha256 = digest } acc
               | Day | Plain ->
                 (match prev, kind with
                  | Some p, Day ->
@@ -724,7 +722,7 @@ let mirror_volume ~app ~out (vol, path) =
                        then (
                          if copied <> target then unlink_if_exists tmp;
                          fail "%s/%s: the copy differs from its source" vol rel);
-                       if copied <> target then Unix.rename tmp target;
+                       if copied <> target then stage prev tmp target;
                        StringMap.add
                          rel
                          { size = copied_size; mtime = src_mtime; sha256 = dst_digest }
@@ -765,10 +763,11 @@ let mirror_volume ~app ~out (vol, path) =
       `Assoc [ "taken", json_int64 taken_ms; "files", files_json; "capacity", usage ]
     in
     let tmp_manifest = Filename.concat dst "MANIFEST.json.tmp" in
-    write_atomic_text
-      ~tmp:tmp_manifest
-      ~dst:manifest_path
-      (Yojson.Safe.to_string manifest_json)
+    let text = Yojson.Safe.to_string manifest_json in
+    with_publication_lock ~out ~vol ~write:true (fun () ->
+      !fault "publish" manifest_path;
+      List.iter (fun (tmp, target) -> Unix.rename tmp target) !replacements;
+      write_atomic_text ~tmp:tmp_manifest ~dst:manifest_path text)
   | Some _ -> fail "source %s is not a directory" src
 ;;
 
@@ -804,107 +803,24 @@ let verify_target_entry ~dst rel exp =
         else None))
 ;;
 
-let verify_volume ~app ~out ~wait_s (vol, path) =
+let verify_volume ~out (vol, _) =
   let dst = Filename.concat out vol in
   let manifest_path = Filename.concat dst "MANIFEST.json" in
   if lstat_opt manifest_path = None then fail "mirror %s: missing manifest" vol;
-  let record_json, files = parse_manifest_files ~vol ~require_mtime:false manifest_path in
-  let record_ref = ref record_json
-  and files_ref = ref files
-  and pending = ref StringSet.empty
-  and deadline = Unix.gettimeofday () +. wait_s in
-  let rec loop () =
-    let mismatches =
-      StringMap.fold
-        (fun rel exp acc ->
-           if kind_of_rel rel = Day
-           then (
-             let source = Filename.concat (Filename.concat app path) rel in
-             match sha256_source ~kind:Day ~limit:exp.size source with
-             | Some (digest, bytes_read)
-               when Int64.equal bytes_read exp.size && String.equal digest exp.sha256 ->
-               ()
-             | _ -> fail "source %s/%s differs from its manifest" vol rel);
-           match verify_target_entry ~dst rel exp with
-           | None -> acc
-           | Some reason -> (rel, reason) :: acc)
-        !files_ref
-        []
-      |> List.rev
-    in
-    match mismatches with
-    | [] -> ()
-    | (first_rel, first_reason) :: _ ->
-      if lstat_opt manifest_path = None then fail "mirror %s: missing manifest" vol;
-      let latest_json, latest_files =
-        parse_manifest_files ~vol ~require_mtime:false manifest_path
-      in
-      if not (json_equal latest_json !record_ref)
-      then (
-        List.iter (fun (rel, _) -> pending := StringSet.add rel !pending) mismatches;
-        record_ref := latest_json;
-        files_ref := latest_files;
-        loop ())
-      else (
-        let repeated =
-          List.find_opt (fun (rel, _) -> StringSet.mem rel !pending) mismatches
-        in
-        match repeated with
-        | Some (rel, reason) -> fail "mirror %s/%s %s" vol rel reason
-        | None ->
-          let remaining = deadline -. Unix.gettimeofday () in
-          if remaining <= 0.
-          then fail "mirror %s/%s %s" vol first_rel first_reason
-          else (
-            Unix.sleepf (Float.min 5.0 remaining);
-            loop ()))
-  in
-  loop ()
+  with_publication_lock ~out ~vol ~write:false (fun () ->
+    parse_manifest_files ~vol manifest_path
+    |> StringMap.iter (fun rel exp ->
+      match verify_target_entry ~dst rel exp with
+      | None -> ()
+      | Some reason -> fail "mirror %s/%s %s" vol rel reason))
 ;;
 
-let verify ~app ~out ~wait_s =
-  List.iter (verify_volume ~app ~out ~wait_s) volumes;
+let verify out =
+  List.iter (verify_volume ~out) volumes;
   print_endline "verified"
 ;;
 
-let usage () = "usage: mirror mirror [APP [OUT]] | verify [--wait SECONDS] [APP [OUT]]"
-
-let parse_positional ~cmd = function
-  | [] -> default_app, default_out
-  | [ app ] -> app, default_out
-  | [ app; out ] -> app, out
-  | _ ->
-    prerr_endline (Printf.sprintf "%s: too many positional arguments\n%s" cmd (usage ()));
-    exit 2
-;;
-
-let parse_verify_args args =
-  let wait_s = ref default_verify_wait in
-  let pos = ref [] in
-  let rec go = function
-    | [] -> ()
-    | "--wait" :: s :: rest ->
-      (match float_of_string_opt s with
-       | Some w when Float.is_finite w && w >= 0. ->
-         wait_s := w;
-         go rest
-       | _ ->
-         prerr_endline (Printf.sprintf "invalid --wait value: %S" s);
-         exit 2)
-    | "--wait" :: [] ->
-      prerr_endline "--wait requires a numeric argument";
-      exit 2
-    | arg :: _ when String.starts_with ~prefix:"-" arg ->
-      prerr_endline (Printf.sprintf "unknown option %S\n%s" arg (usage ()));
-      exit 2
-    | arg :: rest ->
-      pos := arg :: !pos;
-      go rest
-  in
-  go args;
-  let app, out = parse_positional ~cmd:"verify" (List.rev !pos) in
-  app, out, !wait_s
-;;
+let usage () = "usage: mirror mirror [APP [OUT]] | verify [OUT]"
 
 (* [args]: the command line without the program name. *)
 let main args =
@@ -913,19 +829,14 @@ let main args =
     | [ "--help" ] | [ "-h" ] ->
       print_endline (usage ());
       exit 0
-    | "mirror" :: rest ->
-      let rest =
-        match List.find_opt (String.starts_with ~prefix:"-") rest with
-        | Some flag ->
-          prerr_endline (Printf.sprintf "unknown option %S\n%s" flag (usage ()));
-          exit 2
-        | None -> rest
-      in
-      let app, out = parse_positional ~cmd:"mirror" rest in
-      mirror ~app ~out
-    | "verify" :: rest ->
-      let app, out, wait_s = parse_verify_args rest in
-      verify ~app ~out ~wait_s
+    | _ :: rest when List.exists (String.starts_with ~prefix:"-") rest ->
+      prerr_endline (usage ());
+      exit 2
+    | [ "mirror" ] -> mirror ~app:default_app ~out:default_out
+    | [ "mirror"; app ] -> mirror ~app ~out:default_out
+    | [ "mirror"; app; out ] -> mirror ~app ~out
+    | [ "verify" ] -> verify desktop_mirror
+    | [ "verify"; out ] -> verify out
     | _ ->
       prerr_endline (usage ());
       exit 2

@@ -61,7 +61,7 @@ The lab's **#1 goal is finding a real, US-executable live trading edge** (`2026-
     - The desktop sealed and verified the v2 reference. The separate [six-shard Part 2 comparison](confirmation-wall/b4-v2-reference.md#desktop-service) matched all 3,120 streams, including the 1,695 with windows.
 
 4. **Cluster infrastructure, OCaml cutover & desktop storage ([Cluster](../cluster.md) · [Architecture](../architecture.md) · [Recorder](../systems/recorder.md)):**
-   - OCaml `mirror` and `mirror-verify` (`ops/ocaml/mirror.ml`) are **deployed on the cluster** (`sha256:4054df87982c91054942fd42147f8039f3607da559ba7a709372210fc43e1c10`, tag `e5a6ec7`), alongside OCaml `mmrec` (`ws`) and `mmvault` (`vault`). `sources` and `datalayer` remain Python until the `mmingest` image cutover.
+   - [Mirror publication and verification](../cluster.md#publication-and-verification), `mmrec` (`ws`) and `mmvault` (`vault`) use OCaml. `sources` and `datalayer` remain Python until the `mmingest` image cutover.
    - `mmcatalog` ([`fabric/catalog/`](../../fabric/catalog/)) now hosts the OCaml `datalayer`/`hyperliquid`/`kernel2` adapters, and `mmingest` has `SIGKILL` recovery tests plus the `mm-diskguard-failed` alarm unit. Run `ledger-audit` on live desktop `data/fabric/ledger.sqlite` before enabling live writes.
    - **Desktop storage:** follow the [retention and restore checks](../operations.md#reference-restore) before reclaiming space.
 

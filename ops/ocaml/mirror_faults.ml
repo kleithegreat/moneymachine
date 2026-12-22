@@ -4,7 +4,8 @@
    - unlink: unlink TARGET;
    - unlink-dirs: unlink TARGET, then remove its parent and grandparent directories;
    - grow-day:BODY: append a row to TARGET and write BODY into raw/new.gz beside it, as a datalayer poll would;
-   - enoent, eacces, eio: raise that Unix error for TARGET.
+    - stop: pause with SIGSTOP for the parent to probe publication locks;
+    - enoent, eacces, eio: raise that Unix error for TARGET.
    On exit it prints "fault: fired" or "fault: not fired" to stderr, so tests can tell a fault that never ran. *)
 
 let () =
@@ -27,6 +28,7 @@ let () =
           then (
             fired := true;
             match String.split_on_char ':' action with
+            | [ "stop" ] -> Unix.kill (Unix.getpid ()) Sys.sigstop
             | [ "unlink" ] -> Unix.unlink target
             | [ "unlink-dirs" ] ->
               Unix.unlink target;

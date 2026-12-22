@@ -146,6 +146,15 @@ let () =
 (* Manifest freshness and metadata *)
 
 let () =
+  let problems = Capacity.verification_problems ~now in
+  let cutoff = now -. (26. *. 3600.) in
+  expect "daily verification with scheduling slack" (problems (Some cutoff) = []);
+  List.iter
+    (fun stamp -> expect "missing, stale or future verification" (problems stamp <> []))
+    [ None; Some (cutoff -. 1.); Some (now +. 1.) ]
+;;
+
+let () =
   let taken age = i (int_of_float ((now -. age) *. 1000.)) in
   List.iter
     (fun age ->
@@ -409,7 +418,7 @@ let () =
           ; "/n/notify-send"
           ; "--urgency=critical"
           ; "--expire-time=0"
-          ; "moneymachine: recording capacity alarm"
+          ; "moneymachine: recording health alarm"
           ; "body"
          |])
 ;;

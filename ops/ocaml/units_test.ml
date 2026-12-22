@@ -78,14 +78,13 @@ let exec_words s =
 let stub =
   {|m: let
   lib = {
-    getExe = d: "${d}/bin/${d.meta.mainProgram}";
     mkOption = o: o;
     types.str = "str";
   };
   module = m {
     config = { home.homeDirectory = "/stub/home"; services.moneymachine.checkout = "/stub/checkout"; };
     inherit lib;
-    pkgs = { libnotify = "/stub/libnotify"; };
+    pkgs = { libnotify = "/stub/libnotify"; coreutils = "/stub/coreutils"; };
   };
 in {
   inherit (module.config.systemd) user;
@@ -113,10 +112,31 @@ let module_ () =
   let str path v = List.fold_left (fun v k -> member k v) v path |> to_string_option in
   let guard = member "mm-diskguard" services
   and failed = member failure_unit services in
+  let verify = member "mm-mirror-verify" services
+  and daily = member "mm-mirror-verify" timers in
   expect
-    "module: the units are the guard, its failure unit and the guard's timer"
-    (List.sort compare (keys services) = [ "mm-diskguard"; failure_unit ]
-     && keys timers = [ "mm-diskguard" ]);
+    "module: local verification runs daily, catching missed runs"
+    (str [ "Timer"; "OnCalendar" ] daily = Some "daily"
+     && member "Persistent" (member "Timer" daily) = `Bool true
+     && member "WantedBy" (member "Install" daily) = `List [ `String "timers.target" ]);
+  expect
+    "module: only a successful local verification refreshes the guard's stamp"
+    (match str [ "Service"; "ExecStart" ] verify with
+     | Some e ->
+       String.starts_with ~prefix:"/nix/store/" e
+       && String.ends_with ~suffix:"/bin/mirror verify" e
+       && member "SuccessExitStatus" (member "Service" verify) = `Null
+       && str [ "Service"; "StateDirectory" ] verify = Some "moneymachine"
+       && str [ "Service"; "ExecStartPost" ] verify
+          = Some "/stub/coreutils/bin/touch %S/moneymachine/verified"
+     | None -> false);
+  expect
+    "module: verification failure has its own critical alarm"
+    (str [ "Unit"; "OnFailure" ] verify = Some "mm-mirror-verify-failed.service"
+     &&
+     match str [ "mm-mirror-verify-failed"; "Service"; "ExecStart" ] services with
+     | Some e -> contains e "--urgency=critical" && contains e "mm-mirror-verify.service"
+     | None -> false);
   expect
     "module: the checkout defaults to the home's repos/moneymachine"
     (member "checkout" j = `String "/stub/home/repos/moneymachine");
@@ -129,7 +149,7 @@ let module_ () =
     (match str [ "Service"; "ExecStart" ] guard with
      | Some e ->
        String.starts_with ~prefix:"/nix/store/" e
-       && String.ends_with ~suffix:"/bin/diskguard" e
+       && String.ends_with ~suffix:"/bin/diskguard --verified %S/moneymachine/verified" e
      | None -> false);
   expect
     "module: SuccessExitStatus is the delivered alarm's status, as declared here"

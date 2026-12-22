@@ -350,7 +350,7 @@ let show = function
 
 (* ---- deployment children: only stubs, private HOME ---- *)
 
-let names = [ "sources"; "datalayer"; "ws"; "vault"; "mirror"; "mirror-verify" ]
+let names = [ "sources"; "datalayer"; "ws"; "vault"; "mirror" ]
 let registry = "git.home.lab/admin/moneymachine"
 let stubs = at "stubs"
 let log = at "log"
@@ -497,8 +497,8 @@ let () =
       | _ -> None
     in
     check
-      (count = Some 6)
-      "1b. the list holds six items"
+      (count = Some (List.length names))
+      "1b. the list holds exactly the requested items"
       [ Option.fold ~none:"null" ~some:string_of_int count ];
     List.iteri
       (fun i name ->
@@ -509,28 +509,24 @@ let () =
            (Printf.sprintf "1c. item %d is .#manifests' %s at the digest" i name)
            [])
       names;
-    (* the mirror's two jobs run the OCaml mirror (ops/ocaml/mirror.ml), not a Python program *)
-    List.iter
-      (fun (name, want) ->
-         let command =
-           Option.bind (expected name) (fun j ->
-             get
-               j
-               [ `K "spec"
-               ; `K "jobTemplate"
-               ; `K "spec"
-               ; `K "template"
-               ; `K "spec"
-               ; `K "containers"
-               ; `I 0
-               ; `K "command"
-               ])
-         in
-         check
-           (command = Some (`List (List.map (fun a -> `String a) want)))
-           (Printf.sprintf "1d. %s runs `%s`" name (String.concat " " want))
-           [ show command ])
-      [ "mirror", [ "mirror"; "mirror" ]; "mirror-verify", [ "mirror"; "verify" ] ];
+    let command =
+      Option.bind (expected "mirror") (fun j ->
+        get
+          j
+          [ `K "spec"
+          ; `K "jobTemplate"
+          ; `K "spec"
+          ; `K "template"
+          ; `K "spec"
+          ; `K "containers"
+          ; `I 0
+          ; `K "command"
+          ])
+    in
+    check
+      (command = Some (`List [ `String "mirror"; `String "mirror" ]))
+      "1d. mirror runs `mirror mirror`"
+      [ show command ];
     let args = strip_nl (read_opt (logged "kubectl.args"))
     and conf = strip_nl (read_opt (logged "kubectl.config")) in
     check
@@ -748,9 +744,10 @@ let () =
     let have = List.sort compare (Array.to_list (Sys.readdir built)) in
     let want = List.sort compare (List.map (fun n -> n ^ ".json") names) in
     if have <> want
-    then fail "3b. .#manifests holds exactly the six workloads" [ String.concat " " have ]
+    then
+      fail "3b. .#manifests holds exactly the live workloads" [ String.concat " " have ]
     else (
-      pass "3b. .#manifests holds exactly the six workloads";
+      pass "3b. .#manifests holds exactly the live workloads";
       match copy_flat built base with
       | exception (Failure m | Sys_error m) -> fail "3c. the built manifests copy" [ m ]
       | () ->
@@ -848,18 +845,7 @@ let cases =
   ; (* recording volumes *)
     "hl writable in mirror", Reject, "mirror", sel "hl" ^ ".readOnly=false"
   ; "datalayer writable in mirror", Reject, "mirror", sel "datalayer" ^ ".readOnly=false"
-  ; ( "sources writable in mirror-verify"
-    , Reject
-    , "mirror-verify"
-    , sel "sources" ^ ".readOnly=false" )
-  ; ( "thesis writable in mirror-verify"
-    , Reject
-    , "mirror-verify"
-    , sel "thesis" ^ ".readOnly=false" )
-  ; ( "mirror writable in mirror-verify"
-    , Reject
-    , "mirror-verify"
-    , sel "mirror" ^ ".readOnly=false" )
+  ; "sources writable in mirror", Reject, "mirror", sel "sources" ^ ".readOnly=false"
   ; ( "mirror writable in vault"
     , Reject
     , "vault"
@@ -869,31 +855,6 @@ let cases =
     , Reject
     , "mirror"
     , "del(" ^ sel "sources" ^ ".readOnly)" )
-  ; (* mirror-verify *)
-    ( "grace 599 in mirror-verify"
-    , Reject
-    , "mirror-verify"
-    , "P.terminationGracePeriodSeconds=599" )
-  ; ( "pod deadline 1199 in mirror-verify"
-    , Reject
-    , "mirror-verify"
-    , "P.activeDeadlineSeconds=1199" )
-  ; ( "job deadline 1199 in mirror-verify"
-    , Reject
-    , "mirror-verify"
-    , ".spec.jobTemplate.spec.activeDeadlineSeconds=1199" )
-  ; ( "grace 601 in mirror-verify"
-    , Accept
-    , "mirror-verify"
-    , "P.terminationGracePeriodSeconds=601" )
-  ; ( "pod deadline 1200 in mirror-verify"
-    , Accept
-    , "mirror-verify"
-    , "P.activeDeadlineSeconds=1200" )
-  ; ( "job deadline 1200 in mirror-verify"
-    , Accept
-    , "mirror-verify"
-    , ".spec.jobTemplate.spec.activeDeadlineSeconds=1200" )
   ; (* escapes of an enumeration *)
     "container runAsUser 0", Reject, "ws", c ^ ".securityContext.runAsUser=0"
   ; ( "container runAsNonRoot false"
@@ -1048,8 +1009,8 @@ let () =
     rejects
     (total - rejects);
   check
-    (total = 74 && rejects = 67)
-    "3. the mutation table holds 74 cases (67 must-refuse, 7 must-accept)"
+    (total = 66 && rejects = 62)
+    "3. the mutation table holds 66 cases (62 must-refuse, 4 must-accept)"
     []
 ;;
 
@@ -1108,7 +1069,7 @@ let () =
                code
                (if called then "yes" else "no")
            ])
-      [ [ "ws"; "nosuch" ]; [ "nosuch" ]; [ "nosuch"; "ws" ] ];
+      [ [ "ws"; "nosuch" ]; [ "nosuch" ]; [ "nosuch"; "ws" ]; [ "mirror-verify" ] ];
     newlog ();
     let code, _, _ = deploy ~fail_tool:"kubectl" [ p; "sha256:abc"; "ws" ] in
     check (code = 33) "4c. apply propagates kubectl failure" []

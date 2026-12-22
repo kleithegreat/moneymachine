@@ -764,7 +764,7 @@
           });
         };
 
-      homeManagerModules.default = import ./ops/units.nix { inherit (apps64) diskguard; };
+      homeManagerModules.default = import ./ops/units.nix { inherit (self.packages.x86_64-linux) mmops; };
 
       formatter = forAll (pkgs: pkgs.nixfmt-rfc-style);
     };

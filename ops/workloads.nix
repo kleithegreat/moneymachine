@@ -20,7 +20,7 @@ let
   ledgers = [ "thesis" "agent" ];
 
   mount = name: readOnly: { inherit name readOnly; };
-  allMirrored = readOnly: map (v: mount v.name (readOnly v.name)) mirrored;
+  mirrorMounts = map (v: mount v.name (!(builtins.elem v.name ledgers))) mirrored;
 
   small = { cpu = "100m"; request = "256Mi"; limit = "512Mi"; };
   python = script: [ "python" "-m" "ingest" script ];
@@ -59,18 +59,10 @@ let
     mirror = {
       kind = "CronJob";
       command = [ "mirror" "mirror" ];
-      volumes = allMirrored (v: !(builtins.elem v ledgers)) ++ [ (mount "mirror" false) ];
+      volumes = mirrorMounts ++ [ (mount "mirror" false) ];
       size = { cpu = "200m"; request = "256Mi"; limit = "512Mi"; };
       grace = 600;
       schedule = "*/10 * * * *";
-    };
-    mirror-verify = {
-      kind = "CronJob";
-      command = [ "mirror" "verify" ];
-      volumes = allMirrored (_: true) ++ [ (mount "mirror" true) ];
-      size = { cpu = "200m"; request = "256Mi"; limit = "512Mi"; };
-      grace = 600;
-      schedule = "41 3 * * *";
     };
   };
 
