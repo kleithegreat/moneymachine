@@ -550,20 +550,17 @@ let write_atomic_text ~tmp ~dst text =
   Unix.rename tmp dst
 ;;
 
-(* NFSv4 and the local reader share POSIX record locks. The lock inode must
-   outlive every rename; never lock MANIFEST.json itself. *)
+(* Keep a stable lock inode. A local O_RDONLY open can allow an NFSv4
+   delegation to bypass the first conflicting lock; open only this inode
+   read/write on both sides, even for the shared reader lock. *)
 let with_publication_lock ~out ~vol ~write f =
   let path = Filename.concat out ("." ^ vol ^ ".lock") in
-  let flags, cmd =
-    if write
-    then [ Unix.O_RDWR; Unix.O_CREAT ], Unix.F_LOCK
-    else [ Unix.O_RDONLY ], Unix.F_RLOCK
-  in
-  let fd = Unix.openfile path (Unix.O_CLOEXEC :: flags) 0o644 in
+  let flags = [ Unix.O_RDWR; Unix.O_CLOEXEC ] in
+  let fd = Unix.openfile path (if write then Unix.O_CREAT :: flags else flags) 0o644 in
   Fun.protect
     ~finally:(fun () -> Unix.close fd)
     (fun () ->
-       Unix.lockf fd cmd 0;
+       Unix.lockf fd (if write then Unix.F_LOCK else Unix.F_RLOCK) 0;
        f ())
 ;;
 
