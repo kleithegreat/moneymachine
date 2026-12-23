@@ -1,0 +1,33 @@
+; Source-only feasibility and freeze report, and the clearance in front of target
+; acquisition; see ibit_freeze_report.mli and wiki/systems/ibit-rehearsal.md.
+
+(library
+ (name ibit_freeze_report)
+ (modules ibit_freeze_report)
+ (libraries
+  yojson
+  digestif
+  hl_flow_shock
+  ibit_admit
+  ibit_support
+  ibit_infer
+  ibit_manifest
+  ibit_design
+  ibit_judge
+  ibit_verdict))
+
+(executable
+ (name ibit_freeze_report_main)
+ (public_name ibit_freeze_report)
+ (modules ibit_freeze_report_main)
+ (libraries ibit_freeze_report ibit_manifest yojson))
+
+(test
+ (name ibit_freeze_report_test)
+ (modules ibit_freeze_report_test)
+ (libraries
+  ibit_freeze_report
+  ibit_design_fixture
+  ibit_manifest
+  ibit_admit
+  yojson))

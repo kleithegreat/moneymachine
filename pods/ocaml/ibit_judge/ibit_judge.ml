@@ -27,7 +27,16 @@ type gate =
   { found : (D.frozen, string list) Stdlib.result
   ; machinery : V.finding list (* the four machinery findings that need no quote *)
   ; support : V.finding list (* source support and design rank *)
+  ; pool : V.finding (* the clock pool as frozen; quotes can only shrink it *)
   }
+
+let pool_finding ~lacking ~of_ detail =
+  finding
+    V.Machinery
+    "clock_pool"
+    (if of_ > 0 && lacking * 20 <= of_ then V.Pass else V.Fail)
+    (Printf.sprintf "%d of %d S events lack %s" lacking of_ detail)
+;;
 
 let gate ~clock att ~frozen_digest m =
   let found = D.of_manifest m in
@@ -91,11 +100,22 @@ let gate ~clock att ~frozen_digest m =
          | Ok d -> of_status V.Support "design_rank" (I.design_gate d))
       ]
   in
-  { found; machinery = [ source; rights; freeze; clock ]; support }
+  let pool =
+    match found with
+    | Error _ -> machinery "clock_pool" V.Unmeasurable "manifest not readable"
+    | Ok f ->
+      pool_finding
+        ~lacking:(List.length (List.filter (fun (e : D.s_event) -> e.pool = []) f.s))
+        ~of_:(List.length f.s)
+        "a frozen pool"
+  in
+  { found; machinery = [ source; rights; freeze; clock ]; support; pool }
 ;;
 
 let blocking g =
-  List.filter (fun (f : V.finding) -> f.outcome <> V.Pass) (g.machinery @ g.support)
+  List.filter
+    (fun (f : V.finding) -> f.outcome <> V.Pass)
+    (g.machinery @ g.support @ [ g.pool ])
 ;;
 
 let cleared g =
@@ -697,13 +717,7 @@ let target_findings m =
   in
   let n = List.length m.f.s in
   let lacking = List.length (List.filter (fun e -> pool_values m e = []) m.f.s) in
-  let pool =
-    mach
-      "clock_pool"
-      (if n > 0 && lacking * 20 <= n then V.Pass else V.Fail)
-      (Printf.sprintf "%d of %d S events lack a complete pool" lacking n)
-  in
-  [ coverage; exits; pool ]
+  [ coverage; exits; pool_finding ~lacking ~of_:n "a complete pool" ]
 ;;
 
 let support_findings m =
@@ -1074,6 +1088,41 @@ let endpoints_json m =
     ]
 ;;
 
+(* H-1 asks for controls decided before and after S apart: matching to a later control can
+   select on the return in between. Diagnostics, never a gate. *)
+let sides_json m =
+  let lat = primary_lat in
+  let diff arm control keep =
+    List.filter_map
+      (fun (e : D.s_event) ->
+         match control e with
+         | Some (c : D.control) when keep (c.time < e.decision_ms) ->
+           (match net m S ~lat e.decision_ms, net m arm ~lat c.time with
+            | Some a, Some b -> Some (a -. b)
+            | _ -> None)
+         | _ -> None)
+      m.f.s
+  in
+  let one name arm control =
+    let side keep =
+      let l = diff arm control keep in
+      `Assoc
+        [ "n", jint (List.length l)
+        ; ( "mean_bps"
+          , match mean l with
+            | Some x -> jf x
+            | None -> `Null )
+        ]
+    in
+    name, `Assoc [ "earlier", side Fun.id; "later", side not ]
+  in
+  `Assoc
+    [ one "delta_b0" B0 (fun e -> e.b0)
+    ; one "delta_b1" B1 (fun e -> e.b1)
+    ; one "delta_refilled" R (fun e -> e.r)
+    ]
+;;
+
 let placebos_json m =
   `Assoc
     [ ( "p_clock"
@@ -1135,7 +1184,7 @@ let report ~clock ~frozen_digest ~manifest (g : gate) measured (d : V.decision) 
     ; "target", target
     ; "verdict", jstr (V.verdict_name d.verdict)
     ; "decided_by", `List (List.map finding_json decided_by)
-    ; "pre_target", `List (List.map finding_json (g.machinery @ g.support))
+    ; "pre_target", `List (List.map finding_json (g.machinery @ g.support @ [ g.pool ]))
     ; "judged", `List (List.map finding_json d.judged)
     ; "not_judged", `List (List.map (fun t -> jstr (V.tier_name t)) d.not_judged)
     ; ( "source"
@@ -1165,6 +1214,7 @@ let report ~clock ~frozen_digest ~manifest (g : gate) measured (d : V.decision) 
         then `Null
         else jstr "the economics tier was not judged" )
     ; "endpoints", when_judged V.Economics endpoints_json
+    ; "by_control_side", when_judged V.Economics sides_json
     ; "results", when_judged V.Economics table_json
     ; "secondary_horizons", when_judged V.Economics horizons_json
     ; "placebos", when_judged V.Inference placebos_json

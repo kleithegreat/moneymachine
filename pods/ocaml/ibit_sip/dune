@@ -16,7 +16,7 @@
  (name ibit_sip_main)
  (public_name ibit_sip)
  (modules ibit_sip_main)
- (libraries ibit_sip ibit_manifest yojson))
+ (libraries ibit_sip ibit_manifest ibit_freeze_report ibit_quote_file yojson))
 
 (test
  (name ibit_sip_test)
@@ -25,6 +25,8 @@
  (libraries
   unix
   zarith
+  ibit_design_fixture
+  ibit_quote_file
   ibit_sip
   ibit_quotes
   ibit_cost
