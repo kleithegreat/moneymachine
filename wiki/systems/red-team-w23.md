@@ -25,7 +25,7 @@ As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail
 | Medium | The rehearsal's policy comparison averages only blocks where both strategies traded. The parent specification (section 6.6A) gives an abstention zero. Found by reading; no test yet. | Verdict | Read as fixed: the new `ibit_judge` counts every cell. The 14-case rehearsal keeps the old average |
 | Low | `F3_select.executable_disagreement` stays true when the certificate is unresolved, for example for untimed returns. | F3 | Fixed at 95ca3a43, retested |
 | Low | The F3 participation limit reads a dollar ADV that nothing compares with the checked roster. | F3 | Fixed at 95ca3a43, retested |
-| Low | `Ibit_infer.plus_one_p` counts a NaN draw as beaten, so all-NaN draws give the smallest p-value. Only a diagnostic can reach it today. | Verdict | Open at 9ac38b9b, fix under way |
+| Low | `Ibit_infer.plus_one_p` counts a NaN draw as beaten, so all-NaN draws give the smallest p-value. Only a diagnostic can reach it today. | Verdict | Fixed at ad450f8d, retested |
 
 ## Calibration of the IBIT tests
 
@@ -150,3 +150,5 @@ Duplicated rules, left alone on purpose or fixed by their owner:
 ## Limits
 
 These are planted worlds with round numbers. They show that a mechanism can produce a false positive and how large it is there, not how large it is in real filings or prices. Real sizes depend on flows, affiliations and week-to-week dependence that nobody has measured here.
+
+The false-positive rates come from the IBIT inference and matching code one stage at a time. The whole path from synthetic archives to a verdict (54ecf04e) has one null world, which it rejects as it should; its error rate over many worlds has not been measured. The checkpoints, the freeze report and the quote adapter were read or run through their owners' tests, not attacked with new ones.
