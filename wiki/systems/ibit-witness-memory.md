@@ -33,11 +33,12 @@ The accepted matches are not kept. `source.json` carries a digest of the match s
 | Legs | `--spill` | `--fan-in` | Peak resident memory |
 |---:|---:|---:|---:|
 | 1.6 million | 131,072 | 64 | 325 MiB |
+| 3.2 million | 131,072 | 64 | 298 MiB |
 | 6.4 million | 131,072 | 64 | 344 MiB |
 | 25.6 million | 131,072 | 64 | 371 MiB |
 | 6.4 million | 32,768 | 32 | 132 MiB |
 | 25.6 million | 32,768 | 64 | 174 MiB |
-| 4 million copies of one trade | 131,072 | 64 | 118 MiB |
+| 8 million, all copies of one trade | 131,072 | 64 | 137 MiB |
 
 Disk was 125 bytes per leg at its peak, so expect about 20 GB of spool for the full archive. The 25.6 million legs took four minutes. What still grows is one counter per distinct `dir` text, and nothing else.
 
@@ -48,12 +49,12 @@ Disk was 125 bytes per leg at its peak, so expect about 20 GB of spool for the f
 - 3,000 hostile streams against the reference as it stood on `main` before this work: no difference, 262 refused by both. The red team repeated this with 3,000 worlds of its own and found none either.
 - `--witness memory` runs the reference inside the handoff. `report.json` and `manifest.txt` are the same bytes.
 
-To repeat the scaling runs, from a clean checkout:
+To repeat the scaling runs from a clean checkout (the first number is trades, and each has two legs):
 
 ```bash
 nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune build ./ibit_witness &&
-  ./_build/default/ibit_witness/ibit_witness_bench.exe memory 1600000 &&
-  ./_build/default/ibit_witness/ibit_witness_bench.exe stream 25600000 131072 64 &&
+  ./_build/default/ibit_witness/ibit_witness_bench.exe memory 800000 &&
+  ./_build/default/ibit_witness/ibit_witness_bench.exe stream 12800000 131072 64 &&
   ./_build/default/ibit_witness/ibit_witness_bench.exe skew 4000000 131072 64'
 ```
 

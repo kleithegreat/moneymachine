@@ -202,7 +202,7 @@ Measured on synthetic archives on a four-core cloud machine. The real archive ha
 |---|---|---:|---:|
 | 212 days, 2.1 million BTC legs, 137 sessions | tree, in-memory witness, before this change | 3,287 MiB | 152 s |
 | The same | tree, bounded, checkpoints, killed two thirds through the reading and resumed | 507 MiB | 205 s in all |
-| 4 days at the archive's average density (1.06 GB of lines a day) | split tar, bounded, checkpoints | 1,539 MiB | about 6 min |
+| 4 days at the archive's average density (1.06 GB of lines a day) | split tar, bounded, checkpoints | 1,539 MiB | 7 min |
 
 The first two gave the same `report.json` and `manifest.txt`, and the resumed run the same three files as an uninterrupted one. At average density expect roughly 40 seconds to read a day and 30 seconds to match a session, so three to four hours for the full archive on such a machine. That is an extrapolation. So is the busiest day: it has [1.21 million BTC trades](../../audit/context/2026-12-15-hl-ibit-bip-feasibility.md), about 3.5 times the median, which suggests about 5 GiB and is why the command above caps the run at 8 GiB.
 
