@@ -148,6 +148,11 @@ type n_eff_candidate =
     formula. These are the candidates computed. *)
 val n_eff_candidates : string list
 
+(** [effective_sample ~clusters d]: [N / max(1, sum over pairs in one cluster of e_i e_j / sum of e_i^2)] with [e]
+    the demeaned [d] and a pair in one cluster when [clusters] gives them any key in common (each with itself
+    included). At most [N]; [None] when [d] is empty or constant. *)
+val effective_sample : clusters:string list array -> float array -> float option
+
 (** What one open definition does to one gate: over all settings of the others, how often changing it changes the
     status. *)
 type leverage =
