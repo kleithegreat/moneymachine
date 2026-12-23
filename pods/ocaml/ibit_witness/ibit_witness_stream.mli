@@ -23,6 +23,8 @@ type summary =
   ; fast : int
   ; slow : int
   ; explained_retransmissions : int
+  ; explained_order_pairs : int
+  ; late_taker_copies : int
   ; other_actions : (string * int) list
   ; tid_reuse : int
   ; order_pairs_across_blocks : int

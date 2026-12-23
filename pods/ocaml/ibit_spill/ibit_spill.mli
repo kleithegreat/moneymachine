@@ -24,8 +24,14 @@ module Store : sig
 
   (** An existing directory that this process owns. [durable] (default false) syncs runs
       and defers deletions to {!commit}. [on_event] is called with a short label before
-      each file-system step; tests raise or kill the process there. *)
-  val create : ?durable:bool -> ?on_event:(string -> unit) -> string -> t
+      each file-system step; tests raise or kill the process there. Every run file's name
+      starts with [prefix] (default empty), and {!sweep} touches no other. *)
+  val create
+    :  ?durable:bool
+    -> ?prefix:string
+    -> ?on_event:(string -> unit)
+    -> string
+    -> t
 
   val dir : t -> string
 
@@ -33,7 +39,7 @@ module Store : sig
       longer names them is safely stored. *)
   val commit : t -> unit
 
-  (** Delete every run file in the directory that [keep] does not name, and continue
+  (** Delete every run file of this [prefix] in the directory that [keep] does not name, and continue
       numbering after the highest name seen. *)
   val sweep : t -> keep:run list -> unit
 

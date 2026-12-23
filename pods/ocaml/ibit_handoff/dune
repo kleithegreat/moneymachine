@@ -80,12 +80,14 @@
   digestif
   hl_flow_shock
   ibit_archive_synth
+  ibit_checkpoint
   ibit_handoff
   ibit_handoff_cli
   ibit_handoff_gen
   ibit_replay
   ibit_source
-  unix))
+  unix
+  yojson))
 
 ; Synthetic hour files, for the restart checks and scale runs (run by hand).
 
