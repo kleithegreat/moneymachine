@@ -18,6 +18,8 @@ type summary =
     (** sessions per reason among those not decided; a session can carry
         several, so these do not add up to [scheduled - decided] *)
   ; executable : int (** decided sessions with different positions *)
+  ; abstained : int
+    (** of [executable], those created only by {!F3_select.Flat_unless_robust} *)
   ; robust : int (** those whose selection also survives the 1% box *)
   ; robust_books : int
     (** decided sessions with a structural book that trades and survives the

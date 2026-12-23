@@ -398,6 +398,11 @@ let market_holds markets legs =
        then add (Bad_market (m.m_underlying ^ " price is not finite and positive"));
        if not (positive m.dollar_adv)
        then add (Bad_market (m.m_underlying ^ " ADV is not finite and positive"));
+       (match List.find_opt (fun l -> F3_stress.underlying l = m.m_underlying) legs with
+        | Some l when F3_stress.dollar_adv l <> m.dollar_adv ->
+          add
+            (Bad_market (m.m_underlying ^ " ADV is not the one the leg was scored with"))
+        | Some _ | None -> ());
        let side name = function
          | Unknown detail ->
            add (Unknown_permission { underlying = m.m_underlying; side = name; detail })
@@ -525,8 +530,19 @@ let decide c markets legs =
          })
 ;;
 
-let executable_disagreement d = d.contract.frozen && d.disagreement <> Same_positions
-let robust_disagreement d = executable_disagreement d && d.robust
+let executable_disagreement d =
+  d.disagreement <> Same_positions
+  &&
+  match d.certificate.execution with
+  | Executable | Not_executable _ -> true
+  | Execution_unresolved _ -> false
+;;
+
+let robust_disagreement d = d.certificate.execution = Executable
+
+let abstention_disagreement d =
+  executable_disagreement d && d.structural = Flat Not_shock_robust
+;;
 
 let invariant_within c markets legs ~radius =
   let markets = List.sort (fun a b -> compare a.m_underlying b.m_underlying) markets in

@@ -15,6 +15,7 @@ type summary =
   ; decided : int
   ; stopped : (string * int) list
   ; executable : int
+  ; abstained : int
   ; robust : int
   ; robust_books : int
   ; kinds : (string * int) list
@@ -112,6 +113,7 @@ let summarize ~exposure_errors ts =
   ; decided = List.length decided
   ; stopped = tally (List.concat_map reasons ts)
   ; executable = List.length executable
+  ; abstained = n (fun (d, _) -> S.abstention_disagreement d)
   ; robust = n (fun (d, _) -> S.robust_disagreement d)
   ; robust_books =
       n (fun (d, _) ->
@@ -194,6 +196,7 @@ let to_json s =
     ; "decided", i s.decided
     ; "stopped", table s.stopped
     ; "executable_disagreements", i s.executable
+    ; "disagreements_from_abstaining", i s.abstained
     ; "robust_disagreements", i s.robust
     ; "robust_books", i s.robust_books
     ; "kinds", table s.kinds

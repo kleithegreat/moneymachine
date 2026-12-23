@@ -37,6 +37,7 @@ let config ?(flow = O.Turnover_proxy) ?(contract = contract ()) truth =
   ; flow
   ; adv_sessions
   ; quote_max_age = 60
+  ; execution_max_age = 120
   ; contract
   }
 ;;
@@ -363,6 +364,22 @@ let test_hazards () =
           | Some d -> d.naive = Flat No_opposing_signs && d.disagreement = Same_positions
           | None -> false)
        no_short);
+  let w = M.build base in
+  let session = List.hd (M.scheduled w ~adv_sessions) in
+  let a = M.archive_for w ~session ~adv_sessions in
+  let early =
+    { a with
+      execution =
+        List.map
+          (fun (x : O.execution O.stamped) -> { (shift x (-3600)) with at = x.at - 3600 })
+          a.execution
+    }
+  in
+  expect
+    "a borrow answer from 14:44 holds"
+    (List.mem
+       "stale_execution"
+       (codes (ok (O.observe (config base.truth) M.calendar ~session early))));
   let halted = run (fun h -> { h with halted = 1. }) in
   expect
     "halted everywhere: no positions"
@@ -453,6 +470,33 @@ let test_feasibility_agrees () =
          F3_feasibility.summarize Screening (List.map (O.to_feasibility Screening) ts)
        in
        let ds = List.filter_map decided ts in
+       (* The same books on returns with no receipt time: nothing counts. *)
+       List.iter
+         (fun (t : O.t) ->
+            match t.scored with
+            | None -> ()
+            | Some s ->
+              let untimed =
+                List.map
+                  (fun (l : F3_input.leg) ->
+                     F3_stress.of_checked
+                       s.checked
+                       ~innov:
+                         (List.filter
+                            (fun (k, _) ->
+                               (F3_input.fund s.checked k).cf_underlying
+                               = l.leg_underlying)
+                            s.innovations)
+                       l)
+                  s.returns
+              in
+              (match S.decide t.config.contract s.markets untimed with
+               | Error _ -> ()
+               | Ok d ->
+                 expect
+                   "untimed returns give no executable disagreement"
+                   (not (S.executable_disagreement d || S.robust_disagreement d))))
+         ts;
        actionable := !actionable + sum.actionable;
        expect "scheduled" (sum.scheduled = List.length ts);
        expect "checked" (sum.checked_inputs = count (fun (t : O.t) -> t.inputs <> None) ts);
