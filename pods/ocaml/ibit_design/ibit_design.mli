@@ -143,6 +143,8 @@ type frozen =
     inconsistency found: a missing, repeated or malformed row; an admission or sell
     admission the frozen signals do not reproduce; a match outside its event's session,
     block or non-overlap rule, or reused; a pair without both control vectors; a pool
-    member off its grid, block or overlap rule; stored counts that differ from recomputed
-    ones. *)
+    member off its grid, block or overlap rule; stored counts, leverages, weights or
+    singular values that differ from recomputed ones. What only the source run can derive
+    (X itself, pool volatility bins, baseline policy admissions, fast-era J, trigger
+    counts, source HOLDs) is protected by the recorded digest alone. *)
 val of_manifest : Ibit_manifest.t -> (frozen, string list) result

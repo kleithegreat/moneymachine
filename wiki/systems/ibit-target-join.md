@@ -27,7 +27,7 @@ DIGEST=$(jq -r .identity.manifest_digest "$FREEZE/freeze.json")   # record it, w
   --quotes "$EVENTS" --rights-resolved --no-additions --out "$RESULT/judge.json"
 ```
 
-`--rights-resolved` states that a person has recorded the approvals H-1 requires. The tools cannot check it. Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies.
+`--rights-resolved` states that a person has recorded the approvals H-1 requires. The tools cannot check it. Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies. The frozen manifest does not hold this choice, although H-1 asks for costs to be frozen before targets: record it with the digest. `judge.json` lists the costs used.
 
 | `ibit_judge` exit | Meaning |
 |---|---|
@@ -48,7 +48,7 @@ DIGEST=$(jq -r .identity.manifest_digest "$FREEZE/freeze.json")   # record it, w
 | `j` | The slow-era quality flag of each S event (§3.3) |
 | `source_stage`, `source_hold`, `design_config` | Whether the run was ready, why not, and the conventions used |
 
-Reading a manifest back re-derives admissions, sell admissions, support, rank and the session list. Any row that disagrees is refused, so an edited file cannot be joined even with a matching digest.
+Reading a manifest back re-derives admissions, sell admissions, support, the session list and the design's factorization from the frozen control vectors, and refuses a row that disagrees. It cannot re-derive what needs the archive: the control values themselves, pool volatility bins, baseline admissions, fast-era `j` flags, slow-era trigger counts and `source_hold` rows. For those the only protection is the digest recorded before any target request: a file edited consistently, with its own new digest given as the frozen one, would be joined.
 
 **Session identities.** The registered sessions are now an exact list of 137 dates, built from H-1's own rule: weekdays from April 3 to October 31, less five closures, less the nine weekdays with a missing book hour. Before this, any 137 dates with the same 50/87/29 split passed.
 
@@ -85,4 +85,6 @@ Where the text leaves room, the code takes one reading and names it:
 
 - One unresolved exit among all required marks blocks a PASS (parent §5.8). A single locked or stale quote at an exit is enough.
 - The judge applies the 2 s age limit to times rounded up to a millisecond, so a quote can be under 1 ms older than it looks. `Ibit_sip.label` uses exact nanoseconds.
-- The nearest-control matching is retrospective. An independent check found that on a market with no drift it makes S look a few basis points better than B0 and B1. Read the matched differences beside the policy comparison, which does not have this bias.
+- The nearest-control matching is retrospective. An independent check found that on a market with no drift it makes S look 2 to 6 bp better than B0 and B1, so their lower bounds clear zero in 5% to 22% of null studies instead of 2.5%. The policy comparison does not have this bias. How much weight the matched differences should carry needs a decision.
+- No gate looks for weeks that resemble the week before. In the same check, a week-to-week correlation of 0.6 raised false positives from 2.5% to about 8% or 12%.
+- The 95% coverage rule assumes that missing outcomes are random. If the missing 5% are the worst ones, the lower bound clears zero in about 21% of null studies.

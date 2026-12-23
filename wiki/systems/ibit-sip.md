@@ -99,7 +99,7 @@ Locked, crossed, non-firm, undersized and stale quotes are not holds. They reach
 
 [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) has no place for quotes, which is how it proves that the target join changed nothing upstream. It is unchanged. This record is separate, comes after it, and names its digest.
 
-The events are written only with `--events DIR`, one `YYYY-MM-DD.jsonl` for each session without a hold, for [`ibit_judge`](ibit-target-join.md). They hold prices, so leave the option out until the blind audit is signed.
+The events are written only with `--events DIR`, one `YYYY-MM-DD.jsonl` for each session without a hold, for [`ibit_judge`](ibit-target-join.md). A run that is refused or does not finish removes the ones it wrote. `ibit_judge` cannot tell whether its `--quotes` directory came from here. The files hold prices, so leave the option out until the blind audit is signed.
 
 ## Decision needed: the label clock
 

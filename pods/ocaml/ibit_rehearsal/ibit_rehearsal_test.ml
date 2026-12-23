@@ -191,8 +191,25 @@ let test_scenarios () =
     (Yojson.Safe.Util.(member "schema" j |> to_string) = "mm-ibit-rehearsal/1")
 ;;
 
+(* A day on which only the baseline traded, or only S, stays in the average. *)
+let test_policy () =
+  let e x = Some (Some x) in
+  check "policy: both traded" (R.policy_difference [ e 10., e 4.; e 10., e 4. ] = Some 3.);
+  check
+    "policy: a baseline gain missed by S counts against S"
+    (R.policy_difference [ e 10., e 4.; None, e 26. ] = Some (-5.));
+  check
+    "policy: a loss S stood aside from counts for S"
+    (R.policy_difference [ e 10., e 4.; None, e (-2.) ] = Some 2.);
+  check
+    "policy: an unknown value is unknown"
+    (R.policy_difference [ e 1., Some None ] = None);
+  check "policy: no sessions" (R.policy_difference [] = None)
+;;
+
 let () =
   test_precedence ();
+  test_policy ();
   test_scenarios ();
   print_endline "ibit_rehearsal: all tests passed"
 ;;

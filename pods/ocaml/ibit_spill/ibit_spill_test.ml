@@ -74,6 +74,13 @@ let test_codecs () =
        check
          (name ^ ": every frame is decoded, not only the first")
          (decode (dec ()) 5 two = Ok ("first\nsecond\n", 2));
+       let one = String.length (compress "first\n") in
+       check
+         (name ^ ": a later frame cut anywhere is truncated")
+         (List.for_all
+            (fun n ->
+               n = one || decode (dec ()) 5 (String.sub two 0 n) = Error `Truncated)
+            (List.init (String.length two) Fun.id));
        let s = compress (random_text 3_000) in
        check
          (name ^ ": every proper prefix is truncated, never a short read")
@@ -212,6 +219,30 @@ let test_damage () =
     (List.for_all Fun.id outcomes)
 ;;
 
+(* Every full run holds the same number of records, so the count alone does not tell one
+   run from another. *)
+let test_substituted () =
+  let dir = temp () in
+  let store, t, _ = make_runs dir in
+  let state = Sort.save t in
+  let path (r : Sp.run) = Filename.concat dir r.file in
+  let read p = In_channel.with_open_bin p In_channel.input_all in
+  let runs = Sort.runs state in
+  let a, b =
+    List.concat_map (fun a -> List.map (fun b -> a, b) runs) runs
+    |> List.find (fun ((a : Sp.run), (b : Sp.run)) ->
+      a.records = b.records && a.sha256 <> b.sha256)
+  in
+  let s = read (path b) in
+  Out_channel.with_open_bin (path a) (fun oc -> output_string oc s);
+  let t = Sort.restore ~run:4 ~fan_in:3 ~name:"t" store state in
+  check
+    "another whole run of the same length under a run's name is refused"
+    (match Sort.drain t ignore with
+     | () -> false
+     | exception C.Corrupt _ -> true)
+;;
+
 let test_restart () =
   let dir = temp () in
   let store, t, l = make_runs dir in
@@ -284,6 +315,7 @@ let () =
   test_codecs ();
   test_sort ();
   test_damage ();
+  test_substituted ();
   test_restart ();
   test_disk_error ();
   if !failures > 0
