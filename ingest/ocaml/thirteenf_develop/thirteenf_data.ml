@@ -63,6 +63,17 @@ let load dir ~periods =
   in
   let subs = source "submissions.tsv" (T.load_submissions ~on_exclusion) in
   let submissions = T.submission_list subs in
+  (* Late amendments of a quarter whose own archive is missing would otherwise pass for a market with no filers. *)
+  List.iter
+    (fun p ->
+       if
+         not
+           (List.exists
+              (fun (s : T.submission) ->
+                 s.period = p && s.amendment = T.Original && s.report_type <> T.Notice)
+              submissions)
+       then refuse "no original holdings report for %s: an archive is missing" p)
+    periods;
   let strings = Hashtbl.create 65536 in
   let share s =
     match Hashtbl.find_opt strings s with

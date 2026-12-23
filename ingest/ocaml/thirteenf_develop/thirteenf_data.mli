@@ -27,7 +27,7 @@ type t =
   }
 
 (** [load dir ~periods] keeps the holdings of [periods]. Raises {!Refused} for a period on or after
-    {!reserved_from}, a missing file or an unreadable other-manager row, and {!Thirteenf.Fatal} as {!Thirteenf}
+    {!reserved_from}, a period with no original holdings report, a missing file or an unreadable other-manager row, and {!Thirteenf.Fatal} as {!Thirteenf}
     does. *)
 val load : string -> periods:string list -> t
 

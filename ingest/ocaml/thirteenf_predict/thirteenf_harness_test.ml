@@ -487,6 +487,27 @@ let test_settings () =
        l
      && Result.is_error (read (`Assoc (("alpha", `Int 1) :: l)))
      && Result.is_error (read (`Assoc (List.hd l :: l))));
+  let summer_alone =
+    { settings with
+      windows = [ { H.label = "summer_2025"; period = summer } ]
+    ; history_quarters = 1
+    }
+  in
+  let example f = read (Yojson.Safe.from_string (read_file f)) in
+  expect
+    "settings: the 2025 examples are these on the summer alone, every gate definition \
+     open"
+    (example "summer-2025.settings.json" = Ok summer_alone
+     && example "summer-2025-filing-day.settings.json"
+        = Ok
+            { summer_alone with
+              convention = { settings.convention with clock = P.Filing_day }
+            ; timing = P.Filing_day_only
+            });
+  expect
+    "settings: the filing-day clock and its stratum go together"
+    (Result.is_error
+       (read (H.settings_to_json { settings with timing = P.Filing_day_only })));
   expect
     "settings: a 2026 window cannot be loaded"
     (match

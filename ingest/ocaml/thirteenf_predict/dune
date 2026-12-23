@@ -39,7 +39,10 @@
 (test
  (name thirteenf_harness_test)
  (modules thirteenf_harness_test)
- (deps mm13fharness.exe)
+ (deps
+  mm13fharness.exe
+  summer-2025.settings.json
+  summer-2025-filing-day.settings.json)
  (libraries
   thirteenf
   thirteenf_data

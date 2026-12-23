@@ -434,6 +434,9 @@ let test_loader () =
     (refused (fun () -> D.load "/nonexistent" ~periods:[ D.reserved_from ])
      && refused (fun () -> D.load dir ~periods:[ "2026-03-31" ])
      && refused (fun () -> D.load dir ~periods:[ "31-MAR-2025" ]));
+  expect
+    "data: a period whose archive was not extracted is refused, not read as empty"
+    (refused (fun () -> D.load dir ~periods:[ summer; "2023-06-30" ]));
   let d = D.load dir ~periods:[ summer ] in
   expect
     "loader: a period not loaded is not an empty one"
