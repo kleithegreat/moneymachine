@@ -405,6 +405,96 @@ let look_alikes t =
     ]
 ;;
 
+(* An audited file without its closing hash, or with a wrong one, is not what normalize
+   wrote. A fresh signature over it changes nothing. *)
+let closing_hash t =
+  let kept = List.map (fun n -> t.normalized // n, read (t.normalized // n)) in
+  let files = kept [ "report.json"; "provenance.txt" ] in
+  let signed = read t.audit in
+  let without p s =
+    let lines = List.filter (( <> ) "") (String.split_on_char '\n' s) in
+    let n = List.length lines in
+    if Filename.basename p = "provenance.txt"
+    then String.concat "\n" (List.filteri (fun i _ -> i < n - 2) lines) ^ "\n"
+    else
+      Yojson.Safe.pretty_to_string
+        (`Assoc
+            (List.remove_assoc
+               "output_sha256"
+               (Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string s))))
+      ^ "\n"
+  and wrong _ s =
+    (* The last digit of the last hash. *)
+    let i = ref (String.length s - 1) in
+    while
+      not
+        (match s.[!i] with
+         | '0' .. '9' | 'a' .. 'f' -> true
+         | _ -> false)
+    do
+      decr i
+    done;
+    String.mapi (fun j c -> if j = !i then if c = '0' then '1' else '0' else c) s
+  in
+  check
+    "both audited files end with a hash"
+    (List.for_all
+       (fun (p, s) -> without p s <> s && String.length (without p s) < String.length s)
+       files);
+  List.iter
+    (fun (p, s) ->
+       List.iter
+         (fun (what, edit) ->
+            write p (edit p s);
+            (* The report names its provenance; keep that true, so only the hash is off. *)
+            let report = t.normalized // "report.json"
+            and provenance = t.normalized // "provenance.txt" in
+            if p = provenance
+            then (
+              let l = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string (read report)) in
+              let l =
+                List.filter_map
+                  (fun (k, v) ->
+                     if k = "output_sha256"
+                     then None
+                     else
+                       Some
+                         ( k
+                         , if k = "provenance_sha256"
+                           then `String (sha (read provenance))
+                           else v ))
+                  l
+              in
+              write report (Ibit_outputs.json l));
+            sign t;
+            List.iter
+              (fun (name, run) ->
+                 let code, reads = run t in
+                 check
+                   (Printf.sprintf
+                      "%s with %s hash, signed again: %s stops"
+                      (Filename.basename p)
+                      what
+                      name)
+                   (code = 3 && reads = []))
+              quoted;
+            List.iter (fun (p, s) -> write p s) files)
+         [ "no", without; "a wrong", wrong ])
+    files;
+  write t.audit signed;
+  let code, reads = judge t in
+  check "the files as written still judge" (code = 3 && List.length reads = 137);
+  (* The verdict and the freeze's explanation close the same way. *)
+  check
+    "the verdict and the explanation are recognised whole and not otherwise"
+    (List.for_all
+       (fun (p, own) -> own (read p) && not (own (read p ^ " ")))
+       [ t.verdict, Ibit_outputs.own_json "mm-ibit-judge/1"
+       ; t.freeze // "freeze.json", Ibit_outputs.own_json "mm-ibit-freeze/1"
+       ; t.freeze // "freeze.md", Ibit_outputs.own_markdown
+       ])
+;;
+
 let () =
   let t = make () in
   check "the clean run seals" (seal intact ~out:t.freeze = 0);
@@ -442,6 +532,7 @@ let () =
   approvals t;
   audits t;
   quote_files t;
+  closing_hash t;
   undated t;
   own_files t;
   look_alikes t;

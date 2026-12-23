@@ -76,6 +76,7 @@
  (libraries
   ibit_design_fixture
   ibit_manifest
+  ibit_outputs
   ibit_pretarget
   ibit_pretarget_fixture
   ibit_quote_file

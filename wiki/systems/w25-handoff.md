@@ -21,7 +21,7 @@ The branches stack, so merge in this order. The last one contains the other four
 | Pull request | Head |
 |---|---|
 | #51 | `fe0b0be3` |
-| #52 | `@52@` |
+| #52 | `d0a11e24` |
 | #49 | `a97754c4` |
 | #50 | `1d42ba9a` |
 
@@ -78,7 +78,7 @@ Stop there. The [later commands](ibit-target-join.md#commands) need the source f
 2. A person approves that identity in `approval.json`. `ibit_sip plan`, `normalize` and `export`, and `ibit_judge`, all take `--freeze` and `--approval`, rebuild the record first, and exit 3 before reading a log, page or quote file if anything differs.
 3. A person signs `audit.json` over what `normalize` wrote. Only then do `export` and `ibit_judge` handle quotes.
 
-**Keep the identity and both signed files where the run cannot write.** The tools check what they say and cannot check who wrote them.
+**Keep the identity and both signed files where the run cannot write.** The tools check what they say and cannot check who wrote them. The hash that closes each later output only tells a command its own unedited file from another. Anyone can compute it, so it protects no evidence.
 
 ### 2. 13F reconciliation of 2025
 
@@ -216,5 +216,7 @@ Each case was reproduced on `ecb62640`, or on `fa6d0015` for the ownership defec
 **Known and left, all low:**
 
 - An archive object already cut exactly between two compressed frames before it was stored reads as a shorter hour. Compare `frames` in `source.json`.
+- Another program that writes into an output directory between a command's last check and its rename, a moment later, can still lose its file. Locks stop only other runs of the same tool.
+- Outputs of `ibit_sip`, `ibit_judge` and `ibit_freeze_report` from before the closing hash count as somebody else's. Move them or use a new directory. An older `provenance.txt` needs `normalize` run again and a new audit.
 - Publication of the source outputs is tested by the order of its steps, not by cutting the power.
 - An ETF trade reported again under a new identity cannot be recognised and still adds flow. No reader for real trades exists yet.
