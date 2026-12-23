@@ -1,0 +1,11 @@
+; Issuer daily files to point-in-time F3 records; see f3_issuer.mli.
+
+(library
+ (name f3_issuer)
+ (modules f3_issuer)
+ (libraries f3_input f3_pit f3_reset))
+
+(test
+ (name f3_issuer_test)
+ (modules f3_issuer_test)
+ (libraries f3_input f3_issuer f3_pit f3_reset))

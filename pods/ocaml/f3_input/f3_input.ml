@@ -221,7 +221,8 @@ type checked_adv =
   }
 
 type checked =
-  { funds : checked_fund list (* roster order, so sums do not depend on input order *)
+  { decision : decision
+  ; funds : checked_fund list (* roster order, so sums do not depend on input order *)
   ; advs : checked_adv list (* roster_underlyings order *)
   ; notes : note list
   }
@@ -679,13 +680,15 @@ let check ?(adv_errors = []) d funds advs =
            })
         roster_underlyings
     in
-    Ok { funds; advs; notes = header_notes }
+    Ok { decision = d; funds; advs; notes = header_notes }
   | issues ->
     let keyed = List.map (fun i -> issue_to_tsv i, i) issues in
     Error (List.map snd (List.sort_uniq (fun (a, _) (b, _) -> compare a b) keyed))
 ;;
 
 let unresolved c = c.notes
+let decision_of c = c.decision
+let second_mark (d : decision) = d.at + (20 * 60)
 
 (* ---- Read-only access and ranking on checked input only ---- *)
 

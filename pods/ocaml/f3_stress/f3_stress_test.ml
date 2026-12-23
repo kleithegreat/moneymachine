@@ -411,6 +411,7 @@ let test_independent_funds () =
 let session = { F3_input.year = 2025; month = 7; day = 23 }
 let prior_close = { F3_input.year = 2025; month = 7; day = 22 }
 let at = 1753298700 (* 2025-07-23 15:25 EDT *)
+let known = { first = at; late = at + 1200 }
 
 let check_input ?(decision = { F3_input.session; prior_close; at }) ~a0 ~adv () =
   let open F3_input in
@@ -454,11 +455,45 @@ let checked ~a0 ~adv =
    one touching the protected window. Those are refusals carried in the
    certificate, not exceptions. The window dates below are synthetic labels
    on the fixture; no data from the window is read. *)
+let test_returns_known () =
+  let c = checked ~a0:1. ~adv:1. in
+  let run ?known ?(x = 0.09) () =
+    let up, down = if x > 0. then "TSLA", "COIN" else "COIN", "TSLA" in
+    let leg u r =
+      of_checked ?known c { F3_input.leg_underlying = u; r_a = 0.; r_late = r }
+    in
+    certify
+      (Some
+         { selector = "picked after the fact"
+         ; frozen = true
+         ; comparisons = [ { above = up; below = down } ]
+         ; positions =
+             Some { naive_positions = [ down, 1 ]; structural_positions = [ up, 1 ] }
+         })
+      [ leg "TSLA" x; leg "COIN" (-.x) ]
+  in
+  let unresolved why r = r.execution = Execution_unresolved [ why "COIN"; why "TSLA" ]
+  and untimed u = Returns_untimed u
+  and late u = Returns_late u in
+  (* Red team 23N: either order certified as executable [checked]. *)
+  expect
+    "hindsight returns without a receipt never certify an execution"
+    (List.for_all (fun x -> unresolved untimed (run ~x ())) [ 0.09; -0.09 ]);
+  expect "returns known in time certify" ((run ~known ()).execution = Executable);
+  expect
+    "a 15:25 return received one second late is refused"
+    (unresolved late (run ~known:{ known with first = at + 1 } ()));
+  expect
+    "a 15:45 return received one second late is refused"
+    (unresolved late (run ~known:{ known with late = at + 1201 } ()));
+  expect "comparisons are still reported" (all_survive (run ()))
+;;
+
 let test_input_refusals () =
   let leg u r = { F3_input.leg_underlying = u; r_a = 0.; r_late = r *. bp } in
   let builders =
-    [ (fun c -> of_checked c (leg "AAPL" 10.))
-    ; (fun c -> of_checked c (leg "COIN" (-10.)))
+    [ (fun c -> of_checked ~known c (leg "AAPL" 10.))
+    ; (fun c -> of_checked ~known c (leg "COIN" (-10.)))
     ]
   in
   let sel =
@@ -542,7 +577,7 @@ let test_checked_path () =
   expect
     "checked: PR 18's guarded rank_survives rejects it"
     (not (F3_input.rank_survives c ~x:aapl ~y:coin));
-  let legs = [ of_checked c aapl; of_checked c coin ] in
+  let legs = [ of_checked ~known c aapl; of_checked ~known c coin ] in
   let sel =
     { frozen = false
     ; positions = None
@@ -567,7 +602,10 @@ let test_checked_path () =
     ((certify None legs).status = Unresolved Missing_selector);
   (* A clear margin survives; naive agrees, so it is no rank disagreement. *)
   let coin' = { coin with r_late = -190. *. bp } in
-  let o = only_outcome (certify (Some sel) [ of_checked c aapl; of_checked c coin' ]) in
+  let o =
+    only_outcome
+      (certify (Some sel) [ of_checked ~known c aapl; of_checked ~known c coin' ])
+  in
   expect_eq "checked: 4 bp margin survives" verdict_code o.verdict Survives;
   expect_eq "checked: naive agrees" rank_change_code o.rank_change No_rank_change;
   expect "checked: agreement is not a rank disagreement" (not o.rank_disagreement);
@@ -575,12 +613,13 @@ let test_checked_path () =
   let z = synthetic ~underlying:"Z" ~adv:1e9 ~r_a:0. ~r_late:bp [ fund "ZU" 2. 1e8 ] in
   expect
     "mixed legs are synthetic"
-    ((certify (Some sel) [ of_checked c aapl; of_checked c coin; z ]).provenance
+    ((certify (Some sel) [ of_checked ~known c aapl; of_checked ~known c coin; z ])
+       .provenance
      = Synthetic);
   expect "empty legs are synthetic" ((certify None []).provenance = Synthetic);
   expect
     "checked: unknown underlying rejected"
-    (match of_checked c { aapl with leg_underlying = "SPY" } with
+    (match of_checked ~known c { aapl with leg_underlying = "SPY" } with
      | _ -> false
      | exception Invalid_argument _ -> true)
 ;;
@@ -594,7 +633,7 @@ let test_checked_innovations () =
     [ "AAPU", flow 1.5e6; "AAPD", { F3_reset.dm = 2e4; df = -5e5; dk = 3e4 } ]
   in
   let leg = { F3_input.leg_underlying = "AAPL"; r_a = -0.002; r_late = 7. *. bp } in
-  let k = of_checked c ~innov leg in
+  let k = of_checked ~known c ~innov leg in
   let s =
     synthetic
       ~underlying:"AAPL"
@@ -614,7 +653,7 @@ let test_checked_innovations () =
     (naive k = F3_input.naive c "AAPL" ~r_late:leg.r_late);
   expect
     "checked innovations: no innovation reproduces F3_input.delta_s"
-    (delta_s (of_checked c leg)
+    (delta_s (of_checked ~known c leg)
      = F3_input.delta_s c "AAPL" ~r_a:leg.r_a ~r_late:leg.r_late);
   (* The brief's mechanism on the checked roster: COIN late -10 bp with a
      +$3M CONL flow against AAPL late +10 bp. dS: 58 bp vs 4 bp; J: 20 + 30
@@ -632,7 +671,7 @@ let test_checked_innovations () =
     let cert =
       certify
         (Some sel)
-        [ of_checked c ~innov:[ "CONL", flow f ] coin; of_checked c aapl ]
+        [ of_checked ~known c ~innov:[ "CONL", flow f ] coin; of_checked ~known c aapl ]
     in
     cert, only_outcome cert
   in
@@ -656,7 +695,7 @@ let test_checked_innovations () =
   let rejects name innov =
     expect
       name
-      (match of_checked c ~innov coin with
+      (match of_checked ~known c ~innov coin with
        | _ -> false
        | exception Invalid_argument _ -> true)
   in
@@ -748,7 +787,9 @@ let test_tie_grid () =
            }
          in
          match
-           (only_outcome (certify (Some sel) [ of_checked c x; of_checked c y ])).verdict
+           (only_outcome
+              (certify (Some sel) [ of_checked ~known c x; of_checked ~known c y ]))
+             .verdict
          with
          | Survives -> incr survives
          | Fails -> incr fails
@@ -872,6 +913,7 @@ let () =
   test_independent_funds ();
   test_checked_path ();
   test_checked_innovations ();
+  test_returns_known ();
   test_input_refusals ();
   test_tie_grid ();
   test_execution ();

@@ -1,0 +1,14 @@
+; One F3 decision from versioned records; see f3_observe.mli.
+
+(library
+ (name f3_observe)
+ (modules f3_observe)
+ (libraries
+  f3_feasibility
+  f3_guard
+  f3_input
+  f3_issuer
+  f3_pit
+  f3_reset
+  f3_select
+  f3_stress))

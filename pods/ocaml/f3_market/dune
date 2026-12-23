@@ -1,0 +1,6 @@
+; Deterministic synthetic F3 market; see f3_market.mli.
+
+(library
+ (name f3_market)
+ (modules f3_market)
+ (libraries f3_input f3_issuer f3_observe f3_reset))
