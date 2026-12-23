@@ -15,6 +15,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Historical IBIT (H-1) | [Offline rehearsal and verdict precedence](ibit-rehearsal.md) |
 | Historical IBIT (H-1) | [Offline SIP quote adapter](ibit-sip.md) |
 | Leveraged-ETF reset (F3) | [Selectors, synthetic market and feasibility](f3-selectors.md) |
+| Waves 23–25 | [Handoff: merge order, desktop commands, ranked decisions](w25-handoff.md) |
 | Red team | [Wave 23 leakage, calibration and performance attacks](red-team-w23.md) |
 | Historical IBIT (H-1) | [Freeze, target join and verdict](ibit-target-join.md) |
 | Historical IBIT (H-1) | [Behaviour across dates and open questions](ibit-multi-day.md) |
