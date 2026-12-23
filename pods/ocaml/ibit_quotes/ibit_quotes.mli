@@ -186,6 +186,12 @@ val label
   -> schedule
   -> (label, label_error) result
 
+(** The same label with the 2 s age limit applied to exact times. [time_ns seq] is the
+    exact time of quote [seq], whose [event_ms] is that time rounded {e up} to a
+    millisecond: rounding makes a quote look up to 1 ms younger, so one 2 s and 1 ns old
+    passes {!label} and is [Stale 2001] here. *)
+val exact_age : time_ns:(int -> int) -> label -> label
+
 (** Net return in bp of entry midpoint for the opportunity-level portfolio: the primary net
     for [Complete], zero for [No_fill], [None] for [Unresolved_exit]. *)
 val opportunity_bp : label -> Q.t option

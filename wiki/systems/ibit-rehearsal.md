@@ -70,7 +70,9 @@ mkdir -p /tmp/tars /tmp/out
 ./result/bin/ibit_archive_rehearsal --only sparse                                     # one altered archive, about 4 minutes
 ```
 
-With `--tars` the archive is first stored as the exchange stores it, compressed hour objects inside split tars, and read back in place with the bounded witness. The frozen manifest is identical either way (`080d446f…`). The full rehearsal is not part of `nix flake check`; the checks run each module's own tests.
+Each case is also sealed and cleared through the [pre-target record](ibit-target-join.md#one-identity-before-any-quote) with a synthetic approval, and matches only if that record clears exactly when quotes may be read. The path from saved pages through the audit to a verdict, by the commands themselves, is tested on a smaller frozen run in [`ibit_pretarget_test.ml`](../../pods/ocaml/ibit_pretarget/ibit_pretarget_test.ml).
+
+With `--tars` the archive is first stored as the exchange stores it, compressed hour objects inside split tars, and read back in place with the bounded witness. The frozen manifest is identical either way (`8536378e…`). The full rehearsal is not part of `nix flake check`; the checks run each module's own tests.
 
 ## Commands for the 14 planted cases
 

@@ -1,5 +1,5 @@
-; Source-only feasibility and freeze report, and the clearance in front of target
-; acquisition; see ibit_freeze_report.mli and wiki/systems/ibit-rehearsal.md.
+; Source-only feasibility and freeze report; see ibit_freeze_report.mli and
+; wiki/systems/ibit-target-join.md. The command is in ../ibit_pretarget.
 
 (library
  (name ibit_freeze_report)
@@ -12,15 +12,7 @@
   ibit_support
   ibit_infer
   ibit_manifest
-  ibit_design
-  ibit_judge
-  ibit_verdict))
-
-(executable
- (name ibit_freeze_report_main)
- (public_name ibit_freeze_report)
- (modules ibit_freeze_report_main)
- (libraries ibit_freeze_report ibit_manifest yojson))
+  ibit_design))
 
 (test
  (name ibit_freeze_report_test)

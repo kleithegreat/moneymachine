@@ -1,5 +1,5 @@
 (** Historical IBIT association experiment (H-1, W23 23G): the source-only feasibility and
-    freeze report, and the gate in front of target acquisition.
+    freeze report. {!Ibit_pretarget} seals a ready one; nothing here clears a request.
 
     Reads what {!Ibit_handoff} froze, its manifest and its report, and explains it: every
     source gate with its measured value and margin, the event funnel with each rejection,
@@ -9,8 +9,9 @@
 
     Every number is recounted from the manifest's rows through {!Ibit_design.of_manifest},
     which re-derives admissions, support and rank and refuses a manifest that contradicts
-    itself. The handoff report adds only what the manifest does not carry (witness and
-    replay counts), and must name the same manifest digest.
+    itself. The handoff report must name the same manifest digest, and what it says of the
+    witness, the replay and the stage must be what the manifest froze: a difference is a
+    blocking gate.
 
     Planning quantities (effective N and detectable effect under parent §9.1-9.2) assume
     the parent's unverified 40 bp paired standard deviation. They are arithmetic on event
@@ -39,23 +40,3 @@ type t =
     inconsistent, the report is not its companion, or the gate table disagrees with
     {!Ibit_support}'s own verdict. *)
 val make : Ibit_manifest.t -> report:Yojson.Safe.t -> (t, string list) result
-
-(** {1 Before acquisition} *)
-
-(** Leave to request targets for these sessions. Only {!clear} makes one. *)
-type clearance
-
-(** Every registered session, whether or not it has an event, so the request does not
-    reveal the event list. Ascending ET days. *)
-val sessions : clearance -> int list
-
-val cleared_digest : clearance -> string
-
-(** Everything {!Ibit_judge.pre_target} checks: a ready source stage, the registered
-    sessions, source support, design rank, the digest recorded at the freeze and a human's
-    rights attestation. [Error] lists each blocking finding. *)
-val clear
-  :  rights_resolved:bool
-  -> frozen_digest:string
-  -> Ibit_manifest.t
-  -> (clearance, string list) result

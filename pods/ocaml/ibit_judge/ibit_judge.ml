@@ -274,20 +274,23 @@ let acquire ~clock ~additions (f : D.frozen) quotes =
                        (List.length es)
                        (Q_.feed_error_name (List.hd es)))
                 | Ok feed ->
+                  let time_ns = Qf.time_ns d in
+                  let exact = Result.map (Q_.exact_age ~time_ns) in
                   List.iter
                     (fun k ->
                        Hashtbl.replace
                          legs
                          k
                          (leg_of
-                            (Q_.label
-                               clock
-                               feed
-                               ~additions
-                               { Q_.decision_ms = k.at
-                               ; latency_ms = k.lat
-                               ; horizon_ms = k.hor
-                               })))
+                            (exact
+                               (Q_.label
+                                  clock
+                                  feed
+                                  ~additions
+                                  { Q_.decision_ms = k.at
+                                  ; latency_ms = k.lat
+                                  ; horizon_ms = k.hor
+                                  }))))
                     keys))))
     f.sessions;
   { legs; feed_errors = List.rev !errors; provenance = List.rev !provenance }

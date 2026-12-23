@@ -10,24 +10,17 @@ What the provider sends is taken from three records only: the [broker documentat
 nix build .#checks.x86_64-linux.pod-experiments     # synthetic checks, including ibit_sip
 nix build .#mmpods                                  # result/bin/ibit_sip
 ./result/bin/ibit_sip questions                     # open provider questions, JSON
-./result/bin/ibit_sip plan \
-  --config "$CONFIG" --manifest "$FROZEN_MANIFEST" --frozen-digest "$DIGEST" \
-  --rights-resolved --out "$PLAN"                   # requests.jsonl and sessions.txt
-./result/bin/ibit_sip normalize \
-  --config "$CONFIG" --sessions "$PLAN/sessions.txt" --log "$LOG" --pages "$PAGES" --out "$OUT" \
-  --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG" \
-  --source-manifest "$DIGEST" --supplement "$SUPPLEMENT"
 ```
 
-`plan` writes nothing unless the [frozen source side is cleared](ibit-target-join.md#before-any-quote), and it always asks for every registered session.
+`plan`, `normalize` and `export` run in the order given in [freeze, target join and verdict](ibit-target-join.md#commands). Each first checks the [sealed freeze and its approval](ibit-target-join.md#one-identity-before-any-quote), and reads no log or page if they don't match. `plan` always asks for every registered session.
 
-Keep `$PAGES` and `$OUT` outside the repository. `--dirty` declares uncommitted changes, and the run is then refused. Nothing in the repository performs the fetch.
+Keep the pages and every output outside the repository. `--dirty` declares uncommitted changes, and the run is then refused. Nothing in the repository performs the fetch.
 
 | Exit | Meaning |
 |---|---|
-| 0 | Plan written, or every session `ready` |
-| 3 | `plan`: the freeze is not cleared, with the reasons. `normalize`: HOLD; `report.json` and `provenance.txt` written, one `hold DAY KIND` line per reason |
-| 2 | Bad arguments, configuration, sessions, supplement or identity |
+| 0 | Plan written, every session `ready`, or quotes exported |
+| 3 | The freeze, approval or audit doesn't match, with the reasons and nothing written; or `normalize` found a HOLD: `report.json` and `provenance.txt` written, one `hold DAY KIND` line per reason |
+| 2 | Bad arguments, supplement or code identity |
 | 1 | The log or a page cannot be read, or the log contradicts the state machine; no report |
 
 ## Inputs
@@ -74,7 +67,7 @@ An empty `rows` is a documented absence, and the span must cover the session.
 ## Normalization
 
 - **Exact values:** prices come from the JSON text and must fit six decimals; sizes must be whole. Every window is after 2025-11-03, from when sizes are documented as shares.
-- **Times:** nanoseconds are kept, and `Ibit_quotes` gets milliseconds rounded up. For a mark on a whole millisecond this never changes which quote is the last at or before it, and quotes in one millisecond keep their order. Rounding does make a quote look up to 1 ms younger, so `Ibit_sip.label` applies the registered 2 s limit to the exact age.
+- **Times:** nanoseconds are kept, and `Ibit_quotes` gets milliseconds rounded up. For a mark on a whole millisecond this never changes which quote is the last at or before it, and quotes in one millisecond keep their order. Rounding does make a quote look up to 1 ms younger, so `Ibit_sip.label` and [`ibit_judge`](ibit-target-join.md) both apply the registered 2 s limit to the exact age, which the exported file carries as `event_ns`.
 - **Sequence:** the provider's records show none. `seq` is file order, assigned only when times strictly increase or equal-time rows are identical. Differing quotes at one instant hold the **whole session**: busy moments are the likeliest to tie, so dropping only the affected marks would select against them. `ambiguous_quotes` and `ambiguous_ms` count the quotes and the whole-millisecond marks touched.
 - **Receipt:** the records show none. `avail_ms` stays empty without a documented value, and neither event nor retrieval time stands in for it.
 - **Quiet, empty and failed:** gaps over 2 s are measured and never filled. An empty complete response, a truncated chain, a failed request and a request never made are four different holds.
@@ -95,11 +88,11 @@ Locked, crossed, non-firm, undersized and stale quotes are not holds. They reach
 
 ## Outputs
 
-`report.json` (`mm-ibit-sip-report/1`) gives each session's holds, counts and times, and the open questions. `provenance.txt` (`mm-ibit-sip-target/1`) binds the code, license tag, configuration, documents, requests, every attempt with its raw hash, and a digest of each session's events. Neither contains a price or size, so both can be read in the blind audit of Gate 1B.
+`report.json` (`mm-ibit-sip-report/1`) gives each session's holds, counts and times, and the open questions. `provenance.txt` (`mm-ibit-sip-target/2`) binds the pre-target identity and its approval, the code, license tag, configuration, documents, requests, every attempt with its raw hash, and the hash of the quote file each ready session would be exported to. Neither contains a price or size, so both can be read in the blind audit of Gate 1B.
 
 [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) has no place for quotes, which is how it proves that the target join changed nothing upstream. It is unchanged. This record is separate, comes after it, and names its digest.
 
-The events are written only with `--events DIR`, one `YYYY-MM-DD.jsonl` for each session without a hold, for [`ibit_judge`](ibit-target-join.md). A run that is refused or does not finish removes the ones it wrote. `ibit_judge` cannot tell whether its `--quotes` directory came from here. The files hold prices, so leave the option out until the blind audit is signed.
+The quote files hold prices, so only `export` writes them, one `YYYY-MM-DD.jsonl` for each session without a hold, and only under a [signed blind audit](ibit-target-join.md#one-identity-before-any-quote) of these two files. A run that is refused or doesn't finish leaves none, and existing ones are never replaced. `ibit_judge` accepts a file only with the hash the audited provenance records.
 
 ## Decision needed: the label clock
 

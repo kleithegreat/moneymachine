@@ -1,5 +1,5 @@
 (* Synthetic checks: the gate table against known counts, each blocking case, consistency
-   with the handoff report, and that clearance exists only for a run every gate passes. *)
+   with the handoff report and with what the manifest says the run found. *)
 
 module F = Ibit_freeze_report
 module Fx = Ibit_design_fixture
@@ -21,10 +21,13 @@ let report
       ?(matches = 12_000)
       ?(verdict = "pass")
       ?(unexplained = 0)
+      ?(stage = "ready_for_target_join")
+      ?(issues = [])
       digest
   =
   `Assoc
     [ "schema", `String schema
+    ; "stage", `String stage
     ; "manifest", `Assoc [ "digest", `String digest ]
     ; ( "witness"
       , `Assoc
@@ -38,13 +41,15 @@ let report
             , `Assoc (if unexplained = 0 then [] else [ "side", `Int unexplained ]) )
           ; "verdict", `String verdict
           ] )
-    ; "replay", `Assoc [ "validity", `List [] ]
+    ; "replay", `Assoc [ "validity", `List (List.map (fun s -> `String s) issues) ]
     ; "admissions", `Assoc [ "buys_in_mask", `Int 274 ]
     ]
 ;;
 
-let make ?schema ?matches ?verdict ?unexplained m =
-  F.make m ~report:(report ?schema ?matches ?verdict ?unexplained (Mf.digest m))
+let make ?schema ?matches ?verdict ?unexplained ?stage ?issues m =
+  F.make
+    m
+    ~report:(report ?schema ?matches ?verdict ?unexplained ?stage ?issues (Mf.digest m))
 ;;
 
 let blocked name part = function
@@ -112,23 +117,35 @@ let () =
   check
     "an inconsistent manifest is refused"
     (Result.is_error (make (Fx.edit m Mf.Matches List.tl)));
-  (* Clearance. *)
-  let clear ?(rights_resolved = true) ?digest m =
-    F.clear ~rights_resolved ~frozen_digest:(Option.value ~default:(Mf.digest m) digest) m
+  (* What the frozen run found is in its manifest: a report that says otherwise is not
+     its report, even where every gate would still pass. *)
+  let disagrees name what r =
+    blocked name ("report agrees with the frozen run: differs: " ^ what) r
   in
-  check
-    "a ready run clears every registered session"
-    (match clear m with
-     | Ok c ->
-       F.sessions c = Ibit_admit.registered_dates && F.cleared_digest c = Mf.digest m
-     | Error _ -> false);
-  List.iter
-    (fun (name, r) -> check ("not cleared: " ^ name) (Result.is_error r))
-    [ "short support", clear short
-    ; "rights", clear ~rights_resolved:false m
-    ; "digest", clear ~digest:(String.make 64 '0') m
-    ; "source HOLD", clear (Fx.build { Fx.default with holds = [ "x", "y" ] })
-    ];
+  disagrees "an edited match count" "witness matches" (make ~matches:12_001 m);
+  disagrees "a match count of 0" "witness matches" (make ~matches:0 m);
+  disagrees "an edited verdict" "witness verdict" (make ~verdict:"hold" m);
+  disagrees "an added disagreement" "witness disagreements" (make ~unexplained:4 m);
+  disagrees "an added replay issue" "replay validity" (make ~issues:[ "conflict" ] m);
+  disagrees "another stage" "stage" (make ~stage:"hold" m);
+  disagrees
+    "a manifest without the counts"
+    "witness matches"
+    (make (Fx.edit m Mf.Exclusions (List.filter (fun r -> List.hd r <> "witness"))));
+  (* The handoff's reconciliation holds make a replay invalid without a listed issue. *)
+  let reconciled replay =
+    Fx.edit
+      (Fx.build { Fx.default with holds = [ "replay_invalid", "late_copies" ] })
+      Mf.Exclusions
+      (List.map (fun r -> if List.hd r = "replay" then [ "replay"; replay ] else r))
+  in
+  let agrees m =
+    match make ~stage:"hold" m with
+    | Ok t -> (gate t "report agrees with the frozen run").pass
+    | Error _ -> false
+  in
+  check "a replay_invalid hold is an invalid replay" (agrees (reconciled "invalid"));
+  check "and cannot stand beside a valid one" (not (agrees (reconciled "valid")));
   if !failures > 0 then exit 1;
   print_endline "all ibit_freeze_report checks passed"
 ;;

@@ -1,0 +1,139 @@
+(* The ibit_freeze_report command; contract in ibit_freeze_cli.mli. *)
+
+module F = Ibit_freeze_report
+module P = Ibit_pretarget
+
+let usage =
+  "ibit_freeze_report --manifest FILE --report FILE --out DIR [--source FILE --config \
+   FILE (--no-additions | --addition LABEL=BP ...)]"
+;;
+
+exception Stop of int
+
+let fail code msg =
+  prerr_endline ("ibit_freeze_report: " ^ msg);
+  raise (Stop code)
+;;
+
+let write p s =
+  let tmp = p ^ ".tmp" in
+  try
+    Out_channel.with_open_bin tmp (fun o -> output_string o s);
+    Sys.rename tmp p
+  with
+  | Sys_error e -> fail 1 e
+;;
+
+let command argv =
+  let manifest = ref ""
+  and report = ref ""
+  and source = ref ""
+  and config = ref ""
+  and none = ref false
+  and additions = ref []
+  and out = ref "" in
+  let addition s =
+    match String.index_opt s '=' with
+    | None -> raise (Arg.Bad "--addition wants LABEL=BP")
+    | Some i ->
+      let label = String.sub s 0 i
+      and bp = String.sub s (i + 1) (String.length s - i - 1) in
+      (match Q.of_string bp with
+       | bp -> additions := { Ibit_cost.label; bp } :: !additions
+       | exception _ -> raise (Arg.Bad ("bad addition " ^ s)))
+  in
+  (try
+     Arg.parse_argv
+       ~current:(ref 0)
+       argv
+       [ "--manifest", Arg.Set_string manifest, "FILE manifest.txt from ibit_handoff"
+       ; "--report", Arg.Set_string report, "FILE report.json from the same run"
+       ; ( "--out"
+         , Arg.Set_string out
+         , "DIR for freeze.json, freeze.md and the sealed files" )
+       ; "--source", Arg.Set_string source, "FILE source.json from the same run"
+       ; "--config", Arg.Set_string config, "FILE quote request names and limits"
+       ; "--no-additions", Arg.Set none, " no verified extra cost applies"
+       ; "--addition", Arg.String addition, "LABEL=BP verified extra cost (repeatable)"
+       ]
+       (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
+       usage
+   with
+   | Arg.Bad m -> fail 2 m
+   | Arg.Help m ->
+     print_string m;
+     raise (Stop 0));
+  List.iter
+    (fun (n, v) -> if !v = "" then fail 2 ("missing " ^ n ^ "\n" ^ usage))
+    [ "--manifest", manifest; "--report", report; "--out", out ];
+  if not (Sys.file_exists !out && Sys.is_directory !out)
+  then fail 2 ("--out is not a directory: " ^ !out);
+  let choice = !none || !additions <> [] in
+  let seal =
+    match !source <> "", !config <> "", choice with
+    | false, false, false -> false
+    | true, true, true -> true
+    | _ -> fail 2 "sealing needs --source, --config and a choice of extra costs together"
+  in
+  if !none && !additions <> []
+  then fail 2 "give only one of --no-additions and --addition";
+  let read p =
+    match In_channel.with_open_bin p In_channel.input_all with
+    | s -> s
+    | exception Sys_error e -> fail 2 e
+  in
+  let manifest_text = read !manifest
+  and report_text = read !report in
+  let m =
+    match Ibit_manifest.parse manifest_text with
+    | Ok m -> m
+    | Error e -> fail 2 (!manifest ^ ": " ^ e)
+  in
+  let r =
+    match Yojson.Safe.from_string report_text with
+    | j -> j
+    | exception Yojson.Json_error e -> fail 2 (!report ^ ": " ^ e)
+  in
+  let inside = Filename.concat !out in
+  if seal
+  then
+    (* A frozen record is never replaced. *)
+    List.iter
+      (fun n -> if Sys.file_exists (inside n) then fail 2 ("already there: " ^ inside n))
+      P.file_names;
+  match F.make m ~report:r with
+  | Error l -> fail 1 (String.concat "\n" l)
+  | Ok t ->
+    write (inside "freeze.json") (Yojson.Safe.pretty_to_string t.json ^ "\n");
+    write (inside "freeze.md") t.summary;
+    Printf.printf "%s %s\n" (if t.blocking = [] then "ready" else "hold") t.digest;
+    List.iter (fun x -> print_endline ("  " ^ x)) t.blocking;
+    if t.blocking <> [] then raise (Stop 3);
+    if seal
+    then (
+      let files =
+        { P.manifest = manifest_text
+        ; report = report_text
+        ; source = read !source
+        ; config = read !config
+        }
+      in
+      match P.make files ~additions:(List.rev !additions) with
+      | Error l ->
+        List.iter (fun x -> print_endline ("  not sealed: " ^ x)) l;
+        raise (Stop 3)
+      | Ok p ->
+        write (inside "manifest.txt") files.manifest;
+        write (inside "report.json") files.report;
+        write (inside "source.json") files.source;
+        write (inside "config.json") files.config;
+        (* Last: a record on disk has its files beside it. *)
+        write (inside P.record_name) (P.render p);
+        Printf.printf "sealed %s\n" (P.identity p))
+;;
+
+let run argv =
+  match command argv with
+  | () -> 0
+  | exception Stop code -> code
+;;

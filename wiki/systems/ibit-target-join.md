@@ -5,35 +5,63 @@ This page covers what happens after [`ibit_handoff`](ibit-handoff.md) finishes: 
 | Step | Tool | Reads | Stops when |
 |---|---|---|---|
 | 1. Freeze | `ibit_handoff` | archive hours | any source gate fails |
-| 2. Explain | `ibit_freeze_report` | `manifest.txt`, `report.json` | the two contradict each other |
-| 3. Plan | `ibit_sip plan` | the manifest and its recorded digest | the freeze is not cleared |
-| 4. Fetch | nothing in this repository | | needs human review first |
-| 5. Normalize | `ibit_sip normalize` | saved responses | [anything undocumented](ibit-sip.md#holds) |
-| 6. Judge | `ibit_judge` | the manifest, then quote events | see [tiers](#verdict) |
+| 2. Seal | `ibit_freeze_report` | its three files, the request configuration, the cost choices | any gate fails, or the files disagree |
+| 3. Approve | a person writes `approval.json` | the sealed record | |
+| 4. Plan | `ibit_sip plan` | the sealed files and the approval | they [no longer match](#one-identity-before-any-quote) |
+| 5. Fetch | nothing in this repository | | needs human review first |
+| 6. Normalize | `ibit_sip normalize` | the same, then saved responses | the same, or [anything undocumented](ibit-sip.md#holds) |
+| 7. Audit | a person writes `audit.json` | the two files of step 6, which hold no price | |
+| 8. Export | `ibit_sip export` | the same and the audit, then saved responses | the same, or the responses don't give the audited files |
+| 9. Judge | `ibit_judge` | the same and the audit, then exported quotes | the same; then [tiers](#verdict) |
 
 ## Commands
 
 ```bash
 nix build .#mmpods
-./result/bin/ibit_freeze_report --manifest "$OUT/manifest.txt" --report "$OUT/report.json" --out "$FREEZE"
-DIGEST=$(jq -r .identity.manifest_digest "$FREEZE/freeze.json")   # record it, with a date, before step 3
-./result/bin/ibit_sip plan --config "$CONFIG" --manifest "$OUT/manifest.txt" \
-  --frozen-digest "$DIGEST" --rights-resolved --out "$PLAN"
-./result/bin/ibit_sip normalize --config "$CONFIG" --sessions "$PLAN/sessions.txt" \
-  --log "$LOG" --pages "$PAGES" --out "$AUDIT" --rev "$(git rev-parse HEAD)" --target .#mmpods \
-  --license "$TAG" --source-manifest "$DIGEST" --supplement "$SUPPLEMENT"
-# after the blind audit is signed, the same command with --events "$EVENTS", then:
-./result/bin/ibit_judge --manifest "$OUT/manifest.txt" --frozen-digest "$DIGEST" \
-  --quotes "$EVENTS" --rights-resolved --no-additions --out "$RESULT/judge.json"
+./result/bin/ibit_freeze_report --manifest "$OUT/manifest.txt" --report "$OUT/report.json" \
+  --source "$OUT/source.json" --config "$CONFIG" --no-additions --out "$FREEZE"
+sha256sum "$FREEZE/pretarget.json"      # the identity to approve; write approval.json
+./result/bin/ibit_sip plan --freeze "$FREEZE" --approval "$APPROVAL" --out "$PLAN"
+./result/bin/ibit_sip normalize --freeze "$FREEZE" --approval "$APPROVAL" \
+  --log "$LOG" --pages "$PAGES" --out "$NORMALIZED" --rev "$(git rev-parse HEAD)" \
+  --target .#mmpods --license "$TAG" --supplement "$SUPPLEMENT"
+sha256sum "$NORMALIZED/report.json" "$NORMALIZED/provenance.txt"    # to audit; write audit.json
+./result/bin/ibit_sip export --freeze "$FREEZE" --approval "$APPROVAL" \
+  --log "$LOG" --pages "$PAGES" --out "$NORMALIZED" --rev "$(git rev-parse HEAD)" \
+  --target .#mmpods --license "$TAG" --supplement "$SUPPLEMENT" \
+  --audit "$AUDIT" --events "$EVENTS"
+./result/bin/ibit_judge --freeze "$FREEZE" --approval "$APPROVAL" --normalized "$NORMALIZED" \
+  --audit "$AUDIT" --quotes "$EVENTS" --out "$RESULT/judge.json"
 ```
 
-`--rights-resolved` states that a person has recorded the approvals H-1 requires. The tools cannot check it. Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies. The frozen manifest does not hold this choice, although H-1 asks for costs to be frozen before targets: record it with the digest. `judge.json` lists the costs used.
+Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies. The choice is sealed with the rest, and `ibit_judge` has no option for it. Without `--source`, `--config` and a cost choice, `ibit_freeze_report` only explains a run and seals nothing.
 
 | `ibit_judge` exit | Meaning |
 |---|---|
 | 0 | ARCHIVE PASS, for independent review only |
-| 3, 4, 5 | HOLD, ARCHIVE KILL, INCONCLUSIVE HOLD |
+| 3, 4, 5 | HOLD, ARCHIVE KILL, INCONCLUSIVE HOLD. A HOLD for a record that doesn't match lists its reasons under `refused` |
 | 2, 1 | Bad arguments; the run could not finish |
+
+## One identity before any quote
+
+`pretarget.json` holds everything decided before a quote is asked for: the hashes of `manifest.txt`, `report.json`, `source.json` and the configuration; the witness counts and replay validity; each gate; the sessions and requests; the costs; and the label and placebo-pool conventions. Its SHA-256 is the identity. [`Ibit_pretarget`](../../pods/ocaml/ibit_pretarget/ibit_pretarget.mli) builds the record again from the files at the start of every later command. A command that finds other bytes, or no approval of those bytes, exits 3 and reads no log, saved page or quote file.
+
+The witness counts and the replay's validity are rows of the manifest too, so a report with an edited count is refused even when every gate would still pass.
+
+**Two records are a person's.** The tools never write them, and cannot check who did. Each needs exactly these fields:
+
+```json
+{"schema": "mm-ibit-approval/1", "pretarget_sha256": "…", "decision": "approved",
+ "rights_resolved": true, "rights_reference": "where the data rights are recorded",
+ "approved_by": "…", "approved_at": "2027-03-01T00:00:00Z"}
+{"schema": "mm-ibit-blind-audit/1", "pretarget_sha256": "…", "report_sha256": "…",
+ "provenance_sha256": "…", "decision": "passed", "signed_by": "…", "signed_at": "2027-03-03T00:00:00Z"}
+```
+
+- **Approval:** covers one identity. A log whose first request was sent before `approved_at` is refused before its pages are read.
+- **Audit:** covers the exact `report.json` and `provenance.txt`. `provenance.txt` records the hash of each session's quote file without its prices. `export` repeats the normalization and writes files only if it gives the audited provenance byte for byte, and `ibit_judge` refuses a quote file with any other hash.
+
+This protects against edits, stale files and mixed-up runs. Someone who can rewrite every file and both records can still make a consistent set, so keep the identity and the two records somewhere the run can't write.
 
 ## What the freeze holds
 
@@ -48,7 +76,7 @@ DIGEST=$(jq -r .identity.manifest_digest "$FREEZE/freeze.json")   # record it, w
 | `j` | The slow-era quality flag of each S event (§3.3) |
 | `source_stage`, `source_hold`, `design_config` | Whether the run was ready, why not, and the conventions used |
 
-Reading a manifest back re-derives admissions, sell admissions, support, the session list and the design's factorization from the frozen control vectors, and refuses a row that disagrees. It cannot re-derive what needs the archive: the control values themselves, pool volatility bins, baseline admissions, fast-era `j` flags, slow-era trigger counts and `source_hold` rows. For those the only protection is the digest recorded before any target request: a file edited consistently, with its own new digest given as the frozen one, would be joined.
+Reading a manifest back re-derives admissions, sell admissions, support, the session list and the design's factorization from the frozen control vectors, and refuses a row that disagrees. It cannot re-derive what needs the archive: the control values themselves, pool volatility bins, baseline admissions, fast-era `j` flags, slow-era trigger counts and `source_hold` rows. For those the only protection is the [approved identity](#one-identity-before-any-quote).
 
 **Session identities.** The registered sessions are now an exact list of 137 dates, built from H-1's own rule: weekdays from April 3 to October 31, less five closures, less the nine weekdays with a missing book hour. Before this, any 137 dates with the same 50/87/29 split passed.
 
@@ -63,7 +91,7 @@ Two things it shows have no registered gate:
 
 ## Before any quote
 
-`ibit_sip plan` and `ibit_judge` share one gate. It needs a ready source stage, the exact sessions, attested rights, the recorded digest, a receipt-causal clock, adequate support, full design rank, and clock pools for at least 95% of S events. If any of these fails, no request is planned and no quote file is opened. The plan covers every registered session, so the request does not reveal which have events.
+Sealing needs a ready source stage, the exact sessions, adequate support, full design rank, and clock pools for at least 95% of S events. `ibit_judge` checks these again and needs a receipt-causal clock. If any fails, no request is planned and no quote file is opened. The plan covers every registered session, so the request does not reveal which have events.
 
 ## Verdict
 
@@ -84,7 +112,6 @@ Where the text leaves room, the code takes one reading and names it:
 ## Limits
 
 - One unresolved exit among all required marks blocks a PASS (parent §5.8). A single locked or stale quote at an exit is enough.
-- The judge applies the 2 s age limit to times rounded up to a millisecond, so a quote can be under 1 ms older than it looks. `Ibit_sip.label` uses exact nanoseconds.
 - The nearest-control matching is retrospective. An independent check found that on a market with no drift it makes S look 2 to 6 bp better than B0 and B1, so their lower bounds clear zero in 5% to 22% of null studies instead of 2.5%. The policy comparison does not have this bias. How much weight the matched differences should carry needs a decision.
 - No gate looks for weeks that resemble the week before. In the same check, a week-to-week correlation of 0.6 raised false positives from 2.5% to about 8% or 12%.
 - The 95% coverage rule assumes that missing outcomes are random. If the missing 5% are the worst ones, the lower bound clears zero in about 21% of null studies.

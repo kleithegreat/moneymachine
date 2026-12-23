@@ -11,6 +11,7 @@ module V = Ibit_verdict
 module I = Ibit_infer
 module Mf = Ibit_manifest
 module A = Ibit_admit
+module H = Hl_flow_shock
 
 let failures = ref 0
 
@@ -122,80 +123,10 @@ let test_gate () =
 
 (* ---- Quote worlds ---- *)
 
-let px micros =
-  Result.get_ok
-    (Ibit_cost.price_of_string
-       (Printf.sprintf "%d.%06d" (micros / 1_000_000) (micros mod 1_000_000)))
-;;
-
-(* Planted midpoint moves in bp over each event's primary holding, one quote every two seconds
-   with 200 ms availability. *)
-type world =
-  { bp : [ `S | `B0 | `B1 | `R | `Sell ] -> float
-  ; noise : float
-  ; avail : int -> int option
-  ; drop : int -> int -> bool (** day, ms *)
-  }
-
-let positive =
-  { bp =
-      (function
-        | `S -> 40.
-        | `B0 | `B1 | `R -> 8.
-        | `Sell -> 0.)
-  ; noise = 15.
-  ; avail = (fun t -> Some (t + 200))
-  ; drop = (fun _ _ -> false)
-  }
-;;
-
-let day_quotes w day =
-  let ramps =
-    List.concat_map
-      (fun (k, ts) ->
-         List.map
-           (fun t ->
-              let z = Float.sqrt 12. *. (F.unit (Printf.sprintf "z%d" t) -. 0.5) in
-              t + 2_000, w.bp k +. (w.noise *. z))
-           ts)
-      [ `S, [ F.am_s day; F.pm_s day ]
-      ; `B0, [ F.am_b0 day; F.pm_b0 day ]
-      ; `B1, [ F.am_b1 day; F.pm_b1 day ]
-      ; `R, [ F.am_r day; F.pm_r day ]
-      ; `Sell, [ F.am_sell day; F.pm_sell day ]
-      ]
-  in
-  let mid t =
-    let l =
-      List.fold_left
-        (fun acc (from, g) ->
-           acc +. (g *. Float.max 0. (Float.min 1. (float (t - from) /. 720_000.))))
-        0.
-        ramps
-    in
-    Float.to_int (Float.round (5e7 *. exp (l *. 1e-4)))
-  in
-  let first = F.et day 9 34 50 in
-  List.init 11_550 (fun i -> first + (i * 2_000))
-  |> List.filter (fun t -> not (w.drop day t))
-  |> List.mapi (fun seq t ->
-    let c = mid t in
-    { Q_.seq
-    ; event_ms = t
-    ; avail_ms = w.avail t
-    ; kind =
-        Q_.Quote
-          { bid = px (c - 5_000)
-          ; ask = px (c + 5_000)
-          ; bid_size = Some 500
-          ; ask_size = Some 500
-          ; executable = true
-          }
-    })
-;;
+open Ibit_pretarget_fixture
 
 (* The digest of an 11,550-line file is not what these worlds test. *)
-let world w day = Ok { Qf.events = day_quotes w day; sha256 = String.make 64 'a' }
+let world w day = Ok (Qf.of_events ~sha256:(String.make 64 'a') (day_quotes w day))
 
 let test_worlds () =
   let seen = Hashtbl.create 137 in
@@ -308,6 +239,140 @@ let test_worlds () =
   check "missing file holds" (is_hold r && blocks r "coverage")
 ;;
 
+(* ---- One missing leg, one idle policy, one nanosecond ---- *)
+
+let executed r ~strategy ~era =
+  let open Yojson.Safe.Util in
+  member "coverage" r.J.report
+  |> to_list
+  |> List.find_map (fun c ->
+    if
+      member "strategy" c = `String strategy
+      && member "latency_ms" c = `Int Q_.primary_latency_ms
+      && member "era" c = `String era
+    then Some (to_int (member "executed_pairs" c), to_int (member "eligible_pairs" c))
+    else None)
+  |> Option.get
+;;
+
+let era_name d =
+  match A.era_of_date d with
+  | Some A.Fast -> "fast"
+  | _ -> "slow"
+;;
+
+let value (r : J.result) name =
+  match List.find_opt (fun (f : V.finding) -> f.name = name) r.decision.judged with
+  | None -> nan
+  | Some f ->
+    (match List.rev (String.split_on_char ' ' f.detail) with
+     | "bp" :: x :: _ -> Option.value ~default:nan (float_of_string_opt x)
+     | _ -> nan)
+;;
+
+(* The positive world with only the quotes a mark can use. *)
+let quick_world = { positive with drop = (fun d t -> not (near_a_mark d t)) }
+
+(* No quote in the 9 s before one entry mark: that leg alone is not executed. *)
+let missing_entry decision_ms =
+  let entry = decision_ms + Q_.primary_latency_ms in
+  let day = H.et_day decision_ms in
+  { quick_world with
+    drop =
+      (fun d t -> quick_world.drop d t || (d = day && t > entry - 9_000 && t <= entry))
+  }
+;;
+
+let test_legs () =
+  let d0 = List.hd F.sessions in
+  let era = era_name d0 in
+  let count w strategy = executed (run ~reps:99 m (world w)) ~strategy ~era in
+  let arms =
+    [ "B0", F.am_b0 d0, "S_minus_B0"; "B1", F.am_b1 d0, "S_minus_B1"; "R", F.am_r d0, "" ]
+  in
+  let full = List.map (fun (a, _, _) -> a, count quick_world a) arms in
+  check "every pair executed" (List.for_all (fun (_, (x, n)) -> x = n && n > 0) full);
+  (* A pair is executed only if both of its legs are. *)
+  List.iter
+    (fun (a, t, _) ->
+       let x, n = List.assoc a full in
+       check
+         (Printf.sprintf "S - %s loses a pair without its control entry" a)
+         (count (missing_entry t) a = (x - 1, n)))
+    arms;
+  let no_s = run ~reps:99 m (world (missing_entry (F.am_s d0))) in
+  List.iter
+    (fun (a, (x, n)) ->
+       check
+         (Printf.sprintf "S - %s loses a pair without its S entry" a)
+         (executed no_s ~strategy:a ~era = (x - 1, n)))
+    full
+;;
+
+(* 6.6A for S itself: ten afternoons without a buy confirmation are ten cells at zero, not
+   ten cells fewer. *)
+let test_s_abstains () =
+  let idle = List.filteri (fun i _ -> i < 10) F.sessions in
+  let m = F.build { F.default with keep_s = (fun d -> not (List.mem d idle)) } in
+  let r = run ~reps:99 m (world quick_world) in
+  let opportunity = value r "opportunity_net" in
+  check
+    "S's own idle cells earn zero"
+    (Float.abs (opportunity -. (value r "net_s" *. 264. /. 274.)) < 1e-3);
+  (* The baselines admitted nothing here either way, so the difference is S's cells. *)
+  let none =
+    F.edit m Mf.Policies (List.filter (fun row -> List.hd row <> "b0_admitted"))
+  in
+  check
+    "and count in the policy comparison"
+    (value (run ~reps:99 none (world quick_world)) "policy_vs_b0" = opportunity)
+;;
+
+(* The registered age limit is 2 s exactly. The file's millisecond time is rounded up, so
+   only its exact time tells 2 s from 2 s and 1 ns. *)
+let test_exact_age () =
+  let d0 = List.hd F.sessions in
+  let entry = F.am_s d0 + Q_.primary_latency_ms in
+  let last = entry - Q_.quote_stale_ms in
+  let entries older_by_ns =
+    let w =
+      { quick_world with
+        drop =
+          (fun d t -> quick_world.drop d t || (d = d0 && t > last - 9_000 && t <= entry))
+      }
+    in
+    let quotes d =
+      if d <> d0
+      then world w d
+      else (
+        let template = List.hd (day_quotes w d) in
+        let before, after =
+          List.partition (fun (e : Q_.event) -> e.event_ms < last) (day_quotes w d)
+        in
+        let events =
+          before
+          @ ({ template with event_ms = last; avail_ms = Some (last + 200) } :: after)
+          |> List.mapi (fun seq e -> { e with Q_.seq })
+        in
+        let line (e : Q_.event) =
+          let back = if e.event_ms = last then older_by_ns else 0 in
+          Qf.to_line ~event_ns:((e.event_ms * 1_000_000) - back) e ^ "\n"
+        in
+        Qf.of_bytes (String.concat "" (List.map line events)))
+    in
+    let r = run ~reps:99 m quotes in
+    fst (executed r ~strategy:"S" ~era:(era_name d0)), member "refusals" r
+  in
+  let full, none = entries 0 in
+  check "a quote exactly 2 s old fills" (none = `Assoc []);
+  List.iter
+    (fun ns ->
+       check
+         (Printf.sprintf "one 2 s and %d ns old does not" ns)
+         (entries ns = (full - 1, `Assoc [ "S entry stale", `Int 1 ])))
+    [ 1; 999_999 ]
+;;
+
 (* ---- Clock placebo ---- *)
 
 let test_clock () =
@@ -384,15 +449,37 @@ let test_files () =
       ; Q_.Correction { target = 0; replacement = Some { q with executable = false } }
       ]
   in
-  let bytes = String.concat "" (List.map (fun e -> Qf.to_line e ^ "\n") events) in
+  let bytes =
+    String.concat
+      ""
+      (List.map
+         (fun (e : Q_.event) -> Qf.to_line ~event_ns:(e.event_ms * 1_000_000) e ^ "\n")
+         events)
+  in
   check "round trip" (Qf.of_bytes bytes = Ok (Qf.of_events events));
   let refused s = check ("refused: " ^ s) (Result.is_error (Qf.of_line s)) in
+  let line ?(ms = "1") ?(ns = "1000000") rest =
+    Printf.sprintf
+      {|{"seq":1,"event_ms":%s,"event_ns":%s,"avail_ms":null,"kind":%s}|}
+      ms
+      ns
+      rest
+  in
+  check "a halt line" (Result.is_ok (Qf.of_line (line {|"halt"|})));
+  check
+    "an exact time inside its millisecond"
+    (Result.map snd (Qf.of_line (line ~ns:"1" {|"halt"|})) = Ok 1);
   refused "{}";
-  refused {|{"seq":1,"event_ms":1,"kind":"halt"}|};
-  refused {|{"seq":1,"event_ms":1,"avail_ms":null,"kind":"halt","x":1}|};
-  refused {|{"seq":1,"event_ms":1.5,"avail_ms":null,"kind":"halt"}|};
+  refused {|{"seq":1,"event_ms":1,"avail_ms":null,"kind":"halt"}|};
+  refused {|{"seq":1,"event_ms":1,"event_ns":1000000,"kind":"halt"}|};
+  refused (line {|"halt","x":1|});
+  refused (line ~ms:"1.5" {|"halt"|});
+  (* The rounded time must be the exact one rounded up, or a stale quote could be dated
+     fresh. *)
+  refused (line ~ns:"0" {|"halt"|});
+  refused (line ~ns:"1000001" {|"halt"|});
   refused
-    {|{"seq":1,"event_ms":1,"avail_ms":null,"kind":"quote","bid":43.1,"ask":"43.2","bid_size":1,"ask_size":1,"executable":true}|};
+    (line {|"quote","bid":43.1,"ask":"43.2","bid_size":1,"ask_size":1,"executable":true|});
   check "file name" (Qf.file_name 20_613 = "2026-06-09.jsonl")
 ;;
 
@@ -401,6 +488,9 @@ let () =
   test_clock ();
   test_gate ();
   test_worlds ();
+  test_legs ();
+  test_s_abstains ();
+  test_exact_age ();
   if !failures > 0 then exit 1;
   print_endline "ibit_judge: all tests passed"
 ;;

@@ -161,6 +161,87 @@ let session_gate (f : D.frozen) =
     yes "registered session identities" false (String.concat "; " l) "exact date list"
 ;;
 
+(* ---- The manifest's rows ---- *)
+
+let tagged m k tag =
+  List.filter_map
+    (function
+      | t :: rest when t = tag -> Some rest
+      | _ -> None)
+    (Mf.rows m k)
+;;
+
+(* The report is not covered by the manifest's digest, so what it says of the witness, the
+   replay and the stage must be what the manifest froze. *)
+let agreement m (f : D.frozen) r =
+  let frozen tag = tagged m Mf.Exclusions tag in
+  let count k =
+    match
+      List.filter (fun row -> List.length row = 2 && List.hd row = k) (frozen "witness")
+    with
+    | [ [ _; n ] ] -> int_of_string_opt n
+    | _ -> None
+  in
+  let one tag =
+    match frozen tag with
+    | [ [ v ] ] -> Some v
+    | _ -> None
+  in
+  let same what ok = if ok then [] else [ what ] in
+  let discrepancies =
+    match path r [ "witness"; "discrepancies" ] with
+    | Some (`Assoc l) ->
+      List.map
+        (function
+          | k, `Int n -> [ k; string_of_int n ]
+          | k, _ -> [ k; "?" ])
+        l
+    | _ -> [ [ "?" ] ]
+  in
+  let issues =
+    match path r [ "replay"; "validity" ] with
+    | Some (`List l) ->
+      List.map
+        (function
+          | `String s -> [ s ]
+          | _ -> [ "?" ])
+        l
+    | _ -> [ [ "?" ] ]
+  in
+  let bad =
+    List.concat_map
+      (fun k ->
+         let n = count k in
+         same ("witness " ^ k) (n <> None && int_at r [ "witness"; k ] = n))
+      [ "matches"; "dates"; "buys"; "sells"; "fast"; "slow" ]
+    @ same
+        "witness verdict"
+        (one "witness_verdict" <> None
+         && str_at r [ "witness"; "verdict" ] = one "witness_verdict")
+    @ same
+        "witness disagreements"
+        (List.sort compare discrepancies
+         = List.sort compare (frozen "witness_discrepancy"))
+    @ same
+        "replay validity"
+        (issues = frozen "replay_issue"
+         && one "replay"
+            = Some
+                (if issues = [] && not (List.mem_assoc "replay_invalid" f.holds)
+                 then "valid"
+                 else "invalid"))
+    @ same
+        "stage"
+        (str_at r [ "stage" ]
+         = Some (if f.holds = [] then "ready_for_target_join" else "hold"))
+  in
+  yes
+    "report agrees with the frozen run"
+    (bad = [])
+    (if bad = [] then "yes" else "differs: " ^ String.concat ", " bad)
+    "yes"
+;;
+
 let witness_gates r =
   let n k = Option.value ~default:0 (int_at r [ "witness"; k ]) in
   let unexplained =
@@ -197,16 +278,6 @@ let witness_gates r =
        | None -> "not run")
       "no conflict, protected or malformed line"
   ]
-;;
-
-(* ---- Funnel and support, from the manifest's rows ---- *)
-
-let tagged m k tag =
-  List.filter_map
-    (function
-      | t :: rest when t = tag -> Some rest
-      | _ -> None)
-    (Mf.rows m k)
 ;;
 
 let cell2 l i =
@@ -538,7 +609,9 @@ let make m ~report:r =
   | Ok f ->
     let support = support_gates f in
     let gates =
-      (session_gate f :: witness_gates r) @ support @ [ design_gate f; pool_gate f ]
+      (session_gate f :: agreement m f r :: witness_gates r)
+      @ support
+      @ [ design_gate f; pool_gate f ]
     in
     let errors =
       (if str_at r [ "schema" ] = Some "mm-ibit-handoff/1"
@@ -638,23 +711,4 @@ let make m ~report:r =
         ; json
         ; summary = summary ~digest ~blocking ~gates f m r
         })
-;;
-
-(* ---- Clearance ---- *)
-
-type clearance =
-  { days : int list
-  ; of_digest : string
-  }
-
-let sessions c = c.days
-let cleared_digest c = c.of_digest
-
-let clear ~rights_resolved ~frozen_digest m =
-  match
-    Ibit_judge.pre_target { Ibit_judge.rights_resolved; additions = [] } ~frozen_digest m
-  with
-  | Ok f -> Ok { days = f.sessions; of_digest = f.digest }
-  | Error l ->
-    Error (List.map (fun (x : Ibit_verdict.finding) -> x.name ^ ": " ^ x.detail) l)
 ;;
