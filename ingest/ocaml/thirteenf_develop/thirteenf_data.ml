@@ -1,0 +1,151 @@
+(* See thirteenf_data.mli. *)
+
+module T = Thirteenf
+module Rel = Thirteenf_relations
+
+let reserved_from = "2025-12-31"
+
+exception Refused of string
+
+type filing = T.submission * T.holding list
+
+type t =
+  { submissions : T.submission list
+  ; other_managers : Rel.row list
+  ; shared : string -> int list
+  ; digests : (string * string) list
+  ; excluded : (string * int) list
+  ; kept_rows : int
+  ; by_period : (string, (string, filing list) Hashtbl.t) Hashtbl.t
+  }
+
+let sha256 path =
+  let module H = Digestif.SHA256 in
+  In_channel.with_open_bin path (fun ic ->
+    let buf = Bytes.create 65536 in
+    let rec go ctx =
+      match In_channel.input ic buf 0 65536 with
+      | 0 -> H.to_hex (H.get ctx)
+      | n -> go (H.feed_bytes ctx ~len:n buf)
+    in
+    go H.empty)
+;;
+
+let load dir ~periods =
+  let refuse fmt = Printf.ksprintf (fun m -> raise (Refused m)) fmt in
+  List.iter
+    (fun p ->
+       if T.parse_date p <> Some p then refuse "period %S is not YYYY-MM-DD" p;
+       if p >= reserved_from
+       then
+         refuse
+           "period %s is reserved for the 2026 validation windows (from %s): freeze the \
+            conventions first"
+           p
+           reserved_from)
+    periods;
+  let path f =
+    let p = Filename.concat dir f in
+    if not (Sys.file_exists p) then refuse "no %s in %s" f dir;
+    p
+  in
+  let files = [ "submissions.tsv"; "holdings.tsv"; "other_managers.tsv" ] in
+  let paths = List.map path files in
+  let excluded = Hashtbl.create 32 in
+  let on_exclusion (x : T.exclusion) =
+    let k = x.stage ^ ":" ^ T.reason_code x.reason in
+    Hashtbl.replace excluded k (1 + Option.value (Hashtbl.find_opt excluded k) ~default:0)
+  in
+  let source name f =
+    In_channel.with_open_bin
+      (List.assoc name (List.combine files paths))
+      (fun ic -> f (T.source_of_channel ic))
+  in
+  let subs = source "submissions.tsv" (T.load_submissions ~on_exclusion) in
+  let submissions = T.submission_list subs in
+  let strings = Hashtbl.create 65536 in
+  let share s =
+    match Hashtbl.find_opt strings s with
+    | Some x -> x
+    | None ->
+      Hashtbl.replace strings s s;
+      s
+  in
+  let shared = Hashtbl.create 1024 in
+  let rows = Hashtbl.create 16384 in
+  let kept = ref 0 in
+  ignore
+    (source "holdings.tsv" (fun src ->
+       T.stream_holdings subs src ~on_exclusion ~on_holding:(fun h ->
+         let acc = h.sub.accession in
+         (match h.discretion, h.other_managers with
+          | T.Sole, _ | _, (None | Some []) -> ()
+          | (T.Defined | T.Other), Some l ->
+            let old = Option.value (Hashtbl.find_opt shared acc) ~default:[] in
+            if List.exists (fun n -> not (List.mem n old)) l
+            then Hashtbl.replace shared acc (List.sort_uniq compare (l @ old)));
+         if List.mem h.sub.period periods
+         then (
+           incr kept;
+           let h =
+             { h with
+               row_sk = ""
+             ; line = 0
+             ; issuer = share h.issuer
+             ; class_title = share h.class_title
+             ; cusip = share h.cusip
+             ; figi = share h.figi
+             ; shares = share h.shares
+             ; other_managers_raw = share h.other_managers_raw
+             ; other_managers = Some []
+             ; flags = []
+             }
+           in
+           Hashtbl.replace
+             rows
+             acc
+             (h :: Option.value (Hashtbl.find_opt rows acc) ~default:[])))));
+  let by_period = Hashtbl.create 8 in
+  List.iter (fun p -> Hashtbl.replace by_period p (Hashtbl.create 8192)) periods;
+  List.iter
+    (fun (s : T.submission) ->
+       match Hashtbl.find_opt by_period s.period with
+       | None -> ()
+       | Some t ->
+         let r =
+           List.rev (Option.value (Hashtbl.find_opt rows s.accession) ~default:[])
+         in
+         Hashtbl.replace
+           t
+           s.cik
+           ((s, r) :: Option.value (Hashtbl.find_opt t s.cik) ~default:[]))
+    submissions;
+  let other_managers =
+    try source "other_managers.tsv" Rel.load_rows with
+    | Rel.Invalid_row m -> refuse "%s" m
+  in
+  { submissions
+  ; other_managers
+  ; shared = (fun acc -> Option.value (Hashtbl.find_opt shared acc) ~default:[])
+  ; digests = List.map2 (fun f p -> f, sha256 p) files paths
+  ; excluded = List.sort compare (Hashtbl.fold (fun k n l -> (k, n) :: l) excluded [])
+  ; kept_rows = !kept
+  ; by_period
+  }
+;;
+
+let filings t period =
+  match Hashtbl.find_opt t.by_period period with
+  | None -> raise (Refused ("period " ^ period ^ " was not loaded"))
+  | Some h ->
+    Hashtbl.fold (fun cik l acc -> (cik, l) :: acc) h []
+    |> List.map (fun (cik, l) ->
+      ( cik
+      , List.sort
+          (fun ((a : T.submission), _) ((b : T.submission), _) ->
+             compare
+               (a.availability.lo, a.availability.hi, a.accession)
+               (b.availability.lo, b.availability.hi, b.accession))
+          l ))
+    |> List.sort (fun (a, _) (b, _) -> compare a b)
+;;
