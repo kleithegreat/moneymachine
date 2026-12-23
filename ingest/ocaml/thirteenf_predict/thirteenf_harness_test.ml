@@ -333,6 +333,66 @@ let test_later_filings_change_nothing data =
     (!bad = 0 && !checked > 300 && !moved = 4)
 ;;
 
+(* A filer outside the screen (too few rows) whose acceptance time is unknown casts no vote, so the decisions
+   around its filing day stay in the scored stratum. They may not count it as having reported before that is
+   certain. *)
+let test_unknown_acceptance_is_not_read_early data =
+  let vague (s : T.submission) =
+    s.period = summer && int_of_string s.cik mod 6 = 0 && s.amendment = T.Original
+  in
+  let blur (s : T.submission) =
+    if vague s
+    then (
+      let lo = et s.filing_date 0 in
+      { s with
+        availability =
+          { T.basis = T.Filing_date_proxy; lo; hi = P.eastern_days_after 0 lo }
+      })
+    else s
+  in
+  let by_period = Hashtbl.copy data.D.by_period in
+  let filings = Hashtbl.copy (Hashtbl.find by_period summer) in
+  Hashtbl.filter_map_inplace
+    (fun _ l ->
+       Some
+         (List.map
+            (fun (s, rows) ->
+               blur s, if vague s then List.filteri (fun i _ -> i < 5) rows else rows)
+            l))
+    filings;
+  Hashtbl.replace by_period summer filings;
+  let data = { data with by_period; submissions = List.map blur data.submissions } in
+  let decisions data =
+    List.concat_map
+      (fun (w : H.frozen_window) ->
+         List.filter (fun (d : H.decision) -> d.d_timing = settings.timing) w.f_decisions)
+      (H.freeze
+         data
+         { settings with windows = [ { H.label = "summer"; period = summer } ] })
+        .f_windows
+  in
+  let all = decisions data in
+  let instants = List.sort_uniq compare (List.map (fun (d : H.decision) -> d.d_at) all) in
+  let cuts = List.filteri (fun i _ -> i mod 4 = 0) instants in
+  let checked = ref 0
+  and bad = ref 0 in
+  List.iter
+    (fun cut ->
+       let early = List.filter (fun (d : H.decision) -> d.d_at <= cut) in
+       let want = early all in
+       checked := !checked + List.length want;
+       if early (decisions (D.known_by data cut)) <> want then incr bad)
+    cuts;
+  Printf.printf
+    "     %d decisions checked at %d cuts, %d cuts differ\n"
+    !checked
+    (List.length cuts)
+    !bad;
+  expect
+    "unknown acceptance: a filing not certainly known moves no scored prediction"
+    (!bad = 0 && !checked > 100)
+;;
+
 let sum f l = List.fold_left (fun a x -> a + f x) 0 l
 
 let test_report (r : H.report) =
@@ -554,6 +614,7 @@ let () =
   test_report r;
   test_chosen_gates data;
   test_later_filings_change_nothing data;
+  test_unknown_acceptance_is_not_read_early data;
   test_cli dir;
   test_planted_and_empty ();
   finish ()
