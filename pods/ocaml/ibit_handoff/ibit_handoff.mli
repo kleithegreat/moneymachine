@@ -116,8 +116,10 @@ type outcome =
   ; report : Yojson.Safe.t (** schema [mm-ibit-handoff/1]; see the wiki page *)
   }
 
-(** Deterministic: the same files, bytes and options give byte-identical output. *)
-val run : options -> source -> (outcome, error) result
+(** Deterministic: the same files, bytes and options give byte-identical output. [pool] is
+    the clock-placebo pool convention, open in the specification and recorded in the
+    manifest's design section; it defaults to {!Ibit_design.default_pool}. *)
+val run : ?pool:Ibit_design.pool_options -> options -> source -> (outcome, error) result
 
 (** {1 Option files} *)
 

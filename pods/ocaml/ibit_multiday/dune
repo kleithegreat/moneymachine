@@ -1,0 +1,14 @@
+; H-1 replay, detector, admission and matching tape across midnight and several UTC days.
+
+(test
+ (name ibit_multiday_test)
+ (modules ibit_multiday_test)
+ (libraries
+  ibit_replay
+  ibit_match
+  ibit_admit
+  ibit_support
+  ibit_witness
+  ibit_handoff
+  hl_flow_shock
+  str))

@@ -4,7 +4,8 @@
 
 let usage =
   "ibit_handoff --root DIR --sessions FILE --out DIR --rev SHA --target .#ATTR --license \
-   TAG [--coin BTC] [--lag-ms 0] [--documented FILE] [--reuse FILE] [--dirty]"
+   TAG [--coin BTC] [--lag-ms 0] [--documented FILE] [--reuse FILE] [--pool-step-ms \
+   60000] [--dirty]"
 ;;
 
 let () =
@@ -18,6 +19,7 @@ let () =
   let lag_ms = ref 0 in
   let documented = ref "" in
   let reuse = ref "" in
+  let pool_step = ref Ibit_design.default_pool.step_ms in
   let dirty = ref false in
   let spec =
     [ "--root", Arg.Set_string root, "DIR with fills/ and books/ day directories"
@@ -30,6 +32,9 @@ let () =
     ; "--lag-ms", Arg.Set_int lag_ms, "MS injected source lag (default 0)"
     ; "--documented", Arg.Set_string documented, "FILE of retransmitted blocks"
     ; "--reuse", Arg.Set_string reuse, "FILE of documented tid reuse"
+    ; ( "--pool-step-ms"
+      , Arg.Set_int pool_step
+      , "MS clock-placebo pool spacing (default 60000; open convention)" )
     ; "--dirty", Arg.Set dirty, " the working tree has uncommitted changes"
     ]
   in
@@ -82,7 +87,8 @@ let () =
     ; license = !license
     }
   in
-  match Ibit_handoff.run options (Ibit_handoff_fs.source scan) with
+  let pool = { Ibit_design.default_pool with step_ms = !pool_step } in
+  match Ibit_handoff.run ~pool options (Ibit_handoff_fs.source scan) with
   | Error (Ibit_handoff.Bad_options _ as e) -> fail 2 (Ibit_handoff.error_name e)
   | Error e -> fail 1 (Ibit_handoff.error_name e)
   | exception Sys_error e -> fail 1 e

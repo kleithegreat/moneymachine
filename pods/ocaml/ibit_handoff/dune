@@ -13,6 +13,7 @@
   ibit_witness
   ibit_replay
   ibit_match
+  ibit_design
   ibit_manifest))
 
 (library
@@ -24,7 +25,7 @@
  (name ibit_handoff_main)
  (public_name ibit_handoff)
  (modules ibit_handoff_main)
- (libraries ibit_handoff ibit_handoff_fs ibit_manifest))
+ (libraries ibit_handoff ibit_handoff_fs ibit_design ibit_manifest))
 
 (test
  (name ibit_handoff_test)
@@ -36,6 +37,7 @@
   ibit_witness
   ibit_replay
   ibit_admit
+  ibit_design
   ibit_manifest
   hl_flow_shock
   yojson))

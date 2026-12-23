@@ -124,6 +124,20 @@ let depth_of (b : H.book) ~known =
       }
 ;;
 
+(* What entered one day's flow, whatever the order within a known time. *)
+type flow_id =
+  { trades : int
+  ; hash : int
+  }
+
+let no_flow = { trades = 0; hash = 0 }
+
+let add_flow id k (t : H.trade) =
+  { trades = id.trades + 1
+  ; hash = id.hash + Hashtbl.hash (k, t.event_ms, t.tid, t.px, t.sz, t.aggressor)
+  }
+;;
+
 type pend =
   { pu : int
   ; psign : int
@@ -155,6 +169,7 @@ type trace =
   ; lv : (int, H.level array * H.level array) Hashtbl.t
     (* per checked trigger [u]: prior and check books' opposite levels *)
   ; mutable tl : trace_tally
+  ; mutable fid : flow_id
   }
 
 let trace ?(reuse = []) ?(lv = Hashtbl.create 64) pol cfg =
@@ -187,6 +202,7 @@ let trace ?(reuse = []) ?(lv = Hashtbl.create 64) pol cfg =
       ; cross_day_prior = 0
       ; ambiguous_blocked = 0
       }
+  ; fid = no_flow
   }
 ;;
 
@@ -413,6 +429,7 @@ let process tr k rs =
       (fun t ->
          let v = signed_usd t in
          Queue.add (k, v) tr.flow;
+         tr.fid <- add_flow tr.fid k t;
          tr.flow_ps <- H.Exact_sum.add tr.flow_ps v)
       ts;
     refold tr;
@@ -639,6 +656,7 @@ type day =
   ; registered_tally : trace_tally
   ; shadow : trigger list
   ; shadow_tally : trace_tally
+  ; flow : flow_id
   }
 
 type issue =
@@ -736,6 +754,7 @@ let end_day dv =
        ; registered_tally = t.reg.tl
        ; shadow
        ; shadow_tally = t.sh.tl
+       ; flow = t.reg.fid
        }
        :: dv.days_rev;
     dv.cur <- None
@@ -766,6 +785,9 @@ type state =
   ; mutable dedup : H.dedup (* identities from the previous and current file dates *)
   ; mutable dedup_today : H.dedup (* identities from the current file date only *)
   ; scratch : H.tally (* absorbs [dedup_today]'s second ingest; never reported *)
+  ; late : (H.trade_key, (key * H.trade) list) Hashtbl.t
+    (* trades handed on that are known on a later UTC date than their file's *)
+  ; mutable superseded : key list (* handed on, to be withdrawn: see [supersede] *)
   ; mutable never_known : int
   ; mutable cross_midnight : int
   ; mutable max_buffered : int
@@ -779,10 +801,42 @@ let new_state ~reuse ~cfg =
   ; dedup = H.new_dedup ~reuse ()
   ; dedup_today = H.new_dedup ~reuse ()
   ; scratch = H.new_tally ()
+  ; late = Hashtbl.create 64
+  ; superseded = []
   ; never_known = 0
   ; cross_midnight = 0
   ; max_buffered = 0
   }
+;;
+
+(* The ingest hands on a copy known earlier than the one it already passed and leaves the
+   detector to keep the earliest. Each known date has its own detector, so when the two
+   copies are known on different dates neither would see the other and the fill would
+   count on both: the later-known copy is withdrawn here. It is still held, because the
+   earlier copy is known no earlier than the open hour's start. *)
+let supersede st key (t : H.trade) =
+  let id = H.trade_key t in
+  let day (k : key) = floor_div k.kk day_ms in
+  let gone, kept =
+    List.partition
+      (fun (old, (o : H.trade)) ->
+         day old > day key
+         && Float.equal o.px t.px
+         && Float.equal o.sz t.sz
+         && o.aggressor = t.aggressor)
+      (Option.value (Hashtbl.find_opt st.late id) ~default:[])
+  in
+  let n = List.length gone in
+  if n > 0
+  then (
+    st.superseded <- List.rev_append (List.map fst gone) st.superseded;
+    st.tally.dup_tid <- st.tally.dup_tid + n;
+    st.tally.records <- st.tally.records - n;
+    st.cross_midnight <- st.cross_midnight - n);
+  if day key > key.kdate
+  then Hashtbl.replace st.late id ((key, t) :: kept)
+  else if n > 0
+  then Hashtbl.replace st.late id kept
 ;;
 
 (* One closed hour: files in canonical order (fills, then books), every line through the
@@ -838,6 +892,9 @@ let ingest_hour st (files : (file * string list) list) =
                    ; kseq = j
                    }
                  in
+                 (match r with
+                  | H.Trade t -> supersede st key t
+                  | H.Book _ -> ());
                  recs ((key, r) :: acc) (j + 1) tl)
           in
           (match recs acc 0 rs with
@@ -960,6 +1017,8 @@ let close_hour t =
      | Error e -> Error e
      | Ok recs ->
        List.iter (fun (k, r) -> t.buf <- Kmap.add k r t.buf) recs;
+       List.iter (fun k -> t.buf <- Kmap.remove k t.buf) t.st.superseded;
+       t.st.superseded <- [];
        t.st.max_buffered <- max t.st.max_buffered (Kmap.cardinal t.buf);
        release t ~before:((date * day_ms) + ((hour + 1) * hour_ms));
        Ok ())
@@ -1014,52 +1073,85 @@ let finish t =
 
 (* ---- Batch reference ---- *)
 
-let batch ?(reuse = []) ?(config = h1_config) files =
+(* Every record of [files] in H-1 order, ingested hour by hour as the stream does. *)
+let ingest_all st files =
   let fs = List.map fst files in
-  match
-    List.find_map
-      (fun f -> Result.fold ~ok:(fun () -> None) ~error:Option.some (check_file f))
-      fs
-  with
-  | Some e -> Error e
-  | None ->
-    let sorted = List.sort compare fs in
-    let rec dup = function
-      | a :: (b :: _ as tl) -> if a = b then Some a else dup tl
-      | _ -> None
+  let rec dup = function
+    | a :: (b :: _ as tl) -> if a = b then Some a else dup tl
+    | _ -> None
+  in
+  let bad f = Result.fold ~ok:(fun () -> None) ~error:Option.some (check_file f) in
+  match List.find_map bad fs, dup (List.sort compare fs) with
+  | Some e, _ -> Error e
+  | None, Some f -> Error (Duplicate_file f)
+  | None, None ->
+    let hours = List.sort_uniq compare (List.map (fun (f : file) -> f.date, f.hour) fs) in
+    let rec go acc = function
+      | [] ->
+        let gone = st.superseded in
+        st.superseded <- [];
+        Ok
+          (List.filter (fun (k, _) -> not (List.mem k gone)) acc
+           |> List.sort (fun (a, _) (b, _) -> compare a b))
+      | h :: rest ->
+        let these = List.filter (fun ((f : file), _) -> (f.date, f.hour) = h) files in
+        (match ingest_hour st these with
+         | Error e -> Error e
+         | Ok recs -> go (List.rev_append recs acc) rest)
     in
-    (match dup sorted with
-     | Some f -> Error (Duplicate_file f)
-     | None ->
-       let st = new_state ~reuse ~cfg:config in
-       let hours =
-         List.sort_uniq compare (List.map (fun (f : file) -> f.date, f.hour) fs)
-       in
-       let rec go acc = function
-         | [] -> Ok acc
-         | h :: rest ->
-           let these = List.filter (fun ((f : file), _) -> (f.date, f.hour) = h) files in
-           (match ingest_hour st these with
-            | Error e -> Error e
-            | Ok recs -> go (List.rev_append recs acc) rest)
-       in
-       (match go [] hours with
-        | Error e -> Error e
-        | Ok recs ->
-          let recs = List.sort (fun (a, _) (b, _) -> compare a b) recs in
-          st.max_buffered <- List.length recs;
-          let dv =
-            { dcfg = config
-            ; dreuse = reuse
-            ; cur = None
-            ; days_rev = []
-            ; mismatched_rev = []
-            ; reg_lv = Hashtbl.create 64
-            ; sh_lv = Hashtbl.create 64
-            }
-          in
-          List.iter (fun (k, r) -> drive dv k.kk r) recs;
-          Ok (build_report st dv)))
+    go [] hours
+;;
+
+let batch ?(reuse = []) ?(config = h1_config) files =
+  let st = new_state ~reuse ~cfg:config in
+  match ingest_all st files with
+  | Error e -> Error e
+  | Ok recs ->
+    st.max_buffered <- List.length recs;
+    let dv =
+      { dcfg = config
+      ; dreuse = reuse
+      ; cur = None
+      ; days_rev = []
+      ; mismatched_rev = []
+      ; reg_lv = Hashtbl.create 64
+      ; sh_lv = Hashtbl.create 64
+      }
+    in
+    List.iter (fun (k, r) -> drive dv k.kk r) recs;
+    Ok (build_report st dv)
+;;
+
+let session_trades ?(reuse = []) ?(config = h1_config) ~date files =
+  let st = new_state ~reuse ~cfg:config in
+  match ingest_all st files with
+  | Error e -> Error e
+  | Ok recs ->
+    let known =
+      List.filter_map
+        (fun ((k : key), r) ->
+           match r with
+           | H.Trade t when floor_div k.kk day_ms = date && H.trade_ok t -> Some (k.kk, t)
+           | _ -> None)
+        recs
+    in
+    (* Admission by known-time group with one day's table, as [process] does. *)
+    let dedup = H.new_dedup ~reuse () in
+    let rec groups out id = function
+      | [] -> Ok (List.rev out, id)
+      | (k, _) :: _ as l ->
+        let rec split acc = function
+          | (k', t) :: tl when k' = k -> split (t :: acc) tl
+          | tl -> List.rev acc, tl
+        in
+        let here, rest = split [] l in
+        let fresh = (H.admit_trades dedup here).fresh in
+        groups
+          (List.rev_append (List.map (fun t -> k, t) fresh) out)
+          (List.fold_left (fun id t -> add_flow id k t) id fresh)
+          rest
+    in
+    groups [] no_flow known
 ;;
 
 (* ---- Hand-offs ---- *)

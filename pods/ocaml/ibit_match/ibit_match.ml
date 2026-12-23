@@ -105,25 +105,23 @@ let m60 tp t =
   | _ -> None
 ;;
 
-(* Window sums over (t - 60 s, t], added in tape order so equal inputs give equal sums. *)
-let window_sums tp t =
+(* Exact sums over (t - 60 s, t], as the detector's: independent of the order of tied
+   ticks, and equal to its flow on the same trades. *)
+let window_sum tp t value =
   let first = count_known tp (t - window_ms) in
   let last = count_known tp t in
-  let f = ref 0. in
-  let a = ref 0. in
+  let ps = ref H.Exact_sum.empty in
   for i = first to last - 1 do
-    let x = tp.ticks.(i) in
-    f := !f +. (float_of_int x.aggr *. x.usd);
-    a := !a +. x.usd
+    ps := H.Exact_sum.add !ps (value tp.ticks.(i))
   done;
-  !f, !a
+  H.Exact_sum.total !ps
 ;;
 
-let f60 tp t = fst (window_sums tp t)
+let f60 tp t = window_sum tp t (fun x -> float_of_int x.aggr *. x.usd)
 
 let v60 tp t =
-  let f, a = window_sums tp t in
-  if a > 0. then Some (f /. a) else None
+  let a = window_sum tp t (fun x -> x.usd) in
+  if a > 0. then Some (f60 tp t /. a) else None
 ;;
 
 let vol tp t =

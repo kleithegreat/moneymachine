@@ -255,6 +255,34 @@ let test_legs () =
   check "non-integer time refused" (legs float_time = Error (Hd.Bad_shape "time"))
 ;;
 
+(* ---- Tape across the previous file date ---- *)
+
+(* June 10's session trades nothing of its own at 10:00 ET. A June 9 fill received then is
+   flow; a June 10 repeat of a fill already received on June 9 is not. *)
+let test_tape_dates () =
+  let d = date 2026 6 10 in
+  let e = (d * day_ms) - 3_600_000 in
+  let june9 = { R.kind = R.Fills; date = d - 1; hour = 23 } in
+  let line k = snd (fills ~k ~e 9001) in
+  let b1_points extra =
+    let o =
+      get
+        (Hd.run
+           { options with candidates = [ d ]; documented = [ "7", iso e ] }
+           (source_of (fixture extra)))
+    in
+    check "tape agrees with the replay" (not (has "session_error" o));
+    int_at o [ "policies"; "b1"; "points" ]
+  in
+  check
+    "tape: a fill filed on June 9 and received in June 10's session is a B1 flow"
+    (b1_points [ june9, line (et_10am d) ] = 1);
+  check
+    "tape: a June 10 repeat of a June 9 fill is not"
+    (b1_points [ june9, line (e + 100); file_of R.Fills (et_10am d), line (et_10am d) ]
+     = 0)
+;;
+
 (* ---- Option files ---- *)
 
 let test_option_files () =
@@ -310,7 +338,17 @@ let test_run () =
      check
        "report carries the manifest digest"
        (path o.report [ "manifest"; "digest" ] = `String (Mf.digest m));
-     check "manifest parses back" (Result.is_ok (Mf.parse (Mf.render m)))
+     check "manifest parses back" (Result.is_ok (Mf.parse (Mf.render m)));
+     (* The frozen design reads back from the manifest alone, HOLD reasons included. *)
+     (match Ibit_design.of_manifest m with
+      | Error l -> check ("design reads back: " ^ String.concat "; " l) false
+      | Ok f ->
+        check "design has the admission" (List.length f.s = 1 && f.sells = []);
+        check
+          "design carries the HOLD reasons"
+          (List.map fst f.holds = List.map Hd.hold_name (holds o));
+        check "design is not the registered inventory" (Result.is_error f.inventory);
+        check "default pool step recorded" (f.pool_options = Ibit_design.default_pool))
    | None -> ());
   (* Determinism: twice, and with the files listed in another order. *)
   let again = get (Hd.run options (source_of ~files:List.rev base)) in
@@ -331,6 +369,21 @@ let test_run () =
        | Error ks -> List.mem Mf.Config ks
        | Ok () -> false)
   | _ -> check "manifests present" false
+;;
+
+let test_pool_option () =
+  let step n = { Ibit_design.default_pool with step_ms = n } in
+  (match (get (Hd.run ~pool:(step 5_000) options (source_of base))).manifest with
+   | Some m ->
+     check
+       "pool step recorded"
+       (match Ibit_design.of_manifest m with
+        | Ok f -> f.pool_options = step 5_000
+        | Error _ -> false)
+   | None -> check "manifest present" false);
+  match Hd.run ~pool:(step 1_500) options (source_of base) with
+  | Error (Hd.Bad_options _) -> check "fractional pool step refused" true
+  | _ -> check "fractional pool step refused" false
 ;;
 
 let test_witness_holds () =
@@ -484,8 +537,10 @@ let test_fs () =
 let () =
   test_layout ();
   test_legs ();
+  test_tape_dates ();
   test_option_files ();
   test_run ();
+  test_pool_option ();
   test_witness_holds ();
   test_errors ();
   test_fs ();
