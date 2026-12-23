@@ -26,7 +26,7 @@ As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail
 | Low | `F3_select.executable_disagreement` stays true when the certificate is unresolved, for example for untimed returns. | F3 | Fixed at 95ca3a43, retested |
 | Low | The F3 participation limit reads a dollar ADV that nothing compares with the checked roster. | F3 | Fixed at 95ca3a43, retested |
 | Low | `Ibit_infer.plus_one_p` counts a NaN draw as beaten, so all-NaN draws give the smallest p-value. Only a diagnostic can reach it today. | Verdict | Fixed at ad450f8d, retested |
-| Low | The freeze report counts the witness's unexplained disagreements but gates on its verdict word alone, so an edited handoff report can read "4, required 0, pass". A real handoff cannot write that. | Verdict | Open at 6adc0a58 |
+| Low | The freeze report counts the witness's unexplained disagreements but gates on its verdict word alone, so an edited handoff report can read "4, required 0, pass". A real handoff cannot write that. | Verdict | Fixed at 5dde2db5, retested |
 
 ## Calibration of the IBIT tests, one stage at a time
 
