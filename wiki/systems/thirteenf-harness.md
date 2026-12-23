@@ -42,7 +42,18 @@ WALK=desktop_all,desktop_com,desktop_continuing,desktop_both,point_in_time
   --walk "$WALK" --issuers cusip --out "$OUT/summer.json" --summary "$OUT/summer.md"
 ```
 
-The first four conventions restate the desktop driver's recipe, so their steps should equal the recorded 4,796/4,751, 3,041/3,000, 3,089/3,020 and 1,870/1,853 events. If a step differs, the summary prints both numbers. The recipe does not say how the driver took the median of an even count. `mean_of_middle` is assumed, so check that first. Repeat with `--issuers cusip6` to see how much the issuer mapping moves.
+`--prior` must be the quarter end just before `--period`. Any other date is refused, because its changes would span more than one quarter.
+
+Four of the conventions restate the desktop driver's recipe. The walk passes through a step of its own between two of them, so read the rows by their **Convention** column and not by position. These are the rows to compare:
+
+| Step | Convention | Recorded events, spring and summer |
+|---:|---|---|
+| 0 | `desktop_all` | 4,796 and 4,751 |
+| 1 | `desktop_com` | 3,041 and 3,000 |
+| 3 | `desktop_continuing` | 3,089 and 3,020 |
+| 4 | `desktop_both` | 1,870 and 1,853 |
+
+Step 2 and every other row marked `-` is on the way to the next convention and has no recorded count. If a step differs, the summary prints both numbers. The recipe does not say how the driver took the median of an even count. `mean_of_middle` is assumed, so check that first. Repeat with `--issuers cusip6` to see how much the issuer mapping moves.
 
 To add families, pass a convention whose `families` is `supplied_families` and say which listings link:
 
@@ -81,7 +92,7 @@ A walk changes one field of the convention at a time and reruns the whole screen
 | Common shares | `share_class`: `sh_no_option`, a title that contains a text, an exact title list |
 | Eligibility | `row_filter`, `row_count_basis`, `prior_rows` |
 | Entries and exits | `entries_exits`: both, neither, or one alone |
-| Accessions | `original_choice`: certain order, or filing date then accession |
+| Accessions | `original_choice`: certain order, or filing date then accession. On the known-at clock, date order chooses only among reports already in hand |
 | Amendments | `prior_baseline`: the original, or the report as then known |
 | Duplicate rows | `duplicate_rows`: added as separate lots, or counted once |
 | Direction | `even_median`, `change_rule`, `boundary`, `below_threshold` |
@@ -105,7 +116,7 @@ An other-manager entry in a 13F does not say that the manager is an affiliate. T
 | Relationship ends | A later report that drops the listing ends it. A missed quarter does not |
 | Amendment | Applied only from its own acceptance |
 | Notice (13F-NT) | It holds no positions, so it is never the screened original |
-| Duplicate report | A second original never replaces the first, and copied portfolios can be linked by a stated overlap |
+| Duplicate report | A second original never replaces the first. One dated earlier but received later neither replaces it nor removes the filer (800 random worlds). Copied portfolios can be linked by a stated overlap |
 | Late filing | Any later filing only adds facts. Families as known earlier do not change (400 random worlds) |
 | Outcome window | The seventh Eastern day counts and the eighth does not, also across clock changes. A later filing never erases a vote cast inside the window |
 
@@ -155,5 +166,6 @@ The programs take each of these as a stated input and recommend none.
 
 - The column names of the other-manager tables come from general knowledge of the SEC files and were not checked against a real archive. They are matched by header, and an unknown layout is refused.
 - An amendment that adds holdings is never read as a full report.
+- `certain_order` leaves out a filer whose first two reports cannot be put in order. When only filing dates are known, each report may have been known on any of eight days, so a second report filed within a week can remove a decision that the first had made. This is the convention's stated caution, and it does not arise with acceptance times.
 - Names never link filers. Only a CIK, a file number or a CRD number does.
 - The real 2025 inputs have not been run through these programs.

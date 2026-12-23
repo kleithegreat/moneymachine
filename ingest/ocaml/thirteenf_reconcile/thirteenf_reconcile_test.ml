@@ -1042,19 +1042,123 @@ let test_opened_dimensions () =
   expect
     "opened: the filing-day clock takes the dates as they stand"
     (n (run ~ms:unseen { by_date with clock = P.Filing_day }) = 1);
+  (* Dated before the report on file and received after the decision that used it. *)
   let replaced =
     match up 1 with
     | { current = [ (s, rows) ]; _ } as m ->
-      let earlier = shift (-86400 * 2) ({ s with filing_date = "2025-12-01" }, rows) in
-      { m with
-        current =
-          [ s, rows; { (fst earlier) with accession = "0009999999-25-999999" }, rows ]
-      }
-    | m -> m
+      let known = { (up 1) with current = [ s, rows ] } in
+      let late = shift (30 * 86400) ({ s with filing_date = "2025-04-01" }, rows) in
+      ( known
+      , { m with
+          current =
+            [ s, rows; { (fst late) with accession = "0000000001-25-000001" }, [] ]
+        } )
+    | m -> m, m
   in
+  let seen (s : R.step) =
+    List.map (fun (e : P.event) -> e.issuer, e.decided_at, e.side) s.events
+  in
+  let before = run ~ms:[ fst replaced; up ~day:2 2 ] by_date
+  and after = run ~ms:[ snd replaced; up ~day:2 2 ] by_date in
   expect
-    "opened: an earlier date received later does not replace the report already known"
-    (excluded (run ~ms:[ replaced; up ~day:2 2 ] by_date) R.Multiple_current_originals = 1)
+    "retroactive: an earlier-dated original received later leaves the decision in place"
+    (seen before <> [] && seen before = seen after);
+  let prior_twice (m : R.manager) =
+    match m.prior with
+    | [ ((s : T.submission), rows) ] ->
+      let late, _ =
+        shift
+          (100 * 86400)
+          ({ s with accession = "0000000001-25-000002"; filing_date = "2025-02-01" }, rows)
+      in
+      { m with prior = [ s, rows; late, [] ] }
+    | _ -> m
+  in
+  let p1 = up 1 in
+  expect
+    "retroactive: so does an earlier-dated prior report received later"
+    (let before = run ~ms:[ p1; up ~day:2 2 ] by_date
+     and after = run ~ms:[ prior_twice p1; up ~day:2 2 ] by_date in
+     seen before <> [] && seen before = seen after)
+;;
+
+(* Whatever is received after an instant, decisions up to it are those of a world without it. Random filers with
+   up to three originals a period, dates in no relation to the order of receipt, and unresolved intervals. *)
+let differing ~intervals convention =
+  let rng = Random.State.make [| 20250630 |] in
+  let int n = Random.State.int rng n in
+  let world () =
+    List.init 6 (fun k ->
+      let cik = k + 1 in
+      let report period start =
+        List.init
+          (1 + int 3)
+          (fun _ ->
+             let at = et start (int 20) + (86400 * int 25) in
+             let interval =
+               if intervals && int 3 = 0 then Some (at - (86400 * int 4), at) else None
+             in
+             let fd = Printf.sprintf "%s-%02d" (String.sub start 0 7) (1 + int 25) in
+             let s = sub ?interval ~cik ~period ~fd at in
+             let shares () = [| "500"; "1000"; "2000" |].(int 3) in
+             ( s
+             , List.map
+                 (row s)
+                 ([ x, shares (); y, shares (); z, shares () ]
+                  @ List.init 20 (fun i -> Printf.sprintf "F%04d%03d" cik i, "1000")) ))
+      in
+      { R.cik = Printf.sprintf "%010d" cik
+      ; prior = report prior_pe "2025-03-20"
+      ; current = report pe "2025-04-01"
+      })
+  in
+  let decisions ms =
+    List.map
+      (fun (e : P.event) -> e.issuer, e.decided_at, e.side, e.managers)
+      (R.run (input ms) convention).events
+  in
+  let compared = ref 0
+  and bad = ref 0 in
+  for _ = 1 to 800 do
+    let ms = world () in
+    let all = decisions ms in
+    let cut = et "2025-04-04" 0 + (86400 * int 20) in
+    let known =
+      let keep = List.filter (fun ((s : T.submission), _) -> s.availability.hi <= cut) in
+      List.filter_map
+        (fun (m : R.manager) ->
+           match keep m.current with
+           | [] -> None
+           | current -> Some { m with current; prior = keep m.prior })
+        ms
+    in
+    let upto = List.filter (fun (_, at, _, _) -> at <= cut) in
+    compared := !compared + List.length (upto all);
+    if upto all <> upto (decisions known) then incr bad
+  done;
+  !compared, !bad
+;;
+
+let test_no_later_filing_moves_a_decision () =
+  let never name (compared, bad) =
+    Printf.printf "     %d decisions in 800 worlds, %d worlds differ\n" compared bad;
+    expect name (bad = 0 && compared > 200)
+  in
+  let by_date = { base with original_choice = R.Filing_date_then_accession } in
+  never
+    "retroactive: under date order on the known-at clock no later filing moves a decision"
+    (differing ~intervals:true by_date);
+  never
+    "retroactive: nor with the prior report as known"
+    (differing ~intervals:false { by_date with prior_baseline = R.Prior_as_known });
+  never
+    "retroactive: nor under certain order when every time of receipt is known"
+    (differing ~intervals:false base);
+  (* Stated in the wiki, not hidden: doubt about the order removes the filer, also doubt that arrives later. *)
+  let _, bad = differing ~intervals:true base in
+  expect
+    "retroactive: certain order with unresolved times can still withdraw a decision"
+    (bad > 0)
 ;;
 
 (* A notice names who reports for the filer. It holds no positions, so it is not the filer's original report. *)
@@ -1216,6 +1320,7 @@ let () =
   test_strata ();
   test_validation ();
   test_opened_dimensions ();
+  test_no_later_filing_moves_a_decision ();
   test_notice_is_not_the_original ();
   test_outcome_window ();
   test_issuer_mapping ();

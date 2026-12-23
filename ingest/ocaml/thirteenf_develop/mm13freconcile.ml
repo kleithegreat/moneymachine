@@ -55,7 +55,9 @@ let () =
   Arg.parse
     [ "--data", Arg.Set_string data, "mm13fextract output directory"
     ; "--period", Arg.Set_string period, "screened report period, YYYY-MM-DD"
-    ; "--prior", Arg.Set_string prior, "the period before it"
+    ; ( "--prior"
+      , Arg.Set_string prior
+      , "the quarter end just before it; any other is refused" )
     ; ( "--walk"
       , Arg.Set_string walk
       , "conventions in order: "
@@ -116,6 +118,7 @@ let () =
           (In_channel.with_open_bin f (fun ic ->
              V.load_dated (Thirteenf.source_of_channel ic)))
     in
+    D.require_adjacent ~period:!period ~prior:!prior;
     let d = D.load !data ~periods:[ !period; !prior ] in
     progress "loaded %d rows of the two periods" d.kept_rows;
     let families =

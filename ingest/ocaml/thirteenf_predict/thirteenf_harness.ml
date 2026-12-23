@@ -375,15 +375,7 @@ let settings_to_json s =
 
 (* --- Calendar ------------------------------------------------------------------------------------------ *)
 
-let previous_quarter p =
-  match Scanf.sscanf_opt p "%4d-%2d-%2d%!" (fun y m d -> y, m, d) with
-  | Some (y, 3, 31) -> Printf.sprintf "%04d-12-31" (y - 1)
-  | Some (y, 6, 30) -> Printf.sprintf "%04d-03-31" y
-  | Some (y, 9, 30) -> Printf.sprintf "%04d-06-30" y
-  | Some (y, 12, 31) -> Printf.sprintf "%04d-09-30" y
-  | _ -> raise (D.Refused (p ^ " is not a quarter end"))
-;;
-
+let previous_quarter = D.previous_quarter
 let rec back p n = if n = 0 then p else back (previous_quarter p) (n - 1)
 
 let periods s =

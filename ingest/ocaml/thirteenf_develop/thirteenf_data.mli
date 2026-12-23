@@ -11,6 +11,13 @@ val reserved_from : string
 
 exception Refused of string
 
+(** The quarter end just before one, both [YYYY-MM-DD]. Raises {!Refused} for a date that ends no quarter. *)
+val previous_quarter : string -> string
+
+(** Raises {!Refused} unless [prior] is the quarter just before [period]: a change measured across a skipped quarter
+    is not the registered one. *)
+val require_adjacent : period:string -> prior:string -> unit
+
 type filing = Thirteenf.submission * Thirteenf.holding list
 
 type t =
