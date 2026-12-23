@@ -2,8 +2,8 @@
     split tar archives.
 
     {v
-    fills_by_block/YYYYMMDD/H.jsonl.zst     node_fills_by_block, one block per line
-    raw/YYYYMMDD/H/<COIN>.lz4               l2Book lines of one coin
+    [PREFIX/]fills_by_block/YYYYMMDD/H.jsonl.zst   node_fills_by_block, one block per line
+    [PREFIX/]raw/YYYYMMDD/H/COIN.lz4               l2Book lines of one coin
     v}
 
     The tar is indexed by its headers and each object is read in place, so nothing is
@@ -12,42 +12,46 @@
 
 (** One tar as an ordered list of files whose bytes are concatenated: a tar cut by
     [split] is its parts in order, an uncut tar is a list of one. Archives that are each
-    complete tars belong in separate lists. *)
+    complete tars belong in separate lists; joining them is refused at the first end
+    marker. *)
 type tar = string list
-
-type layout =
-  { fills : tar list
-  ; books : tar list
-  }
 
 (** One part file, as listed when the archive was opened. *)
 type volume =
   { file : string (** base name *)
   ; bytes : int
-  ; sha256 : string option (** set once {!verify_volumes} has read it *)
+  ; sha256 : string option (** set by {!verify_volumes} *)
   }
 
 type t
 
-(** Read every header, never an object. Refused as a whole: an absolute, [..] or
-    otherwise unsafe name; a link, device or sparse entry; a dated member outside the
-    archival interval; two members for one hour; two directory prefixes; a header with a
-    bad checksum; a tar cut short or with data after its end marker. Other members are
-    skipped and listed. [coin] selects the book objects. *)
-val open_tars : coin:string -> layout -> (t, Ibit_source.refusal) result
+(** Read every header, never an object. Refused as a whole:
+    - an absolute, [..], empty-component or non-printable name;
+    - a link, device, FIFO or sparse entry;
+    - any path component that is a date from 2026-11-01 on ({!Ibit_source.Protected});
+    - two members for one hour, or hour objects under two directory prefixes;
+    - a header with a bad checksum or field;
+    - a tar that ends inside a member or without its end marker, or that has data after
+      the marker.
 
-(** Hour objects as a source. Each read is bounded by the codec's window and one line.
-    Every frame of an object is decoded; bytes after the last frame, an unfinished frame
+    Dates before 2026-04-03 and members of any other name are skipped and listed. [coin]
+    selects the book objects. The part files stay open until {!close}. *)
+val open_tars : coin:string -> tar list -> (t, Ibit_source.refusal) result
+
+(** Hour objects as a source. A read holds the codec's window and one line. Every frame of
+    an object is decoded; an unfinished frame, bytes that are no frame after the last one
     or a codec error is a refusal. *)
 val source : t -> Ibit_source.t
 
-(** Parts in the order given, fills before books. *)
+(** Parts in the order given. *)
 val volumes : t -> volume list
 
-(** Members that are not hour objects of [coin]: path and reason, plus one line counting
-    the other coins' books. *)
+(** Members that are not hour objects of [coin], with the reason. The other coins' books
+    are one entry with their count. *)
 val skipped : t -> (string * string) list
 
-(** Hash every part and compare with a [sha256sum] file (base names). A part that is
-    absent from the list or differs is refused. *)
+(** Hash every part and compare it with the text of a [sha256sum] list, by base name. A
+    part that the list lacks, names twice or gives another hash is refused. *)
 val verify_volumes : t -> sums:string -> (t, Ibit_source.refusal) result
+
+val close : t -> unit
