@@ -1,0 +1,33 @@
+; Offline Alpaca historical SIP quote adapter for H-1 (W23 23F); see ibit_sip.mli and
+; wiki/systems/ibit-sip.md. No network, no clock, no credential.
+
+(library
+ (name ibit_sip)
+ (modules ibit_sip)
+ (libraries
+  yojson
+  digestif
+  hl_flow_shock
+  ibit_cost
+  ibit_quotes
+  ibit_manifest))
+
+(executable
+ (name ibit_sip_main)
+ (public_name ibit_sip)
+ (modules ibit_sip_main)
+ (libraries ibit_sip ibit_manifest yojson))
+
+(test
+ (name ibit_sip_test)
+ (modules ibit_sip_test)
+ (deps ibit_sip_main.exe)
+ (libraries
+  unix
+  zarith
+  ibit_sip
+  ibit_quotes
+  ibit_cost
+  ibit_infer
+  ibit_manifest
+  hl_flow_shock))
