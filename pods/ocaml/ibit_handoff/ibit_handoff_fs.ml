@@ -146,29 +146,78 @@ let listing scan =
        scan.found)
 ;;
 
-(* Write [name] under [dir] by renaming a completed temporary file, so an interrupted
-   run never leaves a partial output under the final name. *)
-let write_atomic ~dir name contents =
-  let final = Filename.concat dir name in
-  let tmp = final ^ ".tmp" in
-  Out_channel.with_open_bin tmp (fun oc ->
-    Out_channel.output_string oc contents;
-    Out_channel.flush oc;
-    Unix.fsync (Unix.descr_of_out_channel oc));
-  Sys.rename tmp final
+let sync_dir dir =
+  let fd = Unix.openfile dir [ O_RDONLY; O_CLOEXEC ] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
 ;;
 
-let outputs = [ "report.json"; "manifest.txt"; "source.json" ]
+(* Each output with the text its first bytes must hold. *)
+let schemas =
+  [ "report.json", "\"mm-ibit-handoff/1\""
+  ; "manifest.txt", "mm-ibit-manifest/1\n"
+  ; "source.json", "\"mm-ibit-source/1\""
+  ]
+;;
 
-(* Remove earlier outputs first: a run that then stops leaves no report that could be
-   mistaken for its own. *)
+let outputs = List.map fst schemas
+
+let contains s sub =
+  let n = String.length sub in
+  let rec at i = i + n <= String.length s && (String.sub s i n = sub || at (i + 1)) in
+  at 0
+;;
+
+let head p n =
+  In_channel.with_open_bin p (fun ic ->
+    let b = Bytes.create n in
+    let rec go k =
+      if k = n
+      then k
+      else (
+        match In_channel.input ic b k (n - k) with
+        | 0 -> k
+        | m -> go (k + m))
+    in
+    Bytes.sub_string b 0 (go 0))
+;;
+
+(* Output names in [dir] that something else occupies: a link, a directory, a file of
+   another kind. Those are never replaced. *)
+let occupied ~dir =
+  List.filter
+    (fun (n, mark) ->
+       let p = Filename.concat dir n in
+       match Unix.lstat p with
+       | exception Unix.Unix_error (ENOENT, _, _) -> false
+       | { st_kind = S_REG; _ } -> not (contains (head p 200) mark)
+       | _ -> true)
+    schemas
+  |> List.map fst
+;;
+
+(* Remove an earlier run's outputs before a new one starts: a run that then stops leaves
+   no report that could be mistaken for its own. Call it only on a directory whose
+   {!occupied} is empty. *)
 let clear ~dir =
   List.iter
     (fun n ->
-       List.iter
-         (fun p -> if Sys.file_exists p then Sys.remove p)
-         [ Filename.concat dir n; Filename.concat dir n ^ ".tmp" ])
-    outputs
+       let p = Filename.concat dir n in
+       if Sys.file_exists p then Sys.remove p)
+    outputs;
+  sync_dir dir
+;;
+
+let write_synced path contents =
+  let oc =
+    Unix.out_channel_of_descr
+      (Unix.openfile path [ O_WRONLY; O_CREAT; O_TRUNC; O_CLOEXEC ] 0o644)
+  in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () ->
+       output_string oc contents;
+       flush oc;
+       Unix.fsync (Unix.descr_of_out_channel oc))
 ;;
 
 let with_field k v = function
@@ -176,7 +225,23 @@ let with_field k v = function
   | j -> j
 ;;
 
-let write ?(volumes = []) ~dir (o : Ibit_handoff.outcome) ~skipped =
+(* Outputs are written and synced under temporary names ([stage], on the same file
+   system), then renamed, then their directory is synced: a file's own fsync does not make
+   its new name durable. The report goes last and after the others are durable, so a
+   report on disk always has them beside it. On return everything survives a power loss. *)
+let write
+      ?(volumes = [])
+      ?(on_event = ignore)
+      ?stage
+      ~dir
+      (o : Ibit_handoff.outcome)
+      ~skipped
+  =
+  let stage =
+    Option.value stage ~default:(fun name -> Filename.concat dir (name ^ ".tmp"))
+  in
+  let put (name, contents) = write_synced (stage name) contents in
+  let publish (name, _) = Sys.rename (stage name) (Filename.concat dir name) in
   let report =
     match o.report with
     | `Assoc l ->
@@ -190,10 +255,6 @@ let write ?(volumes = []) ~dir (o : Ibit_handoff.outcome) ~skipped =
            ])
     | j -> j
   in
-  (* The report last: a report on disk always has the other files beside it. *)
-  (match o.manifest with
-   | Some m -> write_atomic ~dir "manifest.txt" (Ibit_manifest.render m)
-   | None -> ());
   let volumes =
     `List
       (List.map
@@ -208,9 +269,24 @@ let write ?(volumes = []) ~dir (o : Ibit_handoff.outcome) ~skipped =
               ])
          volumes)
   in
-  write_atomic
-    ~dir
-    "source.json"
-    (Yojson.Safe.pretty_to_string (with_field "volumes" volumes o.provenance) ^ "\n");
-  write_atomic ~dir "report.json" (Yojson.Safe.pretty_to_string report ^ "\n")
+  let others =
+    (match o.manifest with
+     | Some m -> [ "manifest.txt", Ibit_manifest.render m ]
+     | None -> [])
+    @ [ ( "source.json"
+        , Yojson.Safe.pretty_to_string (with_field "volumes" volumes o.provenance) ^ "\n"
+        )
+      ]
+  in
+  let report = "report.json", Yojson.Safe.pretty_to_string report ^ "\n" in
+  on_event "outputs write";
+  List.iter put (others @ [ report ]);
+  on_event "outputs rename";
+  List.iter publish others;
+  sync_dir dir;
+  on_event "others synced";
+  publish report;
+  on_event "report renamed";
+  sync_dir dir;
+  on_event "outputs synced"
 ;;

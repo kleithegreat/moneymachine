@@ -20,6 +20,7 @@ let sync_dir dir =
 module Store = struct
   type t =
     { dir : string
+    ; prefix : string
     ; durable : bool
     ; on_event : string -> unit
     ; mutable next : int
@@ -29,8 +30,17 @@ module Store = struct
     ; mutable peak : int
     }
 
-  let create ?(durable = false) ?(on_event = ignore) dir =
-    { dir; durable; on_event; next = 0; released = []; written = 0; held = 0; peak = 0 }
+  let create ?(durable = false) ?(prefix = "") ?(on_event = ignore) dir =
+    { dir
+    ; prefix
+    ; durable
+    ; on_event
+    ; next = 0
+    ; released = []
+    ; written = 0
+    ; held = 0
+    ; peak = 0
+    }
   ;;
 
   let dir t = t.dir
@@ -59,10 +69,11 @@ module Store = struct
     t.peak <- max t.peak t.held
   ;;
 
-  (* Run files are PREFIX-NNNNNNNN.run. *)
-  let number file =
+  (* Run files are PREFIX NAME-NNNNNNNN.run; other names are not ours. *)
+  let number t file =
     match Filename.chop_suffix_opt ~suffix file with
     | None -> None
+    | Some _ when not (String.starts_with ~prefix:t.prefix file) -> None
     | Some stem ->
       (match String.rindex_opt stem '-' with
        | None -> None
@@ -78,7 +89,7 @@ module Store = struct
     List.iter (fun r -> Hashtbl.replace kept r.file ()) keep;
     Array.iter
       (fun file ->
-         match number file with
+         match number t file with
          | None -> ()
          | Some n ->
            t.next <- max t.next (n + 1);
@@ -115,7 +126,7 @@ module Store = struct
   let fresh t name =
     let n = t.next in
     t.next <- n + 1;
-    Printf.sprintf "%s-%08d%s" name n suffix
+    Printf.sprintf "%s%s-%08d%s" t.prefix name n suffix
   ;;
 end
 

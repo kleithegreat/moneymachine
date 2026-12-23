@@ -60,7 +60,8 @@ let test_round_trip () =
      | Error (Ck.Occupied _) -> true
      | _ -> false);
   let c, _ = get (Ck.resume ~dir binding) in
-  write (Filename.concat (Ck.spool c) "t-00000001.run") "x";
+  write (Filename.concat (Ck.spool c) (Ck.file_prefix c ^ "t-00000001.run")) "x";
+  write (Ck.temporary c "report.json") "x";
   Ck.finish c;
   check "finishing leaves only the lock file" (Sys.readdir dir = [| "lock" |]);
   Ck.close (get (Ck.start ~dir binding));
@@ -140,18 +141,138 @@ let test_lock () =
 let test_clear () =
   let dir = temp () in
   let c = get (Ck.start ~dir binding) in
-  write (Filename.concat (Ck.spool c) "t-00000001.run") "x";
+  write (Filename.concat (Ck.spool c) (Ck.file_prefix c ^ "t-00000001.run")) "x";
+  write (Ck.temporary c "report.json") "x";
   Ck.close c;
-  write (Filename.concat dir "notes.txt") "mine";
   get (Ck.clear ~dir);
+  check "clear removes the run's files" (Sys.readdir dir = [| "lock" |]);
+  check "clearing an empty or a cleared directory is no error" (Ck.clear ~dir = Ok ());
+  let empty = temp () in
   check
-    "clear removes the run's files and nothing else"
-    (List.sort compare (Array.to_list (Sys.readdir dir)) = [ "lock"; "notes.txt" ]);
+    "and writes nothing"
+    (Ck.clear ~dir:empty = Ok ()
+     && Sys.readdir empty = [||]
+     && resumed empty = Error Missing)
+;;
+
+let rec tree dir =
+  List.concat_map
+    (fun n ->
+       let p = Filename.concat dir n in
+       if Sys.is_directory p then (n ^ "/") :: tree p else [ n ^ "=" ^ read p ])
+    (List.sort compare (Array.to_list (Sys.readdir dir)))
+;;
+
+(* Every entry point against a directory holding something that is not the run's: refused,
+   and not one byte or name changes. *)
+let test_foreign () =
+  let ( / ) = Filename.concat in
+  let refused name dir =
+    let before = tree dir in
+    let foreign = function
+      | Error (Ck.Foreign _) -> true
+      | _ -> false
+    in
+    check
+      ("not ours: " ^ name)
+      (foreign (Ck.start ~dir binding)
+       && foreign (Ck.start ~replace:true ~dir binding)
+       && foreign (Ck.resume ~dir binding)
+       && foreign (Ck.clear ~dir)
+       && tree dir = before)
+  in
+  let fresh f =
+    let dir = temp () in
+    f dir;
+    dir
+  in
+  let run f =
+    fresh (fun dir ->
+      let c = get (Ck.start ~dir binding) in
+      f dir c;
+      Ck.close c)
+  in
+  refused "one file" (fresh (fun d -> write (d / "notes.txt") "mine"));
+  refused
+    "a spool with a run file, no lock"
+    (fresh (fun d ->
+       Sys.mkdir (d / "spool") 0o755;
+       write (d / "spool" / "unrelated.run") "mine"));
+  refused "a checkpoint, no lock" (fresh (fun d -> write (d / "checkpoint") "mine"));
+  refused "another program's lock file" (fresh (fun d -> write (d / "lock") "1234\n"));
+  refused
+    "an empty lock file beside others"
+    (fresh (fun d ->
+       write (d / "lock") "";
+       write (d / "checkpoint") "mine"));
+  refused "a file beside a real run" (run (fun d _ -> write (d / "notes.txt") "mine"));
+  refused
+    "a run file in a real spool without the run's token"
+    (run (fun _ c -> write (Ck.spool c / "legs-00000001.run") "mine"));
+  refused
+    "a directory under a run file's name"
+    (run (fun _ c -> Sys.mkdir (Ck.spool c / (Ck.file_prefix c ^ "a.run")) 0o755));
+  let target = temp () / "kept" in
+  write target "mine";
+  refused
+    "a link under the checkpoint's temporary name"
+    (run (fun d _ -> Unix.symlink target (d / "checkpoint.tmp")));
+  check "and what it points at is whole" (read target = "mine");
+  (* Appearing while the run is open: finishing leaves it. *)
+  let dir = temp () in
+  let c = get (Ck.start ~dir binding) in
+  write (Ck.spool c / "late.run") "mine";
+  Ck.finish c;
   check
-    "and a directory with foreign files is not used"
-    (match Ck.start ~dir binding with
-     | Error (Ck.Occupied _) -> true
-     | _ -> false)
+    "a stranger that appears in the spool during the run survives its end"
+    (read (dir / "spool" / "late.run") = "mine"
+     && not (Sys.file_exists (dir / "checkpoint")))
+;;
+
+let test_reserve () =
+  let ( / ) = Filename.concat in
+  let parent = temp () in
+  write (parent / "report.json") "mine";
+  let a = get (Ck.reserve parent) in
+  write (Ck.spool a / (Ck.file_prefix a ^ "x.run")) "x";
+  let locked =
+    in_child (fun () ->
+      match Ck.reserve parent with
+      | Error Ck.Locked -> ()
+      | _ -> failwith "not locked")
+  in
+  check "one live run a directory" (locked = Unix.WEXITED 0);
+  check
+    "and the one refused leaves nothing"
+    (Array.length (Sys.readdir parent) = 2 && Sys.file_exists (Ck.spool a));
+  Ck.release a;
+  check
+    "released, only the owner's files remain"
+    (Sys.readdir parent = [| "report.json" |]);
+  (* Left by a killed run; and one with a stranger inside. *)
+  let killed stranger =
+    ignore
+      (in_child (fun () ->
+         let t = get (Ck.reserve parent) in
+         write (Ck.spool t / (Ck.file_prefix t ^ "x.run")) "x";
+         if stranger then write (Ck.spool t / "mine.run") "mine";
+         Unix.kill (Unix.getpid ()) Sys.sigkill))
+  in
+  killed true;
+  killed false;
+  let before = Array.length (Sys.readdir parent) in
+  let t = get (Ck.reserve parent) in
+  Ck.remove_leftovers t;
+  Ck.release t;
+  let after = Sys.readdir parent in
+  check
+    "leftovers go, except one that holds a stranger's file"
+    (before = 3
+     && Array.length after = 2
+     && Array.exists
+          (fun n ->
+             n <> "report.json" && read (parent / n / "spool" / "mine.run") = "mine")
+          after)
 ;;
 
 (* SIGKILL before each step of the second save. *)
@@ -193,6 +314,8 @@ let () =
   test_damage ();
   test_lock ();
   test_clear ();
+  test_foreign ();
+  test_reserve ();
   test_kill ();
   check
     "the executable's hash is stable"

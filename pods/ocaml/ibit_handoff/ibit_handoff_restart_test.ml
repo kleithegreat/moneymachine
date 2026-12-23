@@ -348,6 +348,326 @@ let test_arguments () =
     (refused (archive @ [ "--sums"; sums ]))
 ;;
 
+(* ---- Files the command does not own ---- *)
+
+let rec listing dir =
+  Sys.readdir dir
+  |> Array.to_list
+  |> List.sort compare
+  |> List.concat_map (fun n ->
+    let p = dir / n in
+    match (Unix.lstat p).st_kind with
+    | S_DIR -> (n ^ "/") :: List.map (fun q -> n / q) (listing p)
+    | S_REG -> [ n ^ "=" ^ read p ]
+    | _ -> [ n ^ "@" ])
+;;
+
+(* An --out holding the outputs of an earlier, finished run. *)
+let finished () =
+  let out = temp () in
+  assert (run (tree @ common out) = Exit 3);
+  out
+;;
+
+(* The command is refused, and nothing in [dirs] changes. *)
+let refuses name dirs args =
+  let before = List.map listing dirs in
+  let code = run args in
+  check name (code = Exit 2 && List.map listing dirs = before)
+;;
+
+let test_foreign () =
+  let spool_with_stranger dir =
+    Sys.mkdir (dir / "spool") 0o755;
+    write (dir / "spool" / "unrelated.run") "mine"
+  in
+  let out = finished () in
+  let work = temp () in
+  spool_with_stranger work;
+  let args = tree @ common out in
+  refuses
+    "--restart over a directory that is not a run's deletes nothing"
+    [ out; work ]
+    (args @ small_work work @ [ "--restart" ]);
+  refuses
+    "nor does a plain start there, and earlier outputs stay"
+    [ out; work ]
+    (args @ small_work work);
+  refuses "nor --resume" [ out; work ] (args @ small_work work @ [ "--resume" ]);
+  let work = temp () in
+  write (work / "notes.txt") "mine";
+  refuses
+    "a work directory with any other file is refused before outputs are cleared"
+    [ out; work ]
+    (args @ small_work work);
+  let work = temp () in
+  write (work / "lock") "mine";
+  refuses "a stranger's lock file is refused" [ out; work ] (args @ small_work work);
+  let work = temp () in
+  write (work / "checkpoint") "mine";
+  refuses
+    "a stranger's checkpoint file is refused under --restart"
+    [ out; work ]
+    (args @ small_work work @ [ "--restart" ]);
+  (* A real run's directory with one stranger in its spool. *)
+  let out2, work, args2 = half () in
+  write (work / "spool" / "unrelated.run") "mine";
+  refuses
+    "a stranger inside a real spool stops --restart"
+    [ out2; work ]
+    (args2 @ [ "--restart" ]);
+  refuses "and --resume" [ out2; work ] (args2 @ [ "--resume" ]);
+  Sys.remove (work / "spool" / "unrelated.run");
+  check
+    "with it gone the run resumes to the same bytes"
+    (run (args2 @ [ "--resume" ]) = Exit 3 && outputs out2 = tree_out);
+  (* Without --work. *)
+  let out = temp () in
+  spool_with_stranger out;
+  check
+    "a plain run beside a stranger's spool leaves it alone"
+    (run (tree @ common out) = Exit 3
+     && outputs out = tree_out
+     && read (out / "spool" / "unrelated.run") = "mine");
+  check
+    "and leaves nothing of its own but the outputs"
+    (List.sort compare (Array.to_list (Sys.readdir out))
+     = List.sort compare ("spool" :: files));
+  (* Output names taken by files of another kind. *)
+  List.iter
+    (fun f ->
+       let out = temp () in
+       write (out / f) "mine";
+       refuses ("a " ^ f ^ " of another kind is refused") [ out ] (tree @ common out))
+    files;
+  let out = temp () in
+  let elsewhere = temp () / "kept.json" in
+  write elsewhere "mine";
+  Unix.symlink elsewhere (out / "report.json");
+  refuses "an output name that is a link is refused" [ out ] (tree @ common out)
+;;
+
+let test_aliases () =
+  let out = finished () in
+  let alias = temp () / "alias" in
+  Unix.symlink out alias;
+  refuses
+    "--work that is --out under another name is refused"
+    [ out ]
+    (tree @ common out @ small_work alias);
+  let outer = temp () in
+  let inner = outer / "spool" in
+  Sys.mkdir inner 0o755;
+  refuses
+    "--out inside --work is refused"
+    [ outer ]
+    (tree @ common inner @ small_work outer);
+  refuses
+    "--out inside the input tree is refused"
+    [ root / "fills" ]
+    (tree @ common (root / "fills"));
+  let work = root / "books" / "scratch" in
+  Sys.mkdir work 0o755;
+  let out = temp () in
+  refuses
+    "--work inside the input tree is refused"
+    [ root / "books"; out ]
+    (tree @ common out @ small_work work);
+  Sys.rmdir work;
+  (* An option file under an output's name. *)
+  let out = temp () in
+  Unix.link (root / "sessions.txt") (out / "manifest.txt");
+  refuses "an output name that is an input is refused" [ out ] (tree @ common out)
+;;
+
+let test_locked () =
+  let out = finished () in
+  let work = temp () in
+  let busy = finished () in
+  (* Another process, since reading a lock file here would drop a lock held here. *)
+  let held, ready = Unix.pipe () in
+  flush_all ();
+  let holder =
+    match Unix.fork () with
+    | 0 ->
+      let ok = Result.is_ok (Ibit_checkpoint.start ~dir:work [ "held", "here" ]) in
+      let ok = ok && Result.is_ok (Ibit_checkpoint.reserve busy) in
+      ignore (Unix.write_substring ready (if ok then "y" else "n") 0 1);
+      Unix.sleep 100;
+      Unix._exit 0
+    | pid -> pid
+  in
+  let b = Bytes.create 1 in
+  assert (Unix.read held b 0 1 = 1 && Bytes.get b 0 = 'y');
+  refuses
+    "a work directory in use is refused with outputs untouched"
+    [ out; work ]
+    (tree @ common out @ small_work work @ [ "--restart" ]);
+  refuses
+    "so is an output directory that another run is using"
+    [ busy ]
+    (tree @ common busy);
+  Unix.kill holder Sys.sigkill;
+  ignore (Unix.waitpid [] holder)
+;;
+
+(* A run without --work, killed: its private directory is recognized and removed by the
+   next run into the same --out, a stranger's look-alike is not. *)
+let test_leftovers () =
+  let out = temp () in
+  let args = tree @ common out @ [ "--spill"; "40"; "--fan-in"; "3" ] in
+  assert (run ~kill_at:60 args = Killed);
+  let left = Array.to_list (Sys.readdir out) in
+  let twin =
+    match left with
+    | [ n ] -> String.mapi (fun i c -> if i > 20 then 'f' else c) n
+    | _ -> "no leftover"
+  in
+  Sys.mkdir (out / twin) 0o700;
+  write (out / twin / "unrelated.run") "mine";
+  check "a killed plain run leaves one private directory" (List.length left = 1);
+  check
+    "the next run removes it, and only it"
+    (run args = Exit 3
+     && outputs out = tree_out
+     && List.sort compare (Array.to_list (Sys.readdir out))
+        = List.sort compare (twin :: files)
+     && read (out / twin / "unrelated.run") = "mine")
+;;
+
+(* The order of steps, since a test cannot cut the power: outputs written and synced, then
+   their names synced, and only then the first deletion of recovery state. *)
+let test_publication () =
+  let out = temp () in
+  let work = temp () in
+  let log = ref [] in
+  let args = tree @ common out @ small_work work in
+  let quiet = Unix.openfile "/dev/null" [ O_WRONLY ] 0 in
+  let saved = Unix.dup Unix.stdout, Unix.dup Unix.stderr in
+  flush_all ();
+  Unix.dup2 quiet Unix.stdout;
+  Unix.dup2 quiet Unix.stderr;
+  let code =
+    Cli.run
+      ~on_event:(fun e ->
+        log := (e, List.map (fun (_, s) -> s <> None) (outputs out)) :: !log)
+      (Array.of_list ("ibit_handoff" :: args))
+  in
+  flush_all ();
+  Unix.dup2 (fst saved) Unix.stdout;
+  Unix.dup2 (snd saved) Unix.stderr;
+  let l = List.rev !log in
+  let index p =
+    let rec go i = function
+      | [] -> -1
+      | x :: tl -> if p x then i else go (i + 1) tl
+    in
+    go 0 l
+  in
+  let named = index (fun (e, _) -> e = "outputs synced") in
+  let finish = index (fun (e, _) -> e = "checkpoint finish") in
+  check
+    "outputs are durable under their final names before recovery state goes"
+    (code = 3
+     && named >= 0
+     && finish > named
+     && List.for_all Fun.id (snd (List.nth l named)));
+  check
+    "report.json appears only after the other two are durable"
+    (List.for_all
+       (fun (e, on) ->
+          e = "outputs synced"
+          || e = "checkpoint finish"
+          || on = [ false; false; false ]
+          || on = [ true; false; true ]
+          || on = [ true; false; false ]
+          || on = [ true; true; true ])
+       l
+     && index (fun (e, on) -> e = "others synced" && on = [ true; false; true ]) >= 0)
+;;
+
+(* ---- Fills dated before the archive, across a restart ---- *)
+
+let test_leading_restart () =
+  let first = Hl_flow_shock.days_of_civil 2026 4 3 in
+  let midnight = first * 86_400_000 in
+  let block ~k ~e =
+    let iso ms =
+      Printf.sprintf
+        "%s:%02d.%03dZ"
+        (if ms < midnight then "2026-04-02T23:59" else "2026-04-03T00:00")
+        (Stdlib.( / ) ms 1000 mod 60)
+        (ms mod 1000)
+    in
+    let leg user side dir crossed =
+      Printf.sprintf
+        {|["%s",{"coin":"BTC","px":"100000.0","sz":"32.0","side":"%s","time":%d,"dir":"%s","hash":"0xh","oid":%d,"crossed":%b,"tid":424242}]|}
+        user
+        side
+        e
+        dir
+        (900 + Bool.to_int crossed)
+        crossed
+    in
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":%d,"events":[%s,%s]}|}
+      (iso k)
+      (iso e)
+      (e mod 1000)
+      (leg "0xa" "B" "Open Long" true)
+      (leg "0xb" "A" "Close Long" false)
+    ^ "\n"
+  in
+  let hours = G.hours ~first ~days:2 in
+  let text h =
+    let s = G.text shape h in
+    if h = List.hd hours
+    then
+      block ~k:(midnight + 40) ~e:(midnight - 300)
+      ^ block ~k:(midnight + 900) ~e:(midnight + 700)
+      ^ s
+    else s
+  in
+  let root' = temp () in
+  let rec mk p =
+    if not (Sys.file_exists p)
+    then (
+      mk (Filename.dirname p);
+      Sys.mkdir p 0o755)
+  in
+  List.iter
+    (fun h ->
+       let p = root' / S.canonical_path h in
+       mk (Filename.dirname p);
+       write p (text h))
+    hours;
+  let tars = Ibit_archive_synth.write ~dir:(temp ()) ~coin:"BTC" ~hours text in
+  let exclude = [ "--leading-legs"; "exclude" ] in
+  let tree = [ "--root"; root' ] @ exclude in
+  let tar =
+    List.concat_map (fun parts -> [ "--tar"; String.concat "," parts ]) tars @ exclude
+  in
+  let code, want = reference tree in
+  let code', want' = reference tar in
+  let report l = Option.get (List.assoc "report.json" l) in
+  let holds l =
+    Yojson.Safe.Util.(
+      Yojson.Safe.from_string (report l)
+      |> member "holds"
+      |> to_list
+      |> List.map (fun h -> member "kind" h |> to_string))
+  in
+  check
+    "leading, excluded: tree and tars agree and the replay stays valid"
+    (code = Exit 3
+     && code' = Exit 3
+     && report want = report want'
+     && (not (List.mem "replay_invalid" (holds want)))
+     && not (List.mem "witness_outside_archive" (holds want)));
+  test_kill "leading, excluded, tree" tree want 13;
+  test_kill "leading, excluded, tars" tar want' 23
+;;
+
 let () =
   test_reference ();
   test_kill "tree" tree tree_out 7;
@@ -355,6 +675,12 @@ let () =
   test_mixed ();
   test_inputs ();
   test_arguments ();
+  test_foreign ();
+  test_aliases ();
+  test_locked ();
+  test_leftovers ();
+  test_publication ();
+  test_leading_restart ();
   if !failures > 0
   then (
     Printf.printf "%d ibit_handoff_restart checks FAILED\n" !failures;

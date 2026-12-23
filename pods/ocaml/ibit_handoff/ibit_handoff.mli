@@ -138,9 +138,12 @@ val run : ?pool:Ibit_design.pool_options -> options -> source -> (outcome, error
     because files are cut by the node's clock, which trails block time (audit review
     2026-11-16, note 1). A leg dated before the interval refuses the witness, so such legs
     make the run a HOLD. That is the registered reading and the default.
-    [Exclude_leading] is the alternative awaiting a decision: leave out legs dated
-    2026-04-02 in the file 2026-04-03 hour 0, and nothing else, and record the choice and
-    the count in the manifest and report. *)
+    [Exclude_leading] is the alternative awaiting a decision: leave out fills dated
+    2026-04-02 in the file 2026-04-03 hour 0, and nothing else, from the witness, the
+    replay with its identity tables, and the session tapes, and record the choice and the
+    count of legs in the manifest and report. The file's hash and every other leg's position
+    are those of the whole file. A malformed or protected line, or a malformed leg, still
+    counts against the run. *)
 type leading =
   | Refuse_leading
   | Exclude_leading
@@ -181,6 +184,13 @@ type plan =
 
 (** In memory, no saves, [Refuse_leading]: what {!run} uses. *)
 val plain : plan
+
+(** The refusals {!run_source} makes before it reads anything ([Bad_options]). *)
+val check
+  :  ?pool:Ibit_design.pool_options
+  -> options
+  -> Ibit_source.t
+  -> (unit, error) result
 
 (** The same report and manifest as {!run} for the same lines, whatever the storage form,
     witness mode, spill settings or interruptions. *)

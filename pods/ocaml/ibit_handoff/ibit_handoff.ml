@@ -534,14 +534,16 @@ let must = function
   | Error r -> raise (Stop (Input_refused (Src.refusal_name r)))
 ;;
 
+let check ?(pool = Ibit_design.default_pool) o src =
+  let* () = check_options o (Src.hours src) in
+  if pool.step_ms > 0 && pool.step_ms mod 1_000 = 0
+  then Ok ()
+  else Error (Bad_options [ "pool step is not a positive multiple of 1000 ms" ])
+;;
+
 let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
   let files = Src.hours src in
-  let* () = check_options o files in
-  let* () =
-    if pool.step_ms > 0 && pool.step_ms mod 1_000 = 0
-    then Ok ()
-    else Error (Bad_options [ "pool step is not a positive multiple of 1000 ms" ])
-  in
+  let* () = check ~pool o src in
   let cfg = { R.h1_config with lag_ms = o.lag_ms } in
   let shadow_cfg = { R.shadow_config with lag_ms = o.lag_ms } in
   let save p = Option.iter (fun f -> f p) plan.save in
