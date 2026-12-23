@@ -188,7 +188,8 @@ type input =
   { period_end : string (** the current report period, [YYYY-MM-DD] *)
   ; managers : manager list
   ; issuers : (string * string) list
-    (** CUSIP to issuer, as the mapping was known; an unmapped CUSIP is excluded by {!Thirteenf_pairs} *)
+    (** CUSIP to issuer with no known time; an unmapped CUSIP is excluded by {!Thirteenf_pairs}. A CUSIP given two
+        issuers is refused. For a mapping that changed (a merger), leave this empty and pass [?dated_issuers] *)
   ; family_at : Thirteenf_pairs.families option
     (** filer families as known at each instant, for [Supplied_families] (required there, ignored otherwise).
         Both arms ask it at the decision instant, so a link first known later moves nothing. A time-free list
@@ -198,6 +199,15 @@ type input =
         [?family_changes] for speed ([Some []] for a {!Thirteenf_pairs.families_known_since} snapshot); [None] is
         correct for any lookup, only slower. The results are the same either way when the list is complete; an
         instant left out keeps an earlier answer in use, never a later one. *)
+  }
+
+(** One entry of a dated mapping: from [d_known_at] (UTC seconds) the CUSIP was known to be [d_issuer]'s. A filing
+    is mapped by the latest entry certainly known by its own availability ([lo]), so an entry learned later moves
+    no earlier filing's vote, and no decision made before it. *)
+type dated_issuer =
+  { d_cusip : string
+  ; d_issuer : string
+  ; d_known_at : int
   }
 
 (** {1 Running one convention} *)
@@ -268,8 +278,16 @@ type stratum_score =
   ; raw : score
   }
 
+(** Whether the CUSIP to issuer mapping said when each entry was known ({!dated_issuer}). *)
+type issuer_mapping =
+  | Undated_issuers
+  (** {!input.issuers}: a merger entered there applies to every filing, those before it was known included. Safe
+        only for a mapping that is a function of the CUSIP itself *)
+  | Dated_issuers
+
 type step =
   { convention : convention
+  ; issuer_mapping : issuer_mapping
   ; changed : (string * string * string) option
     (** [(key, from, to)] relative to the previous step; [None] for the first *)
   ; departs : string list (** {!departures} of [convention] *)
@@ -284,15 +302,22 @@ type step =
   ; report : Thirteenf_pairs.report (** arms ["adjusted_breadth"] and ["raw_breadth"] *)
   ; events : Thirteenf_pairs.event list
     (** the decisions behind [report], each with its families as known at the decision and its filing day *)
+  ; arms : (string * (string * Thirteenf_pairs.prediction) list) list
+    (** the two arms' predictions behind [report], keyed by issuer: ["adjusted_breadth"] and ["raw_breadth"] *)
   ; scores : stratum_score list (** one per stratum of [report] *)
   }
 
-(** [run input c]. Raises [Invalid_argument] for a malformed period end, a repeated CIK, a filing of another CIK,
+(** CUSIPs with positive shares in one filing's rows after the convention's share-class, row and duplicate rules:
+    the positions the screen sees, sorted. *)
+val held_cusips : convention -> Thirteenf.holding list -> string list
+
+(** [run ?dated_issuers input c]. Raises [Invalid_argument] for a malformed period end, a repeated CIK, a CUSIP
+    mapped to two issuers (at one time, for [dated_issuers]), both kinds of mapping at once, a filing of another CIK,
     a current filing of another period, or prior filings of more than one period or not before the current one;
     {!Thirteenf.Fatal} for anything reaching the protected window: any filing (used or not) whose availability or
     filing date reaches it, days compared as numbers. A filing date that names no real day (such as 2026-10-32)
     raises nothing: that filing's disclosures are set aside on both arms, as {!Thirteenf_pairs} excludes them. *)
-val run : input -> convention -> step
+val run : ?dated_issuers:dated_issuer list -> input -> convention -> step
 
 (** {1 Waterfall} *)
 
@@ -303,7 +328,7 @@ val path : convention -> convention -> convention list
 (** [waterfall input cs] runs each convention in turn, each step's [changed] naming the one dimension it moved.
     Raises [Invalid_argument] for an empty list or two consecutive conventions that do not differ in exactly one
     dimension. *)
-val waterfall : input -> convention list -> step list
+val waterfall : ?dated_issuers:dated_issuer list -> input -> convention list -> step list
 
 (** {1 Published figures} *)
 

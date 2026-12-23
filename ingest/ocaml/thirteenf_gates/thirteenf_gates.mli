@@ -102,12 +102,26 @@ val unresolved : conventions
 
 (** {1 Inputs} *)
 
+(** Labels that do not name one family across the given decisions. {!Thirteenf_pairs} promises a label only within
+    one event, so counting by label across events is safe only when both lists are empty. *)
+type label_instability =
+  { split_labels : (string * string list list) list
+    (** a label whose voting members are disjoint sets at different decisions, so nothing shown says it is one
+        family: the label and the sets *)
+  ; moved_ciks : (string * string list) list
+    (** a CIK counted under more than one label, and the labels *)
+  }
+
+val label_instability : Thirteenf_pairs.event list -> label_instability
+
 (** The families and day label attributed to one decision, for the concentration gate. By default ([attribution =
     None]) they come from the event itself: the labels of {!Thirteenf_pairs.event.families} (the families behind
     breadth, as known at the decision) and its [filing_day] (the crossing filing's EDGAR date). Those labels are
     compared across events here, although {!Thirteenf_pairs} promises a label only within one event (it is the
-    lookup's label at that instant); a caller whose family identities are stable across time, or who reads
-    "families" more widely (for example including outcome-window voters), passes its own list instead. *)
+    lookup's label at that instant). So when {!label_instability} finds any label or filer that moved, the
+    concentration gate holds on [Unresolved "family_identity"]; [Thirteenf_identity] gives stable identities to
+    pass here instead, as does a caller who reads "families" more widely (for example including outcome-window
+    voters). *)
 type attribution =
   { a_issuer : string
   ; families : string list (** non-empty, distinct labels *)

@@ -253,6 +253,56 @@ let pair_window (w : window) =
   | exception Invalid_argument m -> Error [ m ]
 ;;
 
+(* --- Labels across decisions --------------------------------------------------------------------------- *)
+
+type label_instability =
+  { split_labels : (string * string list list) list
+  ; moved_ciks : (string * string list) list
+  }
+
+let add_to k v m = SM.update k (fun l -> Some (v :: Option.value l ~default:[])) m
+let uniq l = List.sort_uniq compare l
+
+(* Groups of member sets that share a member, transitively. *)
+let clusters sets =
+  List.fold_left
+    (fun groups s ->
+       let touching, rest =
+         List.partition (fun g -> not (SS.is_empty (SS.inter g s))) groups
+       in
+       List.fold_left SS.union s touching :: rest)
+    []
+    sets
+;;
+
+let label_instability (events : P.event list) =
+  let by_label, by_cik =
+    List.fold_left
+      (fun acc (e : P.event) ->
+         List.fold_left
+           (fun (l, c) (f : P.family_vote) ->
+              ( add_to f.f_label f.f_ciks l
+              , List.fold_left (fun c cik -> add_to cik f.f_label c) c f.f_ciks ))
+           acc
+           e.families)
+      (SM.empty, SM.empty)
+      events
+  in
+  { split_labels =
+      SM.bindings by_label
+      |> List.filter_map (fun (label, sets) ->
+        match clusters (List.map SS.of_list (uniq sets)) with
+        | [] | [ _ ] -> None
+        | gs -> Some (label, List.sort compare (List.map SS.elements gs)))
+  ; moved_ciks =
+      SM.bindings by_cik
+      |> List.filter_map (fun (cik, labels) ->
+        match uniq labels with
+        | [] | [ _ ] -> None
+        | ls -> Some (cik, ls))
+  }
+;;
+
 (* --- Attribution and concentration --------------------------------------------------------------------- *)
 
 let check_attribution (w : window) stratum_events =
@@ -604,6 +654,12 @@ let evaluate_window (c : conventions) (w : window) =
               , diag )
             | Ok results ->
               let diag = { diag with removals = List.map fst results } in
+              let unstable =
+                w.attribution = None
+                &&
+                let i = label_instability stratum_events in
+                i.split_labels <> [] || i.moved_ciks <> []
+              in
               let missing =
                 List.filter_map
                   (fun (name, v) -> if v then Some (Unresolved name) else None)
@@ -612,6 +668,7 @@ let evaluate_window (c : conventions) (w : window) =
                   ; "busiest_day", c.busiest_day = None
                   ; "removal", c.removal = None
                   ; "survival", c.survival = None
+                  ; "family_identity", unstable
                   ]
               in
               if missing <> []

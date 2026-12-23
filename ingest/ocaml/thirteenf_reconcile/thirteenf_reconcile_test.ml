@@ -936,6 +936,240 @@ let test_validation () =
      | exception T.Fatal _ -> true)
 ;;
 
+(* The conventions wave 23K opened, one planted case each. *)
+let test_opened_dimensions () =
+  let up ?(day = 1) ?(prior_at = et "2025-02-10" 10) cik =
+    mgr ~cik ~day ~prior_at (pos x (Some "1000") (Some "2000") :: filler cik)
+  in
+  let two = [ up 1; up ~day:2 2 ] in
+  let run ?dated_issuers ?(ms = two) c = R.run ?dated_issuers (input ms) c in
+  let n (s : R.step) = List.length s.events in
+  expect "opened: two increases make one decision" (n (run base) = 1);
+  (* a substring title test keeps COM NEW, which the exact list drops *)
+  let retitle title (m : R.manager) =
+    { m with
+      current =
+        List.map
+          (fun (s, rows) ->
+             s, List.map (fun (h : T.holding) -> { h with class_title = title }) rows)
+          m.current
+    }
+  in
+  let com_new = List.map (retitle " com new ") two in
+  let titled v = n (run ~ms:com_new { base with share_class = v }) in
+  expect
+    "opened: COM as a substring keeps COM NEW and the exact title does not"
+    (titled (R.Sh_no_option_title_contains [ "com" ]) = 1
+     && titled (R.Sh_no_option_titles [ "COM" ]) = 0
+     && titled (R.Sh_no_option_title_contains [ "PFD" ]) = 0);
+  (* entries and exits apart *)
+  let enter cik = mgr ~cik ~day:cik (pos y None (Some "500") :: filler cik)
+  and leave cik = mgr ~cik ~day:cik (pos z (Some "500") None :: filler cik) in
+  let ms = [ enter 1; enter 2; leave 3; leave 4 ] in
+  let issuers v =
+    List.map
+      (fun (e : P.event) -> e.issuer)
+      (run ~ms { base with entries_exits = v }).events
+  in
+  expect
+    "opened: entries alone, exits alone and both"
+    (issuers R.Continuing_only = []
+     && issuers R.Entries_only = [ "ISS-" ^ y ]
+     && issuers R.Exits_only = [ "ISS-" ^ z ]
+     && issuers R.Entries_exits = [ "ISS-" ^ y; "ISS-" ^ z ]);
+  (* the prior report's own row bound *)
+  let s = run { base with prior_rows = R.Prior_rows_at_most 20 } in
+  expect
+    "opened: a prior report over the bound leaves with its own reason"
+    (List.assoc R.Prior_rows_out_of_bounds s.screen.excluded = 2 && n s = 0);
+  expect
+    "opened: at the bound it stays"
+    (n (run { base with prior_rows = R.Prior_rows_at_most 21 }) = 1);
+  (* a verbatim repeat doubles a position only when rows are separate lots *)
+  let repeat (m : R.manager) =
+    { m with
+      current =
+        List.map
+          (fun (s, rows) ->
+             ( s
+             , List.concat_map
+                 (fun (h : T.holding) ->
+                    if h.cusip = y
+                    then [ h; { h with row_sk = "9"; line = 9 } ]
+                    else [ h ])
+                 rows ))
+          m.current
+    }
+  in
+  let flat cik =
+    repeat (mgr ~cik ~day:cik (pos y (Some "1000") (Some "1000") :: filler cik))
+  in
+  let ms = [ flat 1; flat 2 ] in
+  expect
+    "opened: a row reported twice reads as buying only when summed as filed"
+    (n (run ~ms base) = 1 && n (run ~ms { base with duplicate_rows = R.Count_once }) = 0);
+  (* two originals on one date *)
+  let twice =
+    match up 1 with
+    | { current = [ (s, rows) ]; _ } as m ->
+      { m with current = [ s, rows; { s with accession = "0009999999-25-999999" }, [] ] }
+    | m -> m
+  in
+  let ms = [ twice; up ~day:2 2 ] in
+  let by_date = { base with original_choice = R.Filing_date_then_accession } in
+  expect
+    "opened: originals in no certain order exclude the filer, or the lower accession is \
+     read"
+    (n (run ~ms base) = 0 && n (run ~ms by_date) = 1);
+  expect
+    "opened: under date order a later original never replaces the first"
+    (match R.screen_managers by_date [ twice ] with
+     | [ { result = Ok (s, _); _ } ] -> s.accession <> "0009999999-25-999999"
+     | _ -> false)
+;;
+
+(* A notice names who reports for the filer. It holds no positions, so it is not the filer's original report. *)
+let test_notice_is_not_the_original () =
+  let with_notice (m : R.manager) =
+    match m.current with
+    | [ (s, rows) ] ->
+      let notice =
+        { s with
+          accession = "0009999999-25-888888"
+        ; submission_type = "13F-NT"
+        ; report_type = T.Notice
+        ; availability =
+            { s.availability with
+              lo = s.availability.lo - 3600
+            ; hi = s.availability.hi - 3600
+            }
+        }
+      in
+      { m with current = [ notice, []; s, rows ] }
+    | _ -> m
+  in
+  let m k = mgr ~cik:k ~day:k (pos x (Some "1000") (Some "2000") :: filler k) in
+  let s = R.run (input [ with_notice (m 1); m 2 ]) base in
+  expect
+    "notice: an earlier notice does not displace the holdings report"
+    (s.screen.eligible = 2 && List.length s.events = 1)
+;;
+
+(* On known_at, a vote late on the seventh Eastern day after a morning decision is inside the calendar window and
+   outside 7 x 86,400 seconds. On filing_day both readings are the seven filing dates after the decision's. *)
+let test_outcome_window () =
+  let at cik date hour dir =
+    let m = mgr ~cik ~day:1 (pos x (Some "1000") (Some dir) :: filler cik) in
+    { m with
+      current =
+        List.map
+          (fun ((s : T.submission), rows) ->
+             let t = et date hour in
+             let s =
+               { s with
+                 filing_date = date
+               ; availability = { s.availability with lo = t; hi = t }
+               }
+             in
+             s, List.map (fun (h : T.holding) -> { h with sub = s }) rows)
+          m.current
+    }
+  in
+  let world last =
+    input [ at 1 "2025-04-02" 10 "2000"; at 2 "2025-04-02" 10 "2000"; last ]
+  in
+  let outcome c last =
+    match (R.run (world last) c).events with
+    | [ e ] -> Some e.outcome
+    | _ -> None
+  in
+  let days = { base with outcome_window = R.Eastern_days } in
+  let late = at 3 "2025-04-09" 16 "2000"
+  and after = at 3 "2025-04-10" 9 "2000" in
+  expect
+    "window: 16:00 on the seventh day is in the calendar window only"
+    (outcome base late = Some P.Zero && outcome days late = Some P.Positive);
+  expect
+    "window: the eighth day is in neither"
+    (outcome base after = Some P.Zero && outcome days after = Some P.Zero);
+  let fd c = { c with R.clock = P.Filing_day } in
+  expect
+    "window: on filing_day both read seven Eastern filing dates"
+    (outcome (fd base) late = Some P.Positive
+     && outcome (fd days) late = Some P.Positive
+     && outcome (fd base) after = Some P.Zero
+     && outcome (fd days) after = Some P.Zero)
+;;
+
+(* Red team, 99d4bcd7 (redteam_13f_test): a mapping with no known time let a merger learned later make an earlier
+   decision, and a CUSIP given two issuers was settled by list order. *)
+let test_issuer_mapping () =
+  let up cik day c = mgr ~cik ~day (pos c (Some "1000") (Some "2000") :: filler cik) in
+  let ms = [ up 1 3 x; up 2 4 y; up 3 20 x; up 4 21 y ] in
+  let dated learned =
+    let e c i t = { R.d_cusip = c; d_issuer = i; d_known_at = t } in
+    [ e x "OLD-X" 0; e y "OLD-Y" 0; e x "NEW" learned; e y "NEW" learned ]
+  in
+  let bare ms = { (input ms) with issuers = [] } in
+  let run learned = R.run ~dated_issuers:(dated learned) (bare ms) base in
+  let day (e : P.event) = e.issuer, e.filing_day in
+  expect
+    "issuers: a merger known at the start joins the first two filings"
+    (List.map day (run 1).events = [ "NEW", cur_day 4 ]);
+  expect
+    "issuers: learned on day 10, it joins only later filings"
+    (List.map day (run (et (cur_day 10) 0)).events = [ "NEW", cur_day 21 ]);
+  expect
+    "issuers: a step says whether its mapping was dated"
+    ((run 1).issuer_mapping = R.Dated_issuers
+     && (R.run (input ms) base).issuer_mapping = R.Undated_issuers);
+  let refused f =
+    match f () with
+    | (_ : R.step) -> false
+    | exception Invalid_argument _ -> true
+  in
+  let twice = [ x, "A"; x, "B" ] in
+  expect
+    "issuers: a CUSIP with two issuers is refused in either order"
+    (refused (fun () -> R.run { (input ms) with issuers = twice } base)
+     && refused (fun () -> R.run { (input ms) with issuers = List.rev twice } base));
+  expect
+    "issuers: repeating one issuer is one entry"
+    (not
+       (refused (fun () -> R.run { (input ms) with issuers = [ x, "A"; x, "A" ] } base)));
+  let clash =
+    [ { R.d_cusip = x; d_issuer = "A"; d_known_at = 5 }
+    ; { R.d_cusip = x; d_issuer = "B"; d_known_at = 5 }
+    ]
+  in
+  expect
+    "issuers: two issuers at one time, or both kinds of mapping, are refused"
+    (refused (fun () -> R.run ~dated_issuers:clash (bare ms) base)
+     && refused (fun () -> R.run ~dated_issuers:(dated 1) (input ms) base))
+;;
+
+let test_codes_round_trip () =
+  let c =
+    { base with
+      share_class = R.Sh_no_option_title_contains [ "COM"; "ORD" ]
+    ; prior_rows = R.Prior_rows_at_most 1000
+    ; entries_exits = R.Exits_only
+    ; outcome_window = R.Eastern_days
+    }
+  in
+  expect
+    "codes: every convention reads back"
+    (R.convention_of_codes (R.codes c) = Ok c
+     && R.convention_of_codes (List.rev (R.codes base)) = Ok base);
+  let bad l = Result.is_error (R.convention_of_codes l) in
+  expect
+    "codes: a missing, repeated, unknown or misspelt dimension is refused"
+    (bad (List.tl (R.codes c))
+     && bad (List.hd (R.codes c) :: R.codes c)
+     && bad (("value", "yes") :: R.codes c)
+     && bad (List.map (fun (k, v) -> k, if k = "clock" then "wall" else v) (R.codes c)))
+;;
+
 let () =
   test_boundaries ();
   test_even_median ();
@@ -952,5 +1186,10 @@ let () =
   test_ratio_down ();
   test_strata ();
   test_validation ();
+  test_opened_dimensions ();
+  test_notice_is_not_the_original ();
+  test_outcome_window ();
+  test_issuer_mapping ();
+  test_codes_round_trip ();
   finish ()
 ;;
