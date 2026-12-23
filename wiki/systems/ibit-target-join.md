@@ -39,7 +39,7 @@ Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cos
 Give every step its own directory. A command that would write where it shouldn't exits 2 and changes nothing:
 
 - **Freezes:** no later step writes into a directory that holds `pretarget.json`, `freeze.json` or `freeze.md`, by any path or link and whatever that entry is. `ibit_freeze_report` replaces its own explanation until the freeze is sealed.
-- **Other files:** a command replaces only its own whole output. The judge's and `normalize`'s files, `freeze.json` and `freeze.md` end with the SHA-256 of everything before it, so an edited, cut or combined one counts as someone else's. So does one from a version before this rule: move it away. `plan` replaces only the same bytes, and `export` nothing.
+- **Other files:** a command replaces only its own whole output. The judge's and `normalize`'s files, `freeze.json` and `freeze.md` end with the SHA-256 of everything before it, so an edited, cut or combined one counts as someone else's. The hash finds accidents. Anyone can compute it, so it is no protection against tampering. A file from a version before this rule counts as someone else's too: move it away. `plan` replaces only the same bytes, and `export` nothing.
 - **During a run:** the check is made again before publishing. A file that arrived meanwhile is kept, and the run stops with exit 1.
 
 Another program that writes the same name between that last check and the rename can still lose its file.

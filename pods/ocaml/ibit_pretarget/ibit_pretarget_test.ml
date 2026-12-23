@@ -379,6 +379,27 @@ let test_audit () =
     "a provenance changed after the audit"
     (out / "provenance.txt")
     (swap "synthetic" "licensed");
+  (* Nor does a signature make an edited report one that normalize wrote. *)
+  let signed = read audit
+  and report = out / "report.json" in
+  List.iter
+    (fun (name, edit) ->
+       changed report edit (fun () ->
+         sign ();
+         List.iter
+           (fun (c, run) ->
+              let code, reads = run () in
+              check
+                (Printf.sprintf "signed over %s: %s stops" name c)
+                (code = 3 && target_reads reads = []))
+           commands))
+    [ "a report with a state edited", swap {q|"state": "ready"|q} {q|"state": "hold"|q}
+    ; ( "a report with another hash"
+      , swap {q|"output_sha256": "|q} {q|"output_sha256": "0|q} )
+    ; "a report without its hash", swap "output_sha256" "output_sha"
+    ; "a report with a note after it", some (fun s -> s ^ "\n")
+    ];
+  write audit signed;
   (* Re-signing does not help a provenance made under another approval. *)
   let kept = read approval, read audit in
   approve ~change:[ "rights_reference", Some (`String "another synthetic one") ] ();
