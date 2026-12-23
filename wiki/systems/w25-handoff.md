@@ -82,7 +82,7 @@ All on synthetic data, on a four-core cloud machine.
 |---|---|
 | Archive to verdict, on the integrated code | 17 of 17 give the expected verdict, one of them ARCHIVE PASS. The slowest group took 12 min |
 | The 14 planted cases | 14 of 14, 38 s |
-| Whole path where the hypothesis is false | 2 passes in 780 studies, 260 in each of three worlds ([red team](red-team-w23.md)) |
+| Whole path where the hypothesis is false | 2 passes in 780 studies over three false worlds. The studies share 13 archives, and both passes come from one archive and one noise path ([red team](red-team-w23.md#the-whole-ibit-path)) |
 | Bounded witness | 371 MiB for 25.6 million legs. The old form took 3,138 MiB for 3.2 million and would need about 150 GiB for the real archive |
 | Whole source stage | 507 MiB for 212 sparse days. 1,539 MiB for 4 days at the archive's average density |
 | Restart | Killed at two thirds and resumed: the same bytes |
@@ -114,30 +114,31 @@ Each has a default in code that refuses or states its choice. Nothing was settle
 2. **April 2 legs.** Leave them out of the first file, or keep the registered HOLD for the whole archive?
 3. **13F effective sample size.** No formula is registered. Two readings of the same synthetic window give 330 to 350, below the floor of 450, or 1,010 to 1,797.
 4. **F3 robustness rule and flow proxy.** Without fund flows the structural book almost never differs robustly from the naive one, so any robust result rests on treating signed ETF turnover as creations. Check that proxy against daily share counts before anything else. [Details](f3-selectors.md#without-flows-f3-is-almost-the-naive-rule)
+5. **Clock-placebo pools.** At least 95% of S events need comparable instants in their own block. 12 of 25 fresh synthetic archives missed this by a little, with 5.1% to 6.9% of events lacking a pool, and were a HOLD before any quote. The rehearsal's own seed passes at 4.3%. Keep the gate as registered if the real archive also lands just outside it? Better settled before the first source run shows the number. [Details](red-team-w23.md#the-whole-ibit-path)
 
 **Can change a verdict**
 
-5. **Matched S−B0 and S−B1.** The registered nearest-in-time matching favours S by 2 to 6 bp on a market with no effect, so those bounds pass in 5% to 22% of null studies instead of 2.5%. How much weight should they carry beside the per-block comparison? [Details](red-team-w23.md#matched-controls)
-6. **13F ties.** Wrong or half credit? Scoring them wrong gives every arm that always answers 0.5 to 2.1 of the 3 points required.
-7. **13F families.** Which listings link two filers, and is a filer whose affiliation is not yet known independent? Undisclosed affiliates alone lifted breadth into the published 54% to 58% range.
-8. **Weeks that resemble each other, and missing outcomes.** No IBIT gate looks for either. A week-to-week correlation of 0.6 gives 8% to 12% false positives. Losing the worst 5% of outcomes gives about 21%.
-9. **One gap holds a lot.** One unresolved exit blocks an IBIT pass, and two different quotes at one instant hold the whole session. Keep both? The clock-placebo gate is also tight: each S event needs a pool in at least 95% of cases, and 12 of 25 fresh synthetic markets were held on it before any quote. The first source run shows the real share.
-10. **Repeat triggers.** May the same Bitcoin flow trigger again after its first check fails? On the synthetic market 66 of 516 S signals followed one. [Details](ibit-multi-day.md#questions-for-a-decision)
-11. **F3 selection rule,** pairs per session, observation unit and `N_eff`. The registered 138 effective observations do not fit in about 124 sessions at one a session.
-12. **Direxion `MarketValue` and `TradeDate`.** The code refuses until a reading is named. A wrong one passed every input check in 132 of 908 synthetic sessions.
+6. **Matched S−B0 and S−B1.** The registered nearest-in-time matching favours S by 2 to 6 bp on a market with no effect, so those bounds pass in 5% to 22% of null studies instead of 2.5%. How much weight should they carry beside the per-block comparison? [Details](red-team-w23.md#matched-controls)
+7. **13F ties.** Wrong or half credit? Scoring them wrong gives every arm that always answers 0.5 to 2.1 of the 3 points required.
+8. **13F families.** Which listings link two filers, and is a filer whose affiliation is not yet known independent? Undisclosed affiliates alone lifted breadth into the published 54% to 58% range.
+9. **Weeks that resemble each other, and missing outcomes.** No IBIT gate looks for either. A week-to-week correlation of 0.6 gives 8% to 12% false positives. Losing the worst 5% of outcomes gives about 21%.
+10. **One gap holds a lot.** One unresolved exit blocks an IBIT pass, and two different quotes at one instant hold the whole session. Keep both?
+11. **Repeat triggers.** May the same Bitcoin flow trigger again after its first check fails? On the synthetic market 66 of 516 S signals followed one. [Details](ibit-multi-day.md#questions-for-a-decision)
+12. **F3 selection rule,** pairs per session, observation unit and `N_eff`. The registered 138 effective observations do not fit in about 124 sessions at one a session.
+13. **Direxion `MarketValue` and `TradeDate`.** The code refuses until a reading is named. A wrong one passed every input check in 132 of 908 synthetic sessions.
 
 **Record before the freeze**
 
-13. **What the IBIT freeze binds.** `source.json` (compressed hashes) and extra costs sit outside the manifest, although H-1 asks for costs to be frozen. A manifest edited consistently is caught only by the digest you recorded.
-14. **Smaller IBIT conventions:** copies of a fill two or more dates later; a qualifying moment before 09:35 and the cooldown; coverage by full cell or by key; placebo pool spacing; ungated leverage; $3M compared in decimals; halts documented late; wrong-sign support by block or by day; equal decision times; whether every coin is witnessed.
-15. **Smaller 13F conventions:** decision count, five largest families, busiest day, removals, the meaning of "survives", common stock, the outcome window, near-identical portfolios. `filing_date_then_accession` on the known-at clock also lets a second original received later remove an earlier decision. No shipped settings file uses that pair.
-16. **Smaller F3 conventions:** abstention, sessions with refused inputs, ADV window, quote and borrow age limits, and the decision clock where Phase 2 and Run 4 differ.
+14. **What the IBIT freeze binds.** `source.json` (compressed hashes) and extra costs sit outside the manifest, although H-1 asks for costs to be frozen. A manifest edited consistently is caught only by the digest you recorded.
+15. **Smaller IBIT conventions:** copies of a fill two or more dates later; a qualifying moment before 09:35 and the cooldown; coverage by full cell or by key; placebo pool spacing; ungated leverage; $3M compared in decimals; halts documented late; wrong-sign support by block or by day; equal decision times; whether every coin is witnessed.
+16. **Smaller 13F conventions:** decision count, five largest families, busiest day, removals, the meaning of "survives", common stock, the outcome window, near-identical portfolios. `filing_date_then_accession` on the known-at clock also lets a second original received later remove an earlier decision. No shipped settings file uses that pair.
+17. **Smaller F3 conventions:** abstention, sessions with refused inputs, ADV window, quote and borrow age limits, and the decision clock where Phase 2 and Run 4 differ.
 
 **Research policy**
 
-17. May a price-blind test read trading volume? 24D, 24F and 24H need it at their second step.
-18. May a dated-event family use quote history from before November 2026 under its own registration, as H-1 does?
-19. Demote 24A and drop 24E from the reserve list?
+18. May a price-blind test read trading volume? 24D, 24F and 24H need it at their second step.
+19. May a dated-event family use quote history from before November 2026 under its own registration, as H-1 does?
+20. Demote 24A and drop 24E from the reserve list?
 
 ## New hypotheses and their cheapest falsifiers
 
