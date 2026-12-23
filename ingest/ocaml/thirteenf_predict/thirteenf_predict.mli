@@ -78,7 +78,8 @@ type view =
   ; known : (string * Thirteenf_pairs.direction) list
     (** each filer's direction in the issuer, from disclosures certainly known: one entry per row *)
   ; reported : string -> bool
-    (** the filer's report for this period may be known by now: it has nothing left to disclose *)
+    (** the filer's report for this period is certainly known by now: it has nothing left to disclose. One that
+        only may be known (no acceptance time) still counts as undisclosed, since the decision could not see it *)
   }
 
 type weights =
