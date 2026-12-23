@@ -872,6 +872,18 @@ let test_leading_replay () =
     (has
        "witness_outside_archive"
        (run (april_files [ april 0, bad_leg; april 0, next ])));
+  check
+    "leading: a fill received before the file's own hour still stops the run"
+    (match
+       Hd.run_source
+         ~plan:(plan Hd.Exclude_leading)
+         opts
+         (Result.get_ok
+            (Ibit_source.of_strings
+               (april_files [ april 0, received (midnight - 100) old; april 0, next ])))
+     with
+     | Error (Hd.Replay_error e) -> String.starts_with ~prefix:"boundary" e
+     | _ -> false);
   let head, evs = events old in
   let foreign =
     head

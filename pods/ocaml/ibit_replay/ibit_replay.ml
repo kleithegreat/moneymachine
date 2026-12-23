@@ -859,14 +859,17 @@ let first_day = H.days_of_civil 2026 4 3
 
 (* The archive's first fill file opens with blocks of the evening before (see
    [Ibit_handoff.leading]). They leave before any identity table sees them. The line is
-   parsed whole first, so a malformed or protected one is still counted as such. *)
+   parsed whole first, so a malformed or protected one is still counted as such, and a
+   fill known before the file's hour stays, to be refused as [Boundary]. *)
 let without_leading st (f : file) parsed =
   if not (st.leading && f = { kind = Fills; date = first_day; hour = 0 })
   then parsed
   else
     Result.map
       (List.filter (function
-         | H.Trade t when floor_div t.event_ms day_ms = first_day - 1 ->
+         | H.Trade t as r
+           when floor_div t.event_ms day_ms = first_day - 1
+                && H.known_ms ~lag_ms:st.cfg.lag_ms r >= Some (hour_start f) ->
            st.leading_trades <- st.leading_trades + 1;
            false
          | _ -> true))

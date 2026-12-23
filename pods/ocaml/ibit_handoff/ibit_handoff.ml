@@ -522,7 +522,7 @@ let is_leading (f : R.file) (l : W.leg) =
   f.date = W.first_day
   && f.hour = 0
   && W.structural_fault l = None
-  && l.receipt_ms <> None
+  && l.receipt_ms >= Some (f.date * day_ms)
   &&
   match W.check_leg ~lag_ms:0 l with
   | W.Refused (W.Outside_archive { day; _ }) -> day = W.first_day - 1

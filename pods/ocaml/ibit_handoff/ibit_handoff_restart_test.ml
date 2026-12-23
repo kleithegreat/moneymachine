@@ -455,6 +455,11 @@ let test_aliases () =
     "--work that is --out under another name is refused"
     [ out ]
     (tree @ common out @ small_work alias);
+  refuses "or with a slash after it" [ out ] (tree @ common out @ small_work (out ^ "/"));
+  refuses
+    "or through the link with one"
+    [ out ]
+    (tree @ common out @ small_work (alias ^ "/"));
   let outer = temp () in
   let inner = outer / "spool" in
   Sys.mkdir inner 0o755;

@@ -217,7 +217,16 @@ let test_foreign () =
   refused
     "a link under the checkpoint's temporary name"
     (run (fun d _ -> Unix.symlink target (d / "checkpoint.tmp")));
-  check "and what it points at is whole" (read target = "mine");
+  let elsewhere = temp () in
+  write (elsewhere / "unrelated.run") "mine";
+  refused
+    "a link in place of the spool"
+    (run (fun d c ->
+       Sys.rmdir (Ck.spool c);
+       Unix.symlink elsewhere (d / "spool")));
+  check
+    "nor is anything lost behind it"
+    (read (elsewhere / "unrelated.run") = "mine" && read target = "mine");
   (* Appearing while the run is open: finishing leaves it. *)
   let dir = temp () in
   let c = get (Ck.start ~dir binding) in
