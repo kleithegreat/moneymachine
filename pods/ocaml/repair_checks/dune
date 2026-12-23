@@ -80,6 +80,7 @@
   ibit_pretarget_fixture
   ibit_quote_file
   ibit_quotes
+  ibit_sip
   repair_kit
   repair_path
   unix
@@ -109,3 +110,13 @@
   ibit_quotes
   repair_kit
   repair_path))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_owned_test.exe %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_owned_test)
+ (modules repair_owned_test)
+ (libraries ibit_design_fixture ibit_replay repair_kit repair_path unix))

@@ -20,8 +20,8 @@ The branches stack, so merge in this order. The last one contains the other four
 
 | Pull request | Head |
 |---|---|
-| #51 | `d571c972` |
-| #52 | `018457b7` |
+| #51 | `fe0b0be3` |
+| #52 | `@52@` |
 | #49 | `a97754c4` |
 | #50 | `1d42ba9a` |
 
@@ -65,7 +65,7 @@ nix run .#heavy -- 8G ionice -c 3 nice -n 19 ./result/bin/ibit_handoff \
 ./result/bin/ibit_freeze_report --manifest "$OUT/manifest.txt" --report "$OUT/report.json" --out "$FREEZE"
 ```
 
-- **Give it directories of its own.** It refuses a `$WORK` that holds anything it didn't write, and an `$OUT` with somebody else's `report.json`, `manifest.txt` or `source.json`. It [deletes nothing](ibit-handoff.md#files-it-will-not-touch) in either case.
+- **Give it directories of its own.** It refuses a `$WORK` that holds anything it didn't write, an `$OUT` whose `report.json`, `manifest.txt` or `source.json` isn't wholly its own, and any freeze. It [deletes nothing](ibit-handoff.md#files-it-will-not-touch) in these cases. Don't write the freeze report into `$OUT`, or later runs refuse that directory too.
 - **Expect a HOLD on the first run,** because the first file opens with blocks stamped April 2. If you accept [leaving out those legs](ibit-handoff.md#the-archives-first-file), add `--leading-legs exclude`. A HOLD still writes every count.
 - **After an interruption,** repeat the same command with `--resume`. The [recovery steps](ibit-handoff.md#checkpoints-and-recovery) cover the rest.
 - **Read** `$FREEZE/freeze.md` first. This command only explains the run. Nothing is sealed until the request configuration and the extra costs are given too.
@@ -195,15 +195,17 @@ Tests were added where a mutation survived: zero for an abstaining baseline, mis
 
 ### Repaired before the merge
 
-Each case was reproduced on `ecb62640` with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
+Each case was reproduced on `ecb62640`, or on `fa6d0015` for the ownership defects, with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
 
 | Defect | Now | Fixed on | Independent test |
 |---|---|---|---|
 | Fills left out by `--leading-legs exclude` still reached the replay, and could raise a signal on April 3 | The run equals one where they were never written | #51 | `repair_source_test` |
 | A documented copy filed two or more dates later counted as new flow | Counted once, or a HOLD | #51 | `repair_source_test` |
 | Restart, a plain run and a refused `--work` each deleted files that weren't the tool's. The checkpoint went before the outputs were safely on disk | Refused with nothing changed. The directory is synced first | #51 | `repair_files_test` |
+| `ibit_handoff` took any file that mentioned its schema in the first 200 bytes for its own, and replaced it. Pointed at a sealed freeze, it replaced three sealed files | Only its own whole, unedited files are replaced. A directory with any freeze file is refused before anything changes | #51 | `repair_owned_test` |
+| Files put into `--out` during a run of hours were replaced at its end | Kept. The run stops and `--resume` finishes it | #51 | `repair_owned_test` |
 | `normalize` read pages under a HOLD, and the judge accepted quote files of any origin | One sealed identity, an approval and an audit, checked before any read | #52 | `repair_gate_test` |
-| `normalize` could replace the sealed report when pointed at the freeze directory, and four other commands could overwrite files that weren't theirs | Refused with nothing changed | #52 | `repair_gate_test` |
+| `normalize` could replace the sealed report when pointed at the freeze directory, and four other commands could overwrite files that weren't theirs, or that only began like theirs | Refused with nothing changed | #52 | `repair_gate_test` |
 | With only `witness.matches` edited to 0, the planner still planned 137 requests | Every command exits 3 | #52 | `repair_gate_test` |
 | The judge used a quote up to 1 ms older than 2 s | Exactly 2 s is used, and 1 ns more is not | #52 | `repair_age_test` |
 | Two mutations survived: S's own abstention, and S−B coverage counting only the control | Both fail `ibit_judge_test`. A third, S−B0 coverage counting events that lack B1, fails here | #52 | `repair_pairs_test` |

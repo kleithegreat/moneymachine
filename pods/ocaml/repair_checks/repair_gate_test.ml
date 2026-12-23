@@ -320,6 +320,91 @@ let own_files t =
   check "an earlier normalize is still replaced" (fst (normalize t) = 0)
 ;;
 
+(* A name a command needs, held by a file that only looks like its own: exit 2 and the
+   file as it was. *)
+let look_alikes t =
+  let version = Ibit_sip.normalizer_version in
+  let whole n = read (t.normalized // n) in
+  let two schema = Printf.sprintf {|{"schema":"desktop-summary/1","schema":"%s"}|} schema
+  and two' schema = Printf.sprintf {|{"schema":"%s","schema":"desktop-summary/1"}|} schema
+  and inner schema =
+    Printf.sprintf {|{"schema":"desktop-summary/1","input_schema":"%s"}|} schema
+  and noted schema = Printf.sprintf {|{"schema":"%s","notes":"keep"}|} schema
+  and commented schema = Printf.sprintf "/* notes: keep */ {\"schema\":\"%s\"}" schema in
+  let json schema =
+    [ "mentions the schema", inner schema
+    ; "names two schemas, ours last", two schema
+    ; "names two schemas, ours first", two' schema
+    ; "holds somebody's notes", noted schema
+    ; "holds a comment", commented schema
+    ]
+  in
+  let try_one command name file (what, text) run =
+    let out = temp () in
+    write (out // file) text;
+    let code, _ = run out in
+    let same = Sys.readdir out = [| file |] && read (out // file) = text in
+    if not (code = 2 && same)
+    then Printf.printf "     exit %d, %s\n" code (if same then "kept" else "replaced");
+    check (Printf.sprintf "%s: a %s that %s is kept" command name what) (code = 2 && same)
+  in
+  let sip = "mm-ibit-sip-report/1" in
+  List.iter
+    (fun case ->
+       try_one "normalize" "report.json" "report.json" case (fun out -> normalize ~out t))
+    (json sip @ [ "is one with a note after it", whole "report.json" ^ "notes: keep\n" ]);
+  List.iter
+    (fun case ->
+       try_one "normalize" "provenance.txt" "provenance.txt" case (fun out ->
+         normalize ~out t))
+    [ "mentions the version", "backup of " ^ version ^ "\nnotes: keep\n"
+    ; "is its first line and prose", version ^ "\nnotes: keep\n"
+    ; "is one with a note after it", whole "provenance.txt" ^ "notes: keep\n"
+    ; "is half of one", String.sub (whole "provenance.txt") 0 2_000
+    ];
+  List.iter
+    (fun case ->
+       try_one "ibit_judge" "verdict" "verdict.json" case (fun out ->
+         judge { t with verdict = out // "verdict.json" }))
+    (json "mm-ibit-judge/1");
+  let freeze out = seal intact ~out, [] in
+  List.iter
+    (fun case -> try_one "ibit_freeze_report" "freeze.json" "freeze.json" case freeze)
+    (json "mm-ibit-freeze/1");
+  let summary = read (t.freeze // "freeze.md") in
+  List.iter
+    (fun case -> try_one "ibit_freeze_report" "freeze.md" "freeze.md" case freeze)
+    [ "is its title and prose", "# H-1 source freeze\nnotes: keep\n"
+    ; "is one with a note after it", summary ^ "\nnotes: keep\n"
+    ];
+  List.iter
+    (fun (n, _) ->
+       List.iter
+         (fun case ->
+            try_one "ibit_sip plan" n n case (fun out -> plan { t with planned = out }))
+         [ "is somebody's list", "2026-04-06\n"
+         ; "is one with a note after it", read (t.planned // n) ^ "notes: keep\n"
+         ])
+    [ "sessions.txt", (); "requests.jsonl", () ];
+  (* Another run's sealed freeze is evidence too. *)
+  let other = temp () in
+  if seal intact ~costs:[ "--addition"; "venue=1" ] ~out:other <> 0
+  then failwith "not sealed";
+  List.iter
+    (fun (name, run) ->
+       let before = snapshot other in
+       let code, _ = run () in
+       check
+         (name ^ " into another sealed freeze: refused, unchanged")
+         (code = 2 && snapshot other = before))
+    [ ("normalize", fun () -> normalize ~out:other t)
+    ; ("plan", fun () -> plan { t with planned = other })
+    ; ("export", fun () -> export { t with events = other })
+    ; ("ibit_judge", fun () -> judge { t with verdict = other // "verdict.json" })
+    ; ("ibit_freeze_report", fun () -> seal intact ~out:other, [])
+    ]
+;;
+
 let () =
   let t = make () in
   check "the clean run seals" (seal intact ~out:t.freeze = 0);
@@ -359,5 +444,6 @@ let () =
   quote_files t;
   undated t;
   own_files t;
+  look_alikes t;
   finish ()
 ;;
