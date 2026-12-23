@@ -59,8 +59,12 @@ type source =
   ; seconds : float
   }
 
-(** [fast_gap_s] replaces the market's fast-era book spacing. *)
-val source : ?fast_gap_s:float -> archive -> (source, string) result
+(** [fast_gap_s] replaces the market's fast-era book spacing. With [tar_dir], an existing
+    empty directory, the hours are first written there as the exchange stores them
+    (compressed objects in split tars) and read back in place with the bounded witness;
+    the files are removed afterwards. Without it the hours are read as raw text and the
+    witness is held in memory. Both give the same manifest. *)
+val source : ?fast_gap_s:float -> ?tar_dir:string -> archive -> (source, string) result
 
 (** {1 Judging} *)
 

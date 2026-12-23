@@ -48,6 +48,10 @@
   ibit_quote_file
   ibit_manifest
   ibit_replay
+  ibit_source
+  ibit_archive
+  ibit_archive_synth
+  ibit_spill
   ibit_handoff
   ibit_market
   ibit_sip

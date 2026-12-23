@@ -9,6 +9,8 @@ module Q_ = Ibit_quotes
 module S = Ibit_sip
 module H = Hl_flow_shock
 module R = Ibit_replay
+module Ar = Ibit_archive
+module Sp = Ibit_spill
 
 type archive =
   | Clean
@@ -141,7 +143,41 @@ let timed f =
   v, Unix.gettimeofday () -. t
 ;;
 
-let source ?fast_gap_s archive =
+(* The archive as the exchange stores it: hour objects compressed one by one inside split
+   tars, read back in place with the bounded witness. *)
+let through_tars ~dir options (src : Hd.source) =
+  let tars =
+    Ibit_archive_synth.write
+      ~part_bytes:(64 * 1024 * 1024)
+      ~dir
+      ~coin:"BTC"
+      ~hours:src.files
+      src.read
+  in
+  let spool = Filename.concat dir "spool" in
+  let drop () = List.iter (List.iter Sys.remove) tars in
+  match Ar.open_tars ~coin:"BTC" tars with
+  | Error r ->
+    drop ();
+    Error (Ibit_source.refusal_name r)
+  | Ok a ->
+    Sys.mkdir spool 0o700;
+    Fun.protect
+      ~finally:(fun () ->
+        Ar.close a;
+        drop ();
+        Array.iter (fun n -> Sys.remove (Filename.concat spool n)) (Sys.readdir spool);
+        Sys.rmdir spool)
+      (fun () ->
+         let store = Sp.Store.create spool in
+         let witness_mode =
+           Hd.Bounded { store; spill = Sp.default_run; fan_in = Sp.default_fan_in }
+         in
+         Hd.run_source ~plan:{ Hd.plain with witness_mode } options (Ar.source a)
+         |> Result.map_error Hd.error_name)
+;;
+
+let source ?fast_gap_s ?tar_dir archive =
   let sized (p : Mk.params) =
     match fast_gap_s with
     | None -> p
@@ -163,9 +199,14 @@ let source ?fast_gap_s archive =
     ; license = "synthetic-market"
     }
   in
-  let r, seconds = timed (fun () -> Hd.run options src) in
+  let r, seconds =
+    timed (fun () ->
+      match tar_dir with
+      | None -> Result.map_error Hd.error_name (Hd.run options src)
+      | Some dir -> through_tars ~dir options src)
+  in
   match r with
-  | Error e -> Error (Hd.error_name e)
+  | Error e -> Error e
   | Ok { manifest = None; stage; _ } ->
     Error
       ("no manifest: "
@@ -173,7 +214,7 @@ let source ?fast_gap_s archive =
        match stage with
        | Hd.Hold l -> String.concat ", " (List.map Hd.hold_name l)
        | Hd.Ready_for_target_join -> "ready")
-  | Ok { manifest = Some m; stage; report } ->
+  | Ok { manifest = Some m; stage; report; _ } ->
     Ok
       { manifest = Mf.render m
       ; digest = Mf.digest m

@@ -1122,36 +1122,110 @@ let batch ?(reuse = []) ?(config = h1_config) files =
     Ok (build_report st dv)
 ;;
 
+let known_on date ((k : key), r) =
+  match r with
+  | H.Trade t when floor_div k.kk day_ms = date && H.trade_ok t -> Some (k, t)
+  | _ -> None
+;;
+
+(* Admission by known-time group with one day's table, as [process] does. [known] is in
+   key order. *)
+let admit_session ~reuse known =
+  let dedup = H.new_dedup ~reuse () in
+  let rec groups out id = function
+    | [] -> List.rev out, id
+    | ((k : key), _) :: _ as l ->
+      let rec split acc = function
+        | ((k' : key), t) :: tl when k'.kk = k.kk -> split (t :: acc) tl
+        | tl -> List.rev acc, tl
+      in
+      let here, rest = split [] l in
+      let fresh = (H.admit_trades dedup here).fresh in
+      groups
+        (List.rev_append (List.map (fun t -> k.kk, t) fresh) out)
+        (List.fold_left (fun id t -> add_flow id k.kk t) id fresh)
+        rest
+  in
+  groups [] no_flow known
+;;
+
 let session_trades ?(reuse = []) ?(config = h1_config) ~date files =
-  let st = new_state ~reuse ~cfg:config in
-  match ingest_all st files with
-  | Error e -> Error e
-  | Ok recs ->
-    let known =
-      List.filter_map
-        (fun ((k : key), r) ->
-           match r with
-           | H.Trade t when floor_div k.kk day_ms = date && H.trade_ok t -> Some (k.kk, t)
-           | _ -> None)
-        recs
+  ingest_all (new_state ~reuse ~cfg:config) files
+  |> Result.map (fun recs -> admit_session ~reuse (List.filter_map (known_on date) recs))
+;;
+
+(* The same, an hour of lines at a time: only the date's own fills are kept. *)
+type session =
+  { sst : state
+  ; sdate : int
+  ; sreuse : H.trade_key list
+  ; mutable shour : (int * int) option
+  ; mutable sfiles : (file * string list ref) list
+  ; mutable skept : (key * H.trade) list
+  ; mutable sfailed : error option
+  }
+
+let session ?(reuse = []) ?(config = h1_config) ~date () =
+  { sst = new_state ~reuse ~cfg:config
+  ; sdate = date
+  ; sreuse = reuse
+  ; shour = None
+  ; sfiles = []
+  ; skept = []
+  ; sfailed = None
+  }
+;;
+
+let session_close s =
+  let files = List.rev_map (fun (f, ls) -> f, List.rev !ls) s.sfiles in
+  s.sfiles <- [];
+  ingest_hour s.sst files
+  |> Result.map (fun recs ->
+    s.skept <- List.rev_append (List.filter_map (known_on s.sdate) recs) s.skept)
+;;
+
+let session_fail s e =
+  s.sfailed <- Some e;
+  Error e
+;;
+
+let session_push s (f : file) line =
+  match s.sfailed with
+  | Some e -> Error e
+  | None ->
+    let here = f.date, f.hour in
+    let opened =
+      match check_file f, s.shour with
+      | Error e, _ -> Error e
+      | Ok (), Some h when compare here h < 0 -> Error (Hour_regressed f)
+      | Ok (), Some h when here = h -> Ok ()
+      | Ok (), _ ->
+        s.shour <- Some here;
+        session_close s
     in
-    (* Admission by known-time group with one day's table, as [process] does. *)
-    let dedup = H.new_dedup ~reuse () in
-    let rec groups out id = function
-      | [] -> Ok (List.rev out, id)
-      | (k, _) :: _ as l ->
-        let rec split acc = function
-          | (k', t) :: tl when k' = k -> split (t :: acc) tl
-          | tl -> List.rev acc, tl
-        in
-        let here, rest = split [] l in
-        let fresh = (H.admit_trades dedup here).fresh in
-        groups
-          (List.rev_append (List.map (fun t -> k, t) fresh) out)
-          (List.fold_left (fun id t -> add_flow id k t) id fresh)
-          rest
-    in
-    groups [] no_flow known
+    (match opened with
+     | Error e -> session_fail s e
+     | Ok () ->
+       (match List.assoc_opt f s.sfiles with
+        | Some ls -> ls := line :: !ls
+        | None -> s.sfiles <- (f, ref [ line ]) :: s.sfiles);
+       Ok ())
+;;
+
+let session_finish s =
+  match s.sfailed with
+  | Some e -> Error e
+  | None ->
+    (match session_close s with
+     | Error e -> session_fail s e
+     | Ok () ->
+       s.sfailed <- Some Finished;
+       let gone = Hashtbl.create 16 in
+       List.iter (fun k -> Hashtbl.replace gone k ()) s.sst.superseded;
+       Ok
+         (List.filter (fun (k, _) -> not (Hashtbl.mem gone k)) s.skept
+          |> List.sort (fun (a, _) (b, _) -> compare a b)
+          |> admit_session ~reuse:s.sreuse))
 ;;
 
 (* ---- Hand-offs ---- *)

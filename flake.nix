@@ -324,7 +324,9 @@
       in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
         mmpods = researchTool pkgs "mmpods" ./pods/ocaml {
-          buildInputs = with pkgs.ocamlPackages; [ yojson digestif zarith ];
+          # zstd and lz4: the compressed archive reader and witness spill (pods/ocaml/ibit_spill).
+          buildInputs = (with pkgs.ocamlPackages; [ yojson digestif zarith ])
+            ++ [ pkgs.zstd.dev pkgs.zstd pkgs.lz4.dev pkgs.lz4 ];
           meta.mainProgram = "selection";
         };
         mmledger = researchTool pkgs "mmledger" ./fabric/transition {

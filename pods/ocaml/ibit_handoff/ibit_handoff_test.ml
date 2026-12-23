@@ -283,6 +283,42 @@ let test_tape_dates () =
      = 0)
 ;;
 
+(* Two blocks received in the same millisecond, filed newest first. *)
+let test_tape_order () =
+  let line ~e ~k px tid =
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[["0xa",{"coin":"BTC","px":"%s","sz":"1.0","side":"B","time":%d,"dir":"Open Long","hash":"0x1","oid":%d,"crossed":true,"tid":%d}]]}|}
+      (iso k)
+      (iso e)
+      px
+      e
+      tid
+      tid
+  in
+  let tape lines =
+    match R.session_trades ~date:(t0 / day_ms) [ file_of R.Fills t0, lines ] with
+    | Error e -> failwith (R.error_name e)
+    | Ok (trades, _) ->
+      List.filter_map (fun (_, t) -> Ibit_match.tick_of_trade ~lag_ms:0 t) trades
+      |> List.map (fun (t : Ibit_match.tick) -> t.tk - t0, t.px)
+  in
+  let older = line ~e:(t0 - 20) ~k:t0 "100.0" 1 in
+  let newer = line ~e:(t0 - 10) ~k:t0 "101.0" 2 in
+  check
+    "fills known together are in event order, whatever the file order"
+    (tape [ newer; older ] = [ 0, 100.; 0, 101. ]
+     && tape [ older; newer ] = [ 0, 100.; 0, 101. ]);
+  let same = line ~e:(t0 - 10) ~k:t0 "102.0" 3 in
+  check
+    "with one event time, in file order"
+    (tape [ newer; same ] = [ 0, 101.; 0, 102. ]
+     && tape [ same; newer ] = [ 0, 102.; 0, 101. ]);
+  let late = line ~e:(t0 - 20) ~k:(t0 + 5) "100.0" 1 in
+  check
+    "a retransmitted fill keeps its earliest known time"
+    (tape [ late; newer; older ] = [ 0, 100.; 0, 101. ])
+;;
+
 (* ---- Option files ---- *)
 
 let test_option_files () =
@@ -534,15 +570,133 @@ let test_fs () =
   Unix.chmod protected_dir 0o755
 ;;
 
+(* ---- Storage forms, witnesses and the leading blocks ---- *)
+
+let rendered (o : Hd.outcome) =
+  Yojson.Safe.to_string o.report, Option.map Mf.render o.manifest
+;;
+
+let bounded ?(spill = 3) f =
+  let dir = Filename.temp_dir "ibit_handoff_spool" "" in
+  let store = Ibit_spill.Store.create dir in
+  f { Hd.plain with witness_mode = Hd.Bounded { store; spill; fan_in = 2 } }
+;;
+
+let test_forms () =
+  let reference = rendered (get (Hd.run options (source_of base))) in
+  let src = Result.get_ok (Ibit_source.of_strings base) in
+  check
+    "the bounded witness gives the same report and manifest"
+    (List.for_all
+       (fun spill ->
+          bounded ~spill (fun plan ->
+            rendered (get (Hd.run_source ~plan options src)) = reference))
+       [ 1; 2; 7 ]);
+  let dir = Filename.temp_dir "ibit_handoff_tar" "" in
+  let tars =
+    Ibit_archive_synth.write
+      ~part_bytes:5_000
+      ~dir
+      ~coin:"BTC"
+      ~hours:(List.map fst base)
+      (fun h -> List.assoc h base)
+  in
+  let archive = Result.get_ok (Ibit_archive.open_tars ~coin:"BTC" tars) in
+  let o =
+    bounded (fun plan -> get (Hd.run_source ~plan options (Ibit_archive.source archive)))
+  in
+  check
+    "the compressed archive gives the same report and manifest"
+    (rendered o = reference);
+  check
+    "and its provenance names every member and compressed hash"
+    (match path o.provenance [ "hours" ] with
+     | `List l ->
+       List.length l = 144
+       && List.for_all
+            (fun h ->
+               path h [ "member" ] <> `Null && path h [ "compressed"; "sha256" ] <> `Null)
+            l
+     | _ -> false);
+  (* One damaged object: an error, never a report on the hours before it. *)
+  let part = List.nth (List.hd tars) 1 in
+  let s = Fs.read_file part in
+  let flip =
+    String.mapi (fun i c -> if i mod 97 = 13 then Char.chr (Char.code c lxor 4) else c) s
+  in
+  Out_channel.with_open_bin part (fun oc -> output_string oc flip);
+  check
+    "a damaged object stops the run"
+    (match
+       Result.bind
+         (Result.map_error ignore (Ibit_archive.open_tars ~coin:"BTC" tars))
+         (fun a ->
+            Result.map_error ignore (Hd.run_source options (Ibit_archive.source a)))
+     with
+     | Error () -> true
+     | Ok _ -> false)
+;;
+
+(* The archive's first file, 2026-04-03 hour 0, opening with a block stamped the day
+   before. *)
+let test_leading () =
+  let first = date 2026 4 3 in
+  let midnight = first * day_ms in
+  let hour h = { R.kind = R.Fills; date = first; hour = h } in
+  let _, block = fills ~k:(midnight + 40) ~e:(midnight - 300) 77 in
+  let _, inside = fills ~k:(midnight + 900) ~e:(midnight + 700) 78 in
+  let src l = Result.get_ok (Ibit_source.of_strings l) in
+  let go leading l =
+    get (Hd.run_source ~plan:{ Hd.plain with leading } options (src l))
+  in
+  let first_file = [ hour 0, block ^ "\n" ^ inside ^ "\n" ] in
+  check
+    "by default a leading block refuses the witness"
+    (has "witness_outside_archive" (go Hd.Refuse_leading first_file));
+  let o = go Hd.Exclude_leading first_file in
+  check
+    "the alternative leaves out exactly its legs and counts them"
+    ((not (has "witness_outside_archive" o))
+     && int_at o [ "witness"; "legs" ] = 2
+     && int_at o [ "witness"; "leading_legs_excluded" ] = 2);
+  check
+    "and records the choice in the manifest"
+    (match o.manifest with
+     | Some m ->
+       let text = Mf.render m in
+       List.for_all
+         (fun row -> List.mem row (String.split_on_char '\n' text))
+         [ "> leading_legs\texclude"; "> leading_legs\t2" ]
+     | None -> false);
+  (* The same block anywhere else is still refused. *)
+  let elsewhere = [ hour 0, inside ^ "\n"; hour 1, "" ] in
+  let old_leg = { (hour 1) with hour = 1 } in
+  let _, old = fills ~k:(midnight + 3_600_040) ~e:(midnight - 300) 79 in
+  check
+    "a block from the day before in any later file still refuses"
+    (has
+       "witness_outside_archive"
+       (go
+          Hd.Exclude_leading
+          (List.map (fun (h, s) -> if h = old_leg then h, old ^ "\n" else h, s) elsewhere)));
+  check
+    "with no leading block the alternative changes no count"
+    (int_at (go Hd.Exclude_leading elsewhere) [ "witness"; "legs" ]
+     = int_at (go Hd.Refuse_leading elsewhere) [ "witness"; "legs" ])
+;;
+
 let () =
   test_layout ();
   test_legs ();
   test_tape_dates ();
+  test_tape_order ();
   test_option_files ();
   test_run ();
   test_pool_option ();
   test_witness_holds ();
   test_errors ();
+  test_forms ();
+  test_leading ();
   test_fs ();
   if !failures > 0
   then (

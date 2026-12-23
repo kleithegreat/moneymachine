@@ -6,8 +6,8 @@
 module A = Ibit_archive_rehearsal
 
 let usage =
-  "ibit_archive_rehearsal [--only CASE ...] [--clean-only] [--out DIR] [--fast-gap S] \
-   [--reps N] [--domains N]"
+  "ibit_archive_rehearsal [--only CASE ...] [--clean-only] [--tars DIR] [--out DIR] \
+   [--fast-gap S] [--reps N] [--domains N]"
 ;;
 
 let write dir name s =
@@ -17,6 +17,7 @@ let write dir name s =
 let () =
   let only = ref []
   and clean = ref false
+  and tars = ref ""
   and out = ref ""
   and gap = ref None
   and reps = ref None
@@ -26,6 +27,9 @@ let () =
       , Arg.String (fun s -> only := s :: !only)
       , "CASE run one case (repeatable; default all)" )
     ; "--clean-only", Arg.Set clean, " only the cases on the unaltered archive"
+    ; ( "--tars"
+      , Arg.Set_string tars
+      , "DIR (existing, empty) to store the archive compressed and read it back" )
     ; "--out", Arg.Set_string out, "DIR for the frozen files and each case's report"
     ; ( "--fast-gap"
       , Arg.Float (fun g -> gap := Some g)
@@ -63,7 +67,12 @@ let () =
     (fun archive ->
        let mine = List.filter (fun (c : A.case) -> c.archive = archive) chosen in
        let label = if archive = A.Clean then "clean" else (List.hd mine).name in
-       match A.source ?fast_gap_s:!gap archive with
+       match
+         A.source
+           ?fast_gap_s:!gap
+           ?tar_dir:(if !tars = "" then None else Some !tars)
+           archive
+       with
        | Error e ->
          ok := false;
          Printf.printf "%-22s source stage could not finish: %s\n%!" label e

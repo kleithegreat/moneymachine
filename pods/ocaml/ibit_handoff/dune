@@ -11,6 +11,9 @@
   ibit_admit
   ibit_support
   ibit_witness
+  ibit_witness_stream
+  ibit_spill
+  ibit_source
   ibit_replay
   ibit_match
   ibit_design
@@ -19,21 +22,49 @@
 (library
  (name ibit_handoff_fs)
  (modules ibit_handoff_fs)
- (libraries ibit_handoff ibit_replay ibit_manifest unix yojson))
+ (libraries
+  ibit_archive
+  ibit_handoff
+  ibit_replay
+  ibit_manifest
+  ibit_source
+  unix
+  yojson))
+
+(library
+ (name ibit_handoff_cli)
+ (modules ibit_handoff_cli)
+ (libraries
+  digestif
+  ibit_archive
+  ibit_checkpoint
+  ibit_codec
+  ibit_design
+  ibit_handoff
+  ibit_handoff_fs
+  ibit_manifest
+  ibit_source
+  ibit_spill
+  unix))
 
 (executable
  (name ibit_handoff_main)
  (public_name ibit_handoff)
  (modules ibit_handoff_main)
- (libraries ibit_handoff ibit_handoff_fs ibit_design ibit_manifest))
+ (libraries ibit_handoff_cli))
 
 (test
  (name ibit_handoff_test)
  (modules ibit_handoff_test)
  (libraries
   unix
+  ibit_archive
+  ibit_archive_synth
   ibit_handoff
   ibit_handoff_fs
+  ibit_match
+  ibit_source
+  ibit_spill
   ibit_witness
   ibit_replay
   ibit_admit
@@ -41,3 +72,30 @@
   ibit_manifest
   hl_flow_shock
   yojson))
+
+(test
+ (name ibit_handoff_restart_test)
+ (modules ibit_handoff_restart_test)
+ (libraries
+  digestif
+  hl_flow_shock
+  ibit_archive_synth
+  ibit_handoff
+  ibit_handoff_cli
+  ibit_handoff_gen
+  ibit_replay
+  ibit_source
+  unix))
+
+; Synthetic hour files, for the restart checks and scale runs (run by hand).
+
+(library
+ (name ibit_handoff_gen)
+ (modules ibit_handoff_gen)
+ (libraries hl_flow_shock ibit_replay ibit_source))
+
+(executable
+ (name ibit_handoff_synth)
+ (public_name ibit_handoff_synth)
+ (modules ibit_handoff_synth)
+ (libraries hl_flow_shock ibit_archive_synth ibit_handoff_gen ibit_source))
