@@ -24,8 +24,15 @@ type quote =
   ; q_price : float
   }
 
+type report =
+  | New
+  | Correction_of of string
+  | Cancellation_of of string
+
 type trade =
-  { t_ticker : string
+  { t_id : string
+  ; t_report : report
+  ; t_ticker : string
   ; t_price : float
   ; t_shares : float
   }
@@ -96,6 +103,10 @@ type hold =
       }
   | No_trade_feed
   | Unpriced_trade of string
+  | Unsupported_trade of
+      { ticker : string
+      ; problem : string
+      }
   | No_execution_answer of string
   | Stale_execution of
       { underlying : string
@@ -137,6 +148,7 @@ let hold_code = function
   | Stale_quote _ -> "stale_quote"
   | No_trade_feed -> "no_trade_feed"
   | Unpriced_trade _ -> "unpriced_trade"
+  | Unsupported_trade _ -> "unsupported_trade"
   | No_execution_answer _ -> "no_execution_answer"
   | Stale_execution _ -> "stale_execution"
   | Selection h -> F3_select.hold_code h
@@ -153,6 +165,8 @@ let hold_to_tsv h =
   | No_execution_answer s -> String.concat "\t" [ hold_code h; s; "" ]
   | Missing_quote { underlying; mark } ->
     String.concat "\t" [ hold_code h; underlying; mark ]
+  | Unsupported_trade { ticker; problem } ->
+    String.concat "\t" [ hold_code h; ticker; problem ]
   | Stale_execution { underlying; age } ->
     String.concat "\t" [ hold_code h; underlying; Printf.sprintf "age=%d" age ]
   | Stale_quote { underlying; mark; age } ->
@@ -258,6 +272,7 @@ let adjustments items =
 
 let second_mark = F3_input.second_mark
 let session_open (d : F3_input.decision) = d.at - ((5 * 3600) + (55 * 60))
+let session_midnight (d : F3_input.decision) = d.at - ((15 * 3600) + (25 * 60))
 let positive v = Float.is_finite v && v > 0.
 let sort_holds hs = List.sort_uniq (fun a b -> compare (hold_to_tsv a) (hold_to_tsv b)) hs
 
@@ -277,6 +292,80 @@ let price_at quotes ~cutoff ~max_age ~mark u =
     if age > max_age
     then Error (Stale_quote { underlying = u; mark; age })
     else Ok (q.q_price, receipt x)
+;;
+
+(* The day's countable trades, one per identity with its first receipt, or the
+   reports that forbid counting. Invariant: a report that could have been known
+   by the second mark either is an exact repeat, cannot touch a counted trade,
+   or holds the session. Identities are compared within one ET date only. *)
+let trades_once (d : F3_input.decision) trades =
+  let b = second_mark d
+  and midnight = session_midnight d in
+  let could_know x =
+    match x.received with
+    | Some r -> r <= b
+    | None -> x.at <= b
+  in
+  let today =
+    List.filter
+      (fun x -> x.at >= midnight && x.at < midnight + 86400 && could_know x)
+      trades
+  in
+  let in_roster x =
+    List.exists
+      (fun (e : F3_input.roster_entry) -> e.ticker = x.value.t_ticker)
+      F3_input.frozen_roster
+  in
+  let counts x =
+    x.value.t_report = New && in_roster x && x.at >= session_open d && seen b x
+  in
+  let first = Hashtbl.create 1024 in
+  List.iter
+    (fun x ->
+       match Hashtbl.find_opt first x.value.t_id with
+       | Some y when receipt y <= receipt x -> ()
+       | _ -> Hashtbl.replace first x.value.t_id x)
+    (List.filter counts today);
+  let reused = Hashtbl.create 16 in
+  List.iter
+    (fun x ->
+       match Hashtbl.find_opt first x.value.t_id with
+       | Some y
+         when x.value.t_report = New && compare (x.at, x.value) (y.at, y.value) <> 0 ->
+         Hashtbl.replace reused x.value.t_id ()
+       | _ -> ())
+    today;
+  let problem x =
+    let revises target =
+      in_roster x || Hashtbl.mem first target || Hashtbl.mem first x.value.t_id
+    in
+    match x.value.t_report with
+    | Correction_of id -> if revises id then Some "correction" else None
+    | Cancellation_of id -> if revises id then Some "cancellation" else None
+    | New ->
+      if counts x && String.trim x.value.t_id = ""
+      then Some "no_identity"
+      else if counts x && not (positive x.value.t_price && positive x.value.t_shares)
+      then Some "price_or_size"
+      else if Hashtbl.mem reused x.value.t_id
+      then Some "reused_identity"
+      else None
+  in
+  let bad =
+    List.filter_map
+      (fun x ->
+         Option.map
+           (fun problem -> Unsupported_trade { ticker = x.value.t_ticker; problem })
+           (problem x))
+      today
+  in
+  if bad <> []
+  then Error (sort_holds bad)
+  else
+    Ok
+      (List.sort
+         (fun x y -> compare (x.at, x.value.t_id) (y.at, y.value.t_id))
+         (Hashtbl.fold (fun _ x acc -> x :: acc) first []))
 ;;
 
 (* Premium-signed turnover of one fund up to [cutoff], valued with the NAV and
@@ -372,8 +461,8 @@ let score config (d : F3_input.decision) archive checked (pit : F3_pit.selection
     | `Conflict -> Error [ Conflicting "corporate actions" ]
     | `One (x, s) -> Result.map (fun f -> f, receipt x) (adjustments s.items)
   in
-  let quotes = session_only d archive.quotes
-  and trades = session_only d archive.trades in
+  let quotes = session_only d archive.quotes in
+  let* trades = if config.flow = Zero_flow then Ok [] else trades_once d archive.trades in
   let underlying u =
     let base =
       match

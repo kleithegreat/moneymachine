@@ -39,8 +39,21 @@ type quote =
   ; q_price : float
   }
 
+(** What one record of the trade feed says. *)
+type report =
+  | New
+  | Correction_of of string (** replaces the trade with this identity *)
+  | Cancellation_of of string
+
+(** [t_id] is a normalized trade identity: the caller builds it so that no two
+    different trades of one session share it (venue and ticker included where
+    the feed numbers trades per venue or per ticker), and so that every report
+    of one trade carries the same one. For a correction or cancellation [at] is
+    the time of that report. *)
 type trade =
-  { t_ticker : string
+  { t_id : string
+  ; t_report : report
+  ; t_ticker : string
   ; t_price : float
   ; t_shares : float
   }
@@ -78,6 +91,14 @@ type execution =
   ; shortable : bool
   }
 
+(** Trades are counted once per identity. An exact repeat (same time, ticker,
+    price and size) is one trade, known from its first receipt. Everything else
+    that revises a trade holds the session: a correction, a cancellation, or a
+    second report of an identity with other content. Applying a revision would
+    need an unregistered choice, because the registered late flow is
+    [F_hat(15:45) - F_hat(15:25)] and a revision received between the two marks
+    is not a flow of that interval. A report received after 15:45 changes
+    nothing. A revision with no receipt time holds if it is dated by 15:45. *)
 type archive =
   { files : F3_issuer.version list
   ; bars : bar stamped list
@@ -124,6 +145,14 @@ type hold =
       }
   | No_trade_feed (** no ETF trade at all, while the proxy is in use *)
   | Unpriced_trade of string (** a trade before the first underlying quote *)
+  | Unsupported_trade of
+      { ticker : string
+      ; problem : string
+        (** ["no_identity"], ["price_or_size"], ["reused_identity"],
+            ["correction"] or ["cancellation"] *)
+      }
+  (** while the proxy is in use: a report that could change the flow in a way
+      this module does not resolve; see {!archive} *)
   | No_execution_answer of string
   | Stale_execution of
       { underlying : string

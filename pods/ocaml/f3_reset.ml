@@ -99,7 +99,8 @@ type etf_trade =
 let sgn x = if x > 0. then 1. else if x < 0. then -1. else 0.
 
 (* Returns (q_hat, F_hat, bound) where bound = n_tilde(t) * V(t). The bound
-   limits the proxy only, never actual AP flows. *)
+   limits the proxy only, never actual AP flows. Adds up what it is given: the
+   caller passes each trade once ([F3_observe] checks identities). *)
 let ap_proxy ~n0 ~beta0 ~r_now trades =
   let q_hat =
     sum_by trades (fun t ->
