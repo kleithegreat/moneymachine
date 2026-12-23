@@ -422,6 +422,18 @@ let test_split_suspects () =
      | _ -> false)
 ;;
 
+let split_on sep s =
+  let k = String.length sep in
+  let rec go from i acc =
+    if i + k > String.length s
+    then List.rev (String.sub s from (String.length s - from) :: acc)
+    else if String.sub s i k = sep
+    then go (i + k) (i + k) (String.sub s from (i - from) :: acc)
+    else go from (i + 1) acc
+  in
+  go 0 0 []
+;;
+
 let test_loader () =
   let dir = extract (small 3) in
   let refused f =
@@ -429,14 +441,56 @@ let test_loader () =
     | _ -> false
     | exception D.Refused _ -> true
   in
+  (* An absent file or archive is refused too: only the message says that the reservation did it. *)
+  let reserved dir periods =
+    match D.load dir ~periods with
+    | _ -> false
+    | exception D.Refused m -> contains m "reserved for the 2026 validation windows"
+  in
   expect
     "loader: a 2026 validation period is refused before anything is read"
-    (refused (fun () -> D.load "/nonexistent" ~periods:[ D.reserved_from ])
-     && refused (fun () -> D.load dir ~periods:[ "2026-03-31" ])
+    (reserved "/nonexistent" [ "2025-12-31" ]
+     && reserved dir [ "2026-03-31" ]
+     && reserved dir [ summer; "2025-12-31" ]
      && refused (fun () -> D.load dir ~periods:[ "31-MAR-2025" ]));
+  (* The same with the reserved quarter's filings on disk, so that no other check can be what refuses it. *)
+  let there = tmp_dir () in
+  List.iter
+    (fun f ->
+       write_file
+         (Filename.concat there f)
+         (String.concat
+            "31-DEC-2025"
+            (split_on "30-JUN-2025" (read_file (Filename.concat dir f)))))
+    [ "submissions.tsv"; "holdings.tsv"; "other_managers.tsv" ];
+  expect
+    "loader: a reserved period with its filings on disk is refused as reserved"
+    (reserved there [ "2025-12-31" ] && reserved there [ spring; "2025-12-31" ]);
   expect
     "data: a period whose archive was not extracted is refused, not read as empty"
     (refused (fun () -> D.load dir ~periods:[ summer; "2023-06-30" ]));
+  let amendments_only =
+    let d = tmp_dir () in
+    let is_original l = contains l "13F-HR\t" && contains l "30-JUN-2025" in
+    List.iter
+      (fun f ->
+         let lines = String.split_on_char '\n' (read_file (Filename.concat dir f)) in
+         write_file
+           (Filename.concat d f)
+           (String.concat
+              "\n"
+              (if f = "submissions.tsv"
+               then List.filter (fun l -> not (is_original l)) lines
+               else lines)))
+      [ "submissions.tsv"; "holdings.tsv"; "other_managers.tsv" ];
+    d
+  in
+  expect
+    "data: late amendments alone do not make a period"
+    (contains
+       (read_file (Filename.concat amendments_only "submissions.tsv"))
+       "30-JUN-2025"
+     && refused (fun () -> D.load amendments_only ~periods:[ summer ]));
   let d = D.load dir ~periods:[ summer ] in
   expect
     "loader: a period not loaded is not an empty one"

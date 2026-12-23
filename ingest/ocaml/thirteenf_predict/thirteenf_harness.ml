@@ -628,7 +628,8 @@ let build_window (data : D.t) s facts (w : window) =
     let _, _, g = List.find (fun (k', _, _) -> k' = k) graphs in
     g
   in
-  (* Current disclosures by issuer, and when each filer's report may first have been known. *)
+  (* Current disclosures by issuer, and when each filer's report was first certainly known: one that only may have
+     been filed by a decision is later knowledge there. *)
   let time (x : T.submission) =
     match c.clock with
     | P.Known_at -> x.availability.lo, x.availability.hi
@@ -665,10 +666,10 @@ let build_window (data : D.t) s facts (w : window) =
          (fun ((x : T.submission), _) ->
             if x.report_type <> T.Notice
             then (
-              let lo = fst (time x) in
+              let hi = snd (time x) in
               match Hashtbl.find_opt first_report cik with
-              | Some t when t <= lo -> ()
-              | _ -> Hashtbl.replace first_report cik lo))
+              | Some t when t <= hi -> ()
+              | _ -> Hashtbl.replace first_report cik hi))
          l)
     prepared.current_filings;
   let arm name = List.assoc name step.arms in
@@ -687,7 +688,7 @@ let build_window (data : D.t) s facts (w : window) =
       ; reported =
           (fun f ->
             match Hashtbl.find_opt first_report f with
-            | Some lo -> lo <= e.decided_at
+            | Some hi -> hi <= e.decided_at
             | None -> false)
       }
     in
