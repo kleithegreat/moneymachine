@@ -33,6 +33,8 @@ type share_class =
   | Sh_no_option (** [SH] rows with no put or call, whatever the class title *)
   | Sh_no_option_titles of string list
   (** and a class title, trimmed and upper-cased, equal to one in the list *)
+  | Sh_no_option_title_contains of string list
+  (** and a class title containing one of the list, compared the same way: a substring, not a verified class *)
 
 type row_filter =
   | Sole_blank_other (** sole investment discretion and a blank other-manager field *)
@@ -53,8 +55,29 @@ type prior_baseline =
   (** the prior period as known at the earliest instant the current original may have been known
         ({!Thirteenf.view_at}): amendments certainly known by then are applied, later ones never *)
 
+(** Rows of one filing equal in every reported field but the row number. *)
+type duplicate_rows =
+  | Sum_as_filed (** separate lots: their shares add *)
+  | Count_once (** one lot reported twice *)
+
+(** Which original is screened when a filer has several for one period. *)
+type original_choice =
+  | Certain_order
+  (** the first, which must be certainly known before the others; the filer is excluded otherwise. The prior
+        original must be certainly known before the current one *)
+  | Filing_date_then_accession
+  (** the least (filing date, accession), and the same rule for the prior report among those filed on an earlier
+        date than the current one: the 2025 desktop runs' ordering *)
+
+type prior_rows =
+  | Any_prior_rows
+  | Prior_rows_at_most of int
+  (** at least one and at most this many prior rows, counted on the {!row_count_basis} *)
+
 type entries_exits =
   | Continuing_only (** new and closed positions are not disclosures *)
+  | Entries_only (** a new position is an increase; closed ones are not disclosures *)
+  | Exits_only (** a closed position is a decrease; new ones are not disclosures *)
   | Entries_exits
   (** a new position is an increase and a closed one a decrease, both attributed to the current original *)
 
@@ -82,6 +105,13 @@ type families =
   (** the input's {!input.family_at}, asked at each decision instant; a filer without a family there does
       not vote at it *)
 
+(** Where the seven-day outcome window ends. On [Filing_day] both are the same: the seven Eastern filing dates after
+    the decision's date, whatever the daylight-saving changes between. *)
+type outcome_window =
+  | Elapsed_seconds (** 7 x 86,400 seconds after the decision *)
+  | Eastern_days
+  (** the last second of the seventh Eastern calendar date after the decision's ({!Thirteenf_pairs.eastern_days_after}) *)
+
 type tie_credit =
   | Tie_wrong (** an abstention on a decided outcome counts as wrong *)
   | Tie_half (** half credit *)
@@ -91,13 +121,17 @@ type convention =
   { share_class : share_class
   ; row_filter : row_filter
   ; row_count_basis : row_count_basis
+  ; duplicate_rows : duplicate_rows
+  ; original_choice : original_choice
   ; prior_baseline : prior_baseline
+  ; prior_rows : prior_rows
   ; entries_exits : entries_exits
   ; even_median : even_median
   ; change_rule : change_rule
   ; boundary : boundary
   ; below_threshold : below_threshold
   ; clock : Thirteenf_pairs.clock
+  ; outcome_window : outcome_window
   ; families : families
   ; tie_credit : tie_credit
   }
@@ -131,6 +165,9 @@ val held_open : (string * string) list
 
 (** [(key, variant code)] for each dimension, in {!dimensions} order. *)
 val codes : convention -> (string * string) list
+
+(** The inverse of {!codes}: every dimension exactly once, in any order, with a known variant code. *)
+val convention_of_codes : (string * string) list -> (convention, string) result
 
 (** Keys of {!dimensions} where [c] uses a variant other than a [Fixed] one, or one that [Rules_out] names. *)
 val departures : convention -> string list
@@ -174,11 +211,30 @@ type manager_reason =
   (** a prior report exists but was not certainly known before the current original may have been *)
   | Prior_ambiguous
   (** several prior originals, or {!Thirteenf.view_at} found them ambiguous *)
+  | Prior_rows_out_of_bounds (** {!prior_rows} *)
   | Too_few_rows
   | Too_many_rows
   | Too_few_continuing
 
 val manager_reason_code : manager_reason -> string
+
+(** One position of a screened report and its two directions. *)
+type position_change =
+  { p_cusip : string
+  ; p_adjusted : Thirteenf_pairs.direction
+  ; p_raw : Thirteenf_pairs.direction
+  }
+
+type screened_manager =
+  { s_cik : string
+  ; result : (Thirteenf.submission * position_change list, manager_reason) result
+    (** the screened original and its positions sorted by CUSIP (every direction, [Unchanged] included whatever
+      {!below_threshold} says), or why the manager left the screen *)
+  }
+
+(** The screen alone, one entry per manager in input order: what {!run} feeds to {!Thirteenf_pairs}. No check of
+    the input is made here; {!run} makes them. *)
+val screen_managers : convention -> manager list -> screened_manager list
 
 type screen =
   { managers : int

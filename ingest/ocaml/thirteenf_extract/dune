@@ -1,0 +1,19 @@
+; SEC 13F data-set archives to mm13f's price-stripped extracts (thirteenf_extract.mli).
+
+(library
+ (name thirteenf_extract)
+ (modules thirteenf_extract)
+ (libraries thirteenf unix threads.posix zip digestif.c yojson))
+
+(executable
+ (name mm13fextract)
+ (public_name mm13fextract)
+ (package mmingest)
+ (modules mm13fextract)
+ (libraries thirteenf thirteenf_extract yojson))
+
+(test
+ (name thirteenf_extract_test)
+ (modules thirteenf_extract_test)
+ (deps mm13fextract.exe)
+ (libraries thirteenf thirteenf_extract support unix zip yojson))
