@@ -63,7 +63,7 @@ What the table shows:
 
 ## The whole IBIT path
 
-The table above tests one stage at a time. `redteam_path` in the merged branch runs everything: synthetic exchange archive, source stage, frozen manifest, target join, verdict. Each archive has its own seed and all 137 sessions. IBIT follows that archive's BTC price plus fresh noise, sized so that a twelve-minute return has the 40 bp standard deviation the study was planned with.
+The table above tests one stage at a time. `redteam_path` in the merged branch runs everything: synthetic exchange archive, source stage, frozen manifest, target join, verdict. The numbers are from the code at b46e727a. Each archive has its own seed and all 137 sessions. IBIT follows that archive's BTC price plus fresh noise, sized so that a twelve-minute return has the 40 bp standard deviation the study was planned with.
 
 Of 25 archives, 12 were held before any quote was asked for. Every one of them failed the clock-placebo pool gate, and one also missed a support floor (see below). The other 13 were judged 20 times in each of three worlds where the hypothesis is false. The ± is one standard error, with archives as clusters.
 
