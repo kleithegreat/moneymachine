@@ -407,6 +407,33 @@ let test_names () =
     "a protected date in a long name is refused"
     (build (fun w -> T.file ~pax:true w (deep ^ "/raw/20261130/1/BTC.lz4") z)
      = "protected");
+  (* A pax header with these records, then the good member. *)
+  let pax records =
+    build (fun w ->
+      let s = String.concat "" records in
+      let h = Bytes.make 512 '\000' in
+      let put at v = Bytes.blit_string v 0 h at (String.length v) in
+      put 0 "PaxHeader";
+      put 124 (Printf.sprintf "%011o" (String.length s));
+      put 148 "        x";
+      put 257 "ustar\00000";
+      put 148 (Printf.sprintf "%06o" (Bytes.fold_left (fun n c -> n + Char.code c) 0 h));
+      T.raw w (Bytes.to_string h);
+      T.raw w s;
+      T.raw w (String.make (512 - (String.length s mod 512)) '\000');
+      T.file w "fills_by_block/20260612/7.jsonl.zst" z)
+  in
+  check "a pax header without a name is passed over" (pax [ "11 mtime=1\n" ] = "ok");
+  check
+    "a second pax path or size is refused: other readers use the last one"
+    (List.for_all
+       (fun l -> pax l = "corrupt")
+       [ [ "16 path=notes/1\n"; "31 path=raw/20261110/0/BTC.lz4\n" ]
+       ; [ "9 size=1\n"; "9 size=2\n" ]
+       ]);
+  check
+    "a pax record length past every bound is refused"
+    (pax [ "11 mtime=1\n"; "4611686018427387903 a=b\n" ] = "corrupt");
   check
     "nothing after an end marker"
     (build (fun w ->
