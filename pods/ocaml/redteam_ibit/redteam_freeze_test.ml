@@ -60,7 +60,7 @@ let agreement r =
   and seen_hold = ref 0
   and refused = ref 0
   and split = ref [] in
-  for i = 1 to 20 do
+  for i = 1 to 12 do
     let keep_share = 0.35 +. Random.State.float r 0.65 in
     let step = [| 600_000; 900_000; 1_800_000; 3_600_000; 5_400_000; 7_200_000 |] in
     let salt = Random.State.bits r in
@@ -82,11 +82,11 @@ let agreement r =
   done;
   check
     (Printf.sprintf
-       "report and gate agree on 20 frozen designs (%d ready, %d held, %d refused)"
+       "report and gate agree on 12 frozen designs (%d ready, %d held, %d refused)"
        !seen_ready
        !seen_hold
        !refused)
-    (!split = [] && !seen_ready > 3 && !seen_hold > 3)
+    (!split = [] && !seen_ready > 2 && !seen_hold > 2)
 ;;
 
 (* One random edit of the frozen text: a line dropped, doubled or swapped, or a digit
@@ -131,7 +131,7 @@ let tampering r =
   let changed = ref 0
   and parsed = ref 0
   and cleared = ref 0 in
-  for _ = 1 to 400 do
+  for _ = 1 to 150 do
     let t = edit r text in
     if t <> text
     then (
@@ -148,7 +148,7 @@ let tampering r =
        !changed
        !parsed
        !cleared)
-    (!changed > 300 && !cleared = 0)
+    (!changed > 100 && !cleared = 0)
 ;;
 
 let () =

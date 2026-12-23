@@ -4,7 +4,12 @@
 (test
  (name redteam_freeze_test)
  (modules redteam_freeze_test)
- (libraries ibit_design ibit_design_fixture ibit_freeze_report ibit_manifest yojson))
+ (libraries
+  ibit_design
+  ibit_design_fixture
+  ibit_freeze_report
+  ibit_manifest
+  yojson))
 
 (test
  (name redteam_sip_test)
