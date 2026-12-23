@@ -46,7 +46,11 @@ let summary files =
          (List.length mine)
          (List.length (List.sort_uniq compare (List.map (fun (_, a, _, _) -> a) mine)));
        List.iter
-         (fun v -> Printf.printf "  %-18s %s\n" v (share (fun v' _ -> v = v')))
+         (fun v ->
+            Printf.printf
+              "  %-18s %s\n"
+              v
+              (share (fun v' _ -> String.starts_with ~prefix:v v')))
          [ "ARCHIVE PASS"; "INCONCLUSIVE HOLD"; "ARCHIVE KILL"; "HOLD" ];
        List.iteri
          (fun i name ->
@@ -71,7 +75,7 @@ let summary files =
                    tally
                    k
                    (1 + Option.value ~default:0 (Hashtbl.find_opt tally k)))
-              (String.split_on_char ',' r.(8)))
+              (List.filter (( <> ) "") (String.split_on_char ',' r.(8))))
          mine;
        Hashtbl.fold (fun k n l -> (n, k) :: l) tally []
        |> List.sort (fun a b -> compare b a)
