@@ -53,13 +53,20 @@ let () =
     "%s, start within first %.0f%% of the block\n"
     Sys.argv.(1)
     (100. *. spread);
-  let by_session = List.init n (fun i -> sessions ~seed:(1000 + i) ~n:1 ~spread trig) in
+  let drawn = sessions ~seed:1000 ~n ~spread trig in
+  let by_session = List.map snd drawn in
   let rows = List.concat by_session in
   show "S alone" (List.map (fun r -> r.y_s) rows);
   Printf.printf
     "  %-26s %.1f%%\n%!"
     "S alone, bound > 0"
     (pass_rate ~reps:4000 (List.map (List.map (fun r -> r.y_s)) by_session));
+  List.iter
+    (fun (name, pick) ->
+       let l = List.map (fun (c, _) -> [ pick c ]) drawn in
+       show name (List.concat l);
+       Printf.printf "  %-26s %.1f%%\n%!" (name ^ ", bound > 0") (pass_rate ~reps:4000 l))
+    [ "policy S-B0 per block", fst; "policy S-B1 per block", snd ];
   List.iter
     (fun (name, get) ->
        let diffs keep l =
