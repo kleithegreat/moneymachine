@@ -2,7 +2,7 @@
 
 An independent attack on the three programs' code: can the machinery report something when there is nothing to find? Everything runs on synthetic worlds. No result here says anything about a real market.
 
-Two branches hold the tests. `duet/w23-redteam-work` attacks the code on main. `duet/w23-redteam-heads` merges the owners' Wave 23 branches and attacks what they added, in `redteam_f3`, `redteam_witness` and `redteam_13f_heads_test`.
+Two branches hold the tests. `duet/w23-redteam-work` attacks the code on main. `duet/w23-redteam-heads` merges the owners' Wave 23 branches and attacks what they added, in `redteam_f3`, `redteam_witness`, `redteam_13f_heads_test` and `redteam_13f_harness_test`.
 
 | Folder | Attacks |
 |---|---|
@@ -19,13 +19,13 @@ As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail
 |---|---|---|---|
 | Medium | A CUSIP to issuer mapping had no known time, so a merger learned later created an earlier 13F decision. | 13F | Fixed at 0a54fdea, retested |
 | Medium | A CUSIP listed under two issuers was settled by list order. | 13F | Fixed at 0a54fdea, retested |
-| Medium | `filing_date_then_accession` on the known-at clock takes the prior report by filing date alone, so a report received after the decision sets its direction. | 13F | Open at 4c7073e2 |
+| Medium | `filing_date_then_accession` on the known-at clock takes the prior report by filing date alone, so a report received after the decision sets its direction. | 13F | Open at cc2851e3 |
 | Medium | An F3 leg did not say when its returns were known. A late return measured through the 15:59 exit was certified as executable, and legs were right 85% of the time instead of 50%. | F3 | Fixed at 06e5fbdc, retested |
 | Medium | In the IBIT handoff, two fill blocks received in the same millisecond are ordered by file line, not event time. The last line becomes the price, which moves the B0 grid. | Source, Verdict | Fixed at 9ac38b9b, retested |
 | Medium | The rehearsal's policy comparison averages only blocks where both strategies traded. The parent specification (section 6.6A) gives an abstention zero. Found by reading; no test yet. | Verdict | Read as fixed: the new `ibit_judge` counts every cell. The 14-case rehearsal keeps the old average |
 | Low | `F3_select.executable_disagreement` stays true when the certificate is unresolved, for example for untimed returns. | F3 | Fixed at 95ca3a43, retested |
 | Low | The F3 participation limit reads a dollar ADV that nothing compares with the checked roster. | F3 | Fixed at 95ca3a43, retested |
-| Low | `Ibit_infer.plus_one_p` counts a NaN draw as beaten, so all-NaN draws give the smallest p-value. Only a diagnostic can reach it today. | Verdict | Fix under way |
+| Low | `Ibit_infer.plus_one_p` counts a NaN draw as beaten, so all-NaN draws give the smallest p-value. Only a diagnostic can reach it today. | Verdict | Open at 9ac38b9b, fix under way |
 
 ## Calibration of the IBIT tests
 
@@ -102,6 +102,16 @@ The adjusted arm defines the decisions, so it never abstains on them. Raw breadt
 
 A filer whose affiliation is disclosed only in its own later report still counts as an independent confirmation. This raises the accuracy of both arms equally, so it affects accuracy levels such as the published 54% to 58%, not the improvement.
 
+The two-stage 13F harness (2a4fc0c2) was run the same way: 20 worlds of 300 families that trade independently, some of them behind several filers. A silent arm scores half. Two standard errors are about 1.3 points.
+
+| Families as the screen sees them | Decisions | Raw | Adjusted | Graph | Graph, weights shuffled |
+|---|---|---|---|---|---|
+| Every filer a family | 6,845 | 57.6% | 58.5% | 54.3% | 50.1% |
+| Disclosed links only | 6,510 | 54.3% | 54.7% | 51.5% | 50.8% |
+| Disclosed links, near-identical portfolios joined | 6,253 | 50.9% | 50.9% | 50.3% | 50.7% |
+
+So hidden affiliates alone can lift breadth into the published 54% to 58% range. The registered near-identical step removes nearly all of it in these worlds, where affiliates hold copies of one portfolio. Affiliates whose portfolios differ would escape it.
+
 Noise alone rarely passes the three-point gate in both windows. With 1,150 independent decisions the chance is at most 0.6%, and with 450 it is at most 3.4%, when the arms differ on half the decisions.
 
 ## F3 selectors
@@ -110,19 +120,19 @@ On 400 random sessions, the naive and structural books differ in 18 when both al
 
 ## Performance
 
-Measured on this container, one process at a time. "After" is the same work with the suggested change, checked to give the same matches.
+Measured on this container, one process at a time. "After" is the same work with the change, checked to give the same matches.
 
-| Path in `ibit_handoff.ml` | Size | Now | After |
+| Path in `ibit_handoff.ml` | Size | Before | After |
 |---|---|---|---|
 | Every session matches against all days' replenished checks | 5,000 checks | 0.30 s per session | 0.002 s |
 | | 20,000 checks | 1.16 s per session, 159 s for 137 sessions | 0.009 s, 1.2 s |
 | | 40,000 checks | 2.44 s per session | 0.017 s |
-| The shadow comparison looks up each check in a list, both ways | 5,000 checks | 0.28 s | not measured |
-| | 20,000 checks | 4.5 s | not measured |
+| The shadow comparison looks up each check in a list, both ways | 5,000 checks | 0.29 s | 0.002 s |
+| | 20,000 checks | 4.9 s | 0.013 s |
 
 The detector's conflict list is also rebuilt for each conflict: 0.06 s at 5,000 conflicts and 17 s at 40,000. A replay with conflicts is already invalid, so this matters only for how soon it says so. One session's B0 grid takes 0.07 s.
 
-The handoff belongs to the source branch, so nothing was changed here. Both paths were still open on the merged heads at 6d46bfe7.
+The source branch fixed both paths the same way at 036981d5. The detector's list is still open. The 13F harness grows linearly: one window with three settings takes 8, 16 and 33 s at 400, 800 and 1,600 families, extraction included.
 
 Duplicated rules, left alone on purpose or fixed by their owner:
 
@@ -134,6 +144,8 @@ Duplicated rules, left alone on purpose or fixed by their owner:
 - The bounded witness equals the in-memory one on 3,000 worlds built so that keys, blocks and order pairs collide, with random order, run size and fan-in and a restart in the middle.
 - A dated issuer mapping moves only the filings made after it.
 - `certain_order` refuses a prior report received later.
+- The 13F harness makes the same 1,249 decisions and predictions when every filing after them is removed first, on irregular worlds with late reports and amendments.
+- Its scoring stage refuses a prediction, setting, gate convention or input changed after the freeze.
 
 ## Limits
 
