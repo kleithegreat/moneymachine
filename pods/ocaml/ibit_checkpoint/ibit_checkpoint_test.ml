@@ -199,6 +199,9 @@ let test_foreign () =
        Sys.mkdir (d / "spool") 0o755;
        write (d / "spool" / "unrelated.run") "mine"));
   refused "a checkpoint, no lock" (fresh (fun d -> write (d / "checkpoint") "mine"));
+  refused
+    "an unfinished checkpoint, no lock"
+    (fresh (fun d -> write (d / "checkpoint.tmp") "mine"));
   refused "another program's lock file" (fresh (fun d -> write (d / "lock") "1234\n"));
   refused
     "an empty lock file beside others"

@@ -512,6 +512,13 @@ let test_locked () =
     "so is an output directory that another run is using"
     [ busy ]
     (tree @ common busy);
+  let out = temp () in
+  let runs = List.init 3 (fun _ -> spawn (tree @ common out)) |> List.map wait in
+  check
+    "of runs started together into one directory, each finishes whole or is refused"
+    (List.for_all (fun e -> e = Exit 3 || e = Exit 2) runs
+     && (outputs out = tree_out || not (List.mem (Exit 3) runs))
+     && List.for_all (fun n -> List.mem n files) (Array.to_list (Sys.readdir out)));
   Unix.kill holder Sys.sigkill;
   ignore (Unix.waitpid [] holder)
 ;;
