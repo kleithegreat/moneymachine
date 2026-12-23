@@ -47,15 +47,17 @@ The first four conventions restate the desktop driver's recipe, so their steps s
 To add families, pass a convention whose `families` is `supplied_families` and say which listings link:
 
 ```bash
+jq .convention ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json \
+  > "$OUT/families.json"
 ./result/bin/mm13freconcile --data "$OUT/extract" --period 2025-06-30 --prior 2025-03-31 \
-  --walk point_in_time,with_families --convention with_families="$OUT/families.json" \
+  --walk desktop_all,with_families --convention with_families="$OUT/families.json" \
   --family-policy shared_crd=link,notice_manager=any_listing,included_manager=any_listing,shared_discretion=mutual_listing \
   --issuers cusip6 --out "$OUT/families-report.json" --summary "$OUT/families-report.md"
 ```
 
-`families.json` is the `convention` object of [the example settings](../../ingest/ocaml/thirteenf_predict/summer-2025.settings.json).
+Here `families.json` is the `convention` object of [the filing-day settings](../../ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json).
 
-The archives carry filing dates and no acceptance times. The filing-day diagnostic runs on them as they are:
+The archives carry filing dates and no acceptance times, so the last steps toward `point_in_time` keep their events but decide no outcome. The filing-day diagnostic runs on them as they are:
 
 ```bash
 S=ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json
