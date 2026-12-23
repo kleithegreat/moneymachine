@@ -55,7 +55,15 @@ val issuers_code : issuers -> string
 (** Reads [CUSIP], [ISSUER], [KNOWN_AT] ([YYYY-MM-DDTHH:MM:SSZ]), refusing any unreadable row. *)
 val load_dated : Thirteenf.source -> Thirteenf_reconcile.dated_issuer list
 
-type prepared
+type prepared =
+  { period : string
+  ; prior : string
+  ; input : Thirteenf_reconcile.input
+  ; dated : Thirteenf_reconcile.dated_issuer list option
+  ; mapping : issuers
+  ; current_filings : (string * Thirteenf_data.filing list) list
+  ; prior_filings : (string * Thirteenf_data.filing list) list
+  }
 
 (** [prepare data ~period ~prior ~issuers ~families]: one window. [families] is a graph for conventions with
     [Supplied_families]. *)

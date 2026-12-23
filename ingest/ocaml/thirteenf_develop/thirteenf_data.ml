@@ -149,3 +149,29 @@ let filings t period =
           l ))
     |> List.sort (fun (a, _) (b, _) -> compare a b)
 ;;
+
+let known_by t at =
+  let keep (s : T.submission) = s.availability.hi <= at in
+  let by_period = Hashtbl.create 8 in
+  Hashtbl.iter
+    (fun p h ->
+       let h' = Hashtbl.create (Hashtbl.length h) in
+       Hashtbl.iter
+         (fun cik l ->
+            match List.filter (fun (s, _) -> keep s) l with
+            | [] -> ()
+            | l -> Hashtbl.replace h' cik l)
+         h;
+       Hashtbl.replace by_period p h')
+    t.by_period;
+  { t with
+    submissions = List.filter keep t.submissions
+  ; other_managers =
+      (let kept = Hashtbl.create 1024 in
+       List.iter
+         (fun (s : T.submission) -> if keep s then Hashtbl.replace kept s.accession ())
+         t.submissions;
+       List.filter (fun (r : Rel.row) -> Hashtbl.mem kept r.accession) t.other_managers)
+  ; by_period
+  }
+;;

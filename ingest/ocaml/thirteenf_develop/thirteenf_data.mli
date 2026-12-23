@@ -33,3 +33,7 @@ val load : string -> periods:string list -> t
 
 (** Every filing of one kept period by filer, sorted by CIK; a filer's filings are sorted by availability. *)
 val filings : t -> string -> (string * filing list) list
+
+(** Only the filings certainly known by an instant (UTC seconds), with their rows and other managers: what the
+    whole directory would have looked like then. The digests stay those of the files. *)
+val known_by : t -> int -> t
