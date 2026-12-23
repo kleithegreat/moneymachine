@@ -1,0 +1,17 @@
+; 13F filings to dated family facts (thirteenf_relations.mli), for Thirteenf_family.
+
+(library
+ (name thirteenf_relations)
+ (modules thirteenf_relations)
+ (libraries thirteenf thirteenf_family yojson))
+
+(test
+ (name thirteenf_relations_test)
+ (modules thirteenf_relations_test)
+ (libraries
+  thirteenf
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_pairs
+  thirteenf_relations
+  support))

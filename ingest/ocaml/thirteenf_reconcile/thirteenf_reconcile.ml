@@ -579,8 +579,13 @@ type stratum_score =
   ; raw : score
   }
 
+type issuer_mapping =
+  | Undated_issuers
+  | Dated_issuers
+
 type step =
   { convention : convention
+  ; issuer_mapping : issuer_mapping
   ; changed : (string * string * string) option
   ; departs : string list
   ; screen : screen
@@ -590,6 +595,7 @@ type step =
   ; raw_unreadable_dates : int
   ; report : P.report
   ; events : P.event list
+  ; arms : (string * (string * P.prediction) list) list
   ; scores : stratum_score list
   }
 
@@ -660,6 +666,8 @@ let positions c rows =
     rows
   |> SM.filter (fun _ q -> not (N.is_zero q.mant))
 ;;
+
+let held_cusips c rows = List.map fst (SM.bindings (positions c (filed_rows c rows)))
 
 let median c ratios =
   let a = Array.of_list (List.sort compare_ratio ratios) in
@@ -1070,16 +1078,77 @@ let score_of_tally tc (t : P.tally) =
   { num2; den2; percent = (if den2 = 0 then None else Some (P.percent num2 den2)) }
 ;;
 
-let run (input : input) c =
+type dated_issuer =
+  { d_cusip : string
+  ; d_issuer : string
+  ; d_known_at : int
+  }
+
+let issuer_mapping_code = function
+  | Undated_issuers -> "undated"
+  | Dated_issuers -> "dated"
+;;
+
+(* One lookup for both forms. Two issuers for one CUSIP (at one time) are refused: any choice between them would
+   be a guess, and picking by list order made the result depend on it. *)
+let issuer_lookup (input : input) = function
+  | None ->
+    let m =
+      List.fold_left
+        (fun m (cusip, issuer) ->
+           match SM.find_opt cusip m with
+           | Some i when i <> issuer ->
+             invalid_arg
+               (Printf.sprintf
+                  "Thirteenf_reconcile.run: CUSIP %s is mapped to two issuers"
+                  cusip)
+           | _ -> SM.add cusip issuer m)
+        SM.empty
+        input.issuers
+    in
+    fun cusip _ -> SM.find_opt cusip m
+  | Some dated ->
+    if input.issuers <> []
+    then invalid_arg "Thirteenf_reconcile.run: both dated and undated issuers";
+    let m =
+      List.fold_left
+        (fun m d ->
+           SM.update d.d_cusip (fun l -> Some (d :: Option.value l ~default:[])) m)
+        SM.empty
+        dated
+      |> SM.map (fun l ->
+        let l = List.sort (fun a b -> compare b.d_known_at a.d_known_at) l in
+        ignore
+          (List.fold_left
+             (fun prev d ->
+                (match prev with
+                 | Some p when p.d_known_at = d.d_known_at && p.d_issuer <> d.d_issuer ->
+                   invalid_arg
+                     (Printf.sprintf
+                        "Thirteenf_reconcile.run: CUSIP %s is mapped to two issuers at \
+                         one time"
+                        d.d_cusip)
+                 | _ -> ());
+                Some d)
+             None
+             l);
+        l)
+    in
+    fun cusip (s : T.submission) ->
+      Option.bind (SM.find_opt cusip m) (fun l ->
+        Option.map
+          (fun d -> d.d_issuer)
+          (List.find_opt (fun d -> d.d_known_at <= s.availability.lo) l))
+;;
+
+let run ?dated_issuers (input : input) c =
   let pe =
     match day_number input.period_end with
     | Some d -> d
     | None -> invalid_arg ("Thirteenf_reconcile.run: period end " ^ input.period_end)
   in
   validate input pe;
-  let issuer_of =
-    List.fold_left (fun m (cusip, issuer) -> SM.add cusip issuer m) SM.empty input.issuers
-  in
+  let issuer_of = issuer_lookup input dated_issuers in
   let results = List.map (fun (m : manager) -> screen_manager c m) input.managers in
   let excluded =
     List.map
@@ -1106,7 +1175,7 @@ let run (input : input) c =
   let used = List.concat_map (fun s -> List.map (fun x -> s.cur, x) s.dirs) screened in
   let keep dir = not (dir = P.Unchanged && c.below_threshold = Omitted) in
   let disclosure cur cusip direction =
-    { P.sub = cur; cusip; issuer = SM.find_opt cusip issuer_of; direction }
+    { P.sub = cur; cusip; issuer = issuer_of cusip cur; direction }
   in
   let adjusted_ds =
     List.filter_map
@@ -1179,6 +1248,7 @@ let run (input : input) c =
     }
   in
   { convention = c
+  ; issuer_mapping = (if dated_issuers = None then Undated_issuers else Dated_issuers)
   ; changed = None
   ; departs = departures c
   ; screen
@@ -1193,6 +1263,7 @@ let run (input : input) c =
            raw_ds)
   ; report
   ; events = built.events
+  ; arms = [ "adjusted_breadth", preds_a; "raw_breadth", preds_b ]
   ; scores =
       List.map
         (fun (s : P.stratum) ->
@@ -1389,16 +1460,16 @@ let path base target =
 
 let code_of key c = List.assoc key (codes c)
 
-let waterfall input = function
+let waterfall ?dated_issuers input = function
   | [] -> invalid_arg "Thirteenf_reconcile.waterfall: no conventions"
   | first :: rest ->
-    let s0 = run input first in
+    let s0 = run ?dated_issuers input first in
     let _, steps =
       List.fold_left
         (fun (prev, acc) c ->
            match differing prev c with
            | [ key ] ->
-             let s = run input c in
+             let s = run ?dated_issuers input c in
              c, { s with changed = Some (key, code_of key prev, code_of key c) } :: acc
            | _ ->
              invalid_arg
@@ -1518,6 +1589,7 @@ let step_to_json ?published s =
   let sc = s.screen in
   `Assoc
     ([ "convention", convention_json s.convention
+     ; "issuer_mapping", `String (issuer_mapping_code s.issuer_mapping)
      ; ( "changed"
        , match s.changed with
          | None -> `Null
