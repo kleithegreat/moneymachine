@@ -23,4 +23,11 @@
 (test
  (name f3_lab_test)
  (modules f3_lab_test)
- (libraries f3_diagnostics f3_lab f3_market f3_observe f3_reset f3_select yojson))
+ (libraries
+  f3_diagnostics
+  f3_lab
+  f3_market
+  f3_observe
+  f3_reset
+  f3_select
+  yojson))

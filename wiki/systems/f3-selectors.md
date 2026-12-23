@@ -122,5 +122,6 @@ Start with `F3_issuer.dx_evidence` on one Direxion file per fund: it prints the 
 
 - Net assets are a float product of shares and NAV, whose rounding the `F3_guard` bound does not include. It is about 1e-16 relative and matters only for exact ties.
 - A fund with no ETF trades counts as zero flow; only a feed with no trades at all holds the session.
+- An ETF trade reported after 15:25 counts in the late flow even if it happened earlier, because each observation uses what was known at its own time.
 - Late flows enter as `dF`. The code sets `dM` and `dK` to zero because no public source shows them.
 - Synthetic sessions are independent apart from fund books, so the tables say nothing about dependence between real sessions.
