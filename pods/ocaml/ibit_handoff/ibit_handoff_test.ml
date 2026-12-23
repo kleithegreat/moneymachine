@@ -310,7 +310,17 @@ let test_run () =
      check
        "report carries the manifest digest"
        (path o.report [ "manifest"; "digest" ] = `String (Mf.digest m));
-     check "manifest parses back" (Result.is_ok (Mf.parse (Mf.render m)))
+     check "manifest parses back" (Result.is_ok (Mf.parse (Mf.render m)));
+     (* The frozen design reads back from the manifest alone, HOLD reasons included. *)
+     (match Ibit_design.of_manifest m with
+      | Error l -> check ("design reads back: " ^ String.concat "; " l) false
+      | Ok f ->
+        check "design has the admission" (List.length f.s = 1 && f.sells = []);
+        check
+          "design carries the HOLD reasons"
+          (List.map fst f.holds = List.map Hd.hold_name (holds o));
+        check "design is not the registered inventory" (Result.is_error f.inventory);
+        check "default pool step recorded" (f.pool_options = Ibit_design.default_pool))
    | None -> ());
   (* Determinism: twice, and with the files listed in another order. *)
   let again = get (Hd.run options (source_of ~files:List.rev base)) in
@@ -331,6 +341,21 @@ let test_run () =
        | Error ks -> List.mem Mf.Config ks
        | Ok () -> false)
   | _ -> check "manifests present" false
+;;
+
+let test_pool_option () =
+  let step n = { Ibit_design.default_pool with step_ms = n } in
+  (match (get (Hd.run ~pool:(step 5_000) options (source_of base))).manifest with
+   | Some m ->
+     check
+       "pool step recorded"
+       (match Ibit_design.of_manifest m with
+        | Ok f -> f.pool_options = step 5_000
+        | Error _ -> false)
+   | None -> check "manifest present" false);
+  match Hd.run ~pool:(step 1_500) options (source_of base) with
+  | Error (Hd.Bad_options _) -> check "fractional pool step refused" true
+  | _ -> check "fractional pool step refused" false
 ;;
 
 let test_witness_holds () =
@@ -486,6 +511,7 @@ let () =
   test_legs ();
   test_option_files ();
   test_run ();
+  test_pool_option ();
   test_witness_holds ();
   test_errors ();
   test_fs ();

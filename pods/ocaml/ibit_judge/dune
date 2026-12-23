@@ -1,0 +1,58 @@
+; Target join and verdict of the historical IBIT run, from its frozen manifest alone; see
+; ibit_judge.mli.
+
+(library
+ (name ibit_quote_file)
+ (modules ibit_quote_file)
+ (libraries yojson digestif hl_flow_shock ibit_cost ibit_quotes))
+
+(library
+ (name ibit_judge)
+ (modules ibit_judge)
+ (libraries
+  yojson
+  digestif
+  zarith
+  hl_flow_shock
+  ibit_admit
+  ibit_support
+  ibit_infer
+  ibit_manifest
+  ibit_cost
+  ibit_quotes
+  ibit_quote_file
+  ibit_design
+  ibit_verdict))
+
+(executable
+ (name ibit_judge_main)
+ (public_name ibit_judge)
+ (modules ibit_judge_main)
+ (libraries
+  ibit_judge
+  ibit_quote_file
+  ibit_quotes
+  ibit_cost
+  ibit_manifest
+  ibit_verdict
+  zarith
+  yojson))
+
+(test
+ (name ibit_judge_test)
+ (modules ibit_judge_test)
+ (libraries
+  unix
+  ibit_judge
+  ibit_quote_file
+  ibit_quotes
+  ibit_cost
+  ibit_design
+  ibit_design_fixture
+  ibit_infer
+  ibit_manifest
+  ibit_verdict
+  ibit_admit
+  hl_flow_shock
+  zarith
+  yojson))

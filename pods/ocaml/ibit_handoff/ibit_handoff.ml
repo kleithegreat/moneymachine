@@ -445,6 +445,7 @@ type session_out =
   ; b0_points : M.point list
   ; b1_points : M.point list
   ; matched : M.report option
+  ; design : Ibit_design.part option
   }
 
 (* ---- JSON ---- *)
@@ -491,8 +492,13 @@ let check_options o src =
   if errs = [] then Ok () else Error (Bad_options errs)
 ;;
 
-let run o src =
+let run ?(pool = Ibit_design.default_pool) o src =
   let* () = check_options o src in
+  let* () =
+    if pool.step_ms > 0 && pool.step_ms mod 1_000 = 0
+    then Ok ()
+    else Error (Bad_options [ "pool step is not a positive multiple of 1000 ms" ])
+  in
   let cfg = { R.h1_config with lag_ms = o.lag_ms } in
   let shadow_cfg = { R.shadow_config with lag_ms = o.lag_ms } in
   let files = List.sort file_order src.files in
@@ -615,13 +621,15 @@ let run o src =
     let measurement = Option.map (R.slow_measurement ~config:cfg rep) admit in
     (* Shadow cohort: Ibit_match's selection over the shadow trace's checked triggers
        must retain exactly the checks the replay's shadow trace retained. *)
+    let shadow_e_b1 = Hashtbl.create 256 in
     let shadow_in =
       List.concat_map (fun (d : R.day) -> d.shadow) rep.days
       |> List.filter_map (fun (tr : R.trigger) ->
         match tr.check with
         | Some c when c.d > tr.u -> Some (tr, c)
         | _ -> None)
-      |> List.mapi (fun sid (tr, c) ->
+      |> List.mapi (fun sid (tr, (c : R.check)) ->
+        Hashtbl.replace shadow_e_b1 sid c.e_b1;
         structural_of shadow_cfg rep ~shadow:true ~sid tr c)
     in
     let shadow =
@@ -658,6 +666,12 @@ let run o src =
         Some (structural_of cfg rep ~shadow:false ~sid:ad.conf.cid tr c)
       | _ -> None
     in
+    let s_check sid =
+      match Hashtbl.find_opt signals sid with
+      | Some ({ trace = { check = Some c; _ }; _ } as sg) ->
+        Some (c.e_b1, S.strict_j (R.check_times sg))
+      | _ -> None
+    in
     let sessions =
       match universe, admit with
       | Some u, Some ar ->
@@ -687,6 +701,7 @@ let run o src =
                ; b0_points = []
                ; b1_points = []
                ; matched = None
+               ; design = None
                }
              in
              match M.tape ~lo ~hi ticks with
@@ -709,12 +724,29 @@ let run o src =
                       hold (Session_error (day, M.match_error_name e));
                       None
                   in
+                  let design =
+                    Option.bind matched (fun mr ->
+                      match
+                        Ibit_design.session
+                          pool
+                          tp
+                          ~s_check
+                          ~r_e_b1:(Hashtbl.find_opt shadow_e_b1)
+                          ~r:r_checks
+                          mr
+                      with
+                      | Ok part -> Some part
+                      | Error e ->
+                        hold (Session_error (day, "design: " ^ e));
+                        None)
+                  in
                   { day
                   ; b0_tally = Some t0
                   ; b1_tally = Some t1
                   ; b0_points = b0
                   ; b1_points = b1
                   ; matched
+                  ; design
                   }
                 | Error (M.Tape_short { day = d }), _
                 | _, Error (M.Tape_short { day = d }) ->
@@ -1005,6 +1037,20 @@ let run o src =
              ; ic e.slow_dates
              ])
           sr.endpoints
+    in
+    (* What the target join needs, frozen with the run: control vectors, placebo pools,
+       sell admissions, design diagnostics and the source stage itself. *)
+    let sells =
+      Option.bind universe (fun u ->
+        Result.to_option (Ibit_design.admit_sells u (R.confirmations rep)))
+    in
+    let design_rows =
+      design_rows
+      @ Ibit_design.rows
+          pool
+          ~holds:(List.rev_map (fun h -> hold_name h, hold_detail h) !holds)
+          ~sells
+          (List.filter_map (fun s -> s.design) sessions)
     in
     let manifest =
       match
