@@ -1143,7 +1143,22 @@ let placebos_json m =
 
 let judged_tier (d : V.decision) t = not (List.mem t d.not_judged)
 
-let report ~clock ~frozen_digest ~manifest (g : gate) measured (d : V.decision) =
+(* Costs are the operator's statement at judgment, not part of the frozen manifest. *)
+let costs_json additions =
+  `Assoc
+    [ "slippage_bps", jf (fq Ibit_cost.slippage_bp)
+    ; "regulatory_bps", jf (fq Ibit_cost.regulatory_bp)
+    ; ( "additions"
+      , `List
+          (List.map
+             (fun (a : Ibit_cost.addition) ->
+                `Assoc [ "label", jstr a.label; "bps", jstr (Q.to_string a.bp) ])
+             additions) )
+    ]
+;;
+
+let report ~clock ~additions ~frozen_digest ~manifest (g : gate) measured (d : V.decision)
+  =
   let requested = Option.is_some measured in
   let when_judged tier f =
     match measured with
@@ -1180,6 +1195,7 @@ let report ~clock ~frozen_digest ~manifest (g : gate) measured (d : V.decision) 
     ; "manifest", jstr (Mf.digest manifest)
     ; "frozen_digest", jstr frozen_digest
     ; "clock", jstr (Q_.clock_name clock)
+    ; "costs", costs_json additions
     ; "targets_requested", `Bool requested
     ; "target", target
     ; "verdict", jstr (V.verdict_name d.verdict)
@@ -1275,6 +1291,7 @@ let run
   let decision = V.decide evidence in
   { decision
   ; targets_requested = Option.is_some measured
-  ; report = report ~clock ~frozen_digest ~manifest g measured decision
+  ; report =
+      report ~clock ~additions:att.additions ~frozen_digest ~manifest g measured decision
   }
 ;;

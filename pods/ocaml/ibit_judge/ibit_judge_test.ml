@@ -101,6 +101,20 @@ let test_gate () =
   held
     "edited manifest"
     (run (F.edit m Mf.Matches (fun rows -> List.tl (List.rev rows))) never);
+  (* Two judgments under different costs must not read alike. *)
+  let costs additions =
+    member "costs" (run ~att:{ J.rights_resolved = false; additions } m never)
+  in
+  check
+    "the report names the extra costs applied"
+    (costs [ { Ibit_cost.label = "venue"; bp = Q.of_string "0.3" } ]
+     = `Assoc
+         [ "slippage_bps", `Float 4.
+         ; "regulatory_bps", `Float 0.24
+         ; ( "additions"
+           , `List [ `Assoc [ "label", `String "venue"; "bps", `String "3/10" ] ] )
+         ]
+     && costs [] <> `Null);
   check
     "pre_target clears the good manifest"
     (Result.is_ok (J.pre_target att ~frozen_digest:(Mf.digest m) m))
@@ -214,7 +228,24 @@ let test_worlds () =
                | _ -> 8.)
          })
   in
-  check "momentum explains it: killed" (is_kill r && blocks r "s_minus_b0");
+  check
+    "momentum explains it: killed, and only by B0"
+    (is_kill r && blocks r "s_minus_b0" && not (blocks r "s_minus_b1"));
+  let r =
+    quick
+      m
+      (world
+         { positive with
+           bp =
+             (function
+               | `S -> 40.
+               | `B1 -> 45.
+               | _ -> 8.)
+         })
+  in
+  check
+    "raw flow explains it: killed, and only by B1"
+    (is_kill r && blocks r "s_minus_b1" && not (blocks r "s_minus_b0"));
   let r =
     quick
       m
@@ -242,6 +273,32 @@ let test_worlds () =
          { positive with drop = (fun d t -> d = d0 && t > exit - 9_000 && t <= exit) })
   in
   check "one open exit holds" (is_hold r && blocks r "open_exits");
+  (* §6.6A: a cell in which a policy stands aside, or misses its entry, earns zero and
+     still counts. With no B0 admission at all S minus B0 is S's own opportunity return,
+     and one missed S entry among 274 scales that by 273/274. *)
+  let idle =
+    F.edit m Mf.Policies (List.filter (fun row -> List.hd row <> "b0_admitted"))
+  in
+  let entry = F.am_s d0 + 2_000 in
+  let r =
+    quick
+      idle
+      (world
+         { positive with drop = (fun d t -> d = d0 && t > entry - 9_000 && t <= entry) })
+  in
+  let value name =
+    match List.find_opt (fun (f : V.finding) -> f.name = name) r.decision.judged with
+    | None -> nan
+    | Some f ->
+      (match List.rev (String.split_on_char ' ' f.detail) with
+       | "bp" :: x :: _ -> Option.value ~default:nan (float_of_string_opt x)
+       | _ -> nan)
+  in
+  let opportunity = value "opportunity_net" in
+  check "abstentions earn zero" (value "policy_vs_b0" = opportunity);
+  check
+    "a missed entry earns zero"
+    (Float.abs (opportunity -. (value "net_s" *. 273. /. 274.)) < 1e-3);
   (* A quote dated on another day is refused with its session. *)
   let r =
     quick m (fun d -> if d = d0 then world positive (d + 1) else world positive d)

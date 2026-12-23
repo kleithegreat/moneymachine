@@ -1344,6 +1344,15 @@ let test_cli () =
   Sys.mkdir (dir / "events") 0o700;
   let events = [ "--events"; dir / "events" ] in
   let day_file = dir / "events" / "2026-06-01.jsonl" in
+  let supplied = normalize @ [ "--supplement"; dir / "supplement.json" ] @ events in
+  check
+    "a refused run leaves no events behind"
+    (sh (supplied @ [ "--dirty" ]) = 2 && not (Sys.file_exists day_file));
+  write (dir / "log.jsonl") (log ^ List.hd lines ^ "\n");
+  check
+    "nor does one whose record contradicts itself later"
+    (sh supplied = 1 && not (Sys.file_exists day_file));
+  write (dir / "log.jsonl") log;
   check
     "a held session writes no events"
     (sh (normalize @ events) = 3 && not (Sys.file_exists day_file));

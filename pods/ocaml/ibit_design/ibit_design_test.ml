@@ -212,6 +212,14 @@ let test_edits () =
   refused "support flag" d (set "event" 7 (fun _ -> "false"));
   refused "slow admissions" d (set "slow_measurement" 3 (bump 1));
   refused "rank" d (set "design_rank" 3 (bump (-1)));
+  (* The factorization is bound whole, so a control vector cannot change alone. *)
+  let ten c = Option.get (Mf.float_cell (10. *. float_of_string c)) in
+  refused "changed control value" d (set "x" 4 ten);
+  refused "changed leverage" d (set "pair" 4 ten);
+  refused "changed intercept weight" d (set "pair" 5 ten);
+  refused "changed condition number" d (set "design_rank" 4 ten);
+  refused "changed column scale" d (set "design_scales" 2 ten);
+  refused "singular values dropped" d (drop "design_singular_values");
   refused "stage without its holds" d (set "source_stage" 1 (fun _ -> "hold"));
   refused "stage dropped" d (drop "source_stage");
   refused "unknown row" d (fun rows -> rows @ [ [ "outcome"; "1" ] ]);

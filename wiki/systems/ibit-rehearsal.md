@@ -36,7 +36,7 @@ Noise is a deterministic SHA-256 draw, antithetic within each era so planted mea
 
 ## From exchange archives to a verdict
 
-`ibit_archive_rehearsal` starts from raw exchange records instead of a planted design. [`Ibit_market`](../../pods/ocaml/ibit_market/ibit_market.mli) invents a market: a Bitcoin price, small takers, large one-sided orders, a five-level book that sometimes stays thin afterwards, and an IBIT quote path. It knows nothing of triggers, controls or thresholds. Everything after that comes from the production modules: witness, replay, admission, matching, support, [freeze, join and judge](ibit-target-join.md). No threshold was changed.
+`ibit_archive_rehearsal` starts from raw exchange records instead of a planted design. [`Ibit_market`](../../pods/ocaml/ibit_market/ibit_market.mli) invents a market: a Bitcoin price, small takers, large one-sided orders, a five-level book that sometimes stays thin afterwards, and an IBIT quote path. Its code refers to no trigger, control or threshold, but its default sizes were chosen to be easy to detect: orders of $3.2M to $7M against the $3M trigger, a thin book at 0.2 to 0.65 of normal depth against the 0.80 rule, and an IBIT drift that starts 10 s after the order and lasts the 12-minute horizon. Everything after that comes from the production modules: witness, replay, admission, matching, support, [freeze, join and judge](ibit-target-join.md). No threshold was changed.
 
 One invented archive holds 212 UTC days (2.0 GB of text, 3.71 million lines, 2.12 million fill legs) and serves every quote world, because the effect of the large orders is planted only in IBIT. Its source stage gives 235 S events on 136 dates, 220 with both baselines and 137 with a replenished control. Expected verdicts were written before the first run. All 17 cases matched.
 
@@ -84,7 +84,7 @@ The run takes about a minute; the two scenarios that reach the inference tier (p
 
 ## Limits
 
-- In the 14 planted cases, the support measurement (triggers, timely share, J share) is planted from the design rather than measured from a replay, and only `source_hold` runs the real source stage. Their policy comparison averages only the session blocks where both strategies traded. `Ibit_judge` counts all 274, with zero for standing aside, as parent §6.6 asks.
-- The archive rehearsal's market is the author's invention. No parameter is fitted to any data, and it uses one seed.
+- In the 14 planted cases, the support measurement (triggers, timely share, J share) is planted from the design rather than measured from a replay, and only `source_hold` runs the real source stage.
+- The archive rehearsal's market is the author's invention. No parameter is fitted to any data, and it uses one seed. It says nothing about events near a threshold or about power.
 - Coverage uses every arm × comparison × latency × era cell, as `Ibit_infer.coverage_gate` does today; see the open question on PR 31.
 - The rehearsal demonstrates machinery and precedence only. A desktop run on real data uses the registered pipeline, not this executable.

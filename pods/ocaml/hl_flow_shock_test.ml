@@ -2323,6 +2323,41 @@ let () =
      && exclusion_name Overlap = "overlap")
 ;;
 
+(* Conflicts keep their order in {!replay_check}, and recording one does not copy the
+   ones before it: twice as many allocate about twice as much, not four times. *)
+let () =
+  let t0 = 1_780_000_000_000 in
+  let trade i px =
+    { coin = "BTC"
+    ; px
+    ; sz = 0.01
+    ; aggressor = Buy
+    ; event_ms = t0 + (i * 1000)
+    ; receipt_ms = Some (t0 + (i * 1000) + 40)
+    ; tid = i
+    ; tsource = Archive_fills
+    }
+  in
+  let run n =
+    let d = detector p2 in
+    let before = Gc.allocated_bytes () in
+    for i = 1 to n do
+      ignore (step d (Trade (trade i 100_000.)));
+      ignore (step d (Trade (trade i 100_001.)))
+    done;
+    ignore (finish d);
+    let used = Gc.allocated_bytes () -. before in
+    match replay_check (new_tally ()) (dtally d) with
+    | Ok () -> [], used
+    | Error cs -> List.map (fun c -> c.key.ktid) cs, used
+  in
+  let ids, small = run 3_000 in
+  check "conflicts are listed oldest first" (ids = List.init 3_000 (fun i -> i + 1));
+  let ids, large = run 6_000 in
+  check "every conflict is listed once" (List.length ids = 6_000);
+  check "recording conflicts allocates linearly" (large < 3. *. small)
+;;
+
 let () =
   if !failures > 0
   then (
