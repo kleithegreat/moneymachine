@@ -49,7 +49,7 @@ The parts of one tar cut by `split` are joined by commas. If each part is a comp
 
 Both forms give the same `report.json` and `manifest.txt` for the same lines.
 
-Use a dedicated, empty `--out` directory outside the repository. The tool clears its previous outputs there before scanning. The optional flags are:
+Use a dedicated, empty `--out` directory outside the repository. Once every check of the command, the directories and the inputs has passed, the tool removes its own previous outputs there. The optional flags are:
 
 | Flag | Meaning |
 |---|---|
@@ -71,7 +71,7 @@ Use a dedicated, empty `--out` directory outside the repository. The tool clears
 |---|---|
 | 0 | `ready_for_target_join`; all three outputs written |
 | 3 | HOLD; all three written, one `hold KIND: DETAIL` line per reason on stdout |
-| 2 | Bad arguments, option files, layout or options, an archive refused when opened, or a checkpoint that is missing, damaged, locked or another run's; nothing written |
+| 2 | Bad arguments, option files, layout or options, an archive refused when opened, or a checkpoint that is missing, damaged, locked or another run's, or a directory that holds [something else](#files-it-will-not-touch); nothing written, changed or deleted |
 | 1 | The run could not finish (a boundary error, a truncated or corrupt object, or an input that changed between reads); no output written, and progress in `--work` is kept |
 
 ## Inputs
@@ -105,7 +105,7 @@ A tar is refused as a whole, before any object is read, for: an unsafe name (abs
 
 Hour files are cut by the node's clock, which runs about a third of a second behind block time. So the file for 2026-04-03 hour 0 [opens with blocks stamped 2026-04-02](../../audit/reviews/2026-11-16-argon-cli-kernel-v2-v22.md), and the witness refuses a leg dated outside the archival interval. **As registered, the full archive is therefore a HOLD** (`witness_outside_archive`), if those blocks hold BTC fills.
 
-`--leading-legs exclude` is the alternative, and it waits for a decision. It leaves out legs dated 2026-04-02 in that one file and nothing else, and records the choice and the count in the manifest and the report. The default stays `refuse`.
+`--leading-legs exclude` is the alternative, and it waits for a decision. It leaves out fills dated 2026-04-02 in that one file and nothing else: from the witness, and from the replay before any identity table, flow window or session tape sees them, so a tid used again on April 3 is no conflict and an April 2 burst raises no signal. A block that mixes both dates loses only its April 2 fills. The file is still hashed whole, kept legs keep their recorded positions, and the choice and the leg count go into the manifest and the report. A malformed or protected line, or a malformed April 2 leg, still holds the run, and a fill received before midnight still stops it. The default stays `refuse`.
 
 ### Decompressed tree
 
@@ -152,8 +152,8 @@ The three option files ignore blank lines and lines starting with `#`:
 | `files` | Fill and book file counts and total bytes |
 | `inventory` | Complete fill and book days; sessions, fast, slow and weeks; `registered`; dropped candidates with their reasons |
 | `witness_rejected_lines` | Refused lines by reason |
-| `witness` | Legs, matches, buys, sells, dates, eras, explained retransmissions, other actions, tid reuse, order pairs across blocks, discrepancies by kind, verdict |
-| `replay` | Days, signals, records never known, records crossing midnight, peak buffer, ingest tally, validity issues, pending-trigger fates for both traces |
+| `witness` | Legs, matches, buys, sells, dates, eras, explained retransmissions and, of those, order pairs under another trade key; taker copies filed late; other actions, tid reuse, order pairs across blocks, discrepancies by kind, verdict |
+| `replay` | Days, signals, records never known, records crossing midnight, documented copies filed late, peak buffer, ingest tally, validity issues, pending-trigger fates for both traces |
 | `admissions` | Confirmations, buys in the mask, admitted, removed by the cap, zero-event sessions, overlaps, refusals by kind |
 | `slow_quality` | Accepted slow triggers, timely fresh checks, slow admissions, admissions meeting J |
 | `shadow` | Retained S and R checks, drops by reason, and `disagreement` between the two shadow implementations |
@@ -194,6 +194,14 @@ The HOLD kinds are:
 
 Freeze this manifest before any target join. The join must call `Ibit_manifest.verify` against it, which names any section that changed.
 
+## Retransmissions
+
+H-1 counts a documented retransmission once, at its earliest known time, and holds on an unexplained one. The witness compares all copies in the archive. The replay's identity tables span two file dates, so on their own they would take a copy filed two or more dates later for new flow.
+
+- **Documented** (`--documented` names its block): the replay remembers the block's trades for the whole run and counts them once, at the earliest known time, in signals and in session tapes. `replay.late_copies` counts the late ones.
+- **Undocumented:** the witness holds. If the copy is also late, the replay is marked `replay_invalid` with `late_copies witness=N replay=M`.
+- **Documented, but under another trade key:** the witness recognises a repeat by its two order IDs even when the tid or time differs. The replay knows trades only by coin, time and tid and would count both, so the run is `replay_invalid` with `documented_order_pair_repeats=N`. H-1 doesn't say how the replay should match such a pair, so this stays a HOLD.
+
 ## Resources
 
 Measured on synthetic archives on a four-core cloud machine. The real archive has **not** been run.
@@ -223,13 +231,21 @@ A checkpoint belongs to one run. It is bound to the executable's hash, `--rev`, 
 
 To recover an interrupted run:
 
-1. **Check that it has stopped.** `--work` is locked while a run uses it, and a second run is refused. Do not start one to find out: without `--resume` it clears `--out` before it reaches the lock.
+1. **Check that it has stopped.** `--work` is locked while a run uses it, and a second run is refused without touching either directory.
 2. **Repeat the same command with `--resume`.** Same checkout, same build, same inputs, same flags. It prints where it continues. The outputs are the same bytes as those of an uninterrupted run.
 3. **If it is refused as another run's,** either restore the value it names or accept starting over with `--restart`, which deletes that checkpoint and its spill files and nothing else. Never edit or copy a checkpoint between runs.
-4. **If it is refused as damaged,** use `--restart`. A run killed before its first save also needs `--restart`.
+4. **If it is refused as damaged,** use `--restart`. A run killed before its first save has nothing to resume: repeat the command without `--resume`.
 5. **Exit 1 with "progress is kept"** means an input was unreadable, corrupt or changed. Restore the input, check it against `SHA256SUMS`, then `--resume`.
+6. **If it is refused for files that are not this tool's,** move them out of `--work` yourself, then repeat the command. The tool never deletes them.
 
-When a run finishes, the outputs are in place first (`report.json` last) and the checkpoint is deleted after them. If a run dies between the two, the outputs are complete: `--resume` either rebuilds the same bytes or says there is nothing to resume and leaves them alone.
+When a run finishes, each output is written and synced under a temporary name, renamed, and its directory synced, `report.json` after the other two. Only then are the checkpoint and spill files deleted, so a power loss leaves either the outputs or the means to rebuild them. If a run dies between the two, `--resume` either rebuilds the same bytes or says there is nothing to resume and leaves the outputs alone.
+
+### Files it will not touch
+
+- **Work directory:** it must be empty, or have been this tool's. Its `lock` file carries an ownership line with a random token, and every spill file carries that token in its name. Anything else there, and any link, refuses every mode, `--restart` included.
+- **Output directory:** it may hold other files. While a run is active it keeps a locked `.ibit-handoff-TOKEN/` there for temporary outputs and, without `--work`, for spill files. A second run into the same directory is refused. The next accepted run removes what a killed one left, unless it holds a foreign file.
+- **Output names:** a `report.json`, `manifest.txt` or `source.json` that this tool didn't write, or that is a link or an input, refuses the run.
+- **Overlap:** `--out` can't be `--work` or lie inside it, and neither may lie inside `--root`, under any name.
 
 Without `--work`, an interrupted run leaves no output and starts again from the beginning.
 

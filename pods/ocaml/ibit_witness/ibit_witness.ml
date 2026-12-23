@@ -180,6 +180,8 @@ type report =
   ; fast : int
   ; slow : int
   ; explained_retransmissions : int
+  ; explained_order_pairs : int
+  ; late_taker_copies : int
   ; other_actions : (string * int) list
   ; tid_reuse : (string * string) list
   ; order_pairs_across_blocks : int
@@ -259,6 +261,28 @@ let structural_fault leg =
 
 let compare_source a b =
   compare (a.date, a.hour, a.line, a.pos) (b.date, b.hour, b.line, b.pos)
+;;
+
+let filed_day s =
+  match int_of_string_opt s.date with
+  | Some n -> days_of_civil (n / 10_000) (n / 100 mod 100) (n mod 100)
+  | None -> 0
+;;
+
+let files_apart = 2
+
+(* Copies, in source order, filed [files_apart] or more dates after the one before. *)
+let count_late copies =
+  let rec go n = function
+    | a :: (b :: _ as rest) ->
+      go
+        (if filed_day b.leg.source - filed_day a.leg.source >= files_apart
+         then n + 1
+         else n)
+        rest
+    | _ -> n
+  in
+  go 0 (List.sort (fun a b -> compare_source a.leg.source b.leg.source) copies)
 ;;
 
 let same_line a b = a.date = b.date && a.hour = b.hour && a.line = b.line
@@ -455,6 +479,8 @@ let run config legs =
       |> List.sort (fun (a, _, _) (b, _, _) -> compare_source a b)
     in
     let explained = ref 0 in
+    let explained_pairs = ref 0 in
+    let late = ref 0 in
     let ds = ref [] in
     let add d = ds := d :: !ds in
     let paired =
@@ -464,6 +490,7 @@ let run config legs =
            let t, dt, et = reduce_role config key true takers in
            let m, dm, em = reduce_role config key false makers in
            List.iter add (dt @ dm);
+           late := !late + count_late takers;
            explained := !explained + et + em;
            let conflicted = (takers <> [] && t = None) || (makers <> [] && m = None) in
            match t, m with
@@ -527,7 +554,9 @@ let run config legs =
                    with
                    | Some r ->
                      if List.mem (block q) config.documented
-                     then incr explained
+                     then (
+                       incr explained;
+                       incr explained_pairs)
                      else add (Repeated_order_pair { kept = r.pkey; repeat = q.pkey });
                      Hashtbl.replace dropped q.pkey ();
                      kept
@@ -619,6 +648,8 @@ let run config legs =
       ; fast
       ; slow
       ; explained_retransmissions = !explained
+      ; explained_order_pairs = !explained_pairs
+      ; late_taker_copies = !late
       ; other_actions =
           Hashtbl.fold (fun a n acc -> (a, n) :: acc) others [] |> List.sort compare
       ; tid_reuse

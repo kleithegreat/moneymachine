@@ -24,6 +24,55 @@ type form =
   | Tree of Fs.scan
   | Archive of Ibit_archive.t
 
+(* Nothing is written or deleted until every directory has been checked: no two of them
+   may be one place under two names, nothing of ours may land among the inputs, and no
+   output may replace a file this tool did not write. *)
+let check_places ~out ~work ~root ~inputs =
+  let real p =
+    try Unix.realpath p with
+    | Unix.Unix_error (e, _, _) -> fail 2 (p ^ ": " ^ Unix.error_message e)
+  in
+  let within a b =
+    (* [a] is [b] or lies inside it *)
+    let a = real a
+    and b = real b in
+    a = b || String.starts_with ~prefix:(if b = "/" then b else b ^ "/") a
+  in
+  if work <> ""
+  then (
+    if real work = real out then fail 2 "--work and --out are the same directory";
+    if within out work then fail 2 "--out lies inside --work");
+  if root <> "" && Fs.is_dir root
+  then
+    List.iter
+      (fun (flag, d) ->
+         if d <> "" && within d root then fail 2 (flag ^ " lies inside --root"))
+      [ "--out", out; "--work", work ];
+  let id p =
+    match Unix.stat p with
+    | st -> Some (st.st_dev, st.st_ino)
+    | exception Unix.Unix_error _ -> None
+  in
+  List.iter
+    (fun input ->
+       List.iter
+         (fun n ->
+            let o = Filename.concat out n in
+            if input <> "" && id input <> None && id input = id o
+            then fail 2 (Printf.sprintf "%s would replace the input %s" o input))
+         Fs.outputs)
+    inputs;
+  match Fs.occupied ~dir:out with
+  | [] -> ()
+  | l ->
+    fail
+      2
+      (Printf.sprintf
+         "%s holds files that are not this tool's: %s"
+         out
+         (String.concat ", " l))
+;;
+
 let command ~on_event argv =
   let root = ref "" in
   let tars = ref [] in
@@ -110,6 +159,14 @@ let command ~on_event argv =
   bad (!spill < 1) "--spill must be at least 1";
   bad (!fan_in < 2) "--fan-in must be at least 2";
   bad (!work <> "" && !work = !out) "--work and --out must differ";
+  if not (Fs.is_dir !out) then fail 2 ("--out is not a directory: " ^ !out);
+  if !work <> "" && not (Fs.is_dir !work)
+  then fail 2 ("--work is not a directory: " ^ !work);
+  check_places
+    ~out:!out
+    ~work:!work
+    ~root:!root
+    ~inputs:([ !sessions; !documented; !reuse; !sums ] @ List.concat !tars);
   let read_text path =
     try Fs.read_file path with
     | Sys_error e -> fail 2 e
@@ -126,12 +183,6 @@ let command ~on_event argv =
   let candidates, sessions_id = read_opt Hd.parse_sessions !sessions in
   let documented, documented_id = read_opt Hd.parse_documented !documented in
   let reuse, reuse_id = read_opt Hd.parse_reuse !reuse in
-  if not (Fs.is_dir !out) then fail 2 ("--out is not a directory: " ^ !out);
-  if !work <> "" && not (Fs.is_dir !work)
-  then fail 2 ("--work is not a directory: " ^ !work);
-  (* A refused --resume must not cost the outputs of a run killed while it was deleting
-     its checkpoint: those are complete. *)
-  if not !resume then Fs.clear ~dir:!out;
   let refused code r = fail code (Ibit_source.refusal_name r) in
   let form =
     if !root <> ""
@@ -199,6 +250,22 @@ let command ~on_event argv =
     ; "fan-in", string_of_int !fan_in
     ]
   in
+  let pool = { Ibit_design.default_pool with step_ms = !pool_step } in
+  (match Hd.check ~pool options source with
+   | Ok () -> ()
+   | Error e -> fail 2 (Hd.error_name e));
+  (* The run's own directory under --out: a lock on --out, the outputs while they are being
+     written and, without --work, the spill files. *)
+  let own =
+    match Ck.reserve ~on_event !out with
+    | Ok t -> t
+    | Error Ck.Locked -> fail 2 (!out ^ ": another run is using it")
+    | Error r -> fail 2 (!out ^ ": " ^ Ck.refusal_name r)
+  in
+  Fun.protect ~finally:(fun () ->
+    try Ck.release own with
+    | Sys_error _ | Unix.Unix_error _ -> ())
+  @@ fun () ->
   let refused_work r = fail 2 (!work ^ ": " ^ Ck.refusal_name r) in
   let checkpoint =
     if !work = ""
@@ -209,12 +276,7 @@ let command ~on_event argv =
       | Ok (c, payload) -> Some (c, payload)
       | Error r -> refused_work r)
     else (
-      if !restart
-      then (
-        match Ck.clear ~dir:!work with
-        | Ok () -> ()
-        | Error r -> refused_work r);
-      match Ck.start ~on_event ~dir:!work binding with
+      match Ck.start ~on_event ~replace:!restart ~dir:!work binding with
       | Ok c -> Some (c, "")
       | Error (Ck.Occupied _ as r) ->
         fail
@@ -225,28 +287,14 @@ let command ~on_event argv =
              (Ck.refusal_name r))
       | Error r -> refused_work r)
   in
-  if !resume then Fs.clear ~dir:!out;
-  (* Without --work the spill files live, and die, under --out. *)
-  let spool =
-    match checkpoint with
-    | Some (c, _) -> Ck.spool c
-    | None -> Filename.concat !out "spool"
+  let home = Option.fold ~none:own ~some:fst checkpoint in
+  let store =
+    Sp.Store.create
+      ~on_event
+      ~prefix:(Ck.file_prefix home)
+      ~durable:(checkpoint <> None)
+      (Ck.spool home)
   in
-  let drop_spool () =
-    if checkpoint = None && Fs.is_dir spool
-    then (
-      Array.iter
-        (fun n ->
-           if Filename.check_suffix n ".run" then Sys.remove (Filename.concat spool n))
-        (Sys.readdir spool);
-      Sys.rmdir spool)
-  in
-  (try
-     drop_spool ();
-     if checkpoint = None then Sys.mkdir spool 0o700
-   with
-   | Sys_error e -> fail 2 e);
-  let store = Sp.Store.create ~on_event ~durable:(checkpoint <> None) spool in
   let resume =
     match checkpoint with
     | None | Some (_, "") -> None
@@ -263,6 +311,9 @@ let command ~on_event argv =
        (Hd.progress_runs p);
      Sp.Store.sweep store ~keep:(Hd.progress_runs p);
      prerr_endline ("ibit_handoff: resuming, " ^ Hd.progress_note p));
+  (* Every refusal is behind us. *)
+  Ck.remove_leftovers own;
+  Fs.clear ~dir:!out;
   let save =
     Option.map
       (fun (c, _) p ->
@@ -284,19 +335,12 @@ let command ~on_event argv =
   in
   (* The run could not finish. Progress already saved stays for --resume. *)
   let stopped msg =
-    (try drop_spool () with
-     | Sys_error _ -> ());
     if checkpoint <> None
     then prerr_endline ("ibit_handoff: progress is kept in " ^ !work ^ " for --resume");
     fail 1 msg
   in
-  let pool = { Ibit_design.default_pool with step_ms = !pool_step } in
   match Hd.run_source ~plan ~pool options source with
-  | Error (Hd.Bad_options _ as e) ->
-    (match checkpoint with
-     | Some (c, "") -> Ck.finish c
-     | _ -> drop_spool ());
-    fail 2 (Hd.error_name e)
+  | Error (Hd.Bad_options _ as e) -> fail 2 (Hd.error_name e)
   | Error e -> stopped (Hd.error_name e)
   | exception Sys_error e -> stopped e
   | exception Unix.Unix_error (e, f, p) ->
@@ -304,10 +348,9 @@ let command ~on_event argv =
   | exception (Ibit_codec.Corrupt e | Ibit_codec.Truncated e) ->
     stopped ("spill file: " ^ e)
   | Ok o ->
-    on_event "outputs";
-    Fs.write ~volumes ~dir:!out o ~skipped;
+    (* Recovery state goes only once the outputs would survive a power loss. *)
+    Fs.write ~volumes ~on_event ~stage:(Ck.temporary own) ~dir:!out o ~skipped;
     Option.iter (fun (c, _) -> Ck.finish c) checkpoint;
-    drop_spool ();
     (match o.stage with
      | Hd.Ready_for_target_join ->
        print_endline "ready_for_target_join";

@@ -204,10 +204,10 @@ let get = function
   | Error e -> failwith (R.error_name e)
 ;;
 
-let batch ?reuse items = get (R.batch ?reuse (by_file items))
+let batch ?documented ?reuse items = get (R.batch ?documented ?reuse (by_file items))
 
-let stream ?reuse ?(rev = false) items =
-  let t = R.create ?reuse () in
+let stream ?documented ?reuse ?(rev = false) items =
+  let t = R.create ?documented ?reuse () in
   by_file items
   |> List.sort (fun ((a : R.file), _) ((b : R.file), _) ->
     let c = compare (a.date, a.hour) (b.date, b.hour) in
@@ -662,6 +662,112 @@ let () =
      three"
     (repeats [ string_of_int (e / 100), iso e ] = (0, 2)
      && List.fold_left (fun n (d : R.day) -> n + d.flow.trades) 0 r.days = 3)
+;;
+
+let () =
+  (* H-1: a documented retransmission counts once, at its earliest known time. With its
+     block listed the horizon no longer matters. *)
+  let e = at thu 13 0 0 in
+  let documented = [ string_of_int (e / 100), iso e ] in
+  let fate gap =
+    let u = et (thu + gap) 10 0 0 in
+    let items = with_copy ~first:(e, at ~ms:200 thu 13 0 0) ~copy_filed:u u in
+    let r = batch ~documented items in
+    ( List.length r.signals
+    , r.tally.dup_tid
+    , r.late_copies
+    , valid r && same r (stream ~documented items) )
+  in
+  check
+    "documented copy: gaps of 0, 1, 2 and 4 file dates all count once"
+    (List.map fate [ 0; 1; 2; 4 ]
+     = [ 0, 1, 0, true; 0, 1, 0, true; 0, 1, 1, true; 0, 1, 1, true ]);
+  let tid = 900_002 in
+  let sat1 = at sat 1 0 0 in
+  let r =
+    batch
+      ~documented
+      [ fill ~tid ~e ~r:(e + 100) (); fill ~filed:sat1 ~tid ~px:100_001 ~e ~r:sat1 () ]
+  in
+  check
+    "documented copy: another price two file dates later is a conflict"
+    (conflicts r > 0)
+;;
+
+let () =
+  (* Random copies filed up to six dates after the original, some received late, all
+     documented. Expected by definition: each fill once, at the least known time of any of
+     its copies. The session tape must rebuild every date from two dates of files. *)
+  let bad = ref 0
+  and late = ref 0 in
+  for seed = 1 to 150 do
+    let rand = Random.State.make [| seed |] in
+    let int n = Random.State.int rand n in
+    let fills =
+      List.init 12 (fun _ ->
+        let e = at (thu + int 3) (int 24) (int 60) (int 60) in
+        let tid = next_tid () in
+        let copies =
+          List.init
+            (1 + int 4)
+            (fun i ->
+               let filed = if i = 0 then e else e + (int 7 * day_ms) + int 3_600_000 in
+               let slow = if int 5 = 0 then int (3 * day_ms) else int 5_000 in
+               fill ~filed ~tid ~mil:(1 + int 40) ~e ~r:(filed + slow) ())
+        in
+        match copies with
+        | [] -> []
+        | first :: rest ->
+          (* One content for all copies. *)
+          first
+          :: List.map
+               (fun c -> { c with p = first.p; line = render c.e c.r first.p })
+               rest)
+    in
+    let items = List.concat fills in
+    let documented =
+      List.map (fun l -> string_of_int ((List.hd l).e / 100), iso (List.hd l).e) fills
+    in
+    let want =
+      List.map (fun l -> List.fold_left (fun m i -> min m (known i)) max_int l) fills
+      |> List.map date_of
+      |> List.sort compare
+    in
+    let r = stream ~documented items in
+    let got =
+      List.concat_map
+        (fun (d : R.day) -> List.init d.flow.trades (fun _ -> d.date))
+        r.days
+    in
+    late := !late + r.late_copies;
+    let tapes =
+      List.for_all
+        (fun (d : R.day) ->
+           let files =
+             List.filter
+               (fun ((f : R.file), _) -> f.date = d.date || f.date = d.date - 1)
+               (by_file items)
+           in
+           match
+             R.session_trades ~documented ~earlier:r.documented_trades ~date:d.date files
+           with
+           | Error _ -> false
+           | Ok (_, flow) ->
+             (* A first copy filed earlier still and received today is out of reach: the
+                hash then differs and the handoff holds. *)
+             flow = d.flow
+             || List.exists
+                  (fun i -> date_of (known i) = d.date && i.file.date < d.date - 1)
+                  items)
+        r.days
+    in
+    if not (valid r && List.sort compare got = want && tapes) then incr bad
+  done;
+  check
+    (Printf.sprintf
+       "150 random archives with documented copies (%d filed late): each fill counts once"
+       !late)
+    (!bad = 0 && !late > 500)
 ;;
 
 (* ---- 3. Exact boundaries, on the third of four days ---- *)
