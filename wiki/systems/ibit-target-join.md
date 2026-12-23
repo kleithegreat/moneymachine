@@ -48,7 +48,7 @@ DIGEST=$(jq -r .identity.manifest_digest "$FREEZE/freeze.json")   # record it, w
 | `j` | The slow-era quality flag of each S event (§3.3) |
 | `source_stage`, `source_hold`, `design_config` | Whether the run was ready, why not, and the conventions used |
 
-Reading a manifest back re-derives admissions, sell admissions, support, rank and the session list. Any row that disagrees is refused, so an edited file cannot be joined even with a matching digest.
+Reading a manifest back re-derives admissions, sell admissions, support, the session list and the design's factorization from the frozen control vectors, and refuses a row that disagrees. It cannot re-derive what needs the archive: the control values themselves, pool volatility bins, baseline admissions, fast-era `j` flags, slow-era trigger counts and `source_hold` rows. For those the only protection is the digest recorded before any target request: a file edited consistently, with its own new digest given as the frozen one, would be joined.
 
 **Session identities.** The registered sessions are now an exact list of 137 dates, built from H-1's own rule: weekdays from April 3 to October 31, less five closures, less the nine weekdays with a missing book hour. Before this, any 137 dates with the same 50/87/29 split passed.
 
