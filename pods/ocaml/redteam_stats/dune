@@ -8,7 +8,7 @@
 (executable
  (name rt_match_main)
  (modules rt_match_main)
- (libraries rt_match))
+ (libraries rt_match ibit_match ibit_infer hl_flow_shock))
 
 (library
  (name rt_null)

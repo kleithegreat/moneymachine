@@ -138,7 +138,7 @@ let test_receipt_ties () =
     (grid a <> grid b)
 ;;
 
-(* ---- 2. F3: a certificate does not say when its returns were known ---- *)
+(* ---- 2. F3: a certificate does not say when its returns end ---- *)
 
 module F = F3_input
 module S = F3_stress
@@ -185,9 +185,9 @@ let checked =
   | Error _ -> failwith "fixture roster refused"
 ;;
 
-(* A 15:25 decision knows [r_a] and nothing about 15:25-15:45. [r_late] is that later
-   return: here the caller passes it, and picks the winner after seeing it. The
-   contract's fields are all that says otherwise. *)
+(* Entry is after the 15:45 observation, so [r_late] should end there. Nothing in the leg
+   says where it ends: here it runs through 15:59, inside the holding period, and either
+   winner can be certified by passing the outcome. *)
 let test_f3_hindsight () =
   let certify r_x r_y =
     let up, down = if r_x > r_y then "TSLA", "COIN" else "COIN", "TSLA" in
@@ -214,7 +214,8 @@ let test_f3_hindsight () =
       c.S.notes
   in
   gap
-    "F3: hindsight late returns certify either order as executable [checked], unmarked"
+    "F3: a late return measured through the exit certifies either order as executable \
+     [checked], unmarked"
     (good a && good b && not (warned a || warned b))
 ;;
 
