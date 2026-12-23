@@ -1,0 +1,51 @@
+; The 2025 development reconciliation, end to end on extracts (thirteenf_develop.mli), and its shared loader.
+
+(library
+ (name thirteenf_data)
+ (modules thirteenf_data)
+ (libraries thirteenf thirteenf_relations digestif.c yojson))
+
+(library
+ (name thirteenf_develop)
+ (modules thirteenf_develop)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_pairs
+  thirteenf_reconcile
+  thirteenf_relations
+  yojson))
+
+(executable
+ (name mm13freconcile)
+ (public_name mm13freconcile)
+ (package mmingest)
+ (modules mm13freconcile)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_family
+  thirteenf_reconcile
+  thirteenf_relations
+  unix
+  yojson))
+
+(test
+ (name thirteenf_develop_test)
+ (modules thirteenf_develop_test)
+ (deps mm13freconcile.exe)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_extract
+  thirteenf_pairs
+  thirteenf_reconcile
+  thirteenf_relations
+  thirteenf_world
+  support
+  unix
+  yojson))

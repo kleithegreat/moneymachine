@@ -287,6 +287,7 @@ type issuer_mapping =
 
 type step =
   { convention : convention
+  ; screened : string list (** CIKs of the eligible managers, in input order *)
   ; issuer_mapping : issuer_mapping
   ; changed : (string * string * string) option
     (** [(key, from, to)] relative to the previous step; [None] for the first *)

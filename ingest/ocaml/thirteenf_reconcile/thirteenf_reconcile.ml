@@ -8,11 +8,12 @@ module SS = Set.Make (String)
 (* --- Exact naturals ------------------------------------------------------------------------------------ *)
 
 (* Share counts are exact decimals and ratios of them are compared with products that overflow 63-bit
-   integers, so a small natural-number type: little-endian base-10,000 digits, no high zeros, [] is zero. *)
+   integers, so a small natural-number type: little-endian base-10^9 digits, no high zeros, [] is zero.
+   A digit product plus carry stays below 2 x 10^18, inside 63 bits, and most share counts are one digit. *)
 module N = struct
   type t = int list
 
-  let base = 10_000
+  let base = 1_000_000_000
 
   let rec of_int n =
     if n < 0
@@ -76,12 +77,20 @@ module N = struct
     List.fold_left (fun acc _ -> mul_small acc 10) (of_int 1) (List.init k Fun.id)
   ;;
 
-  (* Decimal digits, most significant first. *)
+  (* Decimal digits, most significant first: nine at a time from the right. *)
   let of_digits s =
-    String.fold_left
-      (fun acc c -> add (mul_small acc 10) (of_int (Char.code c - Char.code '0')))
-      []
-      s
+    let rec go hi =
+      if hi <= 0
+      then []
+      else (
+        let lo = max 0 (hi - 9) in
+        let d = ref 0 in
+        for i = lo to hi - 1 do
+          d := (10 * !d) + Char.code s.[i] - Char.code '0'
+        done;
+        !d :: go lo)
+    in
+    norm (go (String.length s))
   ;;
 end
 
@@ -101,7 +110,7 @@ let qty_of_shares s =
   | _ -> invalid_arg ("Thirteenf_reconcile: shares " ^ s)
 ;;
 
-let rescale q s = N.mul q.mant (N.pow10 (s - q.scale))
+let rescale q s = if s = q.scale then q.mant else N.mul q.mant (N.pow10 (s - q.scale))
 
 let add_qty a b =
   let s = max a.scale b.scale in
@@ -585,6 +594,7 @@ type issuer_mapping =
 
 type step =
   { convention : convention
+  ; screened : string list
   ; issuer_mapping : issuer_mapping
   ; changed : (string * string * string) option
   ; departs : string list
@@ -606,25 +616,29 @@ let contains s sub =
   go 0
 ;;
 
-let keeps_row c (h : T.holding) =
-  let class_ok =
+let keeps_row c =
+  let title (h : T.holding) = String.uppercase_ascii (String.trim h.class_title) in
+  let title_ok =
+    match c.share_class with
+    | Sh_no_option -> fun _ -> true
+    | Sh_no_option_titles l ->
+      let l = norm_titles l in
+      fun h -> List.mem (title h) l
+    | Sh_no_option_title_contains l ->
+      let l = List.filter (( <> ) "") (norm_titles l) in
+      fun h ->
+        let t = title h in
+        List.exists (contains t) l
+  in
+  fun (h : T.holding) ->
     (not h.principal)
     && h.put_call = T.No_option
+    && title_ok h
     &&
-    match c.share_class with
-    | Sh_no_option -> true
-    | Sh_no_option_titles titles ->
-      List.mem (String.uppercase_ascii (String.trim h.class_title)) (norm_titles titles)
-    | Sh_no_option_title_contains parts ->
-      let title = String.uppercase_ascii (String.trim h.class_title) in
-      List.exists (fun p -> p <> "" && contains title p) (norm_titles parts)
-  in
-  class_ok
-  &&
-  match c.row_filter with
-  | Sole_blank_other -> h.discretion = T.Sole && String.trim h.other_managers_raw = ""
-  | Sole_any_other -> h.discretion = T.Sole
-  | Any_discretion -> true
+    match c.row_filter with
+    | Sole_blank_other -> h.discretion = T.Sole && String.trim h.other_managers_raw = ""
+    | Sole_any_other -> h.discretion = T.Sole
+    | Any_discretion -> true
 ;;
 
 (* The rows a filing contributes: with [Count_once], the first of each set of rows equal in every reported field
@@ -650,9 +664,10 @@ let filed_rows c rows =
 
 (* Positive positions by CUSIP: shares of the kept rows, summed exactly. *)
 let positions c rows =
+  let keeps = keeps_row c in
   List.fold_left
     (fun m (h : T.holding) ->
-       if keeps_row c h
+       if keeps h
        then (
          let q = qty_of_shares h.shares in
          SM.update
@@ -1248,6 +1263,7 @@ let run ?dated_issuers (input : input) c =
     }
   in
   { convention = c
+  ; screened = List.map (fun s -> s.cur.T.cik) screened
   ; issuer_mapping = (if dated_issuers = None then Undated_issuers else Dated_issuers)
   ; changed = None
   ; departs = departures c

@@ -346,7 +346,7 @@ let run ?receipts ~out paths =
   let created = ref [] in
   let open_out_partial p =
     created := p :: !created;
-    open_out_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o600 p
+    open_out_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o644 p
   in
   let archives = ref [] in
   let old_sigpipe = Sys.signal Sys.sigpipe Sys.Signal_ignore in
