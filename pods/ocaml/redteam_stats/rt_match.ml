@@ -114,6 +114,17 @@ type row =
   ; vs_b1 : pair option
   }
 
+(* Parent spec 6.6A: each policy trades on its own causal admissions, and a block where it
+   stands aside earns zero. Mean over the session's two blocks of S minus the baseline. *)
+let policy_gap day tape s points =
+  let u = ok "universe" (A.universe [ day ]) in
+  let r = ok "policy" (M.policy M.registered.policy_cooldown u points) in
+  let total l = List.fold_left (fun a t -> a +. outcome tape t) 0. l in
+  (total (List.map (fun (x : M.structural) -> x.d) s)
+   -. total (List.map (fun (a : A.admission) -> a.conf.decision_ms) r.admitted))
+  /. 2.
+;;
+
 let session cfg st trig ~spread day =
   let tape = tape_of st day in
   let s = events st trig tape day ~spread in
@@ -121,22 +132,24 @@ let session cfg st trig ~spread day =
   let b0 = grid M.B0
   and b1 = grid M.B1 in
   let rep = ok "match" (M.match_session cfg tape ~day ~s ~b0 ~b1 ~r:[]) in
-  List.map
-    (fun (x : M.s_result) ->
-       let y_s = outcome tape x.s.d in
-       let pair (c : M.comparison) =
-         match c.pairing with
-         | M.Unmatched _ -> None
-         | M.Matched m ->
-           Some
-             { diff = y_s -. outcome tape m.ctime
-             ; side = m.side
-             ; gap_ms = abs (m.ctime - x.s.d) - M.holding_ms
-             ; day
-             }
-       in
-       { y_s; vs_b0 = pair x.b0; vs_b1 = pair x.b1 })
-    rep.results
+  let cells = policy_gap day tape s b0, policy_gap day tape s b1 in
+  ( cells
+  , List.map
+      (fun (x : M.s_result) ->
+         let y_s = outcome tape x.s.d in
+         let pair (c : M.comparison) =
+           match c.pairing with
+           | M.Unmatched _ -> None
+           | M.Matched m ->
+             Some
+               { diff = y_s -. outcome tape m.ctime
+               ; side = m.side
+               ; gap_ms = abs (m.ctime - x.s.d) - M.holding_ms
+               ; day
+               }
+         in
+         { y_s; vs_b0 = pair x.b0; vs_b1 = pair x.b1 })
+      rep.results )
 ;;
 
 (* Mean and standard error. *)
@@ -151,7 +164,6 @@ let day0 = H.days_of_civil 2026 6 10
 
 (* Independent sessions on one calendar date: only the tape differs. *)
 let sessions ?(cfg = M.registered) ~seed ~n ~spread trig =
-  List.concat
-    (List.init n (fun i ->
-       session cfg (Random.State.make [| seed; i; 230 |]) trig ~spread day0))
+  List.init n (fun i ->
+    session cfg (Random.State.make [| seed; i; 230 |]) trig ~spread day0)
 ;;
