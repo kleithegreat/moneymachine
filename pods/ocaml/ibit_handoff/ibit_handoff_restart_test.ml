@@ -245,6 +245,7 @@ let test_mixed () =
     ; "--spill", "41"
     ; "--witness", "memory"
     ; "--leading-legs", "exclude"
+    ; "--pool-step-ms", "5000"
     ];
   check
     "resuming on the tars a run that began on the tree is refused"
@@ -253,7 +254,9 @@ let test_mixed () =
   check
     "and the right command still finishes"
     (resume args = Exit 3 && outputs out = tree_out);
-  check "after which there is nothing to resume" (resume args = Exit 2)
+  check
+    "after which there is nothing to resume, and the outputs stay"
+    (resume args = Exit 2 && outputs out = tree_out)
 ;;
 
 let test_inputs () =
