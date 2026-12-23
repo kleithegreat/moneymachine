@@ -84,7 +84,7 @@ The run takes about a minute; the two scenarios that reach the inference tier (p
 
 ## Limits
 
-- In the 14 planted cases, the support measurement (triggers, timely share, J share) is planted from the design rather than measured from a replay, and only `source_hold` runs the real source stage. Their policy comparison averages only the session blocks where both strategies traded. `Ibit_judge` counts all 274, with zero for standing aside, as parent §6.6 asks.
+- In the 14 planted cases, the support measurement (triggers, timely share, J share) is planted from the design rather than measured from a replay, and only `source_hold` runs the real source stage.
 - The archive rehearsal's market is the author's invention. No parameter is fitted to any data, and it uses one seed.
 - Coverage uses every arm × comparison × latency × era cell, as `Ibit_infer.coverage_gate` does today; see the open question on PR 31.
 - The rehearsal demonstrates machinery and precedence only. A desktop run on real data uses the registered pipeline, not this executable.

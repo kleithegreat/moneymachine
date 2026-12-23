@@ -85,4 +85,6 @@ Where the text leaves room, the code takes one reading and names it:
 
 - One unresolved exit among all required marks blocks a PASS (parent §5.8). A single locked or stale quote at an exit is enough.
 - The judge applies the 2 s age limit to times rounded up to a millisecond, so a quote can be under 1 ms older than it looks. `Ibit_sip.label` uses exact nanoseconds.
-- The nearest-control matching is retrospective. An independent check found that on a market with no drift it makes S look a few basis points better than B0 and B1. Read the matched differences beside the policy comparison, which does not have this bias.
+- The nearest-control matching is retrospective. An independent check found that on a market with no drift it makes S look 2 to 6 bp better than B0 and B1, so their lower bounds clear zero in 5% to 22% of null studies instead of 2.5%. The policy comparison does not have this bias. How much weight the matched differences should carry needs a decision.
+- No gate looks for weeks that resemble the week before. In the same check, a week-to-week correlation of 0.6 raised false positives from 2.5% to about 8% or 12%.
+- The 95% coverage rule assumes that missing outcomes are random. If the missing 5% are the worst ones, the lower bound clears zero in about 21% of null studies.

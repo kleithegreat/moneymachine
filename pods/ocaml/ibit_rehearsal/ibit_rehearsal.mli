@@ -23,6 +23,12 @@ type arm =
 
 val arm_name : arm -> string
 
+(** Mean opportunity value of S minus a baseline over every session block (parent §6.6).
+    One pair a session, for its AM block, where every planted decision sits: [None] when
+    the policy stood aside, which earns zero, and [Some None] when its value is not known,
+    which leaves the mean unknown. The PM block adds zero for both. *)
+val policy_difference : (float option option * float option option) list -> float option
+
 type expected =
   | Expect_hold
   | Expect_kill
