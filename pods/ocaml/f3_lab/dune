@@ -1,0 +1,26 @@
+; Synthetic F3 feasibility runs; see f3_lab.mli and wiki/systems/f3-selectors.md.
+
+(library
+ (name f3_lab)
+ (modules f3_lab)
+ (libraries
+  f3_diagnostics
+  f3_input
+  f3_issuer
+  f3_market
+  f3_observe
+  f3_power
+  f3_reset
+  f3_select
+  yojson))
+
+(executable
+ (name f3_lab_main)
+ (public_name f3-lab)
+ (modules f3_lab_main)
+ (libraries f3_lab yojson))
+
+(test
+ (name f3_lab_test)
+ (modules f3_lab_test)
+ (libraries f3_diagnostics f3_lab f3_market f3_observe f3_reset f3_select yojson))
