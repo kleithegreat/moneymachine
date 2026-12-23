@@ -1025,7 +1025,36 @@ let test_opened_dimensions () =
     "opened: under date order a later original never replaces the first"
     (match R.screen_managers by_date [ twice ] with
      | [ { result = Ok (s, _); _ } ] -> s.accession <> "0009999999-25-999999"
-     | _ -> false)
+     | _ -> false);
+  (* Dates order the reports, but one received after the decision cannot be part of it. *)
+  let shift by ((s : T.submission), rows) =
+    ( { s with
+        availability =
+          { s.availability with lo = s.availability.lo + by; hi = s.availability.hi + by }
+      }
+    , rows )
+  in
+  let late (m : R.manager) = { m with prior = List.map (shift (400 * 86400)) m.prior } in
+  let unseen = [ late (up 1); late (up ~day:2 2) ] in
+  expect
+    "opened: date order cannot use a prior report received after the current one"
+    (excluded (run ~ms:unseen by_date) R.Prior_not_yet_known = 2);
+  expect
+    "opened: the filing-day clock takes the dates as they stand"
+    (n (run ~ms:unseen { by_date with clock = P.Filing_day }) = 1);
+  let replaced =
+    match up 1 with
+    | { current = [ (s, rows) ]; _ } as m ->
+      let earlier = shift (-86400 * 2) ({ s with filing_date = "2025-12-01" }, rows) in
+      { m with
+        current =
+          [ s, rows; { (fst earlier) with accession = "0009999999-25-999999" }, rows ]
+      }
+    | m -> m
+  in
+  expect
+    "opened: an earlier date received later does not replace the report already known"
+    (excluded (run ~ms:[ replaced; up ~day:2 2 ] by_date) R.Multiple_current_originals = 1)
 ;;
 
 (* A notice names who reports for the filer. It holds no positions, so it is not the filer's original report. *)

@@ -944,6 +944,26 @@ let sharing keys =
       keys.(i)
 ;;
 
+let effective_sample ~clusters x =
+  let n = Array.length x in
+  if Array.length clusters <> n then invalid_arg "Thirteenf_harness.effective_sample";
+  let nf = float_of_int n in
+  let mean = if n = 0 then 0. else Array.fold_left ( +. ) 0. x /. nf in
+  let r = Array.map (fun v -> v -. mean) x in
+  let own = Array.fold_left (fun a v -> a +. (v *. v)) 0. r in
+  if n = 0 || own = 0.
+  then None
+  else (
+    let each = sharing clusters in
+    let s = ref 0. in
+    for i = 0 to n - 1 do
+      let t = ref 0. in
+      each i (fun j -> t := !t +. r.(j));
+      s := !s +. (r.(i) *. !t)
+    done;
+    Some (if !s <= own then nf else nf *. own /. !s))
+;;
+
 let n_eff_of (events : P.event list) raw structural family_ids =
   let d = Array.of_list (List.filter decided events) in
   let n = Array.length d in
@@ -956,22 +976,7 @@ let n_eff_of (events : P.event list) raw structural family_ids =
       d
   in
   let nf = float_of_int n in
-  let mean = if n = 0 then 0. else Array.fold_left ( +. ) 0. x /. nf in
-  let r = Array.map (fun v -> v -. mean) x in
-  let own = Array.fold_left (fun a v -> a +. (v *. v)) 0. r in
-  let clustered keys =
-    if n = 0 || own = 0.
-    then None
-    else (
-      let each = sharing keys in
-      let s = ref 0. in
-      for i = 0 to n - 1 do
-        let t = ref 0. in
-        each i (fun j -> t := !t +. r.(j));
-        s := !s +. (r.(i) *. !t)
-      done;
-      Some (if !s <= own then nf else nf *. own /. !s))
-  in
+  let clustered clusters = effective_sample ~clusters x in
   let days = Array.map (fun (e : P.event) -> [ "d" ^ e.filing_day ]) d in
   let fams =
     Array.map

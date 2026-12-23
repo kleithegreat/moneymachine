@@ -744,7 +744,8 @@ let is_original ((s : T.submission), _) =
 
 (* The current original: the earliest, which must be certainly before every other original of the period. A
    later original is not screened and never removes the manager after the fact; it is counted in
-   [later_originals]. With [Filing_date_then_accession] the least filing date, then accession, is first. *)
+   [later_originals]. With [Filing_date_then_accession] the least filing date, then accession, is first; on the
+   [Known_at] clock that choice may not replace a report certainly known before it. *)
 let first_original c filings =
   let key ((s : T.submission), _) =
     match c.original_choice with
@@ -756,11 +757,14 @@ let first_original c filings =
   with
   | [] -> Error No_current_original
   | ((first : T.submission), _) :: rest as all ->
-    if
-      c.original_choice = Certain_order
-      && List.exists
-           (fun ((s : T.submission), _) -> s.availability.lo <= first.availability.hi)
-           rest
+    let in_doubt (s : T.submission) =
+      match c.original_choice, c.clock with
+      | Certain_order, _ -> s.availability.lo <= first.availability.hi
+      | Filing_date_then_accession, P.Known_at ->
+        s.availability.hi < first.availability.lo
+      | Filing_date_then_accession, P.Filing_day -> false
+    in
+    if List.exists (fun (s, _) -> in_doubt s) rest
     then Error Multiple_current_originals
     else Ok (List.hd all, List.length rest)
 ;;
@@ -789,7 +793,10 @@ let prior_original c (cur : T.submission) prior =
             originals)
      with
      | [] -> none_yet
-     | (_, rows) :: _ -> Ok rows)
+     | (s, rows) :: _ ->
+       if c.clock = P.Known_at && s.availability.hi > cur.availability.lo
+       then Error Prior_not_yet_known
+       else Ok rows)
 ;;
 
 let screen_manager c (m : manager) =
