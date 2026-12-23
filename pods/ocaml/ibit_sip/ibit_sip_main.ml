@@ -303,6 +303,12 @@ let normalize argv =
     |> List.filter (fun (_, l) -> String.trim l <> "")
     |> List.map (fun (n, l) -> parse_attempt ~pages:!pages n l)
   in
+  (* Quote files of this run: they exist only beside the provenance that names them. *)
+  let written = ref [] in
+  let abandon code msg =
+    List.iter (fun p -> if Sys.file_exists p then Sys.remove p) !written;
+    fail code msg
+  in
   try
     (* No earlier result may survive a run that does not finish. *)
     List.iter (fun p -> if Sys.file_exists p then Sys.remove p) [ report; provenance ];
@@ -318,15 +324,16 @@ let normalize argv =
         (S.requests plan);
     let on_session (s : S.session) =
       if !events <> "" && s.holds = []
-      then
+      then (
+        written := day_file s :: !written;
         write
           (day_file s)
           (String.concat
              ""
-             (List.map (fun e -> Ibit_quote_file.to_line e ^ "\n") s.events))
+             (List.map (fun e -> Ibit_quote_file.to_line e ^ "\n") s.events)))
     in
     match S.replay plan sup (List.to_seq attempts) ~on_session with
-    | Error e -> fail 1 e
+    | Error e -> abandon 1 e
     | Ok run ->
       let prov =
         { S.code = { Ibit_manifest.rev = !rev; target = !target; dirty = !dirty }
@@ -336,7 +343,7 @@ let normalize argv =
         }
       in
       (match S.render_provenance prov plan sup run with
-       | Error l -> fail 2 (String.concat ", " l)
+       | Error l -> abandon 2 (String.concat ", " l)
        | Ok text ->
          let ready = S.ready run in
          write provenance text;
@@ -365,7 +372,7 @@ let normalize argv =
          print_endline (if ready then "ready" else "hold");
          exit (if ready then 0 else 3))
   with
-  | Sys_error e -> fail 1 e
+  | Sys_error e -> abandon 1 e
 ;;
 
 let () =
