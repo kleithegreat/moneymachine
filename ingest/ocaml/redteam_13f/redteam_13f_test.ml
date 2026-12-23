@@ -44,7 +44,24 @@ let test_mapping () =
   and merged = [ "XXXXXXXX", "NEW"; "YYYYYYYY", "NEW" ] in
   gap
     "13F: a merger mapping learned later creates an earlier decision, unmarked"
-    (events apart = 0 && events merged = 1);
+    (events apart = 0
+     && events merged = 1
+     && (R.run (input ~issuers:merged two) base).issuer_mapping <> R.Undated_issuers);
+  let dated known =
+    let d at (d_cusip, d_issuer) = { R.d_cusip; d_issuer; d_known_at = at } in
+    let s =
+      R.run
+        ~dated_issuers:(List.map (d 0) apart @ List.map (d known) merged)
+        (input ~issuers:[] two)
+        base
+    in
+    List.length s.R.events
+  in
+  check
+    "13F: a dated merger moves only filings after it"
+    (dated (et "2025-04-04" 10 0 1) = 0
+     && dated (et "2025-04-04" 9 0 0) = 0
+     && dated (et "2025-04-01" 9 0 0) = 1);
   let run l =
     match events l with
     | n -> Some n
