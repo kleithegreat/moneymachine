@@ -86,7 +86,7 @@ type permission =
 type market =
   { m_underlying : string
   ; price : float (** last price known at the 15:45 observation *)
-  ; dollar_adv : float
+  ; dollar_adv : float (** must equal the ADV the leg was scored with *)
   ; buy : permission
   ; sell_short : permission
   }
@@ -124,7 +124,8 @@ type hold =
       ; other : string
       } (** the selection boundary lies within the rounding bound *)
   | Bad_market of string
-  (** duplicate, missing or extra underlying, or a non-positive price or ADV *)
+  (** duplicate, missing or extra underlying, a non-positive price or ADV, or
+      an ADV other than the scored leg's *)
 
 type kind =
   | Opposite_side (** some name is long in one book and short in the other *)
@@ -171,11 +172,17 @@ val decide
   -> F3_stress.scored list
   -> (decision, hold list) result
 
-(** {!decide} and [disagreement <> Same_positions] under a frozen contract. *)
+(** The positions differ and the certificate resolves: a frozen contract, and
+    returns known in time for checked legs. *)
 val executable_disagreement : decision -> bool
 
-(** The above and [robust]. *)
+(** The certificate is [Executable]: the above and [robust]. *)
 val robust_disagreement : decision -> bool
+
+(** An {!executable_disagreement} that exists only because
+    {!Flat_unless_robust} emptied the structural book. Report it apart: it
+    measures the width of the box, not the score. *)
+val abstention_disagreement : decision -> bool
 
 (** Whether [structural_ranked] is unchanged for every structural score within
     [radius u] of its value, independently per underlying (sufficient for a

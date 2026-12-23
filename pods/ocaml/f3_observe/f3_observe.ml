@@ -76,6 +76,7 @@ type config =
   ; flow : flow
   ; adv_sessions : int
   ; quote_max_age : int
+  ; execution_max_age : int
   ; contract : F3_select.contract
   }
 
@@ -96,6 +97,10 @@ type hold =
   | No_trade_feed
   | Unpriced_trade of string
   | No_execution_answer of string
+  | Stale_execution of
+      { underlying : string
+      ; age : int
+      }
   | Selection of F3_select.hold
 
 type stage =
@@ -133,6 +138,7 @@ let hold_code = function
   | No_trade_feed -> "no_trade_feed"
   | Unpriced_trade _ -> "unpriced_trade"
   | No_execution_answer _ -> "no_execution_answer"
+  | Stale_execution _ -> "stale_execution"
   | Selection h -> F3_select.hold_code h
 ;;
 
@@ -147,6 +153,8 @@ let hold_to_tsv h =
   | No_execution_answer s -> String.concat "\t" [ hold_code h; s; "" ]
   | Missing_quote { underlying; mark } ->
     String.concat "\t" [ hold_code h; underlying; mark ]
+  | Stale_execution { underlying; age } ->
+    String.concat "\t" [ hold_code h; underlying; Printf.sprintf "age=%d" age ]
   | Stale_quote { underlying; mark; age } ->
     String.concat "\t" [ hold_code h; underlying; Printf.sprintf "%s age=%d" mark age ]
 ;;
@@ -467,6 +475,8 @@ let score config (d : F3_input.decision) archive checked (pit : F3_pit.selection
     match latest b (fun e -> e.e_underlying = u) (session_only d archive.execution) with
     | `None -> Error (No_execution_answer u)
     | `Conflict -> Error (Conflicting (u ^ " execution"))
+    | `One (x, _) when b - x.at > config.execution_max_age ->
+      Error (Stale_execution { underlying = u; age = b - x.at })
     | `One (_, e) ->
       let _, _, pb = price u in
       let side ok reason =
@@ -529,7 +539,8 @@ let observe config (cal : F3_issuer.calendar) ~session archive =
   match F3_input.decision_at_1525_et ~session ~prior_close with
   | Error m -> Error m
   | Ok _ when config.adv_sessions < 1 -> Error "adv_sessions must be at least 1"
-  | Ok _ when config.quote_max_age < 0 -> Error "quote_max_age must not be negative"
+  | Ok _ when config.quote_max_age < 0 || config.execution_max_age < 0 ->
+    Error "maximum ages must not be negative"
   | Ok _ when not (Float.is_finite (scale config.flow) && scale config.flow >= 0.) ->
     Error "proxy scale must be finite and not negative"
   | Ok d ->

@@ -67,6 +67,7 @@ let base_config =
   ; flow = O.Turnover_proxy
   ; adv_sessions = 20
   ; quote_max_age = 60
+  ; execution_max_age = 120
   ; contract = base_contract
   }
 ;;
@@ -308,6 +309,7 @@ let columns =
   ; "q_rank"
   ; "q_sign"
   ; "q_trade"
+  ; "abstained"
   ; "robust"
   ; "robust book"
   ; "pairs"
@@ -325,6 +327,7 @@ let values r =
   ; pct s.q_rank.num s.q_rank.den
   ; pct s.q_sign.num s.q_sign.den
   ; pct s.executable s.scheduled
+  ; pct s.abstained s.scheduled
   ; pct s.robust s.scheduled
   ; pct s.robust_books s.decided
   ; pct s.pairs_differing s.pairs_scheduled

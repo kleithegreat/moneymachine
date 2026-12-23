@@ -69,6 +69,7 @@ let test_abstention () =
   expect
     "all of them flat against a naive book"
     (List.map fst s.kinds = [ "structural_flat" ]);
+  expect "all counted as abstaining" (s.abstained = s.executable);
   expect "none robust" (s.robust = 0)
 ;;
 

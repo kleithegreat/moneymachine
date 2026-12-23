@@ -18,7 +18,7 @@ F3 asks whether the structural reset score picks better stocks than the naive `L
 
 ## Executable disagreement
 
-Two books disagree when their signed whole-share positions differ for at least one stock, both being allowed by the same borrow, halt and size answers. A rank reversal between stocks neither book holds, or inside one side of a book, is not a disagreement. A tie at the selection boundary, an unknown borrow answer or a missing price **holds** the session.
+Two books disagree when their signed whole-share positions differ for at least one stock, both being allowed by the same borrow, halt and size answers. A rank reversal between stocks neither book holds, or inside one side of a book, is not a disagreement. A tie at the selection boundary, an unknown or old borrow answer or a missing price **holds** the session. Checked scores whose returns have no receipt time, or one after 15:45, never count.
 
 A disagreement is **robust** when every structural comparison that fixes the book survives the 1% flow box of Phase 2 §2.1. `F3_select` derives that set, including the signs of the chosen scores. For a book that trades, the set survives exactly when no flow in the box changes the book (checked by brute force over 4,000 random cases).
 
@@ -33,7 +33,7 @@ The registration tells us to freeze position selection and never defines it. Not
 | Leg that cannot be traded | `Substitute` · `Stand_aside` | "contemporaneous eligibility", no rule |
 | Structural book not robust | `Always_trade` · `Flat_unless_robust` | robust disagreement is reported separately, no rule |
 | Session with refused inputs | `Excluded` · `Zero_difference` | §2.4 keeps zero-difference sessions, §3.2 forbids replacing failures |
-| ADV window, quote age, participation limit | required arguments | unregistered |
+| ADV window, quote and borrow-answer age, participation limit | required arguments | unregistered |
 | Direxion `MarketValue` and `TradeDate` | `Unresolved` (refuses) or a named assumption | [Hours 0–6](../../audit/context/2026-12-15-f3-hours0-6-reconciliation.md) §1 |
 
 Decision times also differ between documents: Phase 2 enters after 15:45 and exits by 15:59, while [Run 4](../../audit/context/2026-12-15-astra-run4-free-data.md) enters at 15:26 and exits in the closing auction. The code follows Phase 2.
@@ -64,7 +64,7 @@ Four worlds of 250 sessions, 908 scheduled observations a row, `Opposing_signs`,
 - **Frequency is not information.** No creation is real in the first five worlds, yet books differ often enough to pass the registered 7.77% screen from 5% turnover up. With price impact planted on the true reset, the structural book gained no measurable P&L over the naive one (−2.0 to +2.3 bp of one leg per session, |z| ≤ 1.03 over 908 sessions).
 - **The proxy's real share decides it.** At 15% turnover, using 10% of the proxy leaves 4.4% of books different.
 - **The 1% box is wider than an ordinary late move.** At planning volatility 0 of 908 two-pair books survive it, naive disagreement or not, and 4% of one-pair books at three times that volatility. The 48-hour rule asks for one robust disagreement in two sessions.
-- **Abstaining manufactures disagreement.** `Flat_unless_robust` makes 82% of books differ with no flow at all.
+- **Abstaining manufactures disagreement.** `Flat_unless_robust` makes 82% of books differ with no flow at all. `f3-lab` counts those in their own column.
 - **Exposure error matters little.** An error of 1% of net assets, three times the 0.3% seen in N-PORT, leaves 96% to 99% of books unchanged in either direction.
 - **Reading a file wrongly matters a lot.** Fair value taken as notional passes every input check in 132 of 908 sessions, and 89% of those books differ. `F3_input` checks only the sign of an exposure.
 - **One missing fund stops the session.** A 1% failure rate per file refuses 13% of sessions, a 5% rate 52%.

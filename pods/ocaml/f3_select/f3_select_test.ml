@@ -34,8 +34,8 @@ let make
   contract ~name ~rule ~pairs ~infeasible ~abstention ~leg_usd ~max_participation ~frozen
 ;;
 
-let market ?(price = 100.) ?(buy = Allowed) ?(sell_short = Allowed) u =
-  { m_underlying = u; price; dollar_adv = 1e9; buy; sell_short }
+let market ?(price = 100.) ?(dollar_adv = 1e9) ?(buy = Allowed) ?(sell_short = Allowed) u =
+  { m_underlying = u; price; dollar_adv; buy; sell_short }
 ;;
 
 (* One +2 fund on $1B ADV with [naive], [structural] and radius [j], all in
@@ -175,6 +175,9 @@ let test_constraints () =
   in
   expect "missing market" (bad (List.tl (ms ())));
   expect "duplicate market" (bad (market "A" :: ms ()));
+  expect
+    "an ADV the leg was not scored with"
+    (bad (market "A" ~dollar_adv:2e9 :: List.tl (ms ())));
   expect "bad price" (bad (market "A" ~price:0. :: List.tl (ms ())))
 ;;
 
@@ -205,7 +208,10 @@ let test_abstention () =
    | Different { kind = Structural_flat; differing_pairs = 1; _ } ->
      expect "abstaining alone creates a position difference" true
    | _ -> expect "abstaining alone creates a position difference" false);
-  expect "but never a robust one" (not (robust_disagreement flat))
+  expect "but never a robust one" (not (robust_disagreement flat));
+  expect
+    "and it is counted apart"
+    (abstention_disagreement flat && not (abstention_disagreement always))
 ;;
 
 (* {2 Generated checks} *)
@@ -348,7 +354,10 @@ let test_zero_flow_bound () =
              funds)
         us
     in
-    match decide (random_contract ()) (List.map market us) legs with
+    let ms =
+      List.map2 (fun n l -> market n ~dollar_adv:(F3_stress.dollar_adv l)) us legs
+    in
+    match decide (random_contract ()) ms legs with
     | Error _ -> ()
     | Ok d ->
       if executable_disagreement d then incr differ;

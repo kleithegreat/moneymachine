@@ -28,6 +28,7 @@ type scored =
   ; ds : G.t
   ; j : G.t
   ; naive : G.t
+  ; s_adv : float
   ; timing : timing
   ; innovations : bool (* any non-zero innovation was applied *)
   }
@@ -40,6 +41,7 @@ let naive s = s.naive.value
 let delta_s_guarded s = s.ds
 let stress_radius_guarded s = s.j
 let naive_guarded s = s.naive
+let dollar_adv s = s.s_adv
 let zero_name = "(zero)"
 
 let zero p =
@@ -49,6 +51,7 @@ let zero p =
   ; ds = o
   ; j = o
   ; naive = o
+  ; s_adv = 0.
   ; timing = In_time
   ; innovations = false
   }
@@ -115,6 +118,7 @@ let of_checked ?known c ?(innov = []) (leg : F3_input.leg) =
   ; ds
   ; j = F3_input.stress_radius_guarded c u
   ; naive = F3_input.naive_guarded c u ~r_late:leg.r_late
+  ; s_adv = adv.value
   ; innovations = applied
   }
 ;;
@@ -187,6 +191,7 @@ let synthetic ~underlying ~adv ~r_a ~r_late ?(innov = []) (funds : F3_reset.fund
   ; ds
   ; j
   ; naive
+  ; s_adv = adv
   ; timing = In_time
   ; innovations = List.exists (fun t -> nonzero (lookup t)) tickers
   }

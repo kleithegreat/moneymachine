@@ -55,6 +55,10 @@ val naive : scored -> float
 val delta_s_guarded : scored -> F3_guard.t
 
 val stress_radius_guarded : scored -> F3_guard.t
+
+(** The dollar ADV the leg was scored with; 0 for {!zero}. *)
+val dollar_adv : scored -> float
+
 val naive_guarded : scored -> F3_guard.t
 
 (** The zero score as a leg named {!zero_name}: every score and the radius are

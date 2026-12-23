@@ -101,6 +101,9 @@ type config =
   ; flow : flow
   ; adv_sessions : int (** ADV window length; unregistered, no default *)
   ; quote_max_age : int (** seconds; unregistered, no default *)
+  ; execution_max_age : int
+    (** seconds before 15:45 a borrow or halt answer still counts;
+        unregistered, no default *)
   ; contract : F3_select.contract
   }
 
@@ -122,6 +125,10 @@ type hold =
   | No_trade_feed (** no ETF trade at all, while the proxy is in use *)
   | Unpriced_trade of string (** a trade before the first underlying quote *)
   | No_execution_answer of string
+  | Stale_execution of
+      { underlying : string
+      ; age : int
+      }
   | Selection of F3_select.hold
 
 type stage =
