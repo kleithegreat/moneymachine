@@ -33,3 +33,34 @@
  (name ibit_rehearsal_test)
  (modules ibit_rehearsal_test)
  (libraries ibit_verdict ibit_rehearsal yojson))
+
+; Synthetic exchange archive to verdict through the production interfaces (W23 23D).
+
+(library
+ (name ibit_archive_rehearsal)
+ (modules ibit_archive_rehearsal)
+ (libraries
+  unix
+  yojson
+  hl_flow_shock
+  ibit_cost
+  ibit_quotes
+  ibit_quote_file
+  ibit_manifest
+  ibit_replay
+  ibit_source
+  ibit_archive
+  ibit_archive_synth
+  ibit_spill
+  ibit_handoff
+  ibit_market
+  ibit_sip
+  ibit_judge
+  ibit_verdict
+  ibit_freeze_report))
+
+(executable
+ (name ibit_archive_rehearsal_main)
+ (public_name ibit_archive_rehearsal)
+ (modules ibit_archive_rehearsal_main)
+ (libraries ibit_archive_rehearsal yojson))

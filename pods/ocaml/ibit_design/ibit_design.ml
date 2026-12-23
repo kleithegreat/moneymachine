@@ -426,12 +426,7 @@ let of_manifest m =
     let inv = A.intersect ~fill_days:sessions ~book_days:sessions ~candidates:sessions in
     match A.registered_inventory inv with
     | Ok _ -> Ok ()
-    | Error (`Inventory l) ->
-      Error
-        (List.map
-           (fun (A.Inventory_mismatch { field; expected; got }) ->
-              Printf.sprintf "%s expected %d got %d" field expected got)
-           l)
+    | Error (`Inventory l) -> Error (List.map A.inventory_error_name l)
     | Error (`Universe l) -> Error (List.map A.universe_error_name l)
   in
   (* Source stage. *)

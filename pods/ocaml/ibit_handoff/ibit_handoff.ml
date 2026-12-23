@@ -717,11 +717,7 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
       | Error err ->
         let names =
           match err with
-          | `Inventory l ->
-            List.map
-              (fun (A.Inventory_mismatch { field; expected; got }) ->
-                 Printf.sprintf "%s expected %d got %d" field expected got)
-              l
+          | `Inventory l -> List.map A.inventory_error_name l
           | `Universe l -> List.map A.universe_error_name l
         in
         hold (Inventory_mismatch names);

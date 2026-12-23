@@ -1276,11 +1276,42 @@ let test_cli () =
   let log = String.concat "\n" lines ^ "\n" in
   write (dir / "log.jsonl") log;
   let common = [ "--config"; dir / "config.json"; "--sessions"; dir / "sessions.txt" ] in
+  (* Planning starts from a frozen source run, never from a bare session list. *)
+  let module Fx = Ibit_design_fixture in
+  let requests = dir / "plan" / "requests.jsonl" in
+  Sys.mkdir (dir / "plan") 0o700;
+  let plan ?digest ?(rights = [ "--rights-resolved" ]) m =
+    write (dir / "manifest.txt") (Ibit_manifest.render m);
+    sh
+      ([ "plan"
+       ; "--config"
+       ; dir / "config.json"
+       ; "--manifest"
+       ; dir / "manifest.txt"
+       ; "--frozen-digest"
+       ; Option.value ~default:(Ibit_manifest.digest m) digest
+       ; "--out"
+       ; dir / "plan"
+       ]
+       @ rights)
+  in
+  let ready = Fx.build Fx.default in
+  let stopped name code =
+    check ("no request is planned: " ^ name) (code = 3 && not (Sys.file_exists requests))
+  in
+  stopped
+    "too few replenished pairs"
+    (plan (Fx.build { Fx.default with keep_r = (fun d -> d mod 4 = 0) }));
+  stopped "source HOLD" (plan (Fx.build { Fx.default with holds = [ "x", "y" ] }));
+  stopped "another digest" (plan ~digest:(hex '0') ready);
+  stopped "rights not attested" (plan ~rights:[] ready);
   check
-    "plan writes each request's id and query"
-    (sh (("plan" :: common) @ [ "--out"; dir / "requests.jsonl" ]) = 0
-     && contains (read (dir / "requests.jsonl")) req1.id
-     && contains (read (dir / "requests.jsonl")) req1.query);
+    "a cleared freeze plans every registered session, with each id and query"
+    (plan ready = 0
+     && List.length (String.split_on_char '\n' (read requests)) = 138
+     && contains (read requests) req1.id
+     && contains (read requests) req1.query
+     && contains (read (dir / "plan" / "sessions.txt")) "2026-06-01\n");
   let normalize =
     ("normalize" :: common)
     @ [ "--log"
@@ -1310,6 +1341,19 @@ let test_cli () =
     (sh (normalize @ [ "--supplement"; dir / "supplement.json" ]) = 0
      && contains (report ()) {|"state": "ready"|}
      && contains (report ()) (S.sha256 (read (dir / "out" / "provenance.txt"))));
+  Sys.mkdir (dir / "events") 0o700;
+  let events = [ "--events"; dir / "events" ] in
+  let day_file = dir / "events" / "2026-06-01.jsonl" in
+  check
+    "a held session writes no events"
+    (sh (normalize @ events) = 3 && not (Sys.file_exists day_file));
+  check
+    "a ready one writes the file ibit_judge reads, once"
+    (let args = normalize @ [ "--supplement"; dir / "supplement.json" ] @ events in
+     sh args = 0 && Result.is_ok (Ibit_quote_file.of_bytes (read day_file)) && sh args = 2);
+  check
+    "with a supplement and no --events it is ready again"
+    (sh (normalize @ [ "--supplement"; dir / "supplement.json" ]) = 0);
   check
     "no output holds a price"
     (List.for_all
@@ -1317,10 +1361,7 @@ let test_cli () =
           not (contains (read (dir / f)) "100.1" || contains (read (dir / f)) "99.99"))
        [ "stdout"; "out" / "report.json"; "out" / "provenance.txt" ]);
   write (dir / "sessions.txt") "2026-06-01\t2026-06-01T14:00:00Z\t2026-11-01T00:00:00Z\n";
-  check
-    "a window ending at the cutoff is refused as an argument error"
-    (sh (("plan" :: common) @ [ "--out"; dir / "no.jsonl" ]) = 2
-     && not (Sys.file_exists (dir / "no.jsonl")));
+  check "a window ending at the cutoff is refused as an argument error" (sh normalize = 2);
   write (dir / "sessions.txt") "2026-06-01\n";
   write (dir / "log.jsonl") (List.nth lines 1 ^ "\n");
   check

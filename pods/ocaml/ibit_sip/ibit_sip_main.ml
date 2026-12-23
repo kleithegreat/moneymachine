@@ -1,16 +1,18 @@
 (* ibit_sip: plan historical SIP quote requests, and normalize saved responses. Local
    files only; it opens no connection and prints no price. Usage and layouts are in
    wiki/systems/ibit-sip.md. Exit codes: 0 plan written or every session ready, 3 HOLD
-   (report written), 2 bad arguments or operator files, 1 the fetch record is unreadable
+   (no plan; or report written), 2 bad arguments or operator files, 1 the fetch record is unreadable
    or contradicts itself (nothing written). *)
 
 module S = Ibit_sip
+module F = Ibit_freeze_report
 
 let usage =
-  "ibit_sip plan --config FILE --sessions FILE --out FILE\n\
+  "ibit_sip plan --config FILE --manifest FILE --frozen-digest HEX --rights-resolved \
+   --out DIR\n\
    ibit_sip normalize --config FILE --sessions FILE --log FILE --pages DIR --out DIR \
    --rev SHA --target .#ATTR --license TAG --source-manifest SHA256 [--supplement FILE] \
-   [--dirty]\n\
+   [--events DIR] [--dirty]\n\
    ibit_sip questions"
 ;;
 
@@ -70,18 +72,47 @@ let load_plan config sessions =
 
 let json j = Yojson.Safe.pretty_to_string j ^ "\n"
 
+(* Requests are planned only for a frozen source run that every pre-target gate clears, so
+   a run without support stops here, before anything could be fetched. *)
 let plan argv =
   let config = ref ""
-  and sessions = ref ""
+  and manifest = ref ""
+  and digest = ref ""
+  and rights = ref false
   and out = ref "" in
   parse_args
     argv
     [ "--config", Arg.Set_string config, "FILE provider names and limits"
-    ; "--sessions", Arg.Set_string sessions, "FILE one session a line"
-    ; "--out", Arg.Set_string out, "FILE request list, JSON lines"
+    ; "--manifest", Arg.Set_string manifest, "FILE manifest.txt from ibit_handoff"
+    ; "--frozen-digest", Arg.Set_string digest, "HEX digest recorded at the freeze"
+    ; ( "--rights-resolved"
+      , Arg.Set rights
+      , " a human has recorded that this target data may be used" )
+    ; "--out", Arg.Set_string out, "DIR for requests.jsonl and sessions.txt"
     ];
-  required [ "--config", config; "--sessions", sessions; "--out", out ];
-  let p = load_plan !config !sessions in
+  required
+    [ "--config", config
+    ; "--manifest", manifest
+    ; "--frozen-digest", digest
+    ; "--out", out
+    ];
+  if not (Sys.file_exists !out && Sys.is_directory !out)
+  then fail 2 ("--out is not a directory: " ^ !out);
+  let c = ok_arg !config (S.parse_config (read_arg !config)) in
+  let m = ok_arg !manifest (Ibit_manifest.parse (read_arg !manifest)) in
+  let days =
+    match F.clear ~rights_resolved:!rights ~frozen_digest:!digest m with
+    | Ok cleared -> F.sessions cleared
+    | Error l ->
+      List.iter (fun e -> print_endline ("hold " ^ e)) l;
+      exit 3
+  in
+  let windows = List.map S.regular_session days in
+  let p =
+    match S.plan c windows with
+    | Ok p -> p
+    | Error l -> fail 2 (String.concat "\n" l)
+  in
   let line (r : S.request) =
     Yojson.Safe.to_string
       (`Assoc
@@ -93,7 +124,13 @@ let plan argv =
     ^ "\n"
   in
   let rs = S.requests p in
-  (try write !out (String.concat "" (List.map line rs)) with
+  let date (w : S.window) = String.sub (S.rfc3339_of_ns w.start_ns) 0 10 ^ "\n" in
+  (try
+     write
+       (Filename.concat !out "sessions.txt")
+       (String.concat "" (List.map date windows));
+     write (Filename.concat !out "requests.jsonl") (String.concat "" (List.map line rs))
+   with
    | Sys_error e -> fail 1 e);
   Printf.printf "%d requests\n" (List.length rs)
 ;;
@@ -213,6 +250,7 @@ let normalize argv =
   and license = ref ""
   and source = ref ""
   and supplement = ref ""
+  and events = ref ""
   and dirty = ref false in
   parse_args
     argv
@@ -228,6 +266,9 @@ let normalize argv =
       , Arg.Set_string source
       , "SHA256 digest of the frozen source-side manifest" )
     ; "--supplement", Arg.Set_string supplement, "FILE documented supplements"
+    ; ( "--events"
+      , Arg.Set_string events
+      , "DIR to write ready sessions' quotes for ibit_judge: ends the blind audit" )
     ; "--dirty", Arg.Set dirty, " the working tree has uncommitted changes"
     ];
   required
@@ -241,8 +282,11 @@ let normalize argv =
     ; "--license", license
     ; "--source-manifest", source
     ];
-  if not (Sys.file_exists !out && Sys.is_directory !out)
-  then fail 2 ("--out is not a directory: " ^ !out);
+  List.iter
+    (fun (name, d) ->
+       if d <> "" && not (Sys.file_exists d && Sys.is_directory d)
+       then fail 2 (name ^ " is not a directory: " ^ d))
+    [ "--out", !out; "--events", !events ];
   let plan = load_plan !config !sessions in
   let sup, supplement_sha256 =
     if !supplement = ""
@@ -262,7 +306,26 @@ let normalize argv =
   try
     (* No earlier result may survive a run that does not finish. *)
     List.iter (fun p -> if Sys.file_exists p then Sys.remove p) [ report; provenance ];
-    match S.replay plan sup (List.to_seq attempts) ~on_session:ignore with
+    let day_file (s : S.session) =
+      Filename.concat !events (Ibit_quote_file.file_name s.request.window.date)
+    in
+    if !events <> ""
+    then
+      List.iter
+        (fun (r : S.request) ->
+           let p = Filename.concat !events (Ibit_quote_file.file_name r.window.date) in
+           if Sys.file_exists p then fail 2 ("already there: " ^ p))
+        (S.requests plan);
+    let on_session (s : S.session) =
+      if !events <> "" && s.holds = []
+      then
+        write
+          (day_file s)
+          (String.concat
+             ""
+             (List.map (fun e -> Ibit_quote_file.to_line e ^ "\n") s.events))
+    in
+    match S.replay plan sup (List.to_seq attempts) ~on_session with
     | Error e -> fail 1 e
     | Ok run ->
       let prov =
