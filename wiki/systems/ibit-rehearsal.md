@@ -52,7 +52,7 @@ One invented archive holds 212 UTC days (2.0 GB of text, 3.71 million lines, 2.1
 | halts | two 5-minute halts a session | HOLD | coverage, open exits |
 | undocumented_provider | the positive pages with no provider documents | HOLD | every session held by the adapter |
 | rights_unresolved | rights not attested | HOLD, no quote read | rights |
-| edited_after_freeze | one admitted event removed | HOLD, no quote read | freeze |
+| edited_after_freeze | one admitted event removed | HOLD, no quote read | freeze, source stage |
 | sparse | three large orders a session, not twenty | HOLD, no quote read | source support |
 | missing_hour | one book hour absent | HOLD, no quote read | session identities |
 | swapped_sides | one date's fill sides inverted | HOLD, no quote read | witness |

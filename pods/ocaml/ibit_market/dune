@@ -3,13 +3,26 @@
 (library
  (name ibit_market)
  (modules ibit_market)
- (libraries yojson hl_flow_shock ibit_cost ibit_quotes ibit_replay ibit_handoff))
+ (libraries
+  yojson
+  hl_flow_shock
+  ibit_cost
+  ibit_quotes
+  ibit_replay
+  ibit_handoff))
 
 (executable
  (name ibit_market_main)
  (public_name ibit_market)
  (modules ibit_market_main)
- (libraries ibit_market ibit_handoff ibit_replay ibit_manifest hl_flow_shock yojson unix))
+ (libraries
+  ibit_market
+  ibit_handoff
+  ibit_replay
+  ibit_manifest
+  hl_flow_shock
+  yojson
+  unix))
 
 (test
  (name ibit_market_test)
