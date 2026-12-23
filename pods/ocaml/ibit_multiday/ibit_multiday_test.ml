@@ -843,17 +843,7 @@ let tape_of ~date (trades : (int * H.trade) list) =
 ;;
 
 let session_trades ?reuse ~date items =
-  let files = by_file items in
-  let batch = get (R.session_trades ?reuse ~date files) in
-  let s = R.session ?reuse ~date () in
-  List.iter
-    (fun (f, lines) -> List.iter (fun l -> get (R.session_push s f l)) lines)
-    (List.sort
-       (fun ((a : R.file), _) ((b : R.file), _) ->
-          compare (a.date, a.hour, a.kind) (b.date, b.hour, b.kind))
-       files);
-  check "session tape: hour by hour as in one batch" (get (R.session_finish s) = batch);
-  batch
+  get (R.session_trades ?reuse ~date (by_file items))
 ;;
 
 let fills_of ~dates items =

@@ -255,6 +255,41 @@ let test_legs () =
   check "non-integer time refused" (legs float_time = Error (Hd.Bad_shape "time"))
 ;;
 
+(* Two blocks received in the same millisecond, filed newest first. *)
+let test_tape_order () =
+  let line ~e ~k px tid =
+    Printf.sprintf
+      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[["0xa",{"coin":"BTC","px":"%s","sz":"1.0","side":"B","time":%d,"dir":"Open Long","hash":"0x1","oid":%d,"crossed":true,"tid":%d}]]}|}
+      (iso k)
+      (iso e)
+      px
+      e
+      tid
+      tid
+  in
+  let tape lines =
+    let file = file_of R.Fills t0 in
+    match R.session_trades ~date:file.date [ file, lines ] with
+    | Error e -> failwith (R.error_name e)
+    | Ok (trades, _) -> List.map (fun (k, (t : H.trade)) -> k - t0, t.px) trades
+  in
+  let older = line ~e:(t0 - 20) ~k:t0 "100.0" 1 in
+  let newer = line ~e:(t0 - 10) ~k:t0 "101.0" 2 in
+  check
+    "fills known together are in event order, whatever the file order"
+    (tape [ newer; older ] = [ 0, 100.; 0, 101. ]
+     && tape [ older; newer ] = [ 0, 100.; 0, 101. ]);
+  let same = line ~e:(t0 - 10) ~k:t0 "102.0" 3 in
+  check
+    "with one event time, in file order"
+    (tape [ newer; same ] = [ 0, 101.; 0, 102. ]
+     && tape [ same; newer ] = [ 0, 102.; 0, 101. ]);
+  let late = line ~e:(t0 - 20) ~k:(t0 + 5) "100.0" 1 in
+  check
+    "a retransmitted fill keeps its earliest known time"
+    (tape [ late; newer; older ] = [ 0, 100.; 0, 101. ])
+;;
+
 (* ---- Tape across the previous file date ---- *)
 
 (* June 10's session trades nothing of its own at 10:00 ET. A June 9 fill received then is
@@ -281,42 +316,6 @@ let test_tape_dates () =
     "tape: a June 10 repeat of a June 9 fill is not"
     (b1_points [ june9, line (e + 100); file_of R.Fills (et_10am d), line (et_10am d) ]
      = 0)
-;;
-
-(* Two blocks received in the same millisecond, filed newest first. *)
-let test_tape_order () =
-  let line ~e ~k px tid =
-    Printf.sprintf
-      {|{"local_time":"%s","block_time":"%s","block_number":7,"events":[["0xa",{"coin":"BTC","px":"%s","sz":"1.0","side":"B","time":%d,"dir":"Open Long","hash":"0x1","oid":%d,"crossed":true,"tid":%d}]]}|}
-      (iso k)
-      (iso e)
-      px
-      e
-      tid
-      tid
-  in
-  let tape lines =
-    match R.session_trades ~date:(t0 / day_ms) [ file_of R.Fills t0, lines ] with
-    | Error e -> failwith (R.error_name e)
-    | Ok (trades, _) ->
-      List.filter_map (fun (_, t) -> Ibit_match.tick_of_trade ~lag_ms:0 t) trades
-      |> List.map (fun (t : Ibit_match.tick) -> t.tk - t0, t.px)
-  in
-  let older = line ~e:(t0 - 20) ~k:t0 "100.0" 1 in
-  let newer = line ~e:(t0 - 10) ~k:t0 "101.0" 2 in
-  check
-    "fills known together are in event order, whatever the file order"
-    (tape [ newer; older ] = [ 0, 100.; 0, 101. ]
-     && tape [ older; newer ] = [ 0, 100.; 0, 101. ]);
-  let same = line ~e:(t0 - 10) ~k:t0 "102.0" 3 in
-  check
-    "with one event time, in file order"
-    (tape [ newer; same ] = [ 0, 101.; 0, 102. ]
-     && tape [ same; newer ] = [ 0, 102.; 0, 101. ]);
-  let late = line ~e:(t0 - 20) ~k:(t0 + 5) "100.0" 1 in
-  check
-    "a retransmitted fill keeps its earliest known time"
-    (tape [ late; newer; older ] = [ 0, 100.; 0, 101. ])
 ;;
 
 (* ---- Option files ---- *)
@@ -688,8 +687,8 @@ let test_leading () =
 let () =
   test_layout ();
   test_legs ();
-  test_tape_dates ();
   test_tape_order ();
+  test_tape_dates ();
   test_option_files ();
   test_run ();
   test_pool_option ();

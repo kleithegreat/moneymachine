@@ -500,7 +500,6 @@ let decode_progress s : progress = Marshal.from_string s 0
 type plan =
   { witness_mode : witness_mode
   ; leading : leading
-  ; pool : Ibit_design.pool_options
   ; every_hours : int
   ; save : (progress -> unit) option
   ; resume : progress option
@@ -509,7 +508,6 @@ type plan =
 let plain =
   { witness_mode = In_memory
   ; leading = Refuse_leading
-  ; pool = Ibit_design.default_pool
   ; every_hours = 24
   ; save = None
   ; resume = None
@@ -532,11 +530,11 @@ let must = function
   | Error r -> raise (Stop (Input_refused (Src.refusal_name r)))
 ;;
 
-let run_source ?(plan = plain) o src =
+let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
   let files = Src.hours src in
   let* () = check_options o files in
   let* () =
-    if plan.pool.step_ms > 0 && plan.pool.step_ms mod 1_000 = 0
+    if pool.step_ms > 0 && pool.step_ms mod 1_000 = 0
     then Ok ()
     else Error (Bad_options [ "pool step is not a positive multiple of 1000 ms" ])
   in
@@ -813,24 +811,22 @@ let run_source ?(plan = plain) o src =
     let match_day (ar : A.report) day =
       let holds = ref [] in
       let hold h = holds := h :: !holds in
-      let replay_ok = function
-        | Ok x -> x
-        | Error e -> raise (Stop (Replay_error (R.error_name e)))
-      in
       (* The day before too: its fills can be received today, and today's files can repeat
          them. *)
-      let tape = R.session ~reuse:o.reuse ~config:cfg ~date:day () in
+      let session = R.session ~reuse:o.reuse ~config:cfg ~date:day () in
       List.iter
         (fun (f : R.file) ->
            if f.kind = R.Fills && (f.date = day || f.date = day - 1)
            then (
-             let s =
-               Src.iter src f (fun _ l -> replay_ok (R.session_push tape f l)) |> must
-             in
+             let lines = ref [] in
+             let s = Src.iter src f (fun _ l -> lines := l :: !lines) |> must in
              if Some s.logical <> Hashtbl.find_opt hashes f
-             then raise (Stop (Input_changed (canonical_path f)))))
+             then raise (Stop (Input_changed (canonical_path f)));
+             match R.session_file session f (List.rev !lines) with
+             | Ok () -> ()
+             | Error e -> raise (Stop (Replay_error (R.error_name e)))))
         files;
-      let trades, flow = replay_ok (R.session_finish tape) in
+      let trades, flow = R.session_flow session in
       let replayed =
         match List.find_opt (fun (d : R.day) -> d.date = day) rep.days with
         | Some d -> d.flow
@@ -878,7 +874,7 @@ let run_source ?(plan = plain) o src =
                Option.bind matched (fun mr ->
                  match
                    Ibit_design.session
-                     plan.pool
+                     pool
                      tp
                      ~s_check
                      ~r_e_b1:(Hashtbl.find_opt shadow_e_b1)
@@ -1223,7 +1219,7 @@ let run_source ?(plan = plain) o src =
     let design_rows =
       design_rows
       @ Ibit_design.rows
-          plan.pool
+          pool
           ~holds:(List.rev_map (fun h -> hold_name h, hold_detail h) !holds)
           ~sells
           (List.filter_map (fun s -> s.design) sessions)
@@ -1568,9 +1564,9 @@ let stream_of (s : source) =
   Src.make ~hours:s.files ~iter ~recheck
 ;;
 
-let run ?(pool = Ibit_design.default_pool) o (s : source) =
+let run ?pool o (s : source) =
   let* () = check_options o s.files in
   match stream_of s with
   | Error r -> Error (Input_refused (Src.refusal_name r))
-  | Ok src -> run_source ~plan:{ plain with pool } o src
+  | Ok src -> run_source ?pool o src
 ;;

@@ -127,7 +127,9 @@ type outcome =
 
 (** Deterministic: the same files, bytes and options give byte-identical output. Pure: the
     witness is the in-memory reference, so memory grows with the archive. Use
-    {!run_source} for anything large. [pool] is the plan's. *)
+    {!run_source} for anything large. [pool] is the clock-placebo pool convention, open in
+    the specification and recorded in the manifest's design section; it defaults to
+    {!Ibit_design.default_pool}. *)
 val run : ?pool:Ibit_design.pool_options -> options -> source -> (outcome, error) result
 
 (** {1 Bounded and resumable runs} *)
@@ -169,9 +171,6 @@ val decode_progress : string -> progress
 type plan =
   { witness_mode : witness_mode
   ; leading : leading
-  ; pool : Ibit_design.pool_options
-    (** the clock-placebo pool convention, open in the specification and recorded in the
-        manifest's design section *)
   ; every_hours : int (** archive hours between saves in the first pass *)
   ; save : (progress -> unit) option
     (** called at hour boundaries, once every hour is read, once the witness is merged and
@@ -185,7 +184,12 @@ val plain : plan
 
 (** The same report and manifest as {!run} for the same lines, whatever the storage form,
     witness mode, spill settings or interruptions. *)
-val run_source : ?plan:plan -> options -> Ibit_source.t -> (outcome, error) result
+val run_source
+  :  ?plan:plan
+  -> ?pool:Ibit_design.pool_options
+  -> options
+  -> Ibit_source.t
+  -> (outcome, error) result
 
 (** {1 Option files} *)
 

@@ -8,9 +8,9 @@ module Sp = Ibit_spill
 let usage =
   "ibit_handoff (--root DIR | --tar PART[,PART...] ... [--sums FILE]) --sessions FILE \
    --out DIR --rev SHA --target .#ATTR --license TAG [--coin BTC] [--lag-ms 0] \
-   [--documented FILE] [--reuse FILE] [--dirty] [--leading-legs refuse|exclude] [--work \
-   DIR [--resume | --restart] [--checkpoint-hours 24]] [--witness bounded|memory] \
-   [--pool-step-ms 60000] [--spill 131072] [--fan-in 64]"
+   [--documented FILE] [--reuse FILE] [--pool-step-ms 60000] [--dirty] [--leading-legs \
+   refuse|exclude] [--work DIR [--resume | --restart] [--checkpoint-hours 24]] \
+   [--witness bounded|memory] [--spill 131072] [--fan-in 64]"
 ;;
 
 exception Stop of int
@@ -190,8 +190,8 @@ let command ~on_event argv =
     ; "coin", !coin
     ; "lag_ms", string_of_int !lag_ms
     ; "license", !license
+    ; "pool step ms", string_of_int !pool_step
     ; "leading legs", !leading
-    ; "pool step", string_of_int !pool_step
     ; "witness", !witness
     ; "spill", string_of_int !spill
     ; "fan-in", string_of_int !fan_in
@@ -274,7 +274,6 @@ let command ~on_event argv =
          then Hd.In_memory
          else Hd.Bounded { store; spill = !spill; fan_in = !fan_in })
     ; leading = (if !leading = "exclude" then Hd.Exclude_leading else Hd.Refuse_leading)
-    ; pool = { Ibit_design.default_pool with step_ms = !pool_step }
     ; every_hours = !every
     ; save
     ; resume
@@ -288,7 +287,8 @@ let command ~on_event argv =
     then prerr_endline ("ibit_handoff: progress is kept in " ^ !work ^ " for --resume");
     fail 1 msg
   in
-  match Hd.run_source ~plan options source with
+  let pool = { Ibit_design.default_pool with step_ms = !pool_step } in
+  match Hd.run_source ~plan ~pool options source with
   | Error (Hd.Bad_options _ as e) ->
     (match checkpoint with
      | Some (c, "") -> Ck.finish c
