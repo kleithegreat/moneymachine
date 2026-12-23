@@ -520,12 +520,13 @@ type provenance =
   ; supplement_sha256 : string option (** of the supplement file's bytes *)
   }
 
-(** [mm-ibit-sip-target/2]. *)
+(** [mm-ibit-sip-target/3]. *)
 val normalizer_version : string
 
 (** Canonical text: configuration, documents, requests, every attempt with its raw body
     hash and retrieval time, and every session's holds, coverage and event digest. Cells
-    are tab-separated and escaped as in {!Ibit_manifest.render}. *)
+    are tab-separated and escaped as in {!Ibit_manifest.render}. The last section is the
+    SHA-256 of everything before it. *)
 val render_provenance
   :  provenance
   -> plan
@@ -543,6 +544,9 @@ type recorded =
 and recorded_session =
   | Ready of string (** [file_sha256] *)
   | On_hold
+
+(** Whether a file is {!render_provenance}'s output, whole and unedited. *)
+val own_provenance : string -> bool
 
 (** What a later step needs from {!render_provenance}'s text. It checks shape only:
     {!Ibit_blind_audit} first checks that a signature covers these exact bytes. *)

@@ -15,6 +15,7 @@
   ibit_design
   ibit_freeze_report
   ibit_judge
+  ibit_outputs
   ibit_verdict
   ibit_sip))
 
@@ -75,4 +76,4 @@
 (library
  (name ibit_outputs)
  (modules ibit_outputs)
- (libraries unix yojson))
+ (libraries digestif unix yojson))

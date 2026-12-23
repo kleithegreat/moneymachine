@@ -17,9 +17,15 @@ let fail code msg =
   raise (Stop code)
 ;;
 
-let write path j =
-  try Ibit_outputs.write path (Yojson.Safe.pretty_to_string j ^ "\n") with
-  | Sys_error e -> fail 1 e
+let own = Ibit_outputs.own_json "mm-ibit-judge/1"
+
+let write ~freeze path fields =
+  let dir = Filename.dirname path
+  and file = Filename.basename path, own, Ibit_outputs.json fields in
+  match Ibit_outputs.publish ~freeze:(Some freeze) ~dir [ file ] with
+  | Ok () -> ()
+  | Error l -> fail 1 (String.concat "\n" l)
+  | exception Sys_error e -> fail 1 e
 ;;
 
 let show (l : V.finding list) =
@@ -30,16 +36,16 @@ let show (l : V.finding list) =
 ;;
 
 (* Stopped before any quote file: the freeze, the approval or the signature does not hold. *)
-let refused ~out l =
+let refused ~freeze ~out l =
   let jstr s = `String s in
   write
+    ~freeze
     out
-    (`Assoc
-        [ "schema", jstr "mm-ibit-judge/1"
-        ; "verdict", jstr "HOLD"
-        ; "targets_requested", `Bool false
-        ; "refused", `List (List.map jstr l)
-        ]);
+    [ "schema", jstr "mm-ibit-judge/1"
+    ; "verdict", jstr "HOLD"
+    ; "targets_requested", `Bool false
+    ; "refused", `List (List.map jstr l)
+    ];
   print_endline "HOLD\n  targets not requested";
   List.iter (fun e -> print_endline ("  " ^ e)) l;
   raise (Stop 3)
@@ -99,11 +105,11 @@ let command ~read argv =
      Ibit_outputs.refusals
        ~freeze:(Some !freeze)
        ~dir:(Filename.dirname !out)
-       [ Filename.basename !out, Ibit_outputs.schema "mm-ibit-judge/1" ]
+       [ Filename.basename !out, own ]
    with
    | [] -> ()
    | l -> fail 2 (String.concat "\n" l));
-  let refused l = refused ~out:!out l in
+  let refused l = refused ~freeze:!freeze ~out:!out l in
   let cleared =
     match P.load ~read ~dir:!freeze ~approval:!approval with
     | Ok c -> c
@@ -144,10 +150,9 @@ let command ~read argv =
     ]
   in
   write
+    ~freeze:!freeze
     !out
-    (match r.report with
-     | `Assoc l -> `Assoc (l @ List.map (fun (k, v) -> k, `String v) identity)
-     | j -> j);
+    (Yojson.Safe.Util.to_assoc r.report @ List.map (fun (k, v) -> k, `String v) identity);
   print_endline (V.verdict_name r.decision.verdict);
   if not r.targets_requested then print_endline "  targets not requested";
   match r.decision.verdict with

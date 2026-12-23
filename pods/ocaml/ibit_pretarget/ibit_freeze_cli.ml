@@ -15,8 +15,10 @@ let fail code msg =
   raise (Stop code)
 ;;
 
-let write p s =
-  try Ibit_outputs.write p s with
+let own_json = Ibit_outputs.own_json "mm-ibit-freeze/1"
+
+let create p s =
+  try Ibit_outputs.create p s with
   | Sys_error e -> fail 1 e
 ;;
 
@@ -99,17 +101,24 @@ let command argv =
      Ibit_outputs.refusals
        ~freeze:None
        ~dir:!out
-       [ "freeze.json", Ibit_outputs.schema "mm-ibit-freeze/1"
-       ; "freeze.md", String.starts_with ~prefix:"# H-1 source freeze\n"
-       ]
+       [ "freeze.json", own_json; "freeze.md", Ibit_outputs.own_markdown ]
    with
    | [] -> ()
    | l -> fail 2 (String.concat "\n" l));
   match F.make m ~report:r with
   | Error l -> fail 1 (String.concat "\n" l)
   | Ok t ->
-    write (inside "freeze.json") (Yojson.Safe.pretty_to_string t.json ^ "\n");
-    write (inside "freeze.md") t.summary;
+    (match
+       Ibit_outputs.publish
+         ~freeze:None
+         ~dir:!out
+         [ "freeze.json", own_json, Ibit_outputs.json (Yojson.Safe.Util.to_assoc t.json)
+         ; "freeze.md", Ibit_outputs.own_markdown, Ibit_outputs.markdown t.summary
+         ]
+     with
+     | Ok () -> ()
+     | Error l -> fail 1 (String.concat "\n" l)
+     | exception Sys_error e -> fail 1 e);
     Printf.printf "%s %s\n" (if t.blocking = [] then "ready" else "hold") t.digest;
     List.iter (fun x -> print_endline ("  " ^ x)) t.blocking;
     if t.blocking <> [] then raise (Stop 3);
@@ -127,12 +136,12 @@ let command argv =
         List.iter (fun x -> print_endline ("  not sealed: " ^ x)) l;
         raise (Stop 3)
       | Ok p ->
-        write (inside "manifest.txt") files.manifest;
-        write (inside "report.json") files.report;
-        write (inside "source.json") files.source;
-        write (inside "config.json") files.config;
+        create (inside "manifest.txt") files.manifest;
+        create (inside "report.json") files.report;
+        create (inside "source.json") files.source;
+        create (inside "config.json") files.config;
         (* Last: a record on disk has its files beside it. *)
-        write (inside P.record_name) (P.render p);
+        create (inside P.record_name) (P.render p);
         Printf.printf "sealed %s\n" (P.identity p))
 ;;
 
