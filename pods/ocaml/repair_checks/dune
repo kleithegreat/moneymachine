@@ -82,6 +82,7 @@
   ibit_quotes
   repair_kit
   repair_path
+  unix
   yojson))
 
 (rule

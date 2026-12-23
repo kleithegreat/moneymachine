@@ -291,6 +291,35 @@ let undated t =
   write t.audit signed
 ;;
 
+(* The sealed freeze and other people's files share names with the outputs. *)
+let own_files t =
+  let all () = tree t, read t.approval, read t.audit, read_opt t.verdict in
+  let untouched name run =
+    let before = all () in
+    let code, _ = run () in
+    check (name ^ " is refused, nothing changed") (code = 2 && all () = before)
+  in
+  untouched "normalize into the freeze" (fun () -> normalize ~out:t.freeze t);
+  let link = t.root // "link" in
+  Unix.symlink t.freeze link;
+  untouched "normalize into the freeze through a link" (fun () -> normalize ~out:link t);
+  untouched "normalize into the freeze by a longer path" (fun () ->
+    normalize ~out:(t.normalized // ".." // "freeze" // ".") t);
+  untouched "a plan into the freeze" (fun () -> plan { t with planned = link });
+  untouched "an export into the freeze" (fun () -> export { t with events = t.freeze });
+  untouched "a verdict over the sealed report" (fun () ->
+    judge { t with verdict = t.freeze // "report.json" });
+  untouched "a verdict over the audit" (fun () -> judge { t with verdict = t.audit });
+  (* The source run's own output directory: the likeliest slip. *)
+  let out = temp () in
+  put out intact;
+  let code, _ = normalize ~out t in
+  check
+    "normalize into the source run's outputs leaves its report"
+    (code = 2 && read (out // "report.json") = intact.report);
+  check "an earlier normalize is still replaced" (fst (normalize t) = 0)
+;;
+
 let () =
   let t = make () in
   check "the clean run seals" (seal intact ~out:t.freeze = 0);
@@ -329,11 +358,6 @@ let () =
   audits t;
   quote_files t;
   undated t;
-  (* The two directories hold files of the same name. *)
-  let sealed = read (t.freeze // "report.json") in
-  let _ = normalize ~out:t.freeze t in
-  check
-    "normalize never replaces the sealed report"
-    (read_opt (t.freeze // "report.json") = Some sealed);
+  own_files t;
   finish ()
 ;;

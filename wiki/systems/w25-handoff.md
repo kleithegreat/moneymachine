@@ -21,7 +21,7 @@ The branches stack, so merge in this order. The last one contains the other four
 | Pull request | Head |
 |---|---|
 | #51 | `d571c972` |
-| #52 | `@52@` |
+| #52 | `018457b7` |
 | #49 | `a97754c4` |
 | #50 | `1d42ba9a` |
 
@@ -203,7 +203,7 @@ Each case was reproduced on `ecb62640` with tests written from the report, not f
 | A documented copy filed two or more dates later counted as new flow | Counted once, or a HOLD | #51 | `repair_source_test` |
 | Restart, a plain run and a refused `--work` each deleted files that weren't the tool's. The checkpoint went before the outputs were safely on disk | Refused with nothing changed. The directory is synced first | #51 | `repair_files_test` |
 | `normalize` read pages under a HOLD, and the judge accepted quote files of any origin | One sealed identity, an approval and an audit, checked before any read | #52 | `repair_gate_test` |
-| `normalize` could replace the sealed report if pointed at the freeze directory | Refused with nothing changed | #52 | `repair_gate_test` |
+| `normalize` could replace the sealed report when pointed at the freeze directory, and four other commands could overwrite files that weren't theirs | Refused with nothing changed | #52 | `repair_gate_test` |
 | With only `witness.matches` edited to 0, the planner still planned 137 requests | Every command exits 3 | #52 | `repair_gate_test` |
 | The judge used a quote up to 1 ms older than 2 s | Exactly 2 s is used, and 1 ns more is not | #52 | `repair_age_test` |
 | Two mutations survived: S's own abstention, and S−B coverage counting only the control | Both fail `ibit_judge_test`. A third, S−B0 coverage counting events that lack B1, fails here | #52 | `repair_pairs_test` |
