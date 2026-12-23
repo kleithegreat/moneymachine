@@ -5,7 +5,8 @@
     quote path. Archive hour files come out in the raw formats {!Ibit_handoff} reads, so
     every count, admission, match and gate result downstream has to emerge from the
     production modules. The generator knows nothing of triggers, checks, admissions,
-    controls or thresholds.
+    controls or thresholds. The default sizes were chosen by an author who does know them, so
+    events are easy to detect.
 
     Every parameter is the author's choice for a machinery test. None is calibrated to
     Hyperliquid, IBIT or any other data, so nothing computed from this market is evidence
