@@ -94,14 +94,17 @@ let returns seed =
   List.map (fun u -> u, (0.1 *. r ()) -. 0.05, (0.1 *. r ()) -. 0.05) F.roster_underlyings
 ;;
 
-let legs l =
+let legs ?(timed = true) l =
+  let d = F.decision_of checked in
+  let known = if timed then Some { S.first = d.at; late = F.second_mark d } else None in
   List.map
-    (fun (u, r_a, r_late) -> S.of_checked checked { F.leg_underlying = u; r_a; r_late })
+    (fun (u, r_a, r_late) ->
+       S.of_checked ?known checked { F.leg_underlying = u; r_a; r_late })
     l
 ;;
 
-let decide ?(adv = 1e10) c l =
-  P.decide c (List.map (fun (u, _, _) -> market ~adv u) l) (legs l)
+let decide ?(adv = 1e10) ?timed c l =
+  P.decide c (List.map (fun (u, _, _) -> market ~adv u) l) (legs ?timed l)
 ;;
 
 (* ---- 1. Nothing says where a late return ends ----
@@ -126,7 +129,7 @@ let test_full_session () =
              u, a, if through_exit then late +. List.assoc u hold else late)
           l
       in
-      match decide c seen with
+      match decide ~timed:(not through_exit) c seen with
       | Error _ -> ()
       | Ok d ->
         if d.certificate.provenance = S.Checked then incr checked;
@@ -157,7 +160,7 @@ let test_full_session () =
      leaves unresolved"
     (List.exists
        (fun seed ->
-          match decide c (returns seed) with
+          match decide ~timed:false c (returns seed) with
           | Ok d ->
             P.executable_disagreement d
             &&
@@ -173,14 +176,10 @@ let test_full_session () =
 let test_adv () =
   let c = contract ~limit:1e-5 () in
   let l = returns 3 in
-  let trades adv =
-    match decide ~adv c l with
-    | Ok d -> d.positions.structural_positions <> []
-    | Error _ -> false
-  in
+  let decided adv = Result.is_ok (decide ~adv c l) in
   gap
     "F3 selector: the market's dollar ADV may contradict the checked roster's ADV"
-    (trades 1e10 && not (trades 1e9))
+    (decided 1e10 && decided 3e10)
 ;;
 
 (* ---- 3. Abstaining creates the disagreement it is meant to screen ---- *)
@@ -196,7 +195,7 @@ let test_abstention () =
       | Error _ -> ()
       | Ok d ->
         incr n;
-        if P.executable_disagreement d then incr any;
+        if P.executable_disagreement d && not (P.abstention_disagreement d) then incr any;
         if P.robust_disagreement d then incr robust
     done;
     !any, !robust, !n
