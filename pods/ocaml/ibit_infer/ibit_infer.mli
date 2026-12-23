@@ -185,6 +185,12 @@ type regression =
   ; reg_lcb95 : float (** smaller of the two lower bounds *)
   }
 
+(** Diagnostics of the structural design (intercept first) from the raw control differences
+    alone, in pair order: the same factorization {!structural_regression} uses, with no
+    outcome in its input, so it can be computed and frozen before any target join. A
+    rank-deficient design is returned, not refused: {!design_gate} judges it. *)
+val design_of : float array list -> (design, failure) result
+
 (** OLS of [d] on an intercept and [dx] by Jacobi SVD of the column-scaled design. A design
     of numerical rank below its column count is [Rank_deficient]. *)
 val structural_regression : pair list -> (regression, failure) result

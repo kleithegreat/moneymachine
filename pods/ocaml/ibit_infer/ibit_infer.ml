@@ -779,6 +779,22 @@ let fit_full (ps : pair list) =
   Ok (a, k, f)
 ;;
 
+let design_of (rows : float array list) =
+  match rows with
+  | [] -> Error (Invalid_input "no pairs")
+  | x :: _ ->
+    let k = Array.length x in
+    if not (List.for_all (fun r -> Array.length r = k && Array.for_all finite r) rows)
+    then Error (Invalid_input "control vectors of different lengths or non-finite")
+    else (
+      (* [d] is unused by the factorization: the diagnostics read no outcome. *)
+      let a =
+        Array.of_list
+          (List.map (fun dx -> { d = 0.; dx; pday = 0; pweek = 0; pera = Fast }) rows)
+      in
+      Ok (factor ~intercept:true a k).design_)
+;;
+
 let structural_regression ps =
   let* a, k, f = fit_full ps in
   let ds = f.design_ in
