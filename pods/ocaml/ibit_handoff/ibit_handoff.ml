@@ -408,36 +408,6 @@ let structural_of cfg rep ~shadow ~sid (tr : R.trigger) (c : R.check) =
   }
 ;;
 
-(* The BTC taker tape of one UTC file date: every crossed fill once, at the earliest
-   known time of its identity (coin, event time, tid), as the detector keeps it. Lines
-   the parser rejects are the replay's to report. *)
-let ticks_of_lines ~coin ~lag_ms lines =
-  let best = Hashtbl.create 4096 in
-  let seq = ref 0 in
-  List.iter
-    (fun line ->
-       match H.parse_fills_block ~coin line with
-       | Error _ -> ()
-       | Ok records ->
-         List.iter
-           (function
-             | H.Book _ -> ()
-             | H.Trade t ->
-               incr seq;
-               (match M.tick_of_trade ~lag_ms t with
-                | None -> ()
-                | Some tk ->
-                  let key = H.trade_key t in
-                  (match Hashtbl.find_opt best key with
-                   | Some (k, _, _) when k <= tk.M.tk -> ()
-                   | _ -> Hashtbl.replace best key (tk.M.tk, !seq, tk))))
-           records)
-    lines;
-  Hashtbl.fold (fun _ v acc -> v :: acc) best []
-  |> List.sort (fun (k1, s1, _) (k2, s2, _) -> compare (k1, s1) (k2, s2))
-  |> List.map (fun (_, _, tk) -> tk)
-;;
-
 type session_out =
   { day : int
   ; b0_tally : M.grid_tally option
@@ -677,21 +647,38 @@ let run ?(pool = Ibit_design.default_pool) o src =
       | Some u, Some ar ->
         List.map
           (fun day ->
-             let day_files =
-               List.filter (fun (f : R.file) -> f.kind = R.Fills && f.date = day) files
+             (* The day before too: its fills can be received today, and today's files can
+                repeat them. *)
+             let tape_files =
+               List.filter
+                 (fun (f : R.file) ->
+                    f.kind = R.Fills && (f.date = day || f.date = day - 1))
+                 files
              in
              let lines =
-               List.concat_map
+               List.map
                  (fun f ->
                     let bytes = src.read f in
                     if Some (sha256 bytes) <> Hashtbl.find_opt hashes f
                     then raise (Stop (Input_changed (canonical_path f)));
-                    split_lines bytes)
-                 day_files
+                    f, split_lines bytes)
+                 tape_files
              in
+             let trades, flow =
+               match R.session_trades ~reuse:o.reuse ~config:cfg ~date:day lines with
+               | Ok r -> r
+               | Error e -> raise (Stop (Replay_error (R.error_name e)))
+             in
+             let replayed =
+               match List.find_opt (fun (d : R.day) -> d.date = day) rep.days with
+               | Some d -> d.flow
+               | None -> { R.trades = 0; hash = 0 }
+             in
+             if flow <> replayed
+             then hold (Session_error (day, "tape_differs_from_replay"));
              let lo, hi = M.required_span day in
              let ticks =
-               ticks_of_lines ~coin:o.coin ~lag_ms:o.lag_ms lines
+               List.filter_map (fun (_, t) -> M.tick_of_trade ~lag_ms:o.lag_ms t) trades
                |> List.filter (fun (t : M.tick) -> t.tk >= lo && t.tk <= hi)
              in
              let empty =
