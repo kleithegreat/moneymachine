@@ -1,0 +1,12 @@
+; Wave 23N leakage attacks on the IBIT and F3 modules; see wiki/systems/red-team-w23.md.
+
+(test
+ (name redteam_leakage_test)
+ (modules redteam_leakage_test)
+ (libraries
+  hl_flow_shock
+  ibit_handoff
+  ibit_replay
+  ibit_manifest
+  f3_input
+  f3_stress))

@@ -1,0 +1,16 @@
+; Wave 23 red team over the 13F libraries; see wiki/systems/red-team-w23.md.
+
+(library
+ (name rt_13f)
+ (modules rt_13f)
+ (libraries thirteenf thirteenf_pairs thirteenf_reconcile))
+
+(executable
+ (name rt_13f_bench)
+ (modules rt_13f_bench)
+ (libraries rt_13f))
+
+(test
+ (name redteam_13f_test)
+ (modules redteam_13f_test)
+ (libraries rt_13f))
