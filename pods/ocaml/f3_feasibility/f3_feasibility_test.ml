@@ -23,6 +23,7 @@ let session = { F3_input.year = 2025; month = 7; day = 23 }
 let prior_close = { F3_input.year = 2025; month = 7; day = 22 }
 let at = 1753298700 (* 2025-07-23 15:25 EDT *)
 let decision = { F3_input.session; prior_close; at }
+let known = { F3_stress.first = at; late = at + 1200 }
 
 (* {2 Fixtures} *)
 
@@ -378,7 +379,7 @@ let checked_obs
        ; positions
        ; comparisons = [ { above = "AAPL"; below = "COIN" } ]
        })
-    [ F3_stress.of_checked c aapl; F3_stress.of_checked c (coin r) ]
+    [ F3_stress.of_checked ~known c aapl; F3_stress.of_checked ~known c (coin r) ]
 ;;
 
 let checked_differ =
@@ -386,6 +387,27 @@ let checked_differ =
     { F3_stress.naive_positions = [ "COIN", 1; "AAPL", -1 ]
     ; structural_positions = [ "AAPL", 1; "COIN", -1 ]
     }
+;;
+
+(* Checked legs whose returns carry no receipt, or a late one, resolve nothing. *)
+let test_returns_known () =
+  let c = roster () in
+  let run ?known () =
+    let o = checked_obs (Direct (Ok c)) c (-190.) checked_differ in
+    diagnose
+      { o with
+        legs =
+          [ F3_stress.of_checked ?known c aapl
+          ; F3_stress.of_checked ?known c (coin (-190.))
+          ]
+      }
+  in
+  let gate name d want =
+    expect_eq name codes (reason_codes d) [ want ];
+    expect_eq (name ^ ": unresolved") disagreement_code d.disagreement Unresolved
+  in
+  gate "untimed returns" (run ()) "untimed_returns";
+  gate "late returns" (run ~known:{ known with late = at + 1201 } ()) "late_returns"
 ;;
 
 let test_checked () =
@@ -629,7 +651,9 @@ let test_failed_checks_never_count () =
     (List.mem (Gate (Unchecked_legs [ "AAPL"; "COIN" ])) s.blocking);
   (* Intended synthetic diagnostics survive a stray checked leg, which is
      reported but never scored. *)
-  let mixed = diagnose (obs (sel ()) (F3_stress.of_checked c aapl :: pair 1.5e6)) in
+  let mixed =
+    diagnose (obs (sel ()) (F3_stress.of_checked ~known c aapl :: pair 1.5e6))
+  in
   expect_eq
     "mixed: synthetic pass still diagnosed"
     disagreement_code
@@ -929,6 +953,7 @@ let () =
   print_endline "f3_feasibility tests";
   test_input_reasons ();
   test_gates ();
+  test_returns_known ();
   test_checked ();
   test_combined ();
   test_refusals ();

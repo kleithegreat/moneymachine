@@ -67,6 +67,13 @@ val zero : provenance -> scored
 
 val zero_name : string
 
+(** When a leg's inputs became known: [first] is the latest receipt behind [r_a],
+    [late] the latest behind [r_late] and the innovations. *)
+type known =
+  { first : F3_input.instant
+  ; late : F3_input.instant
+  }
+
 (** A leg from a checked roster. The reset part, J and the naive score come
     from [F3_input.delta_s_guarded], [stress_radius_guarded] and
     [naive_guarded] over the checked AUM and ADV. [innov] adds each fund's
@@ -74,9 +81,16 @@ val zero_name : string
     ticker; every ticker must be a checked fund of this underlying and appear
     once, with finite amounts. Missing tickers get none. Raises
     [Invalid_argument] for an underlying outside the roster, a non-finite
-    return or an invalid innovation. *)
+    return or an invalid innovation.
+
+    Without [known], or with [first] after the decision (15:25) or [late] after
+    [F3_input.second_mark] (15:45), comparisons are still evaluated but the
+    execution stays unresolved ({!execution_reason.Returns_untimed},
+    {!execution_reason.Returns_late}): a return chosen in hindsight must not
+    read as an executable position (red team 23N). *)
 val of_checked
-  :  F3_input.checked
+  :  ?known:known
+  -> F3_input.checked
   -> ?innov:(string * F3_reset.innovation) list
   -> F3_input.leg
   -> scored
@@ -186,6 +200,8 @@ type execution_reason =
   | Identical_positions (** naive and structural positions are the same *)
   | Comparisons_unevaluated (** contract invalid or without comparisons *)
   | Comparison_not_surviving of comparison
+  | Returns_untimed of string (** checked leg whose returns carry no receipt *)
+  | Returns_late of string (** checked leg with a return known too late *)
 
 type execution =
   | Executable
@@ -194,7 +210,8 @@ type execution =
   | Not_executable of execution_reason list
   (** decided: identical positions or a comparison that does not survive *)
   | Execution_unresolved of execution_reason list
-  (** no selector, not frozen, no positions or nothing evaluated *)
+  (** no selector, not frozen, no positions, nothing evaluated, or a checked
+      leg whose returns are untimed or late *)
 
 type certificate =
   { status : status

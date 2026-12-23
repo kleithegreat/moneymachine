@@ -11,6 +11,16 @@ type provenance =
   | Checked
   | Synthetic
 
+type known =
+  { first : F3_input.instant
+  ; late : F3_input.instant
+  }
+
+type timing =
+  | In_time (* or synthetic, which has no clock *)
+  | Untimed
+  | Late
+
 (* Scores carry their F3_guard rounding bound; comparisons use only those. *)
 type scored =
   { s_underlying : string
@@ -18,6 +28,7 @@ type scored =
   ; ds : G.t
   ; j : G.t
   ; naive : G.t
+  ; timing : timing
   ; innovations : bool (* any non-zero innovation was applied *)
   }
 
@@ -38,6 +49,7 @@ let zero p =
   ; ds = o
   ; j = o
   ; naive = o
+  ; timing = In_time
   ; innovations = false
   }
 ;;
@@ -68,7 +80,7 @@ let innovation_term ~lev (i : F3_reset.innovation) =
   G.sub (G.mul (G.exact lev) (G.add (G.input i.dm) (G.input i.df))) (G.input i.dk)
 ;;
 
-let of_checked c ?(innov = []) (leg : F3_input.leg) =
+let of_checked ?known c ?(innov = []) (leg : F3_input.leg) =
   let u = leg.leg_underlying in
   let funds = F3_input.funds_of c u in
   let tickers = List.map (fun (f : F3_input.checked_fund) -> f.cf_ticker) funds in
@@ -92,8 +104,14 @@ let of_checked c ?(innov = []) (leg : F3_input.leg) =
            adv)
     else base
   in
+  let d = F3_input.decision_of c in
   { s_underlying = u
   ; s_provenance = Checked
+  ; timing =
+      (match known with
+       | None -> Untimed
+       | Some k ->
+         if k.first <= d.at && k.late <= F3_input.second_mark d then In_time else Late)
   ; ds
   ; j = F3_input.stress_radius_guarded c u
   ; naive = F3_input.naive_guarded c u ~r_late:leg.r_late
@@ -169,6 +187,7 @@ let synthetic ~underlying ~adv ~r_a ~r_late ?(innov = []) (funds : F3_reset.fund
   ; ds
   ; j
   ; naive
+  ; timing = In_time
   ; innovations = List.exists (fun t -> nonzero (lookup t)) tickers
   }
 ;;
@@ -239,6 +258,8 @@ type execution_reason =
   | Identical_positions
   | Comparisons_unevaluated
   | Comparison_not_surviving of comparison
+  | Returns_untimed of string
+  | Returns_late of string
 
 type execution =
   | Executable
@@ -405,7 +426,7 @@ let normalize side = List.sort compare (List.filter (fun (_, q) -> q <> 0) side)
 
 (* Unresolved reasons dominate: a decided "not executable" needs a frozen
    selector with positions, so nothing is claimed about an unfrozen one. *)
-let execution_of sel status =
+let execution_of sel legs status =
   match sel with
   | None -> Execution_unresolved [ No_selector ]
   | Some sel ->
@@ -416,6 +437,15 @@ let execution_of sel status =
         ; (match status with
            | Evaluated _ -> []
            | Unresolved _ | Invalid _ -> [ Comparisons_unevaluated ])
+        ; List.sort
+            compare
+            (List.filter_map
+               (fun s ->
+                  match s.timing with
+                  | In_time -> None
+                  | Untimed -> Some (Returns_untimed s.s_underlying)
+                  | Late -> Some (Returns_late s.s_underlying))
+               legs)
         ]
     in
     if unresolved <> []
@@ -463,7 +493,7 @@ let certify sel legs =
          then Unresolved (Empty_selection sel.selector)
          else Evaluated (List.map (evaluate legs) sel.comparisons))
   in
-  { status; execution = execution_of sel status; provenance; notes = notes_for legs }
+  { status; execution = execution_of sel legs status; provenance; notes = notes_for legs }
 ;;
 
 let certify_check sel input builders =
@@ -472,7 +502,7 @@ let certify_check sel input builders =
   | Error issues ->
     let status = Unresolved (Input_refused (List.map F3_input.issue_to_tsv issues)) in
     { status
-    ; execution = execution_of sel status
+    ; execution = execution_of sel [] status
     ; provenance = Synthetic
     ; notes = [ "checked input refused: no leg scored" ]
     }
@@ -498,6 +528,8 @@ let execution_reason_to_tsv = function
   | Comparisons_unevaluated -> "comparisons_unevaluated"
   | Comparison_not_surviving c ->
     "comparison_not_surviving:" ^ clean c.above ^ ">" ^ clean c.below
+  | Returns_untimed u -> "returns_untimed:" ^ clean u
+  | Returns_late u -> "returns_late:" ^ clean u
 ;;
 
 let execution_to_tsv p e =
