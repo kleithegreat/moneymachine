@@ -27,7 +27,7 @@ let read path = In_channel.with_open_bin path In_channel.input_all
 let write path s = Out_channel.with_open_bin path (fun o -> output_string o s)
 
 let rec remove p =
-  if Sys.is_directory p
+  if (Unix.lstat p).st_kind = S_DIR
   then (
     Array.iter (fun f -> remove (p / f)) (Sys.readdir p);
     Sys.rmdir p)
@@ -542,6 +542,157 @@ let test_operator_files () =
     (fst (normalize ()) = 0 && (read report, read (out / "provenance.txt")) = kept)
 ;;
 
+(* ---- Other files ---- *)
+
+let rec tree p =
+  match (Unix.lstat p).st_kind with
+  | S_DIR ->
+    Sys.readdir p
+    |> Array.to_list
+    |> List.sort compare
+    |> List.concat_map (fun f -> tree (p / f))
+  | S_LNK -> [ p, "-> " ^ Unix.readlink p ]
+  | _ -> [ p, S.sha256 (read p) ]
+;;
+
+let rec with_arg k v = function
+  | k' :: _ :: rest when k' = k -> k :: v :: rest
+  | a :: rest -> a :: with_arg k v rest
+  | [] -> [ k; v ]
+;;
+
+(* A wrong output directory costs nothing: exit 2, and every file under [root] is as it
+   was. Runs with the freeze sealed and every step's outputs in place. *)
+let test_other_files () =
+  let untouched name run =
+    let before = tree root in
+    let code, reads = with_reads run in
+    check
+      ("refused, nothing changed: " ^ name)
+      (code = 2 && target_reads reads = [] && tree root = before)
+  in
+  let sip args () = Ibit_sip_cli.run ~read:counted (Array.of_list ("ibit_sip" :: args)) in
+  let judge_to path () =
+    Ibit_judge_cli.run
+      ~read:counted
+      (Array.of_list
+         (("ibit_judge" :: frozen)
+          @ [ "--normalized"; out; "--audit"; audit; "--quotes"; events; "--out"; path ]))
+  in
+  let normalize_to dir = sip ("normalize" :: with_arg "--out" dir inputs) in
+  let plan_to dir = sip (("plan" :: frozen) @ [ "--out"; dir ]) in
+  let export_to dir =
+    sip (("export" :: inputs) @ [ "--audit"; audit; "--events"; dir ])
+  in
+  let explain dir () =
+    let s = root / "source" in
+    Ibit_freeze_cli.run
+      [| "ibit_freeze_report"
+       ; "--manifest"
+       ; s / "manifest.txt"
+       ; "--report"
+       ; s / "report.json"
+       ; "--out"
+       ; dir
+      |]
+  in
+  let link = root / "link" in
+  Unix.symlink freeze link;
+  List.iter
+    (fun (name, dir) ->
+       untouched ("normalize into " ^ name) (normalize_to dir);
+       untouched ("plan into " ^ name) (plan_to dir);
+       untouched ("export into " ^ name) (export_to dir);
+       untouched ("a verdict into " ^ name) (judge_to (dir / "judge.json")))
+    [ "the freeze", freeze
+    ; "a link to it", link
+    ; "it by another path", out / ".." / "freeze"
+    ];
+  ignore (source_run m);
+  untouched "normalize into the handoff's directory" (normalize_to (root / "source"));
+  untouched "a freeze report into a sealed freeze" (explain freeze);
+  List.iter
+    (fun (name, path) -> untouched ("a verdict over " ^ name) (judge_to path))
+    [ "the sealed report", freeze / "report.json"
+    ; "the approval", approval
+    ; "the audit", audit
+    ; "the audited report", out / "report.json"
+    ; "a quote file", quote_file d0
+    ; "a directory", pages
+    ];
+  let other = root / "other" in
+  let with_other make name run =
+    empty_dir other;
+    make ();
+    untouched name run
+  in
+  let foreign n () = write (other / n) "mine\n" in
+  let linked n target () = Unix.symlink target (other / n) in
+  with_other
+    (foreign "report.json")
+    "normalize over someone's report.json"
+    (normalize_to other);
+  with_other
+    (foreign "provenance.txt")
+    "normalize over someone's provenance.txt"
+    (normalize_to other);
+  with_other
+    (linked "report.json" (out / "report.json"))
+    "normalize through a link to its own report"
+    (normalize_to other);
+  with_other (foreign "sessions.txt") "plan over someone's sessions.txt" (plan_to other);
+  with_other
+    (foreign "requests.jsonl")
+    "plan over someone's requests.jsonl"
+    (plan_to other);
+  with_other
+    (linked "sessions.txt" (root / "nowhere"))
+    "plan through a dangling link"
+    (plan_to other);
+  let day = Qf.file_name d0 in
+  with_other (foreign day) "export over someone's quote file" (export_to other);
+  with_other
+    (foreign (day ^ ".part"))
+    "export over someone's partial file"
+    (export_to other);
+  with_other
+    (linked day (root / "nowhere"))
+    "export through a dangling link"
+    (export_to other);
+  with_other
+    (linked "judge.json" verdict)
+    "a verdict through a link to an earlier one"
+    (judge_to (other / "judge.json"));
+  with_other
+    (foreign "freeze.json")
+    "a freeze report over someone's freeze.json"
+    (explain other);
+  with_other
+    (foreign "freeze.md")
+    "a freeze report over someone's freeze.md"
+    (explain other);
+  (* A command's own earlier output is replaced, and nothing beside it is. *)
+  let mine = "mine\n" in
+  let beside = List.map (fun n -> other / (n ^ ".tmp")) in
+  let replaces name files run =
+    empty_dir other;
+    let strangers = beside files in
+    List.iter (fun p -> write p mine) strangers;
+    let first = run () in
+    let second = run () in
+    check
+      (name ^ " replaces its own output and keeps files beside it")
+      (first = 0
+       && second = 0
+       && List.for_all (fun p -> read p = mine) strangers
+       && List.length (tree other) = 2 * List.length files)
+  in
+  replaces "plan" [ "sessions.txt"; "requests.jsonl" ] (plan_to other);
+  replaces "normalize" [ "report.json"; "provenance.txt" ] (normalize_to other);
+  replaces "a freeze report" [ "freeze.json"; "freeze.md" ] (explain other);
+  replaces "a verdict" [ "judge.json" ] (judge_to (other / "judge.json"))
+;;
+
 (* ---- Costs ---- *)
 
 let test_costs () =
@@ -677,6 +828,7 @@ let () =
        test_audit ();
        test_export ();
        test_judge ();
+       test_other_files ();
        (* The same tampering once quotes exist. *)
        test_tampered_freeze ();
        test_audit ());

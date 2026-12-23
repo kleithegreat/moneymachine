@@ -16,11 +16,7 @@ let fail code msg =
 ;;
 
 let write p s =
-  let tmp = p ^ ".tmp" in
-  try
-    Out_channel.with_open_bin tmp (fun o -> output_string o s);
-    Sys.rename tmp p
-  with
+  try Ibit_outputs.write p s with
   | Sys_error e -> fail 1 e
 ;;
 
@@ -95,12 +91,20 @@ let command argv =
     | exception Yojson.Json_error e -> fail 2 (!report ^ ": " ^ e)
   in
   let inside = Filename.concat !out in
-  if seal
-  then
-    (* A frozen record is never replaced. *)
-    List.iter
-      (fun n -> if Sys.file_exists (inside n) then fail 2 ("already there: " ^ inside n))
-      P.file_names;
+  (* A sealed freeze is never replaced, not even its explanation. *)
+  List.iter
+    (fun n -> if Ibit_outputs.taken (inside n) then fail 2 ("already there: " ^ inside n))
+    (if seal then P.file_names else [ P.record_name ]);
+  (match
+     Ibit_outputs.refusals
+       ~freeze:None
+       ~dir:!out
+       [ "freeze.json", Ibit_outputs.schema "mm-ibit-freeze/1"
+       ; "freeze.md", String.starts_with ~prefix:"# H-1 source freeze\n"
+       ]
+   with
+   | [] -> ()
+   | l -> fail 2 (String.concat "\n" l));
   match F.make m ~report:r with
   | Error l -> fail 1 (String.concat "\n" l)
   | Ok t ->

@@ -3,6 +3,7 @@
 module S = Ibit_sip
 module P = Ibit_pretarget
 module A = Ibit_blind_audit
+module O = Ibit_outputs
 
 let usage =
   "ibit_sip plan --freeze DIR --approval FILE --out DIR\n\
@@ -35,13 +36,6 @@ let ok_arg path = function
   | Error e -> fail 2 (path ^ ": " ^ e)
 ;;
 
-(* Whole files appear under their final name or not at all. *)
-let write path s =
-  let tmp = path ^ ".tmp" in
-  Out_channel.with_open_bin tmp (fun o -> output_string o s);
-  Sys.rename tmp path
-;;
-
 let parse_args argv spec =
   let current = ref 0 in
   match
@@ -68,7 +62,14 @@ let directory (name, d) =
   then fail 2 (name ^ " is not a directory: " ^ d)
 ;;
 
-(* First in every command: nothing else is read unless the freeze still stands. *)
+(* Before anything is written or removed. *)
+let may_write ~freeze ~dir names =
+  match O.refusals ~freeze:(Some freeze) ~dir names with
+  | [] -> ()
+  | l -> fail 2 (String.concat "\n" l)
+;;
+
+(* Ahead of any target data in every command: nothing else is read unless the freeze still stands. *)
 let load ~read freeze approval =
   match P.load ~read ~dir:freeze ~approval with
   | Ok c -> c
@@ -102,10 +103,15 @@ let plan ~read argv =
     ^ "\n"
   in
   let date (r : S.request) = S.date_name r.window.date ^ "\n" in
-  (try
-     write (Filename.concat !out "sessions.txt") (String.concat "" (List.map date rs));
-     write (Filename.concat !out "requests.jsonl") (String.concat "" (List.map line rs))
-   with
+  (* Neither format names its writer, and a list of dates may be the operator's own: only
+     the same bytes are taken for an earlier plan. *)
+  let files =
+    [ "sessions.txt", String.concat "" (List.map date rs)
+    ; "requests.jsonl", String.concat "" (List.map line rs)
+    ]
+  in
+  may_write ~freeze:!freeze ~dir:!out (List.map (fun (n, s) -> n, String.equal s) files);
+  (try List.iter (fun (n, s) -> O.write (Filename.concat !out n) s) files with
    | Sys_error e -> fail 1 e);
   Printf.printf "%d requests\n" (List.length rs)
 ;;
@@ -225,7 +231,7 @@ type inputs =
   ; out : string
   }
 
-let inputs ~read ~more argv =
+let inputs ~read ~more ~outputs argv =
   let freeze = ref ""
   and approval = ref ""
   and log = ref ""
@@ -263,6 +269,7 @@ let inputs ~read ~more argv =
      @ List.map (fun (k, r, _) -> k, r) more);
   directory ("--out", !out);
   directory ("--pages", !pages);
+  may_write ~freeze:!freeze ~dir:!out outputs;
   let cleared = load ~read !freeze !approval in
   let approved = P.approval cleared in
   let rest () =
@@ -299,7 +306,7 @@ let inputs ~read ~more argv =
     ; out = !out
     }
   in
-  rest, cleared, !out
+  rest, cleared, !out, !freeze
 ;;
 
 let report_path out = Filename.concat out "report.json"
@@ -315,7 +322,19 @@ let replay i ~on_session =
 ;;
 
 let normalize ~read argv =
-  let rest, _, _ = inputs ~read ~more:[] argv in
+  let provenance_line text =
+    List.hd (String.split_on_char '\n' text) = S.normalizer_version
+  in
+  let rest, _, _, _ =
+    inputs
+      ~read
+      ~more:[]
+      ~outputs:
+        [ "report.json", O.schema "mm-ibit-sip-report/1"
+        ; "provenance.txt", provenance_line
+        ]
+      argv
+  in
   let i = rest () in
   let report = report_path i.out
   and provenance = provenance_path i.out in
@@ -324,8 +343,8 @@ let normalize ~read argv =
     List.iter (fun p -> if Sys.file_exists p then Sys.remove p) [ report; provenance ];
     let run, text = replay i ~on_session:ignore in
     let ready = S.ready run in
-    write provenance text;
-    write
+    O.write provenance text;
+    O.write
       report
       (json
          (`Assoc
@@ -358,16 +377,18 @@ let normalize ~read argv =
 let export ~read argv =
   let audit = ref ""
   and events = ref "" in
-  let rest, cleared, dir =
+  let rest, cleared, dir, freeze =
     inputs
       ~read
       ~more:
         [ "--audit", audit, "FILE a person's signature on --out's two files"
         ; "--events", events, "DIR for the ready sessions' quotes, for ibit_judge"
         ]
+      ~outputs:[]
       argv
   in
   directory ("--events", !events);
+  may_write ~freeze ~dir:!events [];
   let signed =
     let get p =
       match read p with
@@ -388,8 +409,10 @@ let export ~read argv =
     Filename.concat !events (Ibit_quote_file.file_name r.window.date)
   in
   List.iter
-    (fun r -> if Sys.file_exists (final r) then fail 2 ("already there: " ^ final r))
-    (S.requests (P.plan cleared));
+    (fun p -> if O.taken p then fail 2 ("already there: " ^ p))
+    (List.concat_map
+       (fun r -> [ final r; final r ^ ".part" ])
+       (S.requests (P.plan cleared)));
   let i = rest () in
   let written = ref [] in
   let drop () = List.iter (fun p -> if Sys.file_exists p then Sys.remove p) !written in
@@ -397,9 +420,8 @@ let export ~read argv =
     Option.iter
       (fun bytes ->
          let p = final s.request ^ ".part" in
-         if Sys.file_exists p then fail 2 ("already there: " ^ p);
-         written := p :: !written;
-         Out_channel.with_open_bin p (fun o -> output_string o bytes))
+         O.create p bytes;
+         written := p :: !written)
       (S.export s)
   in
   match
@@ -407,7 +429,13 @@ let export ~read argv =
     if text <> A.provenance signed
     then
       hold [ "the pages, log, supplement or code are not those the audit was signed for" ];
-    List.iter (fun p -> Sys.rename p (Filename.chop_suffix p ".part")) !written
+    let parts = !written in
+    List.iter
+      (fun p ->
+         let name = Filename.chop_suffix p ".part" in
+         Sys.rename p name;
+         written := name :: List.filter (( <> ) p) !written)
+      parts
   with
   | () -> Printf.printf "%d sessions exported\n" (List.length !written)
   | exception Sys_error e ->

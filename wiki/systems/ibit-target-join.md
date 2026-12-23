@@ -36,6 +36,8 @@ sha256sum "$NORMALIZED/report.json" "$NORMALIZED/provenance.txt"    # to audit; 
 
 Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies. The choice is sealed with the rest, and `ibit_judge` has no option for it. Without `--source`, `--config` and a cost choice, `ibit_freeze_report` only explains a run and seals nothing.
 
+Give every step its own directory. A command replaces only its own earlier output: if `--out` or `--events` is the sealed freeze, by any path or link, or a name it needs is taken by another file or a link, it exits 2 and changes nothing. `plan` replaces nothing unless the bytes are the same, and `export` never replaces a file.
+
 | `ibit_judge` exit | Meaning |
 |---|---|
 | 0 | ARCHIVE PASS, for independent review only |

@@ -18,12 +18,7 @@ let fail code msg =
 ;;
 
 let write path j =
-  try
-    let tmp = path ^ ".tmp" in
-    Out_channel.with_open_bin tmp (fun oc ->
-      Out_channel.output_string oc (Yojson.Safe.pretty_to_string j ^ "\n"));
-    Sys.rename tmp path
-  with
+  try Ibit_outputs.write path (Yojson.Safe.pretty_to_string j ^ "\n") with
   | Sys_error e -> fail 1 e
 ;;
 
@@ -100,6 +95,14 @@ let command ~read argv =
     ; "--out", out
     ];
   if Option.fold ~none:false ~some:(fun n -> n < 1) !reps then fail 2 "--reps below 1";
+  (match
+     Ibit_outputs.refusals
+       ~freeze:(Some !freeze)
+       ~dir:(Filename.dirname !out)
+       [ Filename.basename !out, Ibit_outputs.schema "mm-ibit-judge/1" ]
+   with
+   | [] -> ()
+   | l -> fail 2 (String.concat "\n" l));
   let refused l = refused ~out:!out l in
   let cleared =
     match P.load ~read ~dir:!freeze ~approval:!approval with
