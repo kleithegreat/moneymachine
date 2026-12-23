@@ -58,12 +58,6 @@ val legs_of_fill_line
   -> string
   -> (Ibit_witness.leg list, leg_reject) result
 
-(** The coin's taker tape from fill lines in file order: each crossed fill once, at the
-    earliest known time of its (coin, event time, tid). Fills known at the same millisecond
-    are in the registered order, event time and then file position, so the last of them is
-    the price known at that millisecond. *)
-val ticks_of_lines : coin:string -> lag_ms:int -> string list -> Ibit_match.tick list
-
 (** {1 Run} *)
 
 type options =
@@ -133,8 +127,10 @@ type outcome =
 
 (** Deterministic: the same files, bytes and options give byte-identical output. Pure: the
     witness is the in-memory reference, so memory grows with the archive. Use
-    {!run_source} for anything large. *)
-val run : options -> source -> (outcome, error) result
+    {!run_source} for anything large. [pool] is the clock-placebo pool convention, open in
+    the specification and recorded in the manifest's design section; it defaults to
+    {!Ibit_design.default_pool}. *)
+val run : ?pool:Ibit_design.pool_options -> options -> source -> (outcome, error) result
 
 (** {1 Bounded and resumable runs} *)
 
@@ -188,7 +184,12 @@ val plain : plan
 
 (** The same report and manifest as {!run} for the same lines, whatever the storage form,
     witness mode, spill settings or interruptions. *)
-val run_source : ?plan:plan -> options -> Ibit_source.t -> (outcome, error) result
+val run_source
+  :  ?plan:plan
+  -> ?pool:Ibit_design.pool_options
+  -> options
+  -> Ibit_source.t
+  -> (outcome, error) result
 
 (** {1 Option files} *)
 

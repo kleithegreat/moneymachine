@@ -8,9 +8,9 @@ module Sp = Ibit_spill
 let usage =
   "ibit_handoff (--root DIR | --tar PART[,PART...] ... [--sums FILE]) --sessions FILE \
    --out DIR --rev SHA --target .#ATTR --license TAG [--coin BTC] [--lag-ms 0] \
-   [--documented FILE] [--reuse FILE] [--dirty] [--leading-legs refuse|exclude] [--work \
-   DIR [--resume | --restart] [--checkpoint-hours 24]] [--witness bounded|memory] \
-   [--spill 131072] [--fan-in 64]"
+   [--documented FILE] [--reuse FILE] [--pool-step-ms 60000] [--dirty] [--leading-legs \
+   refuse|exclude] [--work DIR [--resume | --restart] [--checkpoint-hours 24]] \
+   [--witness bounded|memory] [--spill 131072] [--fan-in 64]"
 ;;
 
 exception Stop of int
@@ -37,6 +37,7 @@ let command ~on_event argv =
   let lag_ms = ref 0 in
   let documented = ref "" in
   let reuse = ref "" in
+  let pool_step = ref Ibit_design.default_pool.step_ms in
   let dirty = ref false in
   let leading = ref "refuse" in
   let work = ref "" in
@@ -61,6 +62,9 @@ let command ~on_event argv =
     ; "--lag-ms", Arg.Set_int lag_ms, "MS injected source lag (default 0)"
     ; "--documented", Arg.Set_string documented, "FILE of retransmitted blocks"
     ; "--reuse", Arg.Set_string reuse, "FILE of documented tid reuse"
+    ; ( "--pool-step-ms"
+      , Arg.Set_int pool_step
+      , "MS clock-placebo pool spacing (default 60000; open convention)" )
     ; "--dirty", Arg.Set dirty, " the working tree has uncommitted changes"
     ; ( "--leading-legs"
       , Arg.Symbol ([ "refuse"; "exclude" ], ( := ) leading)
@@ -186,6 +190,7 @@ let command ~on_event argv =
     ; "coin", !coin
     ; "lag_ms", string_of_int !lag_ms
     ; "license", !license
+    ; "pool step ms", string_of_int !pool_step
     ; "leading legs", !leading
     ; "witness", !witness
     ; "spill", string_of_int !spill
@@ -282,7 +287,8 @@ let command ~on_event argv =
     then prerr_endline ("ibit_handoff: progress is kept in " ^ !work ^ " for --resume");
     fail 1 msg
   in
-  match Hd.run_source ~plan options source with
+  let pool = { Ibit_design.default_pool with step_ms = !pool_step } in
+  match Hd.run_source ~plan ~pool options source with
   | Error (Hd.Bad_options _ as e) ->
     (match checkpoint with
      | Some (c, "") -> Ck.finish c

@@ -1122,36 +1122,80 @@ let batch ?(reuse = []) ?(config = h1_config) files =
     Ok (build_report st dv)
 ;;
 
-let session_trades ?(reuse = []) ?(config = h1_config) ~date files =
-  let st = new_state ~reuse ~cfg:config in
-  match ingest_all st files with
-  | Error e -> Error e
-  | Ok recs ->
-    let known =
-      List.filter_map
-        (fun ((k : key), r) ->
-           match r with
-           | H.Trade t when floor_div k.kk day_ms = date && H.trade_ok t -> Some (k.kk, t)
-           | _ -> None)
-        recs
-    in
-    (* Admission by known-time group with one day's table, as [process] does. *)
-    let dedup = H.new_dedup ~reuse () in
-    let rec groups out id = function
-      | [] -> Ok (List.rev out, id)
-      | (k, _) :: _ as l ->
-        let rec split acc = function
-          | (k', t) :: tl when k' = k -> split (t :: acc) tl
-          | tl -> List.rev acc, tl
-        in
-        let here, rest = split [] l in
-        let fresh = (H.admit_trades dedup here).fresh in
-        groups
-          (List.rev_append (List.map (fun t -> k, t) fresh) out)
-          (List.fold_left (fun id t -> add_flow id k t) id fresh)
-          rest
-    in
-    groups [] no_flow known
+let file_order (a : file) (b : file) =
+  compare (a.date, a.hour, rank a.kind) (b.date, b.hour, rank b.kind)
+;;
+
+type session =
+  { sdate : int
+  ; sreuse : H.trade_key list
+  ; sst : state
+  ; mutable slast : file option
+  ; mutable skept : (key * H.trade) list (* known on [sdate], in no order *)
+  }
+
+let session ?(reuse = []) ?(config = h1_config) ~date () =
+  { sdate = date
+  ; sreuse = reuse
+  ; sst = new_state ~reuse ~cfg:config
+  ; slast = None
+  ; skept = []
+  }
+;;
+
+let session_file s (f : file) lines =
+  match check_file f, s.slast with
+  | Error e, _ -> Error e
+  | Ok (), Some last when last = f -> Error (Duplicate_file f)
+  | Ok (), Some last when file_order last f > 0 -> Error (Hour_regressed f)
+  | Ok (), _ ->
+    s.slast <- Some f;
+    (match ingest_hour s.sst [ f, lines ] with
+     | Error e -> Error e
+     | Ok recs ->
+       List.iter
+         (fun ((k : key), r) ->
+            match r with
+            | H.Trade t when floor_div k.kk day_ms = s.sdate && H.trade_ok t ->
+              s.skept <- (k, t) :: s.skept
+            | _ -> ())
+         recs;
+       Ok ())
+;;
+
+let session_flow s =
+  let gone = s.sst.superseded in
+  let known =
+    List.filter (fun (k, _) -> not (List.mem k gone)) s.skept
+    |> List.sort (fun (a, _) (b, _) -> compare a b)
+    |> List.map (fun ((k : key), t) -> k.kk, t)
+  in
+  (* Admission by known-time group with one day's table, as [process] does. *)
+  let dedup = H.new_dedup ~reuse:s.sreuse () in
+  let rec groups out id = function
+    | [] -> List.rev out, id
+    | (k, _) :: _ as l ->
+      let rec split acc = function
+        | (k', t) :: tl when k' = k -> split (t :: acc) tl
+        | tl -> List.rev acc, tl
+      in
+      let here, rest = split [] l in
+      let fresh = (H.admit_trades dedup here).fresh in
+      groups
+        (List.rev_append (List.map (fun t -> k, t) fresh) out)
+        (List.fold_left (fun id t -> add_flow id k t) id fresh)
+        rest
+  in
+  groups [] no_flow known
+;;
+
+let session_trades ?reuse ?config ~date files =
+  let s = session ?reuse ?config ~date () in
+  let rec go = function
+    | [] -> Ok (session_flow s)
+    | (f, lines) :: tl -> Result.bind (session_file s f lines) (fun () -> go tl)
+  in
+  go (List.sort (fun (a, _) (b, _) -> file_order a b) files)
 ;;
 
 (* ---- Hand-offs ---- *)

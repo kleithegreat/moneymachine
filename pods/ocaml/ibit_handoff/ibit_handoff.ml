@@ -384,51 +384,6 @@ let structural_of cfg rep ~shadow ~sid (tr : R.trigger) (c : R.check) =
   }
 ;;
 
-(* The BTC taker tape of one UTC file date: every crossed fill once, at the earliest
-   known time of its identity (coin, event time, tid), as the detector keeps it. Lines
-   the parser rejects are the replay's to report. Fills known at the same millisecond keep
-   the registered order: event time, then file position. *)
-module Ticks = struct
-  type t =
-    { best : (H.trade_key, int * int * int * M.tick) Hashtbl.t
-    ; mutable seq : int
-    }
-
-  let create () = { best = Hashtbl.create 4096; seq = 0 }
-
-  let add t ~coin ~lag_ms line =
-    match H.parse_fills_block ~coin line with
-    | Error _ -> ()
-    | Ok records ->
-      List.iter
-        (function
-          | H.Book _ -> ()
-          | H.Trade tr ->
-            t.seq <- t.seq + 1;
-            (match M.tick_of_trade ~lag_ms tr with
-             | None -> ()
-             | Some tk ->
-               let key = H.trade_key tr in
-               (match Hashtbl.find_opt t.best key with
-                | Some (k, _, _, _) when k <= tk.M.tk -> ()
-                | _ -> Hashtbl.replace t.best key (tk.M.tk, tr.event_ms, t.seq, tk))))
-        records
-  ;;
-
-  let list t =
-    Hashtbl.fold (fun _ v acc -> v :: acc) t.best []
-    |> List.sort (fun (k1, e1, s1, _) (k2, e2, s2, _) ->
-      compare (k1, e1, s1) (k2, e2, s2))
-    |> List.map (fun (_, _, _, tk) -> tk)
-  ;;
-end
-
-let ticks_of_lines ~coin ~lag_ms lines =
-  let t = Ticks.create () in
-  List.iter (Ticks.add t ~coin ~lag_ms) lines;
-  Ticks.list t
-;;
-
 type session_out =
   { day : int
   ; b0_tally : M.grid_tally option
@@ -436,6 +391,7 @@ type session_out =
   ; b0_points : M.point list
   ; b1_points : M.point list
   ; matched : M.report option
+  ; design : Ibit_design.part option
   }
 
 (* ---- JSON ---- *)
@@ -574,9 +530,14 @@ let must = function
   | Error r -> raise (Stop (Input_refused (Src.refusal_name r)))
 ;;
 
-let run_source ?(plan = plain) o src =
+let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
   let files = Src.hours src in
   let* () = check_options o files in
+  let* () =
+    if pool.step_ms > 0 && pool.step_ms mod 1_000 = 0
+    then Ok ()
+    else Error (Bad_options [ "pool step is not a positive multiple of 1000 ms" ])
+  in
   let cfg = { R.h1_config with lag_ms = o.lag_ms } in
   let shadow_cfg = { R.shadow_config with lag_ms = o.lag_ms } in
   let save p = Option.iter (fun f -> f p) plan.save in
@@ -786,13 +747,15 @@ let run_source ?(plan = plain) o src =
     let measurement = Option.map (R.slow_measurement ~config:cfg rep) admit in
     (* Shadow cohort: Ibit_match's selection over the shadow trace's checked triggers
        must retain exactly the checks the replay's shadow trace retained. *)
+    let shadow_e_b1 = Hashtbl.create 256 in
     let shadow_in =
       List.concat_map (fun (d : R.day) -> d.shadow) rep.days
       |> List.filter_map (fun (tr : R.trigger) ->
         match tr.check with
         | Some c when c.d > tr.u -> Some (tr, c)
         | _ -> None)
-      |> List.mapi (fun sid (tr, c) ->
+      |> List.mapi (fun sid (tr, (c : R.check)) ->
+        Hashtbl.replace shadow_e_b1 sid c.e_b1;
         structural_of shadow_cfg rep ~shadow:true ~sid tr c)
     in
     let shadow =
@@ -833,6 +796,12 @@ let run_source ?(plan = plain) o src =
         Some (structural_of cfg rep ~shadow:false ~sid:ad.conf.cid tr c)
       | _ -> None
     in
+    let s_check sid =
+      match Hashtbl.find_opt signals sid with
+      | Some ({ trace = { check = Some c; _ }; _ } as sg) ->
+        Some (c.e_b1, S.strict_j (R.check_times sg))
+      | _ -> None
+    in
     (* Matching reads a session's own replenished checks and no other day's. *)
     let r_by_day = Hashtbl.create 256 in
     List.iter
@@ -846,21 +815,32 @@ let run_source ?(plan = plain) o src =
     let match_day (ar : A.report) day =
       let holds = ref [] in
       let hold h = holds := h :: !holds in
-      let ticks = Ticks.create () in
+      (* The day before too: its fills can be received today, and today's files can repeat
+         them. *)
+      let session = R.session ~reuse:o.reuse ~config:cfg ~date:day () in
       List.iter
         (fun (f : R.file) ->
-           if f.kind = R.Fills && f.date = day
+           if f.kind = R.Fills && (f.date = day || f.date = day - 1)
            then (
-             let s =
-               Src.iter src f (fun _ l -> Ticks.add ticks ~coin:o.coin ~lag_ms:o.lag_ms l)
-               |> must
-             in
+             let lines = ref [] in
+             let s = Src.iter src f (fun _ l -> lines := l :: !lines) |> must in
              if Some s.logical <> Hashtbl.find_opt hashes f
-             then raise (Stop (Input_changed (canonical_path f)))))
+             then raise (Stop (Input_changed (canonical_path f)));
+             match R.session_file session f (List.rev !lines) with
+             | Ok () -> ()
+             | Error e -> raise (Stop (Replay_error (R.error_name e)))))
         files;
+      let trades, flow = R.session_flow session in
+      let replayed =
+        match List.find_opt (fun (d : R.day) -> d.date = day) rep.days with
+        | Some d -> d.flow
+        | None -> { R.trades = 0; hash = 0 }
+      in
+      if flow <> replayed then hold (Session_error (day, "tape_differs_from_replay"));
       let lo, hi = M.required_span day in
       let ticks =
-        Ticks.list ticks |> List.filter (fun (t : M.tick) -> t.tk >= lo && t.tk <= hi)
+        List.filter_map (fun (_, t) -> M.tick_of_trade ~lag_ms:o.lag_ms t) trades
+        |> List.filter (fun (t : M.tick) -> t.tk >= lo && t.tk <= hi)
       in
       let empty =
         { day
@@ -869,6 +849,7 @@ let run_source ?(plan = plain) o src =
         ; b0_points = []
         ; b1_points = []
         ; matched = None
+        ; design = None
         }
       in
       let out =
@@ -893,12 +874,29 @@ let run_source ?(plan = plain) o src =
                  hold (Session_error (day, M.match_error_name e));
                  None
              in
+             let design =
+               Option.bind matched (fun mr ->
+                 match
+                   Ibit_design.session
+                     pool
+                     tp
+                     ~s_check
+                     ~r_e_b1:(Hashtbl.find_opt shadow_e_b1)
+                     ~r
+                     mr
+                 with
+                 | Ok part -> Some part
+                 | Error e ->
+                   hold (Session_error (day, "design: " ^ e));
+                   None)
+             in
              { day
              ; b0_tally = Some t0
              ; b1_tally = Some t1
              ; b0_points = b0
              ; b1_points = b1
              ; matched
+             ; design
              }
            | Error (M.Tape_short { day = d }), _ | _, Error (M.Tape_short { day = d }) ->
              hold (Session_error (d, "tape_short"));
@@ -1215,6 +1213,20 @@ let run_source ?(plan = plain) o src =
              ; ic e.slow_dates
              ])
           sr.endpoints
+    in
+    (* What the target join needs, frozen with the run: control vectors, placebo pools,
+       sell admissions, design diagnostics and the source stage itself. *)
+    let sells =
+      Option.bind universe (fun u ->
+        Result.to_option (Ibit_design.admit_sells u (R.confirmations rep)))
+    in
+    let design_rows =
+      design_rows
+      @ Ibit_design.rows
+          pool
+          ~holds:(List.rev_map (fun h -> hold_name h, hold_detail h) !holds)
+          ~sells
+          (List.filter_map (fun s -> s.design) sessions)
     in
     let manifest =
       match
@@ -1556,9 +1568,9 @@ let stream_of (s : source) =
   Src.make ~hours:s.files ~iter ~recheck
 ;;
 
-let run o (s : source) =
+let run ?pool o (s : source) =
   let* () = check_options o s.files in
   match stream_of s with
   | Error r -> Error (Input_refused (Src.refusal_name r))
-  | Ok src -> run_source o src
+  | Ok src -> run_source ?pool o src
 ;;
