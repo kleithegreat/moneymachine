@@ -359,6 +359,23 @@ let close_stream s =
 
 let close t = List.iter close_stream t.streams
 
+let listing t =
+  let b = Buffer.create 65_536 in
+  List.iter (fun v -> Printf.bprintf b "part\t%s\t%d\n" v.file v.bytes) t.vols;
+  List.iter
+    (fun h ->
+       let p = Hashtbl.find t.index h in
+       Printf.bprintf
+         b
+         "hour\t%s\t%s:%d\t%d\n"
+         p.entry.path
+         p.from.label
+         p.entry.data
+         p.entry.size)
+    (S.hours t.src);
+  Buffer.contents b
+;;
+
 (* The compressed bytes of an object, hashed as they are read. *)
 let reader place =
   let ctx = ref (Digestif.SHA256.init ()) in

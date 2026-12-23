@@ -54,4 +54,9 @@ val skipped : t -> (string * string) list
     part that the list lacks, names twice or gives another hash is refused. *)
 val verify_volumes : t -> sums:string -> (t, Ibit_source.refusal) result
 
+(** What the archive looked like when opened: one line per part (name, size) and per hour
+    object (member, place, compressed size). Equal listings and equal part hashes mean the
+    same archive. *)
+val listing : t -> string
+
 val close : t -> unit
