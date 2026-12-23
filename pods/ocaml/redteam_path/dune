@@ -1,0 +1,20 @@
+; Red team W23: false positives of the whole IBIT path; see wiki/systems/red-team-w23.md.
+
+(library
+ (name rt_path)
+ (modules rt_path)
+ (libraries
+  ibit_cost
+  ibit_handoff
+  ibit_judge
+  ibit_manifest
+  ibit_market
+  ibit_quote_file
+  ibit_quotes
+  ibit_verdict
+  yojson))
+
+(executable
+ (name rt_path_main)
+ (modules rt_path_main)
+ (libraries rt_path ibit_manifest))
