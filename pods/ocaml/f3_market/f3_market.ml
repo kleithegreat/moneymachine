@@ -786,7 +786,7 @@ let trades_of w i : F3_observe.trade F3_observe.stamped list =
             let shares = fl.dollars.(k) /. nav in
             let at = bin_time x k - 150 in
             let received = if late () < p.hazards.late_trade then at + 3600 else at + 1 in
-            let trade s share =
+            let trade side s share =
               let t_shares = Float.round (share *. shares) in
               if t_shares <= 0. || nav <= 0.
               then []
@@ -794,15 +794,17 @@ let trades_of w i : F3_observe.trade F3_observe.stamped list =
                 [ { F3_observe.at
                   ; received = Some received
                   ; value =
-                      { F3_observe.t_ticker = e.ticker
+                      { F3_observe.t_id = Printf.sprintf "%s:%d:%d:%s" e.ticker i k side
+                      ; t_report = New
+                      ; t_ticker = e.ticker
                       ; t_price = nav *. (1. +. (s *. fl.premium.(k)))
                       ; t_shares
                       }
                   }
                 ]
             in
-            trade fl.sign.(k) ((1. +. p.imbalance) /. 2.)
-            @ trade (-.fl.sign.(k)) ((1. -. p.imbalance) /. 2.)))))
+            trade "with" fl.sign.(k) ((1. +. p.imbalance) /. 2.)
+            @ trade "against" (-.fl.sign.(k)) ((1. -. p.imbalance) /. 2.)))))
 ;;
 
 let execution_of w i : F3_observe.execution F3_observe.stamped list =

@@ -22,6 +22,22 @@ Two books disagree when their signed whole-share positions differ for at least o
 
 A disagreement is **robust** when every structural comparison that fixes the book survives the 1% flow box of Phase 2 §2.1. `F3_select` derives that set, including the signs of the chosen scores. For a book that trades, the set survives exactly when no flow in the box changes the book (checked by brute force over 4,000 random cases).
 
+## Repeated, corrected and cancelled trades
+
+The flow proxy adds up ETF trades, so a trade reported twice adds flow that never happened. `F3_observe` therefore needs a normalized identity on every trade and counts each identity once. This applies when a run uses the proxy and only to reports received by 15:45.
+
+| Report | Result |
+|---|---|
+| Exact repeat: same identity, time, ticker, price and size | Counted once, from its first receipt |
+| Correction or cancellation in a roster fund, or naming a counted trade | Session held |
+| Same identity with another time, ticker, price or size | Session held |
+| No identity, or a price or size that is not positive | Session held |
+| Any of these received after 15:45 | Changes nothing |
+
+**Revisions are refused, not applied.** The registered late flow is the 15:45 proxy minus the 15:25 proxy. A cancellation that arrives between the two would enter that difference as a flow, or require rewriting the 15:25 value after the fact, and the registration chooses neither. Held sessions stay in the scheduled count. Consolidated tapes carry corrections and cancellations every day, so this rule may hold many real sessions; the share is unknown until a feed is read.
+
+Identities are the reader's job. Trade numbers often repeat across venues or tickers, so the identity must include both where needed. **A repeat that arrives under a new identity cannot be detected and still adds flow** (tested: the same tape under new identities doubles it).
+
 ## Conventions left open
 
 The registration tells us to freeze position selection and never defines it. Nothing here has a default; `F3_lab` states its choice in every contract name.
@@ -33,6 +49,7 @@ The registration tells us to freeze position selection and never defines it. Not
 | Leg that cannot be traded | `Substitute` · `Stand_aside` | "contemporaneous eligibility", no rule |
 | Structural book not robust | `Always_trade` · `Flat_unless_robust` | robust disagreement is reported separately, no rule |
 | Session with refused inputs | `Excluded` · `Zero_difference` | §2.4 keeps zero-difference sessions, §3.2 forbids replacing failures |
+| Corrected or cancelled ETF trade | hold the session (the only option built) | no rule |
 | ADV window, quote and borrow-answer age, participation limit | required arguments | unregistered |
 | Direxion `MarketValue` and `TradeDate` | `Unresolved` (refuses) or a named assumption | [Hours 0–6](../../audit/context/2026-12-15-f3-hours0-6-reconciliation.md) §1 |
 
@@ -113,7 +130,7 @@ nix build .#mmpods
 | 3 GraniteShares files | dated `.xls` linked from each product page | `F3_issuer.gs_file` |
 | Closes and dollar volume | consolidated daily bars, all sessions in the ADV window | `F3_observe.bar` |
 | Corporate actions | a complete list for the session, empty if none | `F3_observe.actions` |
-| Stock quotes and ETF trades, 9:30 to 15:45 | one feed for both, with receipt times | `F3_observe.quote`, `trade` |
+| Stock quotes and ETF trades, 9:30 to 15:45 | one feed for both, with receipt times, trade identities and every correction or cancellation | `F3_observe.quote`, `trade` |
 | Borrow and halts at 15:45 | broker | `F3_observe.execution` |
 
 Start with `F3_issuer.dx_evidence` on one Direxion file per fund: it prints the exposure ratio each reading implies beside the target. The right reading shows about 2 or −1.

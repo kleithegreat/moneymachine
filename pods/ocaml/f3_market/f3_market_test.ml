@@ -459,6 +459,183 @@ let test_corporate_actions () =
   expect "fund split leaves the flow proxy" (Float.abs ((after /. plain) -. 1.) < 0.01)
 ;;
 
+(* Repeated, corrected and cancelled trades must not add flow silently. *)
+let test_trade_reports () =
+  let w = M.build base in
+  let sessions = M.scheduled w ~adv_sessions in
+  let session = List.nth sessions 3 in
+  let a = M.archive_for w ~session ~adv_sessions in
+  let d =
+    ok
+      (F3_input.decision_at_1525_et
+         ~session
+         ~prior_close:(M.calendar.previous_session session))
+  in
+  let b = F3_input.second_mark d in
+  let run ?(cfg = config base.truth) trades =
+    ok (O.observe cfg M.calendar ~session { a with trades })
+  in
+  let want = O.to_tsv (run a.trades) in
+  let same name ts = expect name (O.to_tsv (run ts) = want) in
+  let holds name problem ticker ts =
+    match (run ts).stage with
+    | Held [ Unsupported_trade x ] ->
+      expect name (x.problem = problem && x.ticker = ticker)
+    | _ -> expect name false
+  in
+  let find ~before ticker =
+    List.find
+      (fun (x : O.trade O.stamped) -> x.value.t_ticker = ticker && x.at < before)
+      (List.rev a.trades)
+  in
+  let late_trade = find ~before:b "TSLL" in
+  let early_trade = find ~before:d.at "TSLL" in
+  expect "one trade on each side of 15:25" (late_trade.at > d.at && early_trade.at < d.at);
+  let again ?(by = 5) (x : O.trade O.stamped) = shift x by in
+  let revise ?at ?(received = Some (b - 1)) t_report (x : O.trade O.stamped) =
+    { O.at = Option.value at ~default:(b - 2)
+    ; received
+    ; value = { x.value with t_id = x.value.t_id ^ ":report"; t_report }
+    }
+  in
+  let edit f (x : O.trade O.stamped) = { (again x) with O.value = f x.value } in
+  (* Exact repeats *)
+  same "one late trade repeated" (again late_trade :: a.trades);
+  expect
+    "the early repeat arrives between the two marks"
+    (let r = Option.get (again ~by:600 early_trade).received in
+     r > d.at && r < b);
+  same "one early trade repeated after 15:25" (again ~by:600 early_trade :: a.trades);
+  same "every trade repeated" (a.trades @ List.map again a.trades);
+  same "every trade repeated, repeats first" (List.map again a.trades @ a.trades);
+  same "a repeat with no receipt time" ({ late_trade with received = None } :: a.trades);
+  (* Corrections and cancellations *)
+  List.iter
+    (fun (x : O.trade O.stamped) ->
+       let id = x.value.t_id in
+       holds
+         "a correction holds"
+         "correction"
+         "TSLL"
+         (revise (Correction_of id) (edit (fun v -> { v with t_shares = 1. }) x)
+          :: a.trades);
+       holds
+         "a cancellation holds"
+         "cancellation"
+         "TSLL"
+         (revise (Cancellation_of id) x :: a.trades);
+       holds
+         "a cancellation with no receipt time holds"
+         "cancellation"
+         "TSLL"
+         (revise ~received:None (Cancellation_of id) x :: a.trades);
+       holds
+         "a cancellation filed under another ticker holds"
+         "cancellation"
+         "OTHER"
+         (revise
+            (Cancellation_of id)
+            { x with value = { x.value with t_ticker = "OTHER" } }
+          :: a.trades);
+       same
+         "a cancellation received after 15:45 changes nothing"
+         (revise ~received:(Some (b + 1)) (Cancellation_of id) x :: a.trades);
+       same
+         "a correction received after 15:45 changes nothing"
+         (revise ~received:(Some (b + 1)) (Correction_of id) x :: a.trades))
+    [ early_trade; late_trade ];
+  holds
+    "a cancellation of a trade never seen holds"
+    "cancellation"
+    "TSLL"
+    (revise (Cancellation_of "unknown") late_trade :: a.trades);
+  (* A second report of one identity that differs, with no correction flag *)
+  let changed =
+    [ "size", edit (fun v -> { v with t_shares = v.t_shares +. 100. }) late_trade
+    ; "price", edit (fun v -> { v with t_price = v.t_price *. 0.9 }) late_trade
+    ; "time", { (again late_trade) with at = late_trade.at + 1 }
+    ; "time before the open", { (again late_trade) with at = late_trade.at - (7 * 3600) }
+    ]
+  in
+  List.iter
+    (fun (what, x) ->
+       holds ("a re-report with another " ^ what) "reused_identity" "TSLL" (x :: a.trades);
+       holds
+         ("a re-report with another " ^ what ^ ", listed last")
+         "reused_identity"
+         "TSLL"
+         (a.trades @ [ x ]);
+       same
+         ("a late re-report with another " ^ what)
+         ({ x with received = Some (b + 1) } :: a.trades))
+    changed;
+  holds
+    "a re-report with no receipt time"
+    "reused_identity"
+    "TSLL"
+    ({ (List.assoc "size" changed) with received = None } :: a.trades);
+  let elsewhere = edit (fun v -> { v with t_ticker = "NVDL" }) late_trade in
+  let both_named ts =
+    (run ts).stage
+    = Held
+        (List.map
+           (fun ticker -> O.Unsupported_trade { ticker; problem = "reused_identity" })
+           [ "NVDL"; "TSLL" ])
+  in
+  expect
+    "one identity on two funds names both, in any order"
+    (both_named (elsewhere :: a.trades)
+     && both_named (a.trades @ [ elsewhere ])
+     && both_named (shift elsewhere (-5) :: a.trades));
+  (* Malformed prints *)
+  let odd name problem f = holds name problem "TSLL" (edit f late_trade :: a.trades) in
+  odd "no identity" "no_identity" (fun v -> { v with t_id = " " });
+  odd "a negative size" "price_or_size" (fun v ->
+    { v with t_id = "x"; t_shares = -.v.t_shares });
+  odd "a size of zero" "price_or_size" (fun v -> { v with t_id = "x"; t_shares = 0. });
+  odd "a price that is not a number" "price_or_size" (fun v ->
+    { v with t_id = "x"; t_price = nan });
+  (* What must not hold *)
+  same
+    "a cancellation in a fund outside the roster"
+    (revise
+       (Cancellation_of "elsewhere")
+       { late_trade with value = { late_trade.value with t_ticker = "OTHER" } }
+     :: a.trades);
+  same
+    "an identity used again the day before"
+    ({ O.at = late_trade.at - 86400
+     ; received = Some (late_trade.at - 86400)
+     ; value = { late_trade.value with t_shares = 7. }
+     }
+     :: a.trades);
+  same
+    "a cancellation the day before"
+    (revise
+       ~at:(b - 86400)
+       ~received:(Some (b - 86400))
+       (Cancellation_of late_trade.value.t_id)
+       late_trade
+     :: a.trades);
+  let zero ts = run ~cfg:(config ~flow:O.Zero_flow base.truth) ts in
+  expect
+    "without the proxy no trade report matters"
+    (O.to_tsv (zero a.trades)
+     = O.to_tsv
+         (zero (revise (Cancellation_of late_trade.value.t_id) late_trade :: a.trades)));
+  (* The limit: two identities are two trades. *)
+  let flow t = (List.assoc "TSLL" (Option.get t.O.scored).innovations).df in
+  let renamed =
+    List.map
+      (fun (x : O.trade O.stamped) ->
+         { x with value = { x.value with t_id = x.value.t_id ^ "'" } })
+      a.trades
+  in
+  expect
+    "the same tape under new identities doubles the flow"
+    (Float.abs ((flow (run (a.trades @ renamed)) /. flow (run a.trades)) -. 2.) < 1e-9)
+;;
+
 (* The diagnostics layer counts the same disagreements. *)
 let test_feasibility_agrees () =
   let actionable = ref 0 in
@@ -517,6 +694,7 @@ let () =
   test_future_invariance ();
   test_hazards ();
   test_corporate_actions ();
+  test_trade_reports ();
   test_feasibility_agrees ();
   Printf.printf "f3_market: %d checks passed\n" !checks
 ;;
