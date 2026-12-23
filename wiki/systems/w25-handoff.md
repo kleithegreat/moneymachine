@@ -82,7 +82,7 @@ All on synthetic data, on a four-core cloud machine.
 |---|---|
 | Archive to verdict, on the integrated code | 17 of 17 give the expected verdict, one of them ARCHIVE PASS. The slowest group took 12 min |
 | The 14 planted cases | 14 of 14, 38 s |
-| Whole path on markets with no effect | See the [red team page](red-team-w23.md) |
+| Whole path where the hypothesis is false | 2 passes in 780 studies, 260 in each of three worlds ([red team](red-team-w23.md)) |
 | Bounded witness | 371 MiB for 25.6 million legs. The old form took 3,138 MiB for 3.2 million and would need about 150 GiB for the real archive |
 | Whole source stage | 507 MiB for 212 sparse days. 1,539 MiB for 4 days at the archive's average density |
 | Restart | Killed at two thirds and resumed: the same bytes |
@@ -121,7 +121,7 @@ Each has a default in code that refuses or states its choice. Nothing was settle
 6. **13F ties.** Wrong or half credit? Scoring them wrong gives every arm that always answers 0.5 to 2.1 of the 3 points required.
 7. **13F families.** Which listings link two filers, and is a filer whose affiliation is not yet known independent? Undisclosed affiliates alone lifted breadth into the published 54% to 58% range.
 8. **Weeks that resemble each other, and missing outcomes.** No IBIT gate looks for either. A week-to-week correlation of 0.6 gives 8% to 12% false positives. Losing the worst 5% of outcomes gives about 21%.
-9. **One gap holds a lot.** One unresolved exit blocks an IBIT pass, and two different quotes at one instant hold the whole session. Keep both? The clock-placebo gate is also tight: each S event needs a pool in at least 95% of cases, and 12 of 25 fresh synthetic markets were held on it before any quote.
+9. **One gap holds a lot.** One unresolved exit blocks an IBIT pass, and two different quotes at one instant hold the whole session. Keep both? The clock-placebo gate is also tight: each S event needs a pool in at least 95% of cases, and 12 of 25 fresh synthetic markets were held on it before any quote. The first source run shows the real share.
 10. **Repeat triggers.** May the same Bitcoin flow trigger again after its first check fails? On the synthetic market 66 of 516 S signals followed one. [Details](ibit-multi-day.md#questions-for-a-decision)
 11. **F3 selection rule,** pairs per session, observation unit and `N_eff`. The registered 138 effective observations do not fit in about 124 sessions at one a session.
 12. **Direxion `MarketValue` and `TradeDate`.** The code refuses until a reading is named. A wrong one passed every input check in 132 of 908 synthetic sessions.
