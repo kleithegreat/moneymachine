@@ -26,6 +26,23 @@ let provenance (s : scored) = s.s_provenance
 let delta_s s = s.ds.value
 let stress_radius s = s.j.value
 let naive s = s.naive.value
+let delta_s_guarded s = s.ds
+let stress_radius_guarded s = s.j
+let naive_guarded s = s.naive
+let zero_name = "(zero)"
+
+let zero p =
+  let o = G.exact 0. in
+  { s_underlying = zero_name
+  ; s_provenance = p
+  ; ds = o
+  ; j = o
+  ; naive = o
+  ; innovations = false
+  }
+;;
+
+let is_zero s = s.s_underlying = zero_name
 let finite = Float.is_finite
 let nonzero (i : F3_reset.innovation) = i.dm <> 0. || i.df <> 0. || i.dk <> 0.
 
@@ -86,6 +103,7 @@ let of_checked c ?(innov = []) (leg : F3_input.leg) =
 
 let synthetic ~underlying ~adv ~r_a ~r_late ?(innov = []) (funds : F3_reset.fund list) =
   let bad msg = invalid_arg ("F3_stress.synthetic: " ^ msg) in
+  if underlying = zero_name then bad "reserved name";
   if funds = [] then bad "no funds";
   if not (finite adv && adv > 0.) then bad "ADV must be positive and finite";
   if not (finite r_a && finite r_late) then bad "non-finite return";
@@ -370,7 +388,9 @@ let issues sel legs =
 let notes_for legs =
   let synthetic = List.exists (fun s -> s.s_provenance = Synthetic) legs in
   let bare_checked =
-    List.exists (fun s -> s.s_provenance = Checked && not s.innovations) legs
+    List.exists
+      (fun s -> s.s_provenance = Checked && (not s.innovations) && not (is_zero s))
+      legs
   in
   List.concat
     [ (if synthetic then [ "synthetic legs: not evidence of a real pass" ] else [])
@@ -423,9 +443,12 @@ let execution_of sel status =
 ;;
 
 let certify sel legs =
-  (* Checked only when every leg is: an empty or mixed list never claims it. *)
+  (* Checked only when every leg is: an empty or mixed list never claims it, nor
+     does the zero reference alone, which carries no input. *)
   let provenance =
-    if legs <> [] && List.for_all (fun s -> s.s_provenance = Checked) legs
+    if
+      List.exists (fun s -> not (is_zero s)) legs
+      && List.for_all (fun s -> s.s_provenance = Checked) legs
     then Checked
     else Synthetic
   in

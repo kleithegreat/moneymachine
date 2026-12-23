@@ -50,6 +50,23 @@ val stress_radius : scored -> float
 (** Naive L(L-1) score, the unchanged baseline. *)
 val naive : scored -> float
 
+(** The same three scores with their rounding bounds, for a selector that must
+    not order two legs on a rounding residue. *)
+val delta_s_guarded : scored -> F3_guard.t
+
+val stress_radius_guarded : scored -> F3_guard.t
+val naive_guarded : scored -> F3_guard.t
+
+(** The zero score as a leg named {!zero_name}: every score and the radius are
+    exactly 0. A comparison against it states a sign, e.g. [above = X],
+    [below = zero_name] survives iff dS_X > J_X, which a rule that buys only
+    positive scores needs. It carries no input, so it never makes a
+    certificate [Checked]: that still needs at least one other leg, all
+    checked. *)
+val zero : provenance -> scored
+
+val zero_name : string
+
 (** A leg from a checked roster. The reset part, J and the naive score come
     from [F3_input.delta_s_guarded], [stress_radius_guarded] and
     [naive_guarded] over the checked AUM and ADV. [innov] adds each fund's
@@ -67,7 +84,8 @@ val of_checked
 (** A synthetic leg: the funds of one underlying, its dollar ADV, the 15:25
     return [r_a], the late return [r_late] and each fund's innovations
     (looked up by ticker; missing tickers get none). Raises
-    [Invalid_argument] on an empty fund list, duplicate tickers, a
+    [Invalid_argument] on the name {!zero_name}, an empty fund list, duplicate
+    tickers, a
     non-positive or non-finite ADV or net assets, or any non-finite input. *)
 val synthetic
   :  underlying:string
@@ -182,7 +200,8 @@ type certificate =
   { status : status
   ; execution : execution
   ; provenance : provenance
-    (** [Checked] only when legs were supplied and every one is checked *)
+    (** [Checked] only when a leg other than {!zero} was supplied and every
+      leg is checked *)
   ; notes : string list
     (** known gaps carried for review, e.g. no innovations on checked legs *)
   }
