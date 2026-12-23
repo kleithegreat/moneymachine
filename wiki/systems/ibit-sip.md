@@ -11,19 +11,22 @@ nix build .#checks.x86_64-linux.pod-experiments     # synthetic checks, includin
 nix build .#mmpods                                  # result/bin/ibit_sip
 ./result/bin/ibit_sip questions                     # open provider questions, JSON
 ./result/bin/ibit_sip plan \
-  --config "$CONFIG" --sessions "$SESSIONS" --out "$REQUESTS"
+  --config "$CONFIG" --manifest "$FROZEN_MANIFEST" --frozen-digest "$DIGEST" \
+  --rights-resolved --out "$PLAN"                   # requests.jsonl and sessions.txt
 ./result/bin/ibit_sip normalize \
-  --config "$CONFIG" --sessions "$SESSIONS" --log "$LOG" --pages "$PAGES" --out "$OUT" \
+  --config "$CONFIG" --sessions "$PLAN/sessions.txt" --log "$LOG" --pages "$PAGES" --out "$OUT" \
   --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG" \
-  --source-manifest "$FROZEN_MANIFEST_DIGEST" --supplement "$SUPPLEMENT"
+  --source-manifest "$DIGEST" --supplement "$SUPPLEMENT"
 ```
+
+`plan` writes nothing unless the [frozen source side is cleared](ibit-target-join.md#before-any-quote), and it always asks for every registered session.
 
 Keep `$PAGES` and `$OUT` outside the repository. `--dirty` declares uncommitted changes, and the run is then refused. Nothing in the repository performs the fetch.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Plan written, or every session `ready` |
-| 3 | HOLD; `report.json` and `provenance.txt` written, one `hold DAY KIND` line per reason |
+| 3 | `plan`: the freeze is not cleared, with the reasons. `normalize`: HOLD; `report.json` and `provenance.txt` written, one `hold DAY KIND` line per reason |
 | 2 | Bad arguments, configuration, sessions, supplement or identity |
 | 1 | The log or a page cannot be read, or the log contradicts the state machine; no report |
 
@@ -96,7 +99,7 @@ Locked, crossed, non-firm, undersized and stale quotes are not holds. They reach
 
 [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) has no place for quotes, which is how it proves that the target join changed nothing upstream. It is unchanged. This record is separate, comes after it, and names its digest.
 
-The events themselves are not written. A join calls `Ibit_sip.replay`, then `join` and `label` for each session.
+The events are written only with `--events DIR`, one `YYYY-MM-DD.jsonl` for each session without a hold, for [`ibit_judge`](ibit-target-join.md). They hold prices, so leave the option out until the blind audit is signed.
 
 ## Decision needed: the label clock
 

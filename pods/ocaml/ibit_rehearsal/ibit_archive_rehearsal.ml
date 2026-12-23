@@ -394,7 +394,7 @@ let drop_event text =
   let dropped = ref false in
   String.split_on_char '\n' text
   |> List.filter (fun l ->
-    if (not !dropped) && String.starts_with ~prefix:"admitted\t" l
+    if (not !dropped) && String.starts_with ~prefix:"> admitted\t" l
     then (
       dropped := true;
       false)

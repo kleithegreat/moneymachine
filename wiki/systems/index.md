@@ -15,6 +15,8 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Historical IBIT (H-1) | [Offline rehearsal and verdict precedence](ibit-rehearsal.md) |
 | Historical IBIT (H-1) | [Witness memory plan](ibit-witness-memory.md) |
 | Historical IBIT (H-1) | [Offline SIP quote adapter](ibit-sip.md) |
+| Historical IBIT (H-1) | [Freeze, target join and verdict](ibit-target-join.md) |
+| Historical IBIT (H-1) | [Behaviour across dates and open questions](ibit-multi-day.md) |
 | Kernel2 | [Kernel2 contract (A17–A19)](kernel2.md) · A1–A16 in part A of [`audit/program/kernel-v2.md`](../../audit/program/kernel-v2.md) · [Implementation status](../research/confirmation-wall/index.md) · [ADR 0006](../adrs/0006-kernel2-mpfr-reference-and-lean-invariants.md) |
 | Confirmation Wall v1 (archived) | Moved to the [Confirmation Wall project](../research/confirmation-wall/index.md): [DSL](../research/confirmation-wall/dsl.md) · [Canonical form](../research/confirmation-wall/canonical.md) · [Invariants](../research/confirmation-wall/invariants.md) · [Reference semantics](../research/confirmation-wall/semantics.md) · [Derived events](../research/confirmation-wall/derived.md) |
 
