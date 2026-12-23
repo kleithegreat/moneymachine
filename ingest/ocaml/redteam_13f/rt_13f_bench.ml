@@ -1,5 +1,5 @@
 (* Measured sizes for wiki/systems/red-team-w23.md: null accuracy of the 13F screen.
-   [rt_13f_bench REPS flow|links]. *)
+   [rt_13f_bench REPS flow|links|gate]. *)
 
 open Rt_13f
 
@@ -29,6 +29,32 @@ let () =
            (Printf.sprintf "independent, filer flow +-%.0f%%" (100. *. flow))
            (runs { standard with flow }))
       [ 0.; 0.1; 0.15; 0.2; 0.3 ]
+  | "gate" ->
+    (* Two arms equally right: the chance of a 3-point gain from noise alone. [d] is the
+       share of decided events on which exactly one arm is right. *)
+    let st = Random.State.make [| 2317 |] in
+    List.iter
+      (fun (n, d) ->
+         let draws = 20_000 in
+         let hits = ref 0 in
+         for _ = 1 to draws do
+           let net = ref 0 in
+           for _ = 1 to n do
+             let u = Random.State.float st 1. in
+             if u < d /. 2. then incr net else if u < d then decr net
+           done;
+           if 100 * !net >= 3 * n then incr hits
+         done;
+         let p = float_of_int !hits /. float_of_int draws in
+         Printf.printf
+           "independent decisions %5d, arms differ on %2.0f%%: one window %4.1f%%, both \
+            %4.2f%%\n\
+            %!"
+           n
+           (100. *. d)
+           (100. *. p)
+           (100. *. p *. p))
+      [ 1150, 0.1; 1150, 0.3; 1150, 0.5; 450, 0.1; 450, 0.3; 450, 0.5 ]
   | _ ->
     List.iter
       (fun (group, copy) ->
