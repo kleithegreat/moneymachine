@@ -272,6 +272,7 @@ module Reader = struct
     { run : run
     ; ic : in_channel
     ; dec : C.decoder
+    ; ctx : Digestif.SHA256.ctx ref (* of the file's bytes as they are read *)
     ; g : Get.t
     ; mutable lim : int (* end of the decoded bytes in [g.buf] *)
     ; mutable seen : int
@@ -282,6 +283,7 @@ module Reader = struct
     { run
     ; ic
     ; dec = C.zstd_decoder ~buffer:io_buffer ~max_window_log:window_log ()
+    ; ctx = ref (Digestif.SHA256.init ())
     ; g = { Get.buf = Bytes.create (2 * io_buffer); pos = 0; stop = 0 }
     ; lim = 0
     ; seen = 0
@@ -292,7 +294,12 @@ module Reader = struct
 
   (* Decode one more chunk after the unread bytes; false at the end. *)
   let more r =
-    let n = C.pull r.dec ~fill:(fun b -> input r.ic b 0 (Bytes.length b)) in
+    let fill b =
+      let n = input r.ic b 0 (Bytes.length b) in
+      r.ctx := Digestif.SHA256.feed_bytes !(r.ctx) ~off:0 ~len:n b;
+      n
+    in
+    let n = C.pull r.dec ~fill in
     if n = 0
     then false
     else (
@@ -330,6 +337,8 @@ module Reader = struct
     then
       if r.seen <> r.run.records
       then raise (C.Corrupt (r.run.file ^ ": record count differs"))
+      else if hex !(r.ctx) <> r.run.sha256
+      then raise (C.Corrupt (r.run.file ^ ": bytes differ"))
       else None
     else (
       let n = length r 0 0 in
