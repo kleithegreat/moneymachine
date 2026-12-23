@@ -75,7 +75,14 @@ let () =
     let missing a b = List.length (List.filter (fun x -> not (List.mem x b)) a) in
     let k = List.init n (fun i -> i * 1000, i mod 3 = 0) in
     let _, s = time (fun () -> missing l k + missing k l) in
-    out "diff" s
+    out "diff" s;
+    let hashed a b =
+      let known = Hashtbl.create 1024 in
+      List.iter (fun x -> Hashtbl.replace known x ()) b;
+      List.length (List.filter (fun x -> not (Hashtbl.mem known x)) a)
+    in
+    let _, s = time (fun () -> hashed l k + hashed k l) in
+    out "diff hashed" s
   | "conflicts" ->
     (* A retransmitted trade whose price changed, once per second. *)
     let t0 = (day * 86_400_000) + 50_000_000 in
