@@ -59,6 +59,7 @@ nix run .#heavy -- 8G ionice -c 3 nice -n 19 ./result/bin/ibit_handoff \
 - **Expect a HOLD on the first run,** because the first file opens with blocks stamped April 2. If you accept [leaving out those legs](ibit-handoff.md#the-archives-first-file), add `--leading-legs exclude`. A HOLD still writes every count.
 - **After an interruption,** repeat the same command with `--resume`. The [recovery steps](ibit-handoff.md#checkpoints-and-recovery) cover the rest.
 - **Read** `$FREEZE/freeze.md` first. Record the manifest digest and the hash of `source.json` somewhere the output directory's owner cannot edit, with a date.
+- **Tested:** these commands ran as written on a small synthetic archive in split tars, and gave the expected HOLD for too few dates.
 - **Send back** `report.json`, `freeze.json` and `freeze.md`. They hold counts and hashes, no archive records.
 
 Stop there. The [later commands](ibit-target-join.md#commands) need the source freeze, human reviews H3–H5 and H12, and a decision on the label clock.
@@ -72,6 +73,22 @@ Stop there. The [later commands](ibit-target-join.md#commands) need the source f
 ### 3. F3 tables
 
 `./result/bin/f3-lab report --jobs 4 --json /tmp/f3-lab.json` repeats the synthetic tables. There is no command for real files: no current issuer file has been read, and every current one is dated inside the protected window.
+
+## Tests and measurements
+
+All on synthetic data, on a four-core cloud machine.
+
+| What | Result |
+|---|---|
+| Archive to verdict, on the integrated code | 17 of 17 give the expected verdict, one of them ARCHIVE PASS. The slowest group took 12 min |
+| The 14 planted cases | 14 of 14, 38 s |
+| Whole path on markets with no effect | See the [red team page](red-team-w23.md) |
+| Bounded witness | 371 MiB for 25.6 million legs. The old form took 3,138 MiB for 3.2 million and would need about 150 GiB for the real archive |
+| Whole source stage | 507 MiB for 212 sparse days. 1,539 MiB for 4 days at the archive's average density |
+| Restart | Killed at two thirds and resumed: the same bytes |
+| 13F | 4.9 million rows extracted in 12 s. A 3.2 million row waterfall takes about 25 s to load and 7 to 13 s per convention |
+| F3 | With no flow, 1.1% of books differ and none robustly |
+| Nix | `nix flake check` passes whole on x86_64, along with the repository guard and `git diff --check` |
 
 ## What can be tested, and what cannot
 
@@ -104,7 +121,7 @@ Each has a default in code that refuses or states its choice. Nothing was settle
 6. **13F ties.** Wrong or half credit? Scoring them wrong gives every arm that always answers 0.5 to 2.1 of the 3 points required.
 7. **13F families.** Which listings link two filers, and is a filer whose affiliation is not yet known independent? Undisclosed affiliates alone lifted breadth into the published 54% to 58% range.
 8. **Weeks that resemble each other, and missing outcomes.** No IBIT gate looks for either. A week-to-week correlation of 0.6 gives 8% to 12% false positives. Losing the worst 5% of outcomes gives about 21%.
-9. **One gap holds a lot.** One unresolved exit blocks an IBIT pass, and two different quotes at one instant hold the whole session. Keep both?
+9. **One gap holds a lot.** One unresolved exit blocks an IBIT pass, and two different quotes at one instant hold the whole session. Keep both? The clock-placebo gate is also tight: each S event needs a pool in at least 95% of cases, and 12 of 25 fresh synthetic markets were held on it before any quote.
 10. **Repeat triggers.** May the same Bitcoin flow trigger again after its first check fails? On the synthetic market 66 of 516 S signals followed one. [Details](ibit-multi-day.md#questions-for-a-decision)
 11. **F3 selection rule,** pairs per session, observation unit and `N_eff`. The registered 138 effective observations do not fit in about 124 sessions at one a session.
 12. **Direxion `MarketValue` and `TradeDate`.** The code refuses until a reading is named. A wrong one passed every input check in 132 of 908 synthetic sessions.
@@ -154,6 +171,7 @@ Reviewers who did not write the code read each branch, ran mutations against its
 | Medium | Without acceptance times, the 13F graph dropped a filer from midnight of its filing day, before the filing was certainly known | #50 |
 | Low | A spill file swapped for another of equal length was merged | #51 |
 | Low | A quote normalization that failed left usable-looking quote files behind | #52 |
+| Low | The freeze report passed on the witness's verdict without its count | #52 |
 | Low | `judge.json` did not name the extra costs used | #52 |
 
 Tests were added where a mutation survived: zero for an abstaining baseline, missed entries, S−B1, the refusal of 2026 periods, later compressed frames cut short, and copies known at one instant.
