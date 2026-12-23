@@ -86,7 +86,9 @@ val price : tape -> int -> float option
 (** [10^4 log(P(t)/P(t - 60 s))] in bp. *)
 val m60 : tape -> int -> float option
 
-(** Signed taker dollar flow over [(t - 60 s, t\]], summed in tape order. *)
+(** Signed taker dollar flow over [(t - 60 s, t\]], summed exactly and rounded once
+    ({!Hl_flow_shock.Exact_sum}): the detector's flow at [t] on the same trades, whatever
+    the order of equal known times. *)
 val f60 : tape -> int -> float
 
 (** [F60 / A60]; [None] when no notional traded in the window. *)
