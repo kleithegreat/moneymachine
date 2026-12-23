@@ -16,8 +16,8 @@
 type signed
 
 (** Arguments are the files' bytes. [Error] lists every reason: an incomplete or negative
-    record, another identity, other files, or a provenance made for another pre-target
-    record. *)
+    record, another identity, other files, an edited report or provenance, or a provenance
+    made for another pre-target record. *)
 val verify
   :  Ibit_pretarget.cleared
   -> audit:string

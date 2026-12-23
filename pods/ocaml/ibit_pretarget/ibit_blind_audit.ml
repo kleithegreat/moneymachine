@@ -45,10 +45,13 @@ let verify cleared ~audit ~report ~provenance =
     @ need (r.r_approval = (P.approval cleared).sha256) "made under another approval"
     @ need (r.r_manifest = P.manifest_digest cleared) "names another manifest"
     @ need (List.map fst r.r_sessions = planned) "covers other sessions"
+    @ (if named = Some (`String (S.sha256 provenance))
+       then []
+       else [ "report.json: names another provenance" ])
     @
-    if named = Some (`String (S.sha256 provenance))
+    if Ibit_outputs.own_json "mm-ibit-sip-report/1" report
     then []
-    else [ "report.json: names another provenance" ]
+    else [ "report.json: not a whole, unedited report of ibit_sip normalize" ]
   with
   | [] -> Ok { audit = S.sha256 audit; text = provenance; sessions = r.r_sessions }
   | l -> Error l
