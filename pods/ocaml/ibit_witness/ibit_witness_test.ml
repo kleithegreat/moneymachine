@@ -15,6 +15,25 @@ let check name ok =
     Printf.printf "FAIL %s\n" name)
 ;;
 
+(* Every fixture below also goes through the bounded witness: at spill sizes 1 to 7, or
+   at 5,000 for the criteria's large streams. *)
+let run config legs =
+  let module S = Ibit_witness_stream in
+  let r = run config legs in
+  let want = Result.map S.summarize r in
+  List.iter
+    (fun spill ->
+       let dir = Filename.temp_dir "ibit_witness" "" in
+       let w = S.create ~spill ~fan_in:2 (Ibit_spill.Store.create dir) config in
+       List.iter (S.add w) legs;
+       if Result.map fst (S.finish w) <> want
+       then check (Printf.sprintf "bounded witness agrees at spill %d" spill) false;
+       Array.iter (fun n -> Sys.remove (Filename.concat dir n)) (Sys.readdir dir);
+       Sys.rmdir dir)
+    (if List.length legs > 500 then [ 5_000 ] else [ 1; 2; 3; 4; 5; 6; 7 ]);
+  r
+;;
+
 let day_ms = 86_400_000
 let fast_day = days_of_civil 2026 5 12
 let slow_day = days_of_civil 2026 6 22
