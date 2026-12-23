@@ -85,6 +85,6 @@ The run takes about a minute; the two scenarios that reach the inference tier (p
 ## Limits
 
 - In the 14 planted cases, the support measurement (triggers, timely share, J share) is planted from the design rather than measured from a replay, and only `source_hold` runs the real source stage.
-- The archive rehearsal's market is the author's invention. No parameter is fitted to any data, and it uses one seed. It says nothing about events near a threshold or about power.
+- The archive rehearsal's market is the author's invention. No parameter is fitted to any data, and it uses one seed, which passes the clock-pool gate narrowly: 10 of 235 S events have no pool, and the limit is 5%. The red team built 25 more seeds and 12 of them were a HOLD on that gate before any quote. So a positive world does not always reach a PASS. It also says nothing about events near a threshold or about power.
 - Coverage uses every arm × comparison × latency × era cell, as `Ibit_infer.coverage_gate` does today; see the open question on PR 31.
 - The rehearsal demonstrates machinery and precedence only. A desktop run on real data uses the registered pipeline, not this executable.

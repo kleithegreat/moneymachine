@@ -16,7 +16,13 @@ let check name ok =
 ;;
 
 (* The parts of a handoff report the manifest does not carry. *)
-let report ?(schema = "mm-ibit-handoff/1") ?(matches = 12_000) ?(verdict = "pass") digest =
+let report
+      ?(schema = "mm-ibit-handoff/1")
+      ?(matches = 12_000)
+      ?(verdict = "pass")
+      ?(unexplained = 0)
+      digest
+  =
   `Assoc
     [ "schema", `String schema
     ; "manifest", `Assoc [ "digest", `String digest ]
@@ -28,7 +34,8 @@ let report ?(schema = "mm-ibit-handoff/1") ?(matches = 12_000) ?(verdict = "pass
           ; "sells", `Int 6_000
           ; "fast", `Int 5_000
           ; "slow", `Int 7_000
-          ; "discrepancies", `Assoc []
+          ; ( "discrepancies"
+            , `Assoc (if unexplained = 0 then [] else [ "side", `Int unexplained ]) )
           ; "verdict", `String verdict
           ] )
     ; "replay", `Assoc [ "validity", `List [] ]
@@ -36,8 +43,8 @@ let report ?(schema = "mm-ibit-handoff/1") ?(matches = 12_000) ?(verdict = "pass
     ]
 ;;
 
-let make ?schema ?matches ?verdict m =
-  F.make m ~report:(report ?schema ?matches ?verdict (Mf.digest m))
+let make ?schema ?matches ?verdict ?unexplained m =
+  F.make m ~report:(report ?schema ?matches ?verdict ?unexplained (Mf.digest m))
 ;;
 
 let blocked name part = function
@@ -94,6 +101,10 @@ let () =
     (make (Fx.build { Fx.default with holds = [ "x", "y" ] }));
   blocked "witness shortfall" "witness matches: 9999" (make ~matches:9_999 m);
   blocked "witness disagreement" "witness unexplained" (make ~verdict:"hold" m);
+  blocked
+    "disagreements counted under a passing verdict"
+    "witness unexplained"
+    (make ~unexplained:4 m);
   check "another schema is refused" (Result.is_error (make ~schema:"x" m));
   check
     "another run's report is refused"

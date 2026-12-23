@@ -185,7 +185,7 @@ let witness_gates r =
       "both"
   ; yes
       "witness unexplained disagreements"
-      (str_at r [ "witness"; "verdict" ] = Some "pass")
+      (unexplained = 0 && str_at r [ "witness"; "verdict" ] = Some "pass")
       (if unexplained < 0 then "not run" else string_of_int unexplained)
       "0"
   ; yes
