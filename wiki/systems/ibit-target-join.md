@@ -27,7 +27,7 @@ DIGEST=$(jq -r .identity.manifest_digest "$FREEZE/freeze.json")   # record it, w
   --quotes "$EVENTS" --rights-resolved --no-additions --out "$RESULT/judge.json"
 ```
 
-`--rights-resolved` states that a person has recorded the approvals H-1 requires. The tools cannot check it. Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies.
+`--rights-resolved` states that a person has recorded the approvals H-1 requires. The tools cannot check it. Pass `--addition LABEL=BP` instead of `--no-additions` when a verified extra cost applies. The frozen manifest does not hold this choice, although H-1 asks for costs to be frozen before targets: record it with the digest. `judge.json` lists the costs used.
 
 | `ibit_judge` exit | Meaning |
 |---|---|

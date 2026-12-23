@@ -101,6 +101,20 @@ let test_gate () =
   held
     "edited manifest"
     (run (F.edit m Mf.Matches (fun rows -> List.tl (List.rev rows))) never);
+  (* Two judgments under different costs must not read alike. *)
+  let costs additions =
+    member "costs" (run ~att:{ J.rights_resolved = false; additions } m never)
+  in
+  check
+    "the report names the extra costs applied"
+    (costs [ { Ibit_cost.label = "venue"; bp = Q.of_string "0.3" } ]
+     = `Assoc
+         [ "slippage_bps", `Float 4.
+         ; "regulatory_bps", `Float 0.24
+         ; ( "additions"
+           , `List [ `Assoc [ "label", `String "venue"; "bps", `String "3/10" ] ] )
+         ]
+     && costs [] <> `Null);
   check
     "pre_target clears the good manifest"
     (Result.is_ok (J.pre_target att ~frozen_digest:(Mf.digest m) m))
