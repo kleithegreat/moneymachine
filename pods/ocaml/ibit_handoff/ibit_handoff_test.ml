@@ -960,7 +960,19 @@ let test_late_retransmissions () =
   in
   check
     "a documented repeat under another identity, which the replay cannot match: HOLD"
-    (int_at o [ "witness"; "explained_retransmissions" ] = 1 && has "replay_invalid" o)
+    (int_at o [ "witness"; "explained_retransmissions" ] = 1 && has "replay_invalid" o);
+  (* The frozen run must say so itself: the report lists no replay issue here. *)
+  let replay (o : Hd.outcome) =
+    List.filter
+      (fun r -> List.hd r = "replay")
+      (Ibit_manifest.rows (Option.get o.manifest) Ibit_manifest.Exclusions)
+  in
+  check
+    "which the manifest records as an invalid replay"
+    (replay o = [ [ "replay"; "invalid" ] ]);
+  check
+    "and a clean one as valid"
+    (replay (run [ first; copy d11 ]) = [ [ "replay"; "valid" ] ])
 ;;
 
 let () =
