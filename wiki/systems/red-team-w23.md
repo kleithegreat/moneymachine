@@ -144,7 +144,7 @@ Duplicated rules, left alone on purpose or fixed by their owner:
 - The bounded witness equals the in-memory one on 3,000 worlds built so that keys, blocks and order pairs collide, with random order, run size and fan-in and a restart in the middle.
 - A dated issuer mapping moves only the filings made after it.
 - `certain_order` refuses a prior report received later.
-- The 13F harness makes the same 1,249 decisions and predictions when every filing after them is removed first, on irregular worlds with late reports and amendments.
+- The 13F harness gives the same decisions and predictions up to an instant when every filing after that instant is removed first. Fifteen instants over three irregular worlds, 1,249 comparisons, none moved.
 - Its scoring stage refuses a prediction, setting, gate convention or input changed after the freeze.
 
 ## Limits
