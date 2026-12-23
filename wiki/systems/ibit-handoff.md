@@ -1,15 +1,16 @@
 # Historical IBIT desktop handoff (H-1 source-only run)
 
-`ibit_handoff` runs every source-side stage of the historical IBIT experiment (H-1) over hourly Hyperliquid archive files and stops before any target. It reads no quote, return or outcome. Its verdict, `ready_for_target_join` or `hold`, says only whether the source side is adequate to be judged later. It is not evidence about returns. The code is in [`pods/ocaml/ibit_handoff/`](../../pods/ocaml/ibit_handoff/ibit_handoff.mli). The governing text is the [parent specification](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) with the H-1 overrides from the desktop's local registration.
+`ibit_handoff` runs every source-side stage of the historical IBIT experiment (H-1) over hourly Hyperliquid archive files, compressed or not, and stops before any target. It reads no quote, return or outcome. Its verdict, `ready_for_target_join` or `hold`, says only whether the source side is adequate to be judged later. It is not evidence about returns. The code is in [`pods/ocaml/ibit_handoff/`](../../pods/ocaml/ibit_handoff/ibit_handoff.mli). The governing text is the [parent specification](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) with the H-1 overrides from the desktop's local registration.
 
 One run does these steps in order:
 
-1. **Witness:** reconciles both legs of every fill of the chosen coin, and decodes direction from `dir` without using `side` (`Ibit_witness`).
+1. **Witness:** reconciles both legs of every fill of the chosen coin, and decodes direction from `dir` without using `side` ([`Ibit_witness`](ibit-witness-memory.md), in bounded memory).
 2. **Replay:** streams fills and books through the registered detector, its strict-check trace and the shadow trace (`Ibit_replay`).
 3. **Inventory and admissions:** builds the complete-day inventory against the registered 137/50/87/29 counts, then causal block admissions (`Ibit_admit`).
 4. **Grids and matching:** the B0 and B1 one-second grids and policies; the shadow cohort, which `Ibit_match` selects and checks against the replay's own shadow trace; then B0, B1 and R matching (`Ibit_match`).
 5. **Gates:** the slow-era quality and source-support gates (`Ibit_support`).
-6. **Freeze:** writes an [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) of every source-side output, to be frozen before the target join.
+6. **Join design:** the control vectors, clock-placebo pools, sell-shock admissions and design rank the target join needs, computed before any target exists (`Ibit_design`).
+7. **Freeze:** writes an [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) of every source-side output, to be frozen before the target join.
 
 Any machinery fault, rights or coverage gap, or support shortfall is a HOLD. This stage never asks an economic question.
 
@@ -21,12 +22,34 @@ Run these from a clean checkout at the commit under review:
 nix build .#checks.x86_64-linux.pod-experiments     # synthetic checks, including ibit_handoff
 nix build .#mmpods                                  # result/bin/ibit_handoff
 git status --porcelain                              # must print nothing
+```
+
+**Compressed archive, read in place.** The [archive directory](../operations.md#local-space--reference-restore) holds seven `fills_by_block` parts, seven `raw` parts and `SHA256SUMS`. The repository doesn't record the parts' file names, so list them first and put each tar's parts in their split order:
+
+```bash
+A=/home/kevin/terabox_upload; ls "$A"
+FILLS=$(ls "$A"/*fills_by_block* | paste -sd,)      # check: seven parts, in order
+RAW=$(ls "$A"/*raw* | paste -sd,)                   # check: seven parts, in order
+mkdir -p "$WORK" "$OUT"
+nix run .#heavy -- 8G ./result/bin/ibit_handoff \
+  --tar "$FILLS" --tar "$RAW" --sums "$A/SHA256SUMS" \
+  --sessions "$SESSIONS" --out "$OUT" --work "$WORK" \
+  --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG"
+```
+
+The parts of one tar cut by `split` are joined by commas. If each part is a complete tar of its own, give each its own `--tar` instead; the tool refuses the wrong choice at the first end marker. Drop `--sums` only if the parts were checked just before, because the frames alone may not reveal corruption.
+
+**Decompressed tree**, as before:
+
+```bash
 ./result/bin/ibit_handoff \
   --root "$ROOT" --sessions "$SESSIONS" --out "$OUT" \
   --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG"
 ```
 
-Use a dedicated, empty `--out` directory outside the repository. The tool clears previous reports and manifests there before scanning. The optional flags are:
+Both forms give the same `report.json` and `manifest.txt` for the same lines.
+
+Use a dedicated, empty `--out` directory outside the repository. The tool clears its previous outputs there before scanning. The optional flags are:
 
 | Flag | Meaning |
 |---|---|
@@ -34,18 +57,57 @@ Use a dedicated, empty `--out` directory outside the repository. The tool clears
 | `--lag-ms` | Injected source lag ℓ in K = max(event, receipt) + ℓ, default 0. Use other values only for the parent's lag diagnostic. |
 | `--documented` | Retransmitted blocks for the witness. |
 | `--reuse` | Documented tid reuse for the detector's identity table. |
+| `--sums` | `sha256sum` list that every part must match, by base name. Hashes all parts before anything is read. |
+| `--work` | Directory on the same machine for [checkpoints](#checkpoints-and-recovery) and spill files. Without it a run can't be resumed. |
+| `--resume`, `--restart` | Continue from the checkpoint in `--work`, or discard it and start again. |
+| `--checkpoint-hours` | Archive hours between checkpoints while reading, default 24. |
+| `--leading-legs` | `refuse` (default) or `exclude`: see [the archive's first file](#the-archives-first-file). |
+| `--pool-step-ms` | Clock-placebo pool spacing, default 60,000. An open convention, recorded in the manifest. |
+| `--witness` | `bounded` (default) or `memory`, the in-memory reference. |
+| `--spill`, `--fan-in` | Legs held in memory (131,072) and spill files merged at once (64). They change memory and time, never results. |
 | `--dirty` | Declares uncommitted changes. The run is then refused, because a dirty tree has no code identity. |
 
 | Exit | Meaning |
 |---|---|
-| 0 | `ready_for_target_join`; `report.json` and `manifest.txt` written |
-| 3 | HOLD; both written, one `hold KIND: DETAIL` line per reason on stdout |
-| 2 | Bad arguments, option files, layout or options; nothing written |
-| 1 | The run could not finish (a boundary or file error, or an input that changed between reads); nothing written |
+| 0 | `ready_for_target_join`; all three outputs written |
+| 3 | HOLD; all three written, one `hold KIND: DETAIL` line per reason on stdout |
+| 2 | Bad arguments, option files, layout or options, an archive refused when opened, or a checkpoint that is missing, damaged, locked or another run's; nothing written |
+| 1 | The run could not finish (a boundary error, a truncated or corrupt object, or an input that changed between reads); no output written, and progress in `--work` is kept |
 
 ## Inputs
 
-The tool does not decompress. Decompress each archive hour object into this layout first, keeping its bytes unchanged:
+### Compressed archive
+
+Hour objects are read from inside the tars. Nothing is extracted and no second copy is made; a read holds the codec's window and one line.
+
+| Detail | What the reader expects | Evidence in the repository |
+|---|---|---|
+| Fill objects | `fills_by_block/YYYYMMDD/H.jsonl.zst`, hour not padded, 5,088 objects | [Member listing of December 15](../../audit/context/2026-12-15-wave18-local.md) |
+| Book objects | `raw/YYYYMMDD/H/BTC.lz4`, 4,905 objects | The same listing |
+| Other members | One stray `__pycache__/pull.cpython-313.pyc`; other coins' books. Skipped and listed. | The same listing |
+| Containers | Split tar files, seven parts each | [Archive entry](../operations.md#local-space--reference-restore) |
+| Part hashes | `SHA256SUMS`, 19 files, SHA-256 `71407d89…` | [Integrity check](../../audit/context/2026-12-15-wave18-local.md#relocated-archive-integrity) |
+| Fill lines | One block per line, from `node_fills_by_block` | [Feasibility inventory](../../audit/context/2026-12-15-hl-ibit-bip-feasibility.md) and `Hl_flow_shock.parse_fills_block` |
+| Book lines | `l2Book` lines in an LZ4 frame | [`ingest/ocaml/archive.ml`](../../ingest/ocaml/archive.ml) and its Python original |
+
+These details are **not settled** by anything in the repository. The reader handles or refuses each one, and a first look at the real parts will settle them:
+
+1. **Part names and order**, and whether the parts are one tar cut by bytes or seven whole tars. Both work; the command line says which.
+2. **Tar dialect.** ustar, GNU long names and pax headers are read. Sparse entries, links and devices are refused.
+3. **Directory prefix.** Any one prefix is accepted (the originals sat under `data/hl-archive/`). Two different ones are refused.
+4. **Several frames in one object.** All are decoded and counted in `source.json`. The older Python reader stopped after the first LZ4 frame, so a count above 1 would mean the two readers saw different books.
+5. **Frame checksums.** If the objects carry none, a flipped bit can decode to different text. Only `--sums` catches that.
+6. **Legacy LZ4 frames** are refused.
+
+A tar is refused as a whole, before any object is read, for: an unsafe name (absolute, `..`, unprintable), any date from 2026-11-01 on, two objects for one hour, a bad header, or a missing end. A truncated or corrupt object stops the run with exit 1; it is never a short hour.
+
+### The archive's first file
+
+Hour files are cut by the node's clock, which runs about a third of a second behind block time. So the file for 2026-04-03 hour 0 [opens with blocks stamped 2026-04-02](../../audit/reviews/2026-11-16-argon-cli-kernel-v2-v22.md), and the witness refuses a leg dated outside the archival interval. **As registered, the full archive is therefore a HOLD** (`witness_outside_archive`), if those blocks hold BTC fills.
+
+`--leading-legs exclude` is the alternative, and it waits for a decision. It leaves out legs dated 2026-04-02 in that one file and nothing else, and records the choice and the count in the manifest and the report. The default stays `refuse`.
+
+### Decompressed tree
 
 ```text
 $ROOT/fills/YYYYMMDD/HH.jsonl    node_fills_by_block, one block per line
@@ -56,6 +118,8 @@ $ROOT/books/YYYYMMDD/HH.jsonl    l2Book archive lines for the coin
 - **Days outside the interval:** a day directory outside [2026-04-03, 2026-11-01) UTC is skipped by name. It is never listed or opened, and the report lists it under `skipped`. Other entries that are not day directories or hour files are skipped and listed the same way.
 - **Complete days:** a UTC date counts as complete for fills, or for books, only when all 24 of its hour files are present.
 - **Hour boundary:** every record in an hour file must be known no earlier than that hour's start. A record known earlier stops the run, with exit 1.
+
+### Lines
 
 **Fills** use one JSON object per line: `local_time` and `block_time` (ISO-8601 UTC), `block_number`, and `events`, a list of `[user, fill]` pairs. Each fill has `coin`, `px`, `sz`, `side` (`B` or `A`), `time` (integer UTC milliseconds), `dir`, `crossed`, `oid`, `tid` and `hash`.
 
@@ -124,23 +188,56 @@ The HOLD kinds are:
 - **policies:** per-session grid tallies and policy admissions.
 - **matches:** the shadow cohort, and each S event's B0, B1 and R pairing with its funnel.
 - **exclusions:** dropped candidates, rejected lines, witness discrepancies, replay issues, refusals, shadow drops.
-- **design:** per-event support flags, the slow-era measurement, endpoint support.
+- **design:** per-event support flags, the slow-era measurement, endpoint support, and the frozen join design: control vectors, pools, sell admissions, rank and the source stage's HOLD reasons.
+
+**`source.json`** (schema `mm-ibit-source/1`) says where the lines came from: each part's name, size and hash; each hour's logical hash, bytes and lines, and for a compressed object its member name, codec, frame count and compressed hash; the witness's match digest with up to five examples of each discrepancy; and the manifest's digest. It is a separate file so that the other two stay identical for every storage form. **The manifest doesn't bind it.** Freeze it alongside.
 
 Freeze this manifest before any target join. The join must call `Ibit_manifest.verify` against it, which names any section that changed.
 
-## Resources and restart
+## Resources
 
-- **Two reads:** the run reads each hour file once, and reads the fill files of registered sessions a second time to build each session's taker tape. A second read that differs from the first stops the run.
-- **Replay memory:** the replay holds one hour of lines, plus records known after their hour.
-- **Witness memory:** the witness holds every leg of the chosen coin in memory, so peak memory grows linearly with the archive's fill count. It has not been measured. Run one week first under `/usr/bin/time -v` and read the peak resident size before a full run. The [witness memory plan](ibit-witness-memory.md) gives the command, the decision rule and a streaming design.
-- **Session memory:** each session's tape and grid points are held while that session is matched. Grid points for the B0 and B1 policies are kept for the whole run.
-- **No resume:** the tool keeps no state between runs and has no checkpoint. Every invocation first deletes `report.json` and `manifest.txt` (and their `.tmp` files) in `--out`. Outputs are renamed into place only after the run finishes, manifest first. An interrupted run therefore leaves no report. Rerun the same command; identical inputs and flags give byte-identical outputs.
+Measured on synthetic archives on a four-core cloud machine. The real archive has **not** been run.
+
+| Synthetic archive | Form | Peak resident memory | Time |
+|---|---|---:|---:|
+| 212 days, 2.1 million BTC legs, 137 sessions | tree, in-memory witness, before this change | 3,287 MiB | 152 s |
+| The same | tree, bounded, checkpoints, killed two thirds through the reading and resumed | 507 MiB | 205 s in all |
+| 4 days at the archive's average density (1.06 GB of lines a day) | split tar, bounded, checkpoints | 1,539 MiB | about 6 min |
+
+The first two gave the same `report.json` and `manifest.txt`, and the resumed run the same three files as an uninterrupted one. At average density expect roughly 40 seconds to read a day and 30 seconds to match a session, so three to four hours for the full archive on such a machine. That is an extrapolation. So is the busiest day: it has [1.21 million BTC trades](../../audit/context/2026-12-15-hl-ibit-bip-feasibility.md), about 3.5 times the median, which suggests about 5 GiB and is why the command above caps the run at 8 GiB.
+
+What sets memory now:
+
+- **Dense hours:** the replay holds one decompressed hour of every coin (43 MB in the average hour) and the trade identities of two UTC dates. Matching holds the same for one session. This is the largest part. Measured alone, it is the same after day 6 as after day 2, but a busier day than average needs more.
+- **Witness:** [bounded by `--spill`](ibit-witness-memory.md).
+- **Sessions:** B0 and B1 grid points of all sessions are kept for the policies, so memory grows with sessions, which the registration fixes at 137.
+- **Small lists:** one record per hour file and per signal.
+
+Reads: every hour once, then for each session the fill files of its date and of the day before. Any read that differs from the first stops the run. Disk: about 20 GB of spool for the full archive, in `--work`, or in `--out` without it.
+
+## Checkpoints and recovery
+
+With `--work` the run saves its progress every `--checkpoint-hours` archive hours, once all hours are read, once the witness is merged, and after each session. A save replaces the previous one atomically and is on disk before any file it no longer needs is deleted. A run killed at any instant, power loss included, leaves the last save whole.
+
+A checkpoint belongs to one run. It is bound to the executable's hash, `--rev`, `--target`, the input listing (names and sizes, and for an archive every member's place), the parts' verified hashes, the contents of the three option files, and every flag that affects results or spill files. `--resume` under any difference is refused with exit 2 and names each value that differs. Hours already read are hashed again before the run goes on, so an altered input is found too.
+
+To recover an interrupted run:
+
+1. **Check that it has stopped.** `--work` is locked while a run uses it, and a second run is refused.
+2. **Repeat the same command with `--resume`.** Same checkout, same build, same inputs, same flags. It prints where it continues. The outputs are the same bytes as those of an uninterrupted run.
+3. **If it is refused as another run's,** either restore the value it names or accept starting over with `--restart`, which deletes that checkpoint and its spill files and nothing else. Never edit or copy a checkpoint between runs.
+4. **If it is refused as damaged,** use `--restart`. A run killed before its first save also needs `--restart`.
+5. **Exit 1 with "progress is kept"** means an input was unreadable, corrupt or changed. Restore the input, check it against `SHA256SUMS`, then `--resume`.
+
+When a run finishes, the outputs are in place first (`report.json` last) and the checkpoint is deleted after them. If a run dies between the two, the outputs are complete: `--resume` either rebuilds the same bytes or says there is nothing to resume and leaves them alone.
+
+Without `--work`, an interrupted run leaves no output and starts again from the beginning.
 
 ## Known limitations
 
-- **Hashes:** the manifest hashes the decompressed bytes the tool read, not the archive objects. Keep the archive objects' own hashes in the source record.
+- **Hashes:** the manifest hashes the decompressed bytes. The compressed objects' hashes are in `source.json`, which the manifest doesn't bind. Whether the freeze should bind them is open.
 - **Complete days:** "complete" means all 24 hour files are present. Gaps inside a file are not detected. Compare `inventory.fill_days` and `inventory.book_days` with the desktop's 212 and 200.
-- **Tape scope:** a session's taker tape reads only that UTC date's fill files. A record from an earlier file date that becomes known inside the session is left out of the tape, though the detector sees it. `replay.cross_midnight` counts such records.
+- **Tape scope:** a session's taker tape reads that UTC date's fill files and the day before's. If the tape still differs from what the detector used, the session is a HOLD (`tape_differs_from_replay`).
 - **Coin filter:** the witness keeps only legs of `--coin`. Other coins' times are still checked against the protected window. Whether H-1 wants all coins witnessed is open.
 - **Witness strictness:** the witness adapter refuses lines that the detector's parser accepts (for example, a missing `hash`). Each refusal is a HOLD.
 - **Open conventions:** the matching defaults (`All_s_holdings`, check-anchored shadow cooldown, all-sign policy cooldown) and the questions raised on the detector, coverage and grid-domain pull requests are recorded in the manifest's config section, not settled here.

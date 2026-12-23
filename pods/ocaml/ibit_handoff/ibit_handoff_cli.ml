@@ -129,7 +129,9 @@ let command ~on_event argv =
   if not (Fs.is_dir !out) then fail 2 ("--out is not a directory: " ^ !out);
   if !work <> "" && not (Fs.is_dir !work)
   then fail 2 ("--work is not a directory: " ^ !work);
-  Fs.clear ~dir:!out;
+  (* A refused --resume must not cost the outputs of a run killed while it was deleting
+     its checkpoint: those are complete. *)
+  if not !resume then Fs.clear ~dir:!out;
   let refused code r = fail code (Ibit_source.refusal_name r) in
   let form =
     if !root <> ""
@@ -223,6 +225,7 @@ let command ~on_event argv =
              (Ck.refusal_name r))
       | Error r -> refused_work r)
   in
+  if !resume then Fs.clear ~dir:!out;
   (* Without --work the spill files live, and die, under --out. *)
   let spool =
     match checkpoint with
