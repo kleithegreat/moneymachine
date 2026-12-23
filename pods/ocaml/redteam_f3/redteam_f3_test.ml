@@ -130,11 +130,7 @@ let test_full_session () =
       | Error _ -> ()
       | Ok d ->
         if d.certificate.provenance = S.Checked then incr checked;
-        if
-          List.exists
-            (fun s -> List.mem "return" (String.split_on_char ' ' s))
-            d.certificate.notes
-        then incr marked;
+        if d.certificate.execution <> S.Executable then incr marked;
         List.iter
           (fun (u, q) ->
              incr total;
@@ -152,9 +148,24 @@ let test_full_session () =
     leaked;
   check "the honest score is near 50%" (Float.abs (honest -. 50.) < 5.);
   gap
-    "F3 selector: a late return measured through the exit is certified [checked], never \
-     marked"
-    (leaked > 65. && checked > 0 && marked = 0)
+    "F3 selector: a late return measured through the exit is certified [checked], not \
+     held"
+    (leaked > 65. && marked < checked);
+  let c = contract () in
+  gap
+    "F3 selector: executable_disagreement stays true for untimed returns the certificate \
+     leaves unresolved"
+    (List.exists
+       (fun seed ->
+          match decide c (returns seed) with
+          | Ok d ->
+            P.executable_disagreement d
+            &&
+              (match d.certificate.execution with
+              | S.Execution_unresolved _ -> true
+              | _ -> false)
+          | Error _ -> false)
+       (List.init 400 Fun.id))
 ;;
 
 (* ---- 2. The participation limit reads an ADV nobody checked ---- *)
