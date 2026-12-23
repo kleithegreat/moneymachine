@@ -204,6 +204,12 @@ type report =
   ; fast : int
   ; slow : int
   ; explained_retransmissions : int
+  ; explained_order_pairs : int
+    (** of those, order pairs repeated in a documented block under another trade key: a
+        reader that knows trades by (coin, time, tid) cannot see that they are repeats *)
+  ; late_taker_copies : int
+    (** crossed copies, explained or not, filed two or more UTC file dates after the copy
+        filed before them: beyond the replay's identity horizon *)
   ; other_actions : (string * int) list (** crossed-leg [dir], sorted *)
   ; tid_reuse : (string * string) list (** (coin, tid) seen at more than one time *)
   ; order_pairs_across_blocks : int
@@ -245,6 +251,15 @@ type checked =
       }
 
 val check_leg : lag_ms:int -> leg -> checked
+
+(** What is wrong with a leg whatever its dates, or [None]. *)
+val structural_fault : leg -> string option
+
+(** The [date] of a source in days since the epoch. *)
+val filed_day : source -> int
+
+(** Dates between two filings from which a copy counts as late: 2. *)
+val files_apart : int
 
 (** Date, hour, line, position. *)
 val compare_source : source -> source -> int

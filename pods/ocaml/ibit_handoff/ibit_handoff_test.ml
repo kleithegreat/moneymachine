@@ -684,6 +684,273 @@ let test_leading () =
      = int_at (go Hd.Refuse_leading elsewhere) [ "witness"; "legs" ])
 ;;
 
+(* ---- Fills dated before the archive ---- *)
+
+let first_day = date 2026 4 3
+let april hour = { R.kind = R.Fills; date = first_day; hour }
+
+(* A line with its receipt moved to [k]. *)
+let received k line =
+  let key = {|{"local_time":"|} in
+  let n = String.length key in
+  let len = String.length (iso 0) in
+  String.sub line 0 n ^ iso k ^ String.sub line (n + len) (String.length line - n - len)
+;;
+
+let events line =
+  let key = {|"events":[|} in
+  let rec at i = if String.sub line i (String.length key) = key then i else at (i + 1) in
+  let i = at 0 + String.length key in
+  String.sub line 0 i, String.sub line i (String.length line - i - 2)
+;;
+
+(* Whole first day, so that it can be a session. *)
+let april_files items =
+  let at h = List.filter_map (fun (f, l) -> if f = h then Some l else None) items in
+  List.concat_map
+    (fun hour ->
+       List.map
+         (fun kind ->
+            let f = { (april hour) with kind } in
+            f, String.concat "" (List.map (fun l -> l ^ "\n") (at f)))
+         [ R.Fills; R.Books ])
+    (List.init 24 Fun.id)
+;;
+
+let in_forms name ok files plan opts =
+  let run src = get (Hd.run_source ~plan opts src) in
+  let plain = run (Result.get_ok (Ibit_source.of_strings files)) in
+  let dir = Filename.temp_dir "ibit_handoff_leading" "" in
+  let tars =
+    Ibit_archive_synth.write ~dir ~coin:"BTC" ~hours:(List.map fst files) (fun h ->
+      List.assoc h files)
+  in
+  let a = Result.get_ok (Ibit_archive.open_tars ~coin:"BTC" tars) in
+  let packed = run (Ibit_archive.source a) in
+  Ibit_archive.close a;
+  check name (ok plain);
+  check (name ^ " (compressed: same bytes)") (rendered packed = rendered plain);
+  plain
+;;
+
+let replay_part (o : Hd.outcome) =
+  List.map
+    (fun k -> Yojson.Safe.to_string (path o.report k))
+    [ [ "replay"; "signals" ]
+    ; [ "replay"; "validity" ]
+    ; [ "replay"; "cross_midnight" ]
+    ; [ "admissions" ]
+    ; [ "shadow" ]
+    ; [ "matching" ]
+    ; [ "policies" ]
+    ]
+;;
+
+let test_leading_replay () =
+  let midnight = first_day * day_ms in
+  let opts = { options with candidates = [ first_day ] } in
+  let plan leading = { Hd.plain with leading } in
+  let excluded o = int_at o [ "witness"; "leading_legs_excluded" ] in
+  (* A tid used on April 2 and again, by another trade, 700 ms into April 3. *)
+  let old = snd (fills ~k:(midnight + 40) ~e:(midnight - 300) 77) in
+  let next = snd (fills ~k:(midnight + 900) ~e:(midnight + 700) 77) in
+  let files = april_files [ april 0, old; april 0, next ] in
+  let none = april_files [ april 0, next ] in
+  let _ =
+    in_forms
+      "leading, default: the witness refuses the run"
+      (has "witness_outside_archive")
+      files
+      (plan Hd.Refuse_leading)
+      opts
+  in
+  let o =
+    in_forms
+      "leading, excluded: no conflict with a later fill of the same tid"
+      (fun o ->
+         (not (has "replay_invalid" o))
+         && (not (has "witness_outside_archive" o))
+         && excluded o = 2
+         && int_at o [ "witness"; "legs" ] = 2)
+      files
+      (plan Hd.Exclude_leading)
+      opts
+  in
+  let run ?(leading = Hd.Exclude_leading) files =
+    get
+      (Hd.run_source
+         ~plan:(plan leading)
+         opts
+         (Result.get_ok (Ibit_source.of_strings files)))
+  in
+  check
+    "leading, excluded: the replay is the one without the block"
+    (replay_part o = replay_part (run none));
+  check
+    "leading: both modes hash the same whole file"
+    (path o.provenance [ "hours" ]
+     = path (run ~leading:Hd.Refuse_leading files).provenance [ "hours" ]);
+  (* One block holding fills of both dates. *)
+  let mixed =
+    let head, a = events old in
+    let _, b = events next in
+    head ^ a ^ "," ^ b ^ "]}"
+  in
+  let mixed_k = received (midnight + 900) mixed in
+  let o =
+    in_forms
+      "leading, mixed block: only its April 2 legs are left out"
+      (fun o ->
+         (not (has "replay_invalid" o))
+         && excluded o = 2
+         && int_at o [ "witness"; "legs" ] = 2)
+      (april_files [ april 0, mixed_k ])
+      (plan Hd.Exclude_leading)
+      opts
+  in
+  check
+    "leading, mixed block: the replay is that of the April 3 fills"
+    (replay_part o = replay_part (run none));
+  (* A discrepancy in a kept leg names its recorded position: third and fourth here. *)
+  let clash = april_files [ april 0, mixed_k; april 0, next ] in
+  check
+    "leading, mixed block: kept legs keep their recorded positions"
+    (bounded (fun plan ->
+       let o =
+         get
+           (Hd.run_source
+              ~plan:{ plan with leading = Hd.Exclude_leading }
+              opts
+              (Result.get_ok (Ibit_source.of_strings clash)))
+       in
+       match path o.provenance [ "witness"; "examples"; "content_conflict" ] with
+       | `List l ->
+         let ends suffix = function
+           | `String s -> String.ends_with ~suffix s
+           | _ -> false
+         in
+         List.length l = 2
+         && List.exists (ends "20260403/00 line 0 pos 2") l
+         && List.exists (ends "20260403/00 line 0 pos 3") l
+       | _ -> false));
+  (* Signals: $3.2M stamped April 2 and received 130 s into April 3. *)
+  let u = midnight + 130_000 in
+  let books = List.filter (fun ((f : R.file), _) -> f.kind = R.Books) (episode u) in
+  let burst = received u old in
+  let signals o = int_at o [ "replay"; "signals" ] in
+  let o = run (april_files ((april 0, burst) :: books)) in
+  check
+    "leading, excluded: an April 2 burst triggers no signal"
+    (signals (run ~leading:Hd.Refuse_leading (april_files ((april 0, burst) :: books)))
+     = 1
+     && signals o = 0
+     && replay_part o = replay_part (run (april_files books)));
+  (* April 3 was a market holiday, so no session reads its files; the tape reader itself
+     must still leave the block out. *)
+  let tape leading lines =
+    match R.session_trades ~leading ~date:first_day [ april 0, lines ] with
+    | Ok (trades, flow) ->
+      ( List.map (fun (k, (t : H.trade)) -> k - midnight, t.event_ms - midnight) trades
+      , flow )
+    | Error e -> failwith (R.error_name e)
+  in
+  check
+    "leading, excluded: an April 2 fill never enters a session tape"
+    (fst (tape false [ old ]) = [ 40, -300 ]
+     && fst (tape true [ mixed_k ]) = [ 900, 700 ]
+     && tape true [ old; next ] = tape true [ next ]);
+  (* What may not be left out quietly. *)
+  let sub a b s =
+    let n = String.length a in
+    let rec at i = if String.sub s i n = a then i else at (i + 1) in
+    let i = at 0 in
+    String.sub s 0 i ^ b ^ String.sub s (i + n) (String.length s - i - n)
+  in
+  let bad_leg = sub {|"dir":"Close Long"|} {|"dir":""|} old in
+  check
+    "leading: a malformed April 2 leg still refuses the witness"
+    (has
+       "witness_outside_archive"
+       (run (april_files [ april 0, bad_leg; april 0, next ])));
+  let head, evs = events old in
+  let foreign =
+    head
+    ^ evs
+    ^ ","
+    ^ leg ~coin:"ETH" ~side:"B" ~dir:"Open Long" ~crossed:true ~t:H.embargo_ms ~tid:5 ()
+    ^ "]}"
+  in
+  let o = run (april_files [ april 0, foreign; april 0, next ]) in
+  check
+    "leading: a protected fill in the block still fails"
+    (has "witness_rejected_lines" o && has "replay_invalid" o && excluded o = 0)
+;;
+
+(* ---- Retransmissions filed days later ---- *)
+
+let test_late_retransmissions () =
+  let d9, d10, d11 = date 2026 6 9, date 2026 6 10, date 2026 6 11 in
+  let e = et_10am d9 in
+  let block = snd (fills ~k:(e + 100) ~e 9100) in
+  let copy d = file_of R.Fills (et_10am d), received (et_10am d) block in
+  let first = file_of R.Fills e, block in
+  let run ?(documented = [ "7", iso e ]) items =
+    let opts = { options with candidates = [ d11 ]; documented } in
+    let files = fixture items in
+    let o = get (Hd.run opts (source_of files)) in
+    check
+      "late copies: the bounded witness gives the same report"
+      (bounded ~spill:2 (fun plan ->
+         rendered
+           (get (Hd.run_source ~plan opts (Result.get_ok (Ibit_source.of_strings files))))
+         = rendered o));
+    o
+  in
+  let b1 o = int_at o [ "policies"; "b1"; "points" ] in
+  let clean o = (not (has "replay_invalid" o)) && not (has "session_error" o) in
+  let o = run [ first; copy d11 ] in
+  check
+    "documented copy two file dates later: counted once, at its earliest known time"
+    (clean o && b1 o = 0 && int_at o [ "witness"; "explained_retransmissions" ] = 2);
+  let o = run [ first; copy d10; copy d11 ] in
+  check "a chain of documented copies counts once" (clean o && b1 o = 0);
+  let o = run ~documented:[] [ first; copy d11 ] in
+  check
+    "undocumented copy two file dates later: a HOLD in the witness and the replay"
+    (has "witness_hold" o && has "replay_invalid" o);
+  (* The same two orders matched again, in a documented block with its own tid. *)
+  let sub a b s =
+    let n = String.length a in
+    let buf = Buffer.create (String.length s) in
+    let rec go i =
+      if i >= String.length s
+      then Buffer.contents buf
+      else if i + n <= String.length s && String.sub s i n = a
+      then (
+        Buffer.add_string buf b;
+        go (i + n))
+      else (
+        Buffer.add_char buf s.[i];
+        go (i + 1))
+    in
+    go 0
+  in
+  let again =
+    sub
+      {|"tid":9100|}
+      {|"tid":9101|}
+      (sub {|"block_number":7|} {|"block_number":8|} block)
+  in
+  let o =
+    run
+      ~documented:[ "8", iso e ]
+      [ first; file_of R.Fills (et_10am d11), received (et_10am d11) again ]
+  in
+  check
+    "a documented repeat under another identity, which the replay cannot match: HOLD"
+    (int_at o [ "witness"; "explained_retransmissions" ] = 1 && has "replay_invalid" o)
+;;
+
 let () =
   test_layout ();
   test_legs ();
@@ -696,6 +963,8 @@ let () =
   test_errors ();
   test_forms ();
   test_leading ();
+  test_leading_replay ();
+  test_late_retransmissions ();
   test_fs ();
   if !failures > 0
   then (

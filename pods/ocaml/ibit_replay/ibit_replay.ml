@@ -679,6 +679,9 @@ type report =
   ; never_known : int
   ; cross_midnight : int
   ; max_buffered : int
+  ; leading_trades : int
+  ; late_copies : int
+  ; documented_trades : (int * H.trade) list
   ; signals : signal list
   ; validity : (unit, issue list) result
   ; registered_levels : (int, H.level array * H.level array) Hashtbl.t
@@ -788,12 +791,20 @@ type state =
   ; late : (H.trade_key, (key * H.trade) list) Hashtbl.t
     (* trades handed on that are known on a later UTC date than their file's *)
   ; mutable superseded : key list (* handed on, to be withdrawn: see [supersede] *)
+  ; leading : bool (* leave out April 2 trades of the archive's first fill file *)
+  ; documented : (string * string, unit) Hashtbl.t (* retransmitted blocks *)
+  ; kept : (H.trade_key, int * H.trade) Hashtbl.t
+    (* trades of documented blocks, never dropped: file date and earliest known copy *)
+  ; mutable leading_trades : int
+  ; mutable late_copies : int
   ; mutable never_known : int
   ; mutable cross_midnight : int
   ; mutable max_buffered : int
   }
 
-let new_state ~reuse ~cfg =
+let new_state ?(leading = false) ?(documented = []) ~reuse ~cfg () =
+  let blocks = Hashtbl.create 16 in
+  List.iter (fun b -> Hashtbl.replace blocks b ()) documented;
   { cfg
   ; reuse
   ; tally = H.new_tally ()
@@ -803,6 +814,11 @@ let new_state ~reuse ~cfg =
   ; scratch = H.new_tally ()
   ; late = Hashtbl.create 64
   ; superseded = []
+  ; leading
+  ; documented = blocks
+  ; kept = Hashtbl.create 16
+  ; leading_trades = 0
+  ; late_copies = 0
   ; never_known = 0
   ; cross_midnight = 0
   ; max_buffered = 0
@@ -839,6 +855,52 @@ let supersede st key (t : H.trade) =
   then Hashtbl.replace st.late id kept
 ;;
 
+let first_day = H.days_of_civil 2026 4 3
+
+(* The archive's first fill file opens with blocks of the evening before (see
+   [Ibit_handoff.leading]). They leave before any identity table sees them. The line is
+   parsed whole first, so a malformed or protected one is still counted as such. *)
+let without_leading st (f : file) parsed =
+  if not (st.leading && f = { kind = Fills; date = first_day; hour = 0 })
+  then parsed
+  else
+    Result.map
+      (List.filter (function
+         | H.Trade t when floor_div t.event_ms day_ms = first_day - 1 ->
+           st.leading_trades <- st.leading_trades + 1;
+           false
+         | _ -> true))
+      parsed
+;;
+
+(* H-1 counts a documented retransmission once, at its earliest known time, however late
+   the copy is filed. The identity tables forget after two file dates, so a documented
+   block's trades are put back before a copy of them is admitted. *)
+let recall st (f : file) line parsed =
+  match parsed with
+  | Ok rs when f.kind = Fills && Hashtbl.length st.documented > 0 ->
+    (match H.block_identity line with
+     | Some b when Hashtbl.mem st.documented b ->
+       List.iter
+         (function
+           | H.Book _ -> ()
+           | H.Trade t as r ->
+             let id = H.trade_key t in
+             let known = H.known_ms ~lag_ms:st.cfg.lag_ms in
+             (match Hashtbl.find_opt st.kept id with
+              | None -> Hashtbl.replace st.kept id (f.date, t)
+              | Some (_, old) ->
+                if not (H.dedup_has st.dedup t) then st.late_copies <- st.late_copies + 1;
+                (* Even when a nearer copy is held: it may be known later than this. *)
+                ignore (H.admit_trades st.dedup [ old ]);
+                ignore (H.admit_trades st.dedup_today [ old ]);
+                if known r < known (H.Trade old)
+                then Hashtbl.replace st.kept id (f.date, t)))
+         rs
+     | _ -> ())
+  | _ -> ()
+;;
+
 (* One closed hour: files in canonical order (fills, then books), every line through the
    shared ingest, each record keyed. A record known before its hour started breaks the
    release bound, so it is an error, never a reordering. *)
@@ -863,8 +925,10 @@ let ingest_hour st (files : (file * string list) list) =
       let rec lines_go acc i = function
         | [] -> Ok acc
         | line :: more ->
-          let rs = H.ingest ~coin:"BTC" st.tally ~dedup:st.dedup line in
-          ignore (H.ingest ~coin:"BTC" st.scratch ~dedup:st.dedup_today line);
+          let parsed = without_leading st f (H.parse_line ~coin:"BTC" line) in
+          recall st f line parsed;
+          let rs = H.ingest_parsed st.tally ~dedup:st.dedup parsed in
+          ignore (H.ingest_parsed st.scratch ~dedup:st.dedup_today parsed);
           let rec recs acc j = function
             | [] -> Ok acc
             | r :: tl ->
@@ -955,6 +1019,10 @@ let build_report st dv =
   ; never_known = st.never_known
   ; cross_midnight = st.cross_midnight
   ; max_buffered = st.max_buffered
+  ; leading_trades = st.leading_trades
+  ; late_copies = st.late_copies
+  ; documented_trades =
+      Hashtbl.fold (fun _ v l -> v :: l) st.kept [] |> List.sort Stdlib.compare
   ; signals
   ; validity = (if issues = [] then Ok () else Error issues)
   ; registered_levels = dv.reg_lv
@@ -974,8 +1042,8 @@ type t =
   ; mutable finished : bool
   }
 
-let create ?(reuse = []) ?(config = h1_config) () =
-  { st = new_state ~reuse ~cfg:config
+let create ?leading ?documented ?(reuse = []) ?(config = h1_config) () =
+  { st = new_state ?leading ?documented ~reuse ~cfg:config ()
   ; dv =
       { dcfg = config
       ; dreuse = reuse
@@ -1102,8 +1170,8 @@ let ingest_all st files =
     go [] hours
 ;;
 
-let batch ?(reuse = []) ?(config = h1_config) files =
-  let st = new_state ~reuse ~cfg:config in
+let batch ?leading ?documented ?(reuse = []) ?(config = h1_config) files =
+  let st = new_state ?leading ?documented ~reuse ~cfg:config () in
   match ingest_all st files with
   | Error e -> Error e
   | Ok recs ->
@@ -1134,13 +1202,22 @@ type session =
   ; mutable skept : (key * H.trade) list (* known on [sdate], in no order *)
   }
 
-let session ?(reuse = []) ?(config = h1_config) ~date () =
-  { sdate = date
-  ; sreuse = reuse
-  ; sst = new_state ~reuse ~cfg:config
-  ; slast = None
-  ; skept = []
-  }
+let session
+      ?leading
+      ?documented
+      ?(earlier = [])
+      ?(reuse = [])
+      ?(config = h1_config)
+      ~date
+      ()
+  =
+  let st = new_state ?leading ?documented ~reuse ~cfg:config () in
+  (* Copies filed on the dates this session reads speak for themselves. *)
+  List.iter
+    (fun (filed, t) ->
+       if filed < date - 1 then Hashtbl.replace st.kept (H.trade_key t) (filed, t))
+    earlier;
+  { sdate = date; sreuse = reuse; sst = st; slast = None; skept = [] }
 ;;
 
 let session_file s (f : file) lines =
@@ -1189,8 +1266,8 @@ let session_flow s =
   groups [] no_flow known
 ;;
 
-let session_trades ?reuse ?config ~date files =
-  let s = session ?reuse ?config ~date () in
+let session_trades ?leading ?documented ?earlier ?reuse ?config ~date files =
+  let s = session ?leading ?documented ?earlier ?reuse ?config ~date () in
   let rec go = function
     | [] -> Ok (session_flow s)
     | (f, lines) :: tl -> Result.bind (session_file s f lines) (fun () -> go tl)

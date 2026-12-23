@@ -118,6 +118,10 @@ val parse_fills_block : coin:string -> string -> (record list, reject) result
 (** Dispatch on the line's top-level keys to one of the three parsers. *)
 val parse_line : coin:string -> string -> (record list, reject) result
 
+(** A fills line's [block_number] and [block_time], text as recorded; [None] on any other
+    line. *)
+val block_identity : string -> (string * string) option
+
 (** [max(event, receipt) + lag]; [None] when the receipt is missing. *)
 val known_ms : lag_ms:int -> record -> int option
 
@@ -171,6 +175,9 @@ val new_dedup : ?reuse:trade_key list -> unit -> dedup
     readmitted and counted twice. *)
 val dedup_size : dedup -> int
 
+(** Whether a copy of this trade's identity (coin, event time, [tid]) is held. *)
+val dedup_has : dedup -> trade -> bool
+
 type admitted =
   { fresh : trade list (** first copy of a new identity whose copies all agree *)
   ; conflicted : trade list
@@ -208,6 +215,9 @@ val new_tally : unit -> tally
     sources are read in), and conflicting copies are recorded in the tally and then passed
     on, so the detector sees the conflict and blocks on it. *)
 val ingest : coin:string -> tally -> dedup:dedup -> string -> record list
+
+(** {!ingest} of an already parsed line. *)
+val ingest_parsed : tally -> dedup:dedup -> (record list, reject) result -> record list
 
 (** {1 Shock detector} *)
 

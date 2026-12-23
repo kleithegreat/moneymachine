@@ -14,6 +14,8 @@ type summary =
   ; fast : int
   ; slow : int
   ; explained_retransmissions : int
+  ; explained_order_pairs : int
+  ; late_taker_copies : int
   ; other_actions : (string * int) list
   ; tid_reuse : int
   ; order_pairs_across_blocks : int
@@ -68,6 +70,8 @@ let summarize (r : W.report) =
   ; fast = r.fast
   ; slow = r.slow
   ; explained_retransmissions = r.explained_retransmissions
+  ; explained_order_pairs = r.explained_order_pairs
+  ; late_taker_copies = r.late_taker_copies
   ; other_actions = r.other_actions
   ; tid_reuse = List.length r.tid_reuse
   ; order_pairs_across_blocks = r.order_pairs_across_blocks
@@ -289,6 +293,8 @@ type tally =
   { found : (string, int) Hashtbl.t
   ; shown : (string, string list) Hashtbl.t (* newest first, at most [max_examples] *)
   ; mutable explained : int
+  ; mutable explained_pairs : int
+  ; mutable late : int
   }
 
 let note t ?(n = 1) name detail =
@@ -323,7 +329,15 @@ let make ?spill ?fan_in store (config : W.config) legs tally n refused =
   { config; documented; store; spill; fan_in; legs; tally; n; refused }
 ;;
 
-let new_tally () = { found = Hashtbl.create 16; shown = Hashtbl.create 16; explained = 0 }
+let new_tally () =
+  { found = Hashtbl.create 16
+  ; shown = Hashtbl.create 16
+  ; explained = 0
+  ; explained_pairs = 0
+  ; late = 0
+  }
+;;
+
 let legs_name = "legs"
 let pairs_name = "pairs"
 
@@ -376,6 +390,7 @@ type role =
   ; mutable kept_shares_line : bool
   ; mutable sharing : int (* copies in lines holding two or more *)
   ; mutable alone : int
+  ; mutable late : int (* copies filed long after the one before *)
   }
 
 let new_role () =
@@ -388,6 +403,7 @@ let new_role () =
   ; kept_shares_line = false
   ; sharing = 0
   ; alone = 0
+  ; late = 0
   }
 ;;
 
@@ -416,7 +432,9 @@ let add_copy r (v : Leg.t) =
    | Some f -> if not (same_content f.l v.l) then r.conflict <- true);
   (match r.line_of with
    | Some s when same_line s v.l.source -> ()
-   | Some _ -> close_line r
+   | Some s ->
+     if W.filed_day v.l.source - W.filed_day s >= W.files_apart then r.late <- r.late + 1;
+     close_line r
    | None -> ());
   r.line_of <- Some v.l.source;
   r.line_size <- r.line_size + 1;
@@ -469,6 +487,7 @@ let close_trade t tally pairs ~taker ~maker =
   let present r = r.first <> None in
   let tk = close_role t tally taker in
   let mk = close_role t tally maker in
+  tally.late <- tally.late + taker.late;
   let missing (v : Leg.t) =
     note tally "missing_leg" (fun () ->
       Printf.sprintf
@@ -601,7 +620,9 @@ let count_pairs t tally pairs c =
     match !cls with
     | Some (e, block, (kept : Pair.t)) when e = p.economics && block <> p.block ->
       if Hashtbl.mem t.documented p.block
-      then tally.explained <- tally.explained + 1
+      then (
+        tally.explained <- tally.explained + 1;
+        tally.explained_pairs <- tally.explained_pairs + 1)
       else
         note tally "repeated_order_pair" (fun () ->
           Printf.sprintf
@@ -621,6 +642,8 @@ let finish t =
       { found = Hashtbl.copy t.tally.found
       ; shown = Hashtbl.copy t.tally.shown
       ; explained = t.tally.explained
+      ; explained_pairs = 0
+      ; late = 0
       }
     in
     let pairs = Pairs.create ?run:t.spill ?fan_in:t.fan_in ~name:pairs_name t.store in
@@ -666,6 +689,8 @@ let finish t =
         ; fast = c.fast_n
         ; slow = c.slow_n
         ; explained_retransmissions = tally.explained
+        ; explained_order_pairs = tally.explained_pairs
+        ; late_taker_copies = tally.late
         ; other_actions = sorted_counts c.others
         ; tid_reuse
         ; order_pairs_across_blocks = c.across

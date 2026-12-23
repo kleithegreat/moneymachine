@@ -465,6 +465,7 @@ type scan =
   { read : Src.summary list (* newest first, one per hour consumed *)
   ; rejects : (string * int) list
   ; excluded : int (* legs left out by [Exclude_leading] *)
+  ; excluded_takers : int
   }
 
 type scanned =
@@ -515,10 +516,13 @@ let plain =
 ;;
 
 (* Block times trail the node clock that cuts the hour files, so the archive's first file
-   opens with blocks stamped just before 2026-04-03T00:00Z. *)
+   opens with blocks stamped just before 2026-04-03T00:00Z. A leg that would be refused at
+   any date is not left out. *)
 let is_leading (f : R.file) (l : W.leg) =
   f.date = W.first_day
   && f.hour = 0
+  && W.structural_fault l = None
+  && l.receipt_ms <> None
   &&
   match W.check_leg ~lag_ms:0 l with
   | W.Refused (W.Outside_archive { day; _ }) -> day = W.first_day - 1
@@ -541,6 +545,7 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
   let cfg = { R.h1_config with lag_ms = o.lag_ms } in
   let shadow_cfg = { R.shadow_config with lag_ms = o.lag_ms } in
   let save p = Option.iter (fun f -> f p) plan.save in
+  let leading = plan.leading = Exclude_leading in
   try
     (* What a resumed run already consumed must still be there, unchanged. *)
     let rec consumed (hours : R.file list) (read : Src.summary list) =
@@ -566,6 +571,7 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
       let rejects = Hashtbl.create 8 in
       List.iter (fun (k, n) -> Hashtbl.replace rejects k n) scan.rejects;
       let excluded = ref scan.excluded in
+      let excluded_takers = ref scan.excluded_takers in
       let add_leg, witness_state, finish_witness =
         match plan.witness_mode, witness_state with
         | In_memory, Some (Spilled _) | Bounded _, Some (Legs _) ->
@@ -594,6 +600,7 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
         ; rejects =
             Hashtbl.fold (fun k n l -> (k, n) :: l) rejects [] |> List.sort compare
         ; excluded = !excluded
+        ; excluded_takers = !excluded_takers
         }
       in
       let since_save = ref 0 in
@@ -623,7 +630,9 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
                     List.iter
                       (fun leg ->
                          if plan.leading = Exclude_leading && is_leading f leg
-                         then incr excluded
+                         then (
+                           incr excluded;
+                           if leg.crossed then incr excluded_takers)
                          else add_leg leg)
                       ls
                   | Error e ->
@@ -654,8 +663,8 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
       | Some (Scanning (scan, rp, w)) -> read_all (scan, rp, Some w)
       | None ->
         read_all
-          ( { read = []; rejects = []; excluded = 0 }
-          , R.create ~reuse:o.reuse ~config:cfg ()
+          ( { read = []; rejects = []; excluded = 0; excluded_takers = 0 }
+          , R.create ~leading ~documented:o.documented ~reuse:o.reuse ~config:cfg ()
           , None )
     in
     let summaries = List.rev scan.read in
@@ -700,6 +709,35 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
     (match rep.validity with
      | Ok () -> ()
      | Error issues -> hold (Replay_invalid (List.map R.issue_name issues)));
+    (* The witness sees the whole archive, the replay two file dates of identities. Where
+       they part, a repeat was counted as flow: never silently. *)
+    let unreconciled =
+      (if rep.leading_trades = scan.excluded_takers
+       then []
+       else
+         [ Printf.sprintf
+             "leading_trades witness=%d replay=%d"
+             scan.excluded_takers
+             rep.leading_trades
+         ])
+      @
+      match witness with
+      | Error _ -> []
+      | Ok (w, _) ->
+        (if w.late_taker_copies = rep.late_copies
+         then []
+         else
+           [ Printf.sprintf
+               "late_copies witness=%d replay=%d"
+               w.late_taker_copies
+               rep.late_copies
+           ])
+        @
+        if w.explained_order_pairs = 0
+        then []
+        else [ Printf.sprintf "documented_order_pair_repeats=%d" w.explained_order_pairs ]
+    in
+    if unreconciled <> [] then hold (Replay_invalid unreconciled);
     (* Complete days and the registered inventory. *)
     let complete kind =
       List.filter (fun (f : R.file) -> f.kind = kind) files
@@ -817,7 +855,16 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
       let hold h = holds := h :: !holds in
       (* The day before too: its fills can be received today, and today's files can repeat
          them. *)
-      let session = R.session ~reuse:o.reuse ~config:cfg ~date:day () in
+      let session =
+        R.session
+          ~leading
+          ~documented:o.documented
+          ~earlier:rep.documented_trades
+          ~reuse:o.reuse
+          ~config:cfg
+          ~date:day
+          ()
+      in
       List.iter
         (fun (f : R.file) ->
            if f.kind = R.Fills && (f.date = day || f.date = day - 1)
@@ -1264,6 +1311,8 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
           ; "fast", jint w.fast
           ; "slow", jint w.slow
           ; "explained_retransmissions", jint w.explained_retransmissions
+          ; "explained_order_pairs", jint w.explained_order_pairs
+          ; "late_taker_copies", jint w.late_taker_copies
           ; "other_actions", jcounts w.other_actions
           ; "tid_reuse", jint w.tid_reuse
           ; "order_pairs_across_blocks", jint w.order_pairs_across_blocks
@@ -1298,6 +1347,7 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
         ; "signals", jint (List.length rep.signals)
         ; "never_known", jint rep.never_known
         ; "cross_midnight", jint rep.cross_midnight
+        ; "late_copies", jint rep.late_copies
         ; "max_buffered", jint rep.max_buffered
         ; ( "ingest"
           , `Assoc
