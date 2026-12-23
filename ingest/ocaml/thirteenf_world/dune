@@ -1,0 +1,13 @@
+; A synthetic multi-quarter 13F market in the SEC data sets' raw shape (thirteenf_world.mli). Test and rehearsal input.
+
+(library
+ (name thirteenf_world)
+ (modules thirteenf_world)
+ (libraries thirteenf unix zip))
+
+(executable
+ (name gen13fworld)
+ (public_name gen13fworld)
+ (package mmingest)
+ (modules gen13fworld)
+ (libraries thirteenf_world))
