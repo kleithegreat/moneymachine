@@ -13,7 +13,7 @@ module V = Ibit_verdict
 (* Books every 5.4 s in both eras: a tenth of the fast era's lines, the same events. *)
 let params seed = { Mk.default with seed; book_gap_fast_s = 5.4 }
 
-let freeze seed =
+let freeze ?(step_ms = Ibit_design.default_pool.step_ms) seed =
   let options =
     { Hd.coin = "BTC"
     ; lag_ms = 0
@@ -24,7 +24,8 @@ let freeze seed =
     ; license = "synthetic-market"
     }
   in
-  match Hd.run options (Mk.archive (params seed)) with
+  let pool = { Ibit_design.default_pool with step_ms } in
+  match Hd.run ~pool options (Mk.archive (params seed)) with
   | Error e -> Error (Hd.error_name e)
   | Ok { manifest = None; stage = Hd.Hold l; _ } ->
     Error (String.concat ", " (List.map Hd.hold_name l))

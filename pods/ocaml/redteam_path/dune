@@ -5,6 +5,7 @@
  (modules rt_path)
  (libraries
   ibit_cost
+  ibit_design
   ibit_handoff
   ibit_judge
   ibit_manifest
