@@ -93,3 +93,18 @@
  (name repair_age_test)
  (modules repair_age_test)
  (libraries ibit_design_fixture ibit_quotes repair_kit repair_path yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_pairs_test.exe)))
+
+(executable
+ (name repair_pairs_test)
+ (modules repair_pairs_test)
+ (libraries
+  ibit_design
+  ibit_design_fixture
+  ibit_quotes
+  repair_kit
+  repair_path))

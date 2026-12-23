@@ -12,9 +12,18 @@ The branches stack, so merge in this order. The last one contains the other four
 | 2 | #52 `duet/w23-ibit-verdict`, contains #51 | Freeze, target join, judge, quote adapter, archive rehearsal (23D–G) |
 | 3 | #49 `duet/w23-f3` | F3 selectors, synthetic market, feasibility (23H–J) |
 | 4 | #50 `duet/w23-13f` | 13F reconciliation, dated families, predictive harness (23K–M) |
-| 5 | `duet/w25-review` | Red team tests (23N–P), eight research memos (24A–H), this page |
+| 5 | #53 `duet/w25-review` | Red team tests (23N–P), eight research memos (24A–H), this page |
 
 `duet/w25-integration` is all of them merged and tested together. It has no pull request.
+
+**December 23 repairs.** A second round fixed the defects under [repaired before the merge](#repaired-before-the-merge). No registration, threshold or open decision changed. The heads it ended on:
+
+| Pull request | Head |
+|---|---|
+| #51 | `d571c972` |
+| #52 | `@52@` |
+| #49 | `a97754c4` |
+| #50 | `1d42ba9a` |
 
 ## Desktop runs that are allowed now
 
@@ -56,17 +65,24 @@ nix run .#heavy -- 8G ionice -c 3 nice -n 19 ./result/bin/ibit_handoff \
 ./result/bin/ibit_freeze_report --manifest "$OUT/manifest.txt" --report "$OUT/report.json" --out "$FREEZE"
 ```
 
+- **Give it directories of its own.** It refuses a `$WORK` that holds anything it didn't write, and an `$OUT` with somebody else's `report.json`, `manifest.txt` or `source.json`. It [deletes nothing](ibit-handoff.md#files-it-will-not-touch) in either case.
 - **Expect a HOLD on the first run,** because the first file opens with blocks stamped April 2. If you accept [leaving out those legs](ibit-handoff.md#the-archives-first-file), add `--leading-legs exclude`. A HOLD still writes every count.
 - **After an interruption,** repeat the same command with `--resume`. The [recovery steps](ibit-handoff.md#checkpoints-and-recovery) cover the rest.
-- **Read** `$FREEZE/freeze.md` first. Record the manifest digest and the hash of `source.json` somewhere the output directory's owner cannot edit, with a date.
+- **Read** `$FREEZE/freeze.md` first. This command only explains the run. Nothing is sealed until the request configuration and the extra costs are given too.
 - **Tested:** these commands ran as written on a small synthetic archive in split tars, and gave the expected HOLD for too few dates.
 - **Send back** `report.json`, `freeze.json` and `freeze.md`. They hold counts and hashes, no archive records.
 
-Stop there. The [later commands](ibit-target-join.md#commands) need the source freeze, human reviews H3–H5 and H12, and a decision on the label clock.
+Stop there. The [later commands](ibit-target-join.md#commands) need the source freeze, human reviews H3–H5 and H12, and a decision on the label clock. Their arguments changed on December 23:
+
+1. `ibit_freeze_report` with `--source`, `--config` and `--no-additions` or `--addition` seals one record, `pretarget.json`. Its SHA-256 is the identity.
+2. A person approves that identity in `approval.json`. `ibit_sip plan`, `normalize` and `export`, and `ibit_judge`, all take `--freeze` and `--approval`, rebuild the record first, and exit 3 before reading a log, page or quote file if anything differs.
+3. A person signs `audit.json` over what `normalize` wrote. Only then do `export` and `ibit_judge` handle quotes.
+
+**Keep the identity and both signed files where the run cannot write.** The tools check what they say and cannot check who wrote them.
 
 ### 2. 13F reconciliation of 2025
 
-**Inputs:** the three SEC archives named, with their hashes, in the [13F commands](thirteenf-harness.md#desktop-commands-for-2025). Run that page's extraction, both waterfalls and the filing-day harness as written. The first four steps should reproduce 4,796/4,751, 3,041/3,000, 3,089/3,020 and 1,870/1,853. The commands were run as written on synthetic archives of the same shape.
+**Inputs:** the three SEC archives named, with their hashes, in the [13F commands](thirteenf-harness.md#desktop-commands-for-2025). Run that page's extraction, both waterfalls and the filing-day harness as written. Compare the rows by name, not position: `desktop_all`, `desktop_com`, `desktop_continuing` and `desktop_both` are steps 0, 1, 3 and 4, and should reproduce 4,796/4,751, 3,041/3,000, 3,089/3,020 and 1,870/1,853. `--prior` must be the quarter just before `--period`. The commands were run as written on synthetic archives of the same shape.
 
 **Send back** `spring.md`, `summer.md`, `score.md` and their JSON files.
 
@@ -129,10 +145,10 @@ Each has a default in code that refuses or states its choice. Nothing was settle
 
 **Record before the freeze**
 
-14. **What the IBIT freeze binds.** `source.json` (compressed hashes) and extra costs sit outside the manifest, although H-1 asks for costs to be frozen. A manifest edited consistently is caught only by the digest you recorded.
-15. **Smaller IBIT conventions:** copies of a fill two or more dates later; a qualifying moment before 09:35 and the cooldown; coverage by full cell or by key; placebo pool spacing; ungated leverage; $3M compared in decimals; halts documented late; wrong-sign support by block or by day; equal decision times; whether every coin is witnessed.
-16. **Smaller 13F conventions:** decision count, five largest families, busiest day, removals, the meaning of "survives", common stock, the outcome window, near-identical portfolios. `filing_date_then_accession` on the known-at clock also lets a second original received later remove an earlier decision. No shipped settings file uses that pair.
-17. **Smaller F3 conventions:** abstention, sessions with refused inputs, ADV window, quote and borrow age limits, and the decision clock where Phase 2 and Run 4 differ.
+14. **Who may approve and audit, and where the records live.** The sealed record now binds the report, `source.json`, the configuration and the costs. Someone who can rewrite every file and both signed records can still make a consistent set.
+15. **Smaller IBIT conventions:** a documented repeat that returns under another trade ID or time, a HOLD because H-1 doesn't settle it; a qualifying moment before 09:35 and the cooldown; coverage by full cell or by key; placebo pool spacing; ungated leverage; $3M compared in decimals; halts documented late; wrong-sign support by block or by day; equal decision times; whether every coin is witnessed.
+16. **Smaller 13F conventions:** decision count, five largest families, busiest day, removals, the meaning of "survives", common stock, the outcome window, near-identical portfolios. `certain_order` can withdraw a decision when only filing dates are known: a second report filed within a week might have come first.
+17. **Smaller F3 conventions:** how a trade revised between 15:25 and 15:45 enters the late flow, now a held session; abstention, sessions with refused inputs, ADV window, quote and borrow age limits, and the decision clock where Phase 2 and Run 4 differ.
 
 **Research policy**
 
@@ -177,12 +193,26 @@ Reviewers who did not write the code read each branch, ran mutations against its
 
 Tests were added where a mutation survived: zero for an abstaining baseline, missed entries, S−B1, the refusal of 2026 periods, later compressed frames cut short, and copies known at one instant.
 
+### Repaired before the merge
+
+Each case was reproduced on `ecb62640` with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
+
+| Defect | Now | Fixed on | Independent test |
+|---|---|---|---|
+| Fills left out by `--leading-legs exclude` still reached the replay, and could raise a signal on April 3 | The run equals one where they were never written | #51 | `repair_source_test` |
+| A documented copy filed two or more dates later counted as new flow | Counted once, or a HOLD | #51 | `repair_source_test` |
+| Restart, a plain run and a refused `--work` each deleted files that weren't the tool's. The checkpoint went before the outputs were safely on disk | Refused with nothing changed. The directory is synced first | #51 | `repair_files_test` |
+| `normalize` read pages under a HOLD, and the judge accepted quote files of any origin | One sealed identity, an approval and an audit, checked before any read | #52 | `repair_gate_test` |
+| `normalize` could replace the sealed report if pointed at the freeze directory | Refused with nothing changed | #52 | `repair_gate_test` |
+| With only `witness.matches` edited to 0, the planner still planned 137 requests | Every command exits 3 | #52 | `repair_gate_test` |
+| The judge used a quote up to 1 ms older than 2 s | Exactly 2 s is used, and 1 ns more is not | #52 | `repair_age_test` |
+| Two mutations survived: S's own abstention, and S−B coverage counting only the control | Both fail `ibit_judge_test`. A third, S−B0 coverage counting events that lack B1, fails here | #52 | `repair_pairs_test` |
+| `mm13freconcile` accepted a prior period that wasn't the quarter before, and its desktop rows had no names | Refused; rows are named | #50 | `repair_13f_test` |
+| A second original received later removed a decision already made | It changes nothing earlier | #50 | `repair_13f_test` |
+| A repeated ETF trade added flow, and corrections and cancellations were ignored | Repeats count once; revisions hold the session | #49 | `repair_f3_test` |
+
 **Known and left, all low:**
 
 - An archive object already cut exactly between two compressed frames before it was stored reads as a shorter hour. Compare `frames` in `source.json`.
-- `ibit_judge` cannot tell whether a quote directory came from `ibit_sip`.
-- Final outputs are renamed but not flushed to disk, so power loss at the last instant can lose them. The run can be repeated.
-- Without `--work`, any `*.run` file already in `$OUT/spool` is deleted. Use an empty `$OUT`.
-- `mm13freconcile` accepts a prior period that is not the adjacent quarter, without a warning.
-- A corrected or cancelled ETF trade would count twice in the F3 flow proxy. No reader for real trades exists yet.
-- Two mutations still survive: S's own abstention, and S−B coverage counting only the control's leg.
+- Publication of the source outputs is tested by the order of its steps, not by cutting the power.
+- An ETF trade reported again under a new identity cannot be recognised and still adds flow. No reader for real trades exists yet.

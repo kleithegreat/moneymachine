@@ -186,3 +186,27 @@ let respond t m ~age_ns =
 (* ---- Reading the verdict ---- *)
 
 let field t keys = at (Yojson.Safe.from_string (read t.verdict)) keys
+
+(* Done legs in all coverage cells of the judge's report, and how many were due. *)
+let coverage m ~age_ns =
+  let t = make () in
+  let ok name (code, _) =
+    if code <> 0 then failwith (Printf.sprintf "%s: exit %d" name code)
+  in
+  ok "freeze" (seal (source_run m) ~out:t.freeze, []);
+  write t.approval (approval (identity t));
+  ok "plan" (plan t);
+  respond t m ~age_ns;
+  ok "normalize" (normalize t);
+  sign t;
+  ok "export" (export t);
+  let _ = judge t in
+  if field t [ "target"; "sessions_refused" ] <> `Int 0
+  then failwith "a session was refused";
+  Yojson.Safe.Util.(
+    to_list (field t [ "coverage" ])
+    |> List.map (fun c ->
+      let i k = to_int (member k c) in
+      ( (to_string (member "strategy" c), i "latency_ms")
+      , (i "eligible_pairs", i "executed_pairs") )))
+;;
