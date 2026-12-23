@@ -67,7 +67,9 @@ type original_choice =
         original must be certainly known before the current one *)
   | Filing_date_then_accession
   (** the least (filing date, accession), and the same rule for the prior report among those filed on an earlier
-        date than the current one: the 2025 desktop runs' ordering *)
+        date than the current one: the 2025 desktop runs' ordering. On the [Known_at] clock a prior report not
+        certainly received by then excludes the filer, and so does a current one that would replace a report
+        certainly received earlier; [Filing_day] trusts the dates *)
 
 type prior_rows =
   | Any_prior_rows
