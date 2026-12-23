@@ -145,6 +145,13 @@ val error_name : error -> string
 
 (** {1 Output} *)
 
+(** The trades that entered one UTC known-date's flow: how many, and an order-free hash of
+    known time, event time, [tid], price, size and side. *)
+type flow_id =
+  { trades : int
+  ; hash : int
+  }
+
 (** One registered shock with its trace and the identifier handed to {!Ibit_admit}. *)
 type signal =
   { cid : int (** chronological index over the whole replay *)
@@ -162,6 +169,7 @@ type day =
   ; registered_tally : trace_tally
   ; shadow : trigger list
   ; shadow_tally : trace_tally
+  ; flow : flow_id (** what the registered detector's flow admitted that day *)
   }
 
 type issue =
@@ -204,7 +212,9 @@ val check_levels
     hour is ingested in canonical order (fills, then books), so the order in which files
     or chunks were pushed changes nothing. Memory holds one hour of lines plus records
     known after their hour. The ingest identity table holds the current and previous UTC
-    file dates, so a retransmission just across midnight is still recognised; each UTC
+    file dates, so a retransmission just across midnight is still recognised (one filed
+    two or more dates after its last copy is not); when two copies are known on different
+    UTC dates only the earliest known one is replayed, whatever order they are read in. Each UTC
     known-time date gets fresh detector and trace state, which is what PR 19's detector
     does itself at the first group known on a new UTC day (tested: one detector over all
     days gives the same shocks, triggers and counters). *)
@@ -233,6 +243,20 @@ val batch
   -> ?config:Hl_flow_shock.config
   -> (file * string list) list
   -> (report, error) result
+
+(** The trades the detector's flow admits on UTC known-date [date], at their known time and
+    in H-1 order (known, event, file, line, sequence), rebuilt from fill files alone: the
+    taker tape that agrees with the replay. Pass the files of [date] and of [date - 1]: a
+    file of [date] alone misses fills known after midnight and counts a retransmission
+    whose first copy was filed the day before. Compare the {!flow_id} with the replay's
+    [day.flow]: they differ exactly when files older than those passed contributed to that
+    day, so such a tape can be refused instead of used. *)
+val session_trades
+  :  ?reuse:Hl_flow_shock.trade_key list
+  -> ?config:Hl_flow_shock.config
+  -> date:int
+  -> (file * string list) list
+  -> ((int * Hl_flow_shock.trade) list * flow_id, error) result
 
 (** {1 Hand-offs} *)
 
