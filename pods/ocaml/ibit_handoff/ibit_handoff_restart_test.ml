@@ -358,8 +358,15 @@ let rec listing dir =
     let p = dir / n in
     match (Unix.lstat p).st_kind with
     | S_DIR -> (n ^ "/") :: List.map (fun q -> n / q) (listing p)
-    | S_REG -> [ n ^ "=" ^ read p ]
-    | _ -> [ n ^ "@" ])
+    | S_REG ->
+      [ (n
+         ^ "="
+         ^
+         try read p with
+         | Sys_error _ -> "unreadable")
+      ]
+    | S_LNK -> [ n ^ "@" ^ Unix.readlink p ]
+    | _ -> [ n ^ "?" ])
 ;;
 
 (* An --out holding the outputs of an earlier, finished run. *)
@@ -598,6 +605,270 @@ let test_publication () =
      && index (fun (e, on) -> e = "others synced" && on = [ true; false; true ]) >= 0)
 ;;
 
+(* ---- What counts as this tool's own output ---- *)
+
+(* SIGKILL when a step with this label is reached. *)
+let run_until label args =
+  flush_all ();
+  match Unix.fork () with
+  | 0 ->
+    let null = Unix.openfile "/dev/null" [ O_WRONLY ] 0 in
+    Unix.dup2 null Unix.stdout;
+    Unix.dup2 null Unix.stderr;
+    let on_event e = if e = label then Unix.kill (Unix.getpid ()) Sys.sigkill in
+    let code = Cli.run ~on_event (Array.of_list ("ibit_handoff" :: args)) in
+    flush_all ();
+    Unix._exit code
+  | pid -> wait pid
+;;
+
+let halfway = lazy (half ())
+let cut_last l = List.filteri (fun i _ -> i < List.length l - 1) l
+let genuine f = Option.get (List.assoc f tree_out)
+
+let filled l =
+  let out = temp () in
+  List.iter (fun (f, s) -> write (out / f) s) l;
+  out
+;;
+
+(* Every way to start, each against [out]: refused, with --out and --work unchanged. The
+   checkpoint is that of a run killed halfway, which --resume would continue and
+   --restart discard. *)
+let every_mode name out =
+  let _, work, _ = Lazy.force halfway in
+  let fresh = temp () in
+  let args = tree @ common out in
+  let modes =
+    [ "plain", args
+    ; "with a new work directory", args @ small_work fresh
+    ; "--resume", args @ small_work work @ [ "--resume" ]
+    ; "--restart", args @ small_work work @ [ "--restart" ]
+    ]
+  in
+  let before = List.map listing [ out; work; fresh ] in
+  let bad =
+    List.filter
+      (fun (_, args) ->
+         run args <> Exit 2 || List.map listing [ out; work; fresh ] <> before)
+      modes
+    |> List.map fst
+  in
+  check
+    (name
+     ^ ": refused in every mode, every byte kept"
+     ^ if bad = [] then "" else " NOT " ^ String.concat ", " bad)
+    (bad = [])
+;;
+
+let cut n s = String.sub s 0 (String.length s - n)
+
+let test_ownership () =
+  (* Reported from the desktop: another tool's files that mention these schemas. *)
+  let reported =
+    [ "report.json", {|{"schema":"desktop-summary/1","input_schema":"mm-ibit-handoff/1"}|}
+    ; "source.json", {|{"schema":"desktop-summary/1","input_schema":"mm-ibit-source/1"}|}
+    ; "manifest.txt", "backup of mm-ibit-manifest/1\nnotes: keep\n"
+    ]
+  in
+  let empty_root = temp () in
+  List.iter (fun d -> Sys.mkdir (empty_root / d) 0o755) [ "fills"; "books" ];
+  let sessions = temp () / "sessions.txt" in
+  write sessions "2026-04-06\n";
+  let out = filled reported in
+  refuses
+    "the three reported files are kept when the archive is empty"
+    [ out ]
+    ([ "--root"; empty_root ] @ replace "--sessions" sessions (common out));
+  every_mode "the three reported files together" (filled reported);
+  List.iter (fun (f, s) -> every_mode ("the reported " ^ f) (filled [ f, s ])) reported;
+  (* One file that is nearly ours, beside two that are. *)
+  let nearly f name s =
+    every_mode
+      (Printf.sprintf "%s, %s" f name)
+      (filled (List.map (fun g -> g, if g = f then s else genuine g) files))
+  in
+  let schema f = if f = "report.json" then "mm-ibit-handoff/1" else "mm-ibit-source/1" in
+  List.iter
+    (fun f ->
+       let whole = genuine f in
+       let json = Yojson.Safe.from_string whole in
+       let fields = Yojson.Safe.Util.to_assoc json in
+       let pretty j = Yojson.Safe.pretty_to_string j ^ "\n" in
+       nearly f "empty" "";
+       nearly f "cut short" (cut 3 whole);
+       nearly f "with text after it" (whole ^ "notes: keep\n");
+       nearly f "the schema alone" (pretty (`Assoc [ "schema", `String (schema f) ]));
+       nearly f "a list" (pretty (`List [ json ]));
+       nearly f "with the schema given twice" (pretty (`Assoc (List.hd fields :: fields)));
+       nearly
+         f
+         "with another schema given after ours"
+         (pretty (`Assoc (fields @ [ "schema", `String "desktop-summary/1" ])));
+       nearly f "with a field added" (pretty (`Assoc (fields @ [ "note", `String "x" ])));
+       nearly f "with a field missing" (pretty (`Assoc (cut_last fields)));
+       nearly f "respaced by another program" (Yojson.Safe.to_string json))
+    [ "report.json"; "source.json" ];
+  let manifest = genuine "manifest.txt" in
+  nearly "manifest.txt" "empty" "";
+  nearly "manifest.txt" "the first line alone" "mm-ibit-manifest/1\n";
+  nearly "manifest.txt" "our first line over notes" "mm-ibit-manifest/1\nnotes: keep\n";
+  nearly "manifest.txt" "cut short" (cut 3 manifest);
+  nearly "manifest.txt" "with text after it" (manifest ^ "notes: keep\n");
+  nearly
+    "manifest.txt"
+    "with other line ends"
+    (String.concat "\r\n" (String.split_on_char '\n' manifest));
+  (* Each whole, but of different runs: whose they are together is unclear. *)
+  let other = temp () in
+  assert (run (tree @ replace "--rev" (String.make 40 'c') (common other)) = Exit 3);
+  List.iter
+    (fun f ->
+       every_mode
+         (f ^ " of another run beside two of one run")
+         (filled
+            (List.map (fun g -> g, if g = f then read (other / g) else genuine g) files)))
+    files
+;;
+
+(* A sealed freeze holds true copies of this tool's outputs, so only its marker tells. *)
+let test_sealed () =
+  let sealed mark =
+    let out =
+      filled (("config.json", "{}\n") :: List.map (fun f -> f, genuine f) files)
+    in
+    mark (out / "pretarget.json");
+    out
+  in
+  let record = {|{"schema":"mm-ibit-pretarget/1"}|} in
+  let kept = temp () / "kept.json" in
+  write kept record;
+  let marks =
+    [ ("a record", fun p -> write p record)
+    ; ("an empty marker", fun p -> write p "")
+    ; ("a marker that is not a record", fun p -> write p "notes: keep\n")
+    ; ( "a marker that cannot be read"
+      , fun p ->
+          write p record;
+          Unix.chmod p 0o000 )
+    ; ("a directory for a marker", fun p -> Sys.mkdir p 0o755)
+    ; ("a link for a marker", fun p -> Unix.symlink kept p)
+    ; ("a dangling link for a marker", fun p -> Unix.symlink (kept ^ ".gone") p)
+    ]
+  in
+  List.iter
+    (fun (name, mark) ->
+       let out = sealed mark in
+       every_mode ("sealed freeze with " ^ name) out)
+    marks;
+  let out = temp () in
+  write (out / "pretarget.json") record;
+  every_mode "a marker alone" out;
+  (* The record lost: what the freeze step wrote before it still tells. *)
+  List.iter
+    (fun n ->
+       every_mode
+         ("a freeze without its record, by its " ^ n)
+         (filled ((n, "x\n") :: List.map (fun f -> f, genuine f) files)))
+    [ "freeze.json"; "freeze.md" ];
+  let out = filled (("config.json", "{}\n") :: List.map (fun f -> f, genuine f) files) in
+  check
+    "an unrelated config.json beside a run's own outputs stays and stops nothing"
+    (run (tree @ common out) = Exit 3 && read (out / "config.json") = "{}\n");
+  (* The same directory under other names. *)
+  let out = sealed (fun p -> write p record) in
+  let alias = temp () / "alias" in
+  Unix.symlink out alias;
+  every_mode "sealed freeze through a link" alias;
+  every_mode "sealed freeze through a link with a slash" (alias ^ "/");
+  every_mode "sealed freeze with a roundabout path" (out / ".." / Filename.basename out);
+  let plain = temp () in
+  refuses
+    "a sealed freeze as the work directory is refused"
+    [ out; plain ]
+    (tree @ common plain @ small_work out);
+  refuses
+    "and under --restart"
+    [ out; plain ]
+    (tree @ common plain @ small_work out @ [ "--restart" ])
+;;
+
+(* Whatever a run or its interruption leaves is still recognized. *)
+let test_recovery () =
+  let rec subsets = function
+    | [] -> [ [] ]
+    | x :: l ->
+      let s = subsets l in
+      s @ List.map (fun t -> x :: t) s
+  in
+  let bad =
+    List.filter
+      (fun l ->
+         let out = filled (List.map (fun f -> f, genuine f) l) in
+         not (run (tree @ common out) = Exit 3 && outputs out = tree_out))
+      (subsets files)
+  in
+  check "a new run replaces any part of an earlier run's outputs" (bad = []);
+  List.iter
+    (fun label ->
+       let killed () =
+         let out = temp () in
+         let work = temp () in
+         let args = tree @ common out @ small_work work in
+         let ended = run_until label args in
+         out, args, ended
+       in
+       let ends name f =
+         let out, args, ended = killed () in
+         check
+           (Printf.sprintf "killed at %S, then %s: the same bytes" label name)
+           (ended = Killed && f out args && outputs out = tree_out)
+       in
+       ends "--resume" (fun _ args -> run (args @ [ "--resume" ]) = Exit 3);
+       ends "--restart" (fun _ args -> run (args @ [ "--restart" ]) = Exit 3);
+       ends "a plain run" (fun out _ -> run (tree @ common out) = Exit 3))
+    [ "outputs write"
+    ; "outputs rename"
+    ; "others synced"
+    ; "report renamed"
+    ; "outputs synced"
+    ; "checkpoint finish"
+    ]
+;;
+
+(* A run lasts hours: what appears in --out meanwhile is not overwritten at its end. *)
+let test_late_stranger () =
+  List.iter
+    (fun (f, s) ->
+       let out = temp () in
+       let work = temp () in
+       let args = tree @ common out @ small_work work in
+       flush_all ();
+       let ended =
+         match Unix.fork () with
+         | 0 ->
+           let null = Unix.openfile "/dev/null" [ O_WRONLY ] 0 in
+           Unix.dup2 null Unix.stdout;
+           Unix.dup2 null Unix.stderr;
+           let on_event e = if e = "outputs write" then write (out / f) s in
+           Unix._exit (Cli.run ~on_event (Array.of_list ("ibit_handoff" :: args)))
+         | pid -> wait pid
+       in
+       let kept = listing out = [ f ^ "=" ^ s ] in
+       Sys.remove (out / f);
+       check
+         (f ^ " appearing during the run is kept, and the run can be resumed without it")
+         (ended = Exit 1
+          && kept
+          && run (args @ [ "--resume" ]) = Exit 3
+          && outputs out = tree_out))
+    [ "report.json", "mine"
+    ; "manifest.txt", "mine"
+    ; "pretarget.json", "{}"
+    ; "freeze.md", "mine"
+    ]
+;;
+
 (* ---- Fills dated before the archive, across a restart ---- *)
 
 let test_leading_restart () =
@@ -692,6 +963,10 @@ let () =
   test_locked ();
   test_leftovers ();
   test_publication ();
+  test_ownership ();
+  test_sealed ();
+  test_recovery ();
+  test_late_stranger ();
   test_leading_restart ();
   if !failures > 0
   then (

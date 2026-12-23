@@ -21,20 +21,30 @@ val markdown : string -> string
 
 val own_markdown : owned
 
-(** [pretarget.json]: a directory with anything by that name is a sealed freeze, whether
-    or not it can be read. *)
+(** [pretarget.json], which the freeze step writes last. *)
 val seal : string
 
-(** Every reason not to write these names in [dir]: [dir] is a sealed freeze or [freeze],
-    by whatever path or link; or a name is taken by a link, by anything but a regular file,
+(** {!seal}, [freeze.json] and [freeze.md]: a directory with anything by one of these names
+    is a freeze, even a damaged one, and only the freeze step writes there. The handoff
+    keeps the same list. *)
+val markers : string list
+
+(** Every reason not to write these names in [dir]: [dir] holds one of [markers] (default
+    {!markers}) or is [freeze], by whatever path or link; or a name is taken by a link, by anything but a regular file,
     or by a file that is not [owned]. *)
-val refusals : freeze:string option -> dir:string -> (string * owned) list -> string list
+val refusals
+  :  ?markers:string list
+  -> freeze:string option
+  -> dir:string
+  -> (string * owned) list
+  -> string list
 
 (** Writes every file whole, through a temporary name that no other file has, after asking
     {!refusals} again: a run may take long, and a file that arrived meanwhile stays.
     [Error] wrote nothing. *)
 val publish
-  :  freeze:string option
+  :  ?markers:string list
+  -> freeze:string option
   -> dir:string
   -> (string * owned * string) list
   -> (unit, string list) result

@@ -791,6 +791,24 @@ let test_other_files () =
     ; ("a record that is a broken link", fun () -> Unix.symlink (root / "nowhere") record)
     ; ("a record that is a directory", fun () -> Sys.mkdir record 0o700)
     ];
+  (* A freeze that lost its record is still evidence. *)
+  let damaged () =
+    List.iter
+      (fun f -> if f <> P.record_name then write (other / f) (read (freeze / f)))
+      (Array.to_list (Sys.readdir freeze))
+  in
+  List.iter
+    (fun (name, run) ->
+       with_other damaged (name ^ " into a freeze without its record") run)
+    [ "normalize", normalize_to other
+    ; "plan", plan_to other
+    ; "export", export_to other
+    ; "a verdict", judge_to (other / "judge.json")
+    ; "a freeze report", explain other
+    ];
+  check
+    "the handoff knows a freeze by the same names"
+    (List.sort compare Ibit_handoff_fs.markers = List.sort compare Ibit_outputs.markers);
   (* A file that arrives while a command runs is no more its own than one found at the
      start. *)
   let late name ~on ~arrives run =

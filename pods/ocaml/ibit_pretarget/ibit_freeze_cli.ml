@@ -93,12 +93,18 @@ let command argv =
     | exception Yojson.Json_error e -> fail 2 (!report ^ ": " ^ e)
   in
   let inside = Filename.concat !out in
-  (* A sealed freeze is never replaced, not even its explanation. *)
+  (* A sealed freeze is never replaced, not even its explanation, and neither is one that
+     has lost its record: only sealing puts a configuration beside an explanation. *)
   List.iter
     (fun n -> if Ibit_outputs.taken (inside n) then fail 2 ("already there: " ^ inside n))
-    (if seal then P.file_names else [ P.record_name ]);
+    (if seal
+     then P.file_names
+     else if Ibit_outputs.taken (inside "freeze.json")
+     then [ P.record_name; "config.json" ]
+     else [ P.record_name ]);
   (match
      Ibit_outputs.refusals
+       ~markers:[ P.record_name ]
        ~freeze:None
        ~dir:!out
        [ "freeze.json", own_json; "freeze.md", Ibit_outputs.own_markdown ]
@@ -110,6 +116,7 @@ let command argv =
   | Ok t ->
     (match
        Ibit_outputs.publish
+         ~markers:[ P.record_name ]
          ~freeze:None
          ~dir:!out
          [ "freeze.json", own_json, Ibit_outputs.json (Yojson.Safe.Util.to_assoc t.json)

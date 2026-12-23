@@ -66,6 +66,7 @@
   ibit_pretarget
   ibit_pretarget_fixture
   ibit_freeze_cli
+  ibit_handoff_fs
   ibit_outputs
   ibit_sip
   ibit_sip_cli

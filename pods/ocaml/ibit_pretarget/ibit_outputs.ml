@@ -24,6 +24,7 @@ let own_markdown text =
 ;;
 
 let seal = "pretarget.json"
+let markers = [ seal; "freeze.json"; "freeze.md" ]
 
 let sys f x =
   try f x with
@@ -44,14 +45,14 @@ let same a b =
   | exception Unix.Unix_error _ -> false
 ;;
 
-let refusals ~freeze ~dir names =
-  let sealed =
-    match taken (Filename.concat dir seal) with
+let refusals ?(markers = markers) ~freeze ~dir names =
+  let there n =
+    match taken (Filename.concat dir n) with
     | b -> b
     | exception Sys_error _ -> true
   in
-  if sealed || Option.fold ~none:false ~some:(same dir) freeze
-  then [ dir ^ " is a sealed freeze, which no command writes to" ]
+  if List.exists there markers || Option.fold ~none:false ~some:(same dir) freeze
+  then [ dir ^ " is a freeze, which no later step writes to" ]
   else
     List.filter_map
       (fun (name, owned) ->
@@ -80,8 +81,10 @@ let write path text =
     raise e
 ;;
 
-let publish ~freeze ~dir files =
-  match refusals ~freeze ~dir (List.map (fun (n, owned, _) -> n, owned) files) with
+let publish ?markers ~freeze ~dir files =
+  match
+    refusals ?markers ~freeze ~dir (List.map (fun (n, owned, _) -> n, owned) files)
+  with
   | [] ->
     List.iter (fun (n, _, text) -> write (Filename.concat dir n) text) files;
     Ok ()
