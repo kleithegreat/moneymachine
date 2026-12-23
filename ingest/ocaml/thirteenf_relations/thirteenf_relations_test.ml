@@ -223,6 +223,20 @@ let test_ends () =
     (members g (et "2025-05-10" 9 - 1) a = [ a; b ]
      && members g (et "2025-05-10" 9) a = [ a ]
      && r.ended = 1);
+  (* the third quarter's report arrives before the second's: the first known silence ends the link *)
+  let g, _, _ =
+    graph
+      any
+      [ filing ~acc:"a1" ~lists:[ inc b ] a q1 (et "2025-02-10" 9)
+      ; filing ~acc:"a3" a q3 (et "2025-08-05" 9)
+      ; filing ~acc:"a2" a q2 (et "2025-08-20" 9)
+      ]
+  in
+  expect
+    "ends: of two silences the one known first ends it, though its quarter is the later"
+    (members g (et "2025-08-05" 9 - 1) a = [ a; b ]
+     && members g (et "2025-08-05" 9) a = [ a ]
+     && members g (et "2025-08-21" 9) a = [ a ]);
   let g, r, _ = graph any (specs [ inc b ]) in
   expect
     "ends: a repeated listing is one unbroken relationship"
