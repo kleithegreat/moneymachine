@@ -19,3 +19,8 @@
  (name rt_null_main)
  (modules rt_null_main)
  (libraries rt_null))
+
+(test
+ (name redteam_stats_test)
+ (modules redteam_stats_test)
+ (libraries rt_null))
