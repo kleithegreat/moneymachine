@@ -74,6 +74,13 @@ let test_codecs () =
        check
          (name ^ ": every frame is decoded, not only the first")
          (decode (dec ()) 5 two = Ok ("first\nsecond\n", 2));
+       let one = String.length (compress "first\n") in
+       check
+         (name ^ ": a later frame cut anywhere is truncated")
+         (List.for_all
+            (fun n ->
+               n = one || decode (dec ()) 5 (String.sub two 0 n) = Error `Truncated)
+            (List.init (String.length two) Fun.id));
        let s = compress (random_text 3_000) in
        check
          (name ^ ": every proper prefix is truncated, never a short read")
