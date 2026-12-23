@@ -19,7 +19,7 @@ As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail
 |---|---|---|---|
 | Medium | A CUSIP to issuer mapping had no known time, so a merger learned later created an earlier 13F decision. | 13F | Fixed at 0a54fdea, retested |
 | Medium | A CUSIP listed under two issuers was settled by list order. | 13F | Fixed at 0a54fdea, retested |
-| Medium | `filing_date_then_accession` on the known-at clock takes the prior report by filing date alone, so a report received after the decision sets its direction. | 13F | Open at cc2851e3 |
+| Medium | `filing_date_then_accession` on the known-at clock takes the prior report by filing date alone, so a report received after the decision sets its direction. | 13F | Fixed at 141bbec3, retested |
 | Medium | An F3 leg did not say when its returns were known. A late return measured through the 15:59 exit was certified as executable, and legs were right 85% of the time instead of 50%. | F3 | Fixed at 06e5fbdc, retested |
 | Medium | In the IBIT handoff, two fill blocks received in the same millisecond are ordered by file line, not event time. The last line becomes the price, which moves the B0 grid. | Source, Verdict | Fixed at 9ac38b9b, retested |
 | Medium | The rehearsal's policy comparison averages only blocks where both strategies traded. The parent specification (section 6.6A) gives an abstention zero. Found by reading; no test yet. | Verdict | Read as fixed: the new `ibit_judge` counts every cell. The 14-case rehearsal keeps the old average |
