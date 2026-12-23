@@ -105,7 +105,7 @@ type world =
   ; locked_per_1000 : float (** quotes with bid equal to ask, per 1,000 *)
   }
 
-(** positive, null, generic, wrong_sign, delayed, outages, halts, locked. The positive
+(** positive, null, weak, generic, wrong_sign, delayed, outages, halts, locked. The positive
     effect is about seven times the 6.4-6.9 bp retail cost floor the parent specification
     plans for: large on purpose, so a failure to pass points at machinery. *)
 val worlds : world list

@@ -711,6 +711,13 @@ let worlds =
     ; refilled_sell_bp = 0.
     }
   ; { positive with
+      name = "weak"
+    ; about =
+        "+16 bp after buying that leaves the ask thin, +8 bp otherwise: near the costs"
+    ; thin_buy_bp = 16.
+    ; thin_sell_bp = -16.
+    }
+  ; { positive with
       name = "generic"
     ; about = "every buying metaorder is followed by +45 bp, thin book or not"
     ; refilled_buy_bp = 45.
