@@ -283,6 +283,8 @@ let settings_of_json ~dir j =
           (get "n_eff")
     }
   with
+  | s when s.convention.clock = P.Filing_day <> (s.timing = P.Filing_day_only) ->
+    Error "timing filing_day_only goes with clock filing_day, and no other pair does"
   | s -> Ok s
   | exception (Bad m | D.Refused m | Sys_error m) -> Error m
 ;;
@@ -1457,13 +1459,20 @@ let report_to_markdown r =
        pr
          "\n\
           ## %s\n\n\
-          %d decisions: %d decided, %d zero, %d uncertain. Best naive arm: %s.\n\n"
+          %d decisions: %d decided, %d zero, %d uncertain. Best naive arm: %s.%s\n\n"
          w.s_label
          w.s_events
          w.s_decided
          w.s_zero
          w.s_uncertain
-         (dash w.s_best_control);
+         (dash w.s_best_control)
+         (if w.s_other_strata = 0
+          then ""
+          else
+            Printf.sprintf
+              " %d further decisions have another timing and are not scored; without \
+               receipts an acceptance time is unknown."
+              w.s_other_strata);
        pr
          "| Arm | Right | Wrong | Abstain | Gain, ties wrong | Gain, half credit | Gain \
           where both answer |\n\

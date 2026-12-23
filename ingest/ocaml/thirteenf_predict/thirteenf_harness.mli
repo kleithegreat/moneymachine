@@ -51,7 +51,8 @@ type settings =
     (** which direction a disclosure votes with, in the past and at a decision *)
   ; when_silent : when_silent
   ; identity : identity (** of families across decisions, for concentration *)
-  ; timing : Thirteenf_pairs.timing (** the one stratum the gates score *)
+  ; timing : Thirteenf_pairs.timing
+    (** the one stratum the gates score; [Filing_day_only] exactly when [convention.clock] is [Filing_day] *)
   ; gates : Thirteenf_gates.conventions
   ; n_eff : string option
     (** a candidate's name from {!n_eff_candidates}; [None] holds the gate *)
