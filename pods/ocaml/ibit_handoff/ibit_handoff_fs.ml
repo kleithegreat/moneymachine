@@ -82,19 +82,68 @@ let scan ~root =
 
 let read_file p = In_channel.with_open_bin p In_channel.input_all
 
-let source scan =
+(* The path of an hour, checked again: a staged tree may have been replaced between
+   passes. *)
+let locate scan =
   let paths = Hashtbl.create 1024 in
   List.iter (fun (f, p) -> Hashtbl.replace paths f p) scan.found;
-  (* A staged tree may have been replaced between passes. *)
-  let read f =
+  fun f ->
     let p = Hashtbl.find paths f in
     let day = Filename.dirname p in
     let base = Filename.dirname day in
     if not (is_dir (Filename.dirname base) && is_dir base && is_dir day && is_file p)
     then raise (Sys_error ("invalid archive path: " ^ p));
-    read_file p
+    p
+;;
+
+let source scan =
+  let path = locate scan in
+  { Ibit_handoff.files = List.map fst scan.found; read = (fun f -> read_file (path f)) }
+;;
+
+(* The same files as a bounded hour source: one buffer and one line in memory. *)
+let hours scan =
+  let path = locate scan in
+  let module S = Ibit_source in
+  let chunks f each =
+    In_channel.with_open_bin (path f) (fun ic ->
+      let b = Bytes.create 65_536 in
+      let rec go () =
+        match In_channel.input ic b 0 (Bytes.length b) with
+        | 0 -> ()
+        | n ->
+          each b n;
+          go ()
+      in
+      go ())
   in
-  { Ibit_handoff.files = List.map fst scan.found; read }
+  let read f line =
+    let sp = S.Splitter.create line in
+    match
+      chunks f (fun b n -> S.Splitter.feed sp b 0 n);
+      S.Splitter.finish sp
+    with
+    | logical, lines -> Ok { S.path = S.canonical_path f; logical; lines; stored = None }
+    | exception S.Splitter.Over m ->
+      Error { S.where = S.canonical_path f; fault = S.Too_large m }
+  in
+  let recheck f (before : S.summary) =
+    match read f (fun _ _ -> ()) with
+    | Ok s when s.logical = before.logical -> Ok ()
+    | Ok _ -> Error { S.where = before.path; fault = S.Changed "bytes differ" }
+    | Error e -> Error e
+  in
+  S.make ~hours:(List.map fst scan.found) ~iter:read ~recheck
+;;
+
+(* What the tree looked like: one line per hour file with its size. *)
+let listing scan =
+  String.concat
+    ""
+    (List.map
+       (fun (f, p) ->
+          Printf.sprintf "%s\t%d\n" (Ibit_handoff.canonical_path f) (Unix.stat p).st_size)
+       scan.found)
 ;;
 
 (* Write [name] under [dir] by renaming a completed temporary file, so an interrupted
@@ -102,11 +151,14 @@ let source scan =
 let write_atomic ~dir name contents =
   let final = Filename.concat dir name in
   let tmp = final ^ ".tmp" in
-  Out_channel.with_open_bin tmp (fun oc -> Out_channel.output_string oc contents);
+  Out_channel.with_open_bin tmp (fun oc ->
+    Out_channel.output_string oc contents;
+    Out_channel.flush oc;
+    Unix.fsync (Unix.descr_of_out_channel oc));
   Sys.rename tmp final
 ;;
 
-let outputs = [ "report.json"; "manifest.txt" ]
+let outputs = [ "report.json"; "manifest.txt"; "source.json" ]
 
 (* Remove earlier outputs first: a run that then stops leaves no report that could be
    mistaken for its own. *)
@@ -119,7 +171,12 @@ let clear ~dir =
     outputs
 ;;
 
-let write ~dir (o : Ibit_handoff.outcome) ~skipped =
+let with_field k v = function
+  | `Assoc l -> `Assoc (l @ [ k, v ])
+  | j -> j
+;;
+
+let write ?(volumes = []) ~dir (o : Ibit_handoff.outcome) ~skipped =
   let report =
     match o.report with
     | `Assoc l ->
@@ -133,9 +190,27 @@ let write ~dir (o : Ibit_handoff.outcome) ~skipped =
            ])
     | j -> j
   in
-  (* The manifest first: a report on disk always has its manifest beside it. *)
+  (* The report last: a report on disk always has the other files beside it. *)
   (match o.manifest with
    | Some m -> write_atomic ~dir "manifest.txt" (Ibit_manifest.render m)
    | None -> ());
+  let volumes =
+    `List
+      (List.map
+         (fun (v : Ibit_archive.volume) ->
+            `Assoc
+              [ "file", `String v.file
+              ; "bytes", `Int v.bytes
+              ; ( "sha256"
+                , match v.sha256 with
+                  | Some s -> `String s
+                  | None -> `Null )
+              ])
+         volumes)
+  in
+  write_atomic
+    ~dir
+    "source.json"
+    (Yojson.Safe.pretty_to_string (with_field "volumes" volumes o.provenance) ^ "\n");
   write_atomic ~dir "report.json" (Yojson.Safe.pretty_to_string report ^ "\n")
 ;;

@@ -10,8 +10,9 @@
     quote, a return or any other target, and a [Ready_for_target_join] verdict says only
     that the source side is adequate to be judged later; it is no evidence about returns.
 
-    The module is pure over a {!source}: a list of hour files and a reader. The
-    executable [ibit_handoff] supplies the file system; the wiki page
+    The module works over an {!Ibit_source.t}, or a {!source} of whole files. {!run} is
+    pure; {!run_source} can also bound the witness's memory and save its progress, through
+    a {!plan}. The executable [ibit_handoff] supplies the file system; the wiki page
     [wiki/systems/ibit-handoff.md] documents the layout, commands, resources, output
     schema, restart behaviour and limits. Synthetic fixtures only in this repository. *)
 
@@ -105,7 +106,10 @@ type stage =
 
 type error =
   | Replay_error of string (** a boundary or file error: the replay could not finish *)
-  | Input_changed of string (** a file's bytes differed between the two reads *)
+  | Input_changed of string
+  (** a file's bytes differed between the two reads, or from a resumed run's *)
+  | Input_refused of string
+  (** {!Ibit_source.refusal}: cut short, corrupt, unsafe, protected or unreadable *)
   | Bad_options of string list
 
 val error_name : error -> string
@@ -114,12 +118,78 @@ type outcome =
   { stage : stage
   ; manifest : Ibit_manifest.t option (** [None] only under [Manifest_error] *)
   ; report : Yojson.Safe.t (** schema [mm-ibit-handoff/1]; see the wiki page *)
+  ; provenance : Yojson.Safe.t
+    (** schema [mm-ibit-source/1]: every hour's logical identity and, for an archive, its
+        member and compressed identity; the witness's match digest and example
+        discrepancies. Kept apart so that report and manifest are the same bytes for the
+        same lines, however they are stored. *)
   }
 
-(** Deterministic: the same files, bytes and options give byte-identical output. [pool] is
-    the clock-placebo pool convention, open in the specification and recorded in the
-    manifest's design section; it defaults to {!Ibit_design.default_pool}. *)
+(** Deterministic: the same files, bytes and options give byte-identical output. Pure: the
+    witness is the in-memory reference, so memory grows with the archive. Use
+    {!run_source} for anything large. [pool] is the clock-placebo pool convention, open in
+    the specification and recorded in the manifest's design section; it defaults to
+    {!Ibit_design.default_pool}. *)
 val run : ?pool:Ibit_design.pool_options -> options -> source -> (outcome, error) result
+
+(** {1 Bounded and resumable runs} *)
+
+(** The archive's first file opens with blocks stamped just before 2026-04-03T00:00Z,
+    because files are cut by the node's clock, which trails block time (audit review
+    2026-11-16, note 1). A leg dated before the interval refuses the witness, so such legs
+    make the run a HOLD. That is the registered reading and the default.
+    [Exclude_leading] is the alternative awaiting a decision: leave out legs dated
+    2026-04-02 in the file 2026-04-03 hour 0, and nothing else, and record the choice and
+    the count in the manifest and report. *)
+type leading =
+  | Refuse_leading
+  | Exclude_leading
+
+type witness_mode =
+  | In_memory (** {!Ibit_witness.run}, the reference *)
+  | Bounded of
+      { store : Ibit_spill.Store.t
+      ; spill : int (** legs held in memory *)
+      ; fan_in : int
+      } (** {!Ibit_witness_stream}: the same counts, refusals and verdict *)
+
+(** Everything a run has derived so far. *)
+type progress
+
+(** Spill runs that a progress value refers to: keep exactly these. *)
+val progress_runs : progress -> Ibit_spill.run list
+
+(** One line for logs. *)
+val progress_note : progress -> string
+
+(** Bytes that only the same build can read back; the caller must check that
+    ({!Ibit_checkpoint.executable_sha256}) and their integrity first. *)
+val encode_progress : progress -> string
+
+val decode_progress : string -> progress
+
+type plan =
+  { witness_mode : witness_mode
+  ; leading : leading
+  ; every_hours : int (** archive hours between saves in the first pass *)
+  ; save : (progress -> unit) option
+    (** called at hour boundaries, once every hour is read, once the witness is merged and
+        after each matched session *)
+  ; resume : progress option
+    (** Hours already consumed are rehashed and compared before the run goes on. *)
+  }
+
+(** In memory, no saves, [Refuse_leading]: what {!run} uses. *)
+val plain : plan
+
+(** The same report and manifest as {!run} for the same lines, whatever the storage form,
+    witness mode, spill settings or interruptions. *)
+val run_source
+  :  ?plan:plan
+  -> ?pool:Ibit_design.pool_options
+  -> options
+  -> Ibit_source.t
+  -> (outcome, error) result
 
 (** {1 Option files} *)
 

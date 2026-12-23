@@ -258,6 +258,22 @@ val session_trades
   -> (file * string list) list
   -> ((int * Hl_flow_shock.trade) list * flow_id, error) result
 
+(** {!session_trades} fed one file at a time, so memory holds one hour of lines, two dates
+    of identities and the date's own trades. *)
+type session
+
+val session
+  :  ?reuse:Hl_flow_shock.trade_key list
+  -> ?config:Hl_flow_shock.config
+  -> date:int
+  -> unit
+  -> session
+
+(** Files in order of date, hour and kind (fills, then books). *)
+val session_file : session -> file -> string list -> (unit, error) result
+
+val session_flow : session -> (int * Hl_flow_shock.trade) list * flow_id
+
 (** {1 Hand-offs} *)
 
 (** S signals as {!Ibit_admit} confirmations, in decision order. *)

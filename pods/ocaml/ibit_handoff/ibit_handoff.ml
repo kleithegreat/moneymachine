@@ -8,6 +8,8 @@ module W = Ibit_witness
 module M = Ibit_match
 module S = Ibit_support
 module Mf = Ibit_manifest
+module Src = Ibit_source
+module Ws = Ibit_witness_stream
 
 let ( let* ) = Result.bind
 let day_ms = 86_400_000
@@ -64,24 +66,8 @@ let hour_of_name name =
 ;;
 
 let admissible_day d = d >= W.first_day && d < W.embargo_day
-
-let kind_dir = function
-  | R.Fills -> "fills"
-  | R.Books -> "books"
-;;
-
-let canonical_path (f : R.file) =
-  Printf.sprintf "%s/%s/%02d.jsonl" (kind_dir f.kind) (yyyymmdd f.date) f.hour
-;;
-
-(* Canonical order: date, hour, fills before books. *)
-let file_order (a : R.file) (b : R.file) =
-  let rank = function
-    | R.Fills -> 0
-    | R.Books -> 1
-  in
-  compare (a.date, a.hour, rank a.kind) (b.date, b.hour, rank b.kind)
-;;
+let canonical_path = Src.canonical_path
+let file_order = Src.compare_hour
 
 (* ---- Fill legs ---- *)
 
@@ -325,11 +311,13 @@ type stage =
 type error =
   | Replay_error of string
   | Input_changed of string
+  | Input_refused of string
   | Bad_options of string list
 
 let error_name = function
   | Replay_error s -> "replay_error: " ^ s
   | Input_changed p -> "input_changed: " ^ p
+  | Input_refused s -> "input_refused: " ^ s
   | Bad_options l -> "bad_options: " ^ String.concat "; " l
 ;;
 
@@ -337,22 +325,10 @@ type outcome =
   { stage : stage
   ; manifest : Mf.t option
   ; report : Yojson.Safe.t
+  ; provenance : Yojson.Safe.t
   }
 
 (* ---- Helpers ---- *)
-
-let sha256 s = Digestif.SHA256.(to_hex (digest_string s))
-
-(* Lines of a file; a final newline ends the last line rather than starting an empty
-   one. *)
-let split_lines s =
-  match String.split_on_char '\n' s with
-  | [] -> []
-  | l ->
-    (match List.rev l with
-     | "" :: rest -> List.rev rest
-     | _ -> l)
-;;
 
 let count_by name l =
   let tbl = Hashtbl.create 8 in
@@ -428,14 +404,14 @@ let jcounts l = `Assoc (List.map (fun (k, n) -> k, jint n) l)
 
 let caller_kinds = Mf.[ Config; Calendar; Events; Policies; Matches; Exclusions; Design ]
 
-let check_options o src =
+let check_options o files =
   let code_errors =
     match Mf.make o.code [] (List.map (fun k -> k, []) caller_kinds) with
     | Ok _ -> []
     | Error l -> List.map Mf.error_name l
   in
   let dup =
-    let sorted = List.sort file_order src.files in
+    let sorted = List.sort file_order files in
     let rec go = function
       | a :: (b :: _ as rest) ->
         if file_order a b = 0 then [ canonical_path a ] else go rest
@@ -449,7 +425,7 @@ let check_options o src =
          if admissible_day f.date && f.hour >= 0 && f.hour <= 23
          then None
          else Some ("file outside the archival interval " ^ canonical_path f))
-      src.files
+      files
   in
   let errs =
     code_errors
@@ -462,8 +438,101 @@ let check_options o src =
   if errs = [] then Ok () else Error (Bad_options errs)
 ;;
 
-let run ?(pool = Ibit_design.default_pool) o src =
-  let* () = check_options o src in
+(* ---- Progress ----
+
+   Everything a run has derived so far, as plain data. The replay's state is
+   Ibit_replay's own; it holds no closure, so it can be marshalled whole. *)
+
+type leading =
+  | Refuse_leading
+  | Exclude_leading
+
+type witness_mode =
+  | In_memory
+  | Bounded of
+      { store : Ibit_spill.Store.t
+      ; spill : int
+      ; fan_in : int
+      }
+
+type witness_state =
+  | Legs of W.leg list (* newest first *)
+  | Spilled of Ws.state
+
+type witness_result = (Ws.summary * Ws.examples, W.error) result
+
+type scan =
+  { read : Src.summary list (* newest first, one per hour consumed *)
+  ; rejects : (string * int) list
+  ; excluded : int (* legs left out by [Exclude_leading] *)
+  }
+
+type scanned =
+  { scan : scan
+  ; rep : R.report
+  ; witness : witness_result
+  }
+
+type progress =
+  | Scanning of scan * R.t * witness_state
+  | Matching of scanned * (session_out * hold list) list (* newest first *)
+
+let progress_hours = function
+  | Scanning (s, _, _) | Matching ({ scan = s; _ }, _) -> List.rev s.read
+;;
+
+let progress_runs = function
+  | Scanning (_, _, Spilled st) -> Ws.runs st
+  | Scanning (_, _, Legs _) | Matching _ -> []
+;;
+
+let progress_note = function
+  | Scanning (s, _, _) -> Printf.sprintf "%d hours read" (List.length s.read)
+  | Matching (_, l) ->
+    Printf.sprintf "all hours read, %d sessions matched" (List.length l)
+;;
+
+(* No [Closures]: a functional value would fail here rather than tie the file to code
+   addresses. *)
+let encode_progress (p : progress) = Marshal.to_string p []
+let decode_progress s : progress = Marshal.from_string s 0
+
+type plan =
+  { witness_mode : witness_mode
+  ; leading : leading
+  ; every_hours : int
+  ; save : (progress -> unit) option
+  ; resume : progress option
+  }
+
+let plain =
+  { witness_mode = In_memory
+  ; leading = Refuse_leading
+  ; every_hours = 24
+  ; save = None
+  ; resume = None
+  }
+;;
+
+(* Block times trail the node clock that cuts the hour files, so the archive's first file
+   opens with blocks stamped just before 2026-04-03T00:00Z. *)
+let is_leading (f : R.file) (l : W.leg) =
+  f.date = W.first_day
+  && f.hour = 0
+  &&
+  match W.check_leg ~lag_ms:0 l with
+  | W.Refused (W.Outside_archive { day; _ }) -> day = W.first_day - 1
+  | _ -> false
+;;
+
+let must = function
+  | Ok x -> x
+  | Error r -> raise (Stop (Input_refused (Src.refusal_name r)))
+;;
+
+let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
+  let files = Src.hours src in
+  let* () = check_options o files in
   let* () =
     if pool.step_ms > 0 && pool.step_ms mod 1_000 = 0
     then Ok ()
@@ -471,66 +540,153 @@ let run ?(pool = Ibit_design.default_pool) o src =
   in
   let cfg = { R.h1_config with lag_ms = o.lag_ms } in
   let shadow_cfg = { R.shadow_config with lag_ms = o.lag_ms } in
-  let files = List.sort file_order src.files in
+  let save p = Option.iter (fun f -> f p) plan.save in
   try
+    (* What a resumed run already consumed must still be there, unchanged. *)
+    let rec consumed (hours : R.file list) (read : Src.summary list) =
+      match hours, read with
+      | _, [] -> hours
+      | h :: hours, s :: read when s.path = canonical_path h ->
+        must (Src.recheck src h s);
+        consumed hours read
+      | _ ->
+        raise (Stop (Input_changed "the list of hours differs from the checkpoint's"))
+    in
+    let remaining =
+      match plan.resume with
+      | None -> files
+      | Some p -> consumed files (progress_hours p)
+    in
     (* Pass 1: hash every file, stream it through the replay, read fill legs. *)
-    let rp = R.create ~reuse:o.reuse ~config:cfg () in
-    let hashes = Hashtbl.create 1024 in
-    let inputs = ref [] in
-    let legs = ref [] in
-    let rejects = ref [] in
-    let total_bytes = ref 0 in
-    List.iter
-      (fun (f : R.file) ->
-         let bytes = src.read f in
-         let sha = sha256 bytes in
-         Hashtbl.replace hashes f sha;
-         total_bytes := !total_bytes + String.length bytes;
-         let first_ms = (f.date * day_ms) + (f.hour * hour_ms) in
-         inputs
-         := { Mf.path = canonical_path f
-            ; sha256 = sha
-            ; bytes = String.length bytes
-            ; license = o.license
-            ; first_ms
-            ; last_ms = first_ms + hour_ms - 1
-            }
-            :: !inputs;
-         let lines = split_lines bytes in
-         List.iter
-           (fun l ->
-              match R.push rp f l with
-              | Ok () -> ()
-              | Error e -> raise (Stop (Replay_error (R.error_name e))))
-           lines;
-         match f.kind with
-         | R.Books -> ()
-         | R.Fills ->
+    let witness_config =
+      { W.h1_config with lag_ms = o.lag_ms; documented = o.documented }
+    in
+    let read_all (scan, rp, witness_state) =
+      let read = ref scan.read in
+      let rejects = Hashtbl.create 8 in
+      List.iter (fun (k, n) -> Hashtbl.replace rejects k n) scan.rejects;
+      let excluded = ref scan.excluded in
+      let add_leg, witness_state, finish_witness =
+        match plan.witness_mode, witness_state with
+        | In_memory, Some (Spilled _) | Bounded _, Some (Legs _) ->
+          raise (Stop (Input_changed "the checkpoint used the other witness"))
+        | In_memory, saved ->
+          let legs =
+            ref
+              (match saved with
+               | Some (Legs l) -> l
+               | _ -> [])
+          in
+          ( (fun l -> legs := l :: !legs)
+          , (fun () -> Legs !legs)
+          , fun () ->
+              Result.map (fun r -> Ws.summarize r, []) (W.run witness_config !legs) )
+        | Bounded { store; spill; fan_in }, saved ->
+          let w =
+            match saved with
+            | Some (Spilled st) -> Ws.restore ~spill ~fan_in store witness_config st
+            | _ -> Ws.create ~spill ~fan_in store witness_config
+          in
+          Ws.add w, (fun () -> Spilled (Ws.save w)), fun () -> Ws.finish w
+      in
+      let scan_now () =
+        { read = !read
+        ; rejects =
+            Hashtbl.fold (fun k n l -> (k, n) :: l) rejects [] |> List.sort compare
+        ; excluded = !excluded
+        }
+      in
+      let since_save = ref 0 in
+      let last_hour = ref None in
+      List.iter
+        (fun (f : R.file) ->
+           let hour = f.date, f.hour in
+           if !last_hour <> Some hour
+           then (
+             if !last_hour <> None then incr since_save;
+             last_hour := Some hour;
+             if !since_save >= plan.every_hours && plan.save <> None
+             then (
+               since_save := 0;
+               save (Scanning (scan_now (), rp, witness_state ()))));
            let date = yyyymmdd f.date in
-           List.iteri
-             (fun line l ->
-                match legs_of_fill_line ~coin:o.coin ~date ~hour:f.hour ~line l with
-                | Ok ls -> legs := List.rev_append ls !legs
-                | Error e -> rejects := leg_reject_name e :: !rejects)
-             lines)
-      files;
-    let rep =
-      match R.finish rp with
-      | Ok r -> r
-      | Error e -> raise (Stop (Replay_error (R.error_name e)))
+           let summary =
+             Src.iter src f (fun line l ->
+               (match R.push rp f l with
+                | Ok () -> ()
+                | Error e -> raise (Stop (Replay_error (R.error_name e))));
+               match f.kind with
+               | R.Books -> ()
+               | R.Fills ->
+                 (match legs_of_fill_line ~coin:o.coin ~date ~hour:f.hour ~line l with
+                  | Ok ls ->
+                    List.iter
+                      (fun leg ->
+                         if plan.leading = Exclude_leading && is_leading f leg
+                         then incr excluded
+                         else add_leg leg)
+                      ls
+                  | Error e ->
+                    let k = leg_reject_name e in
+                    Hashtbl.replace
+                      rejects
+                      k
+                      (1 + Option.value ~default:0 (Hashtbl.find_opt rejects k))))
+             |> must
+           in
+           read := summary :: !read)
+        remaining;
+      (* The merges below can be repeated from here. *)
+      save (Scanning (scan_now (), rp, witness_state ()));
+      let scan = scan_now () in
+      let rep =
+        match R.finish rp with
+        | Ok r -> r
+        | Error e -> raise (Stop (Replay_error (R.error_name e)))
+      in
+      let done_ = { scan; rep; witness = finish_witness () } in
+      save (Matching (done_, []));
+      done_, []
+    in
+    let { scan; rep; witness }, matched_before =
+      match plan.resume with
+      | Some (Matching (d, sessions)) -> d, List.rev sessions
+      | Some (Scanning (scan, rp, w)) -> read_all (scan, rp, Some w)
+      | None ->
+        read_all
+          ( { read = []; rejects = []; excluded = 0 }
+          , R.create ~reuse:o.reuse ~config:cfg ()
+          , None )
+    in
+    let summaries = List.rev scan.read in
+    let hashes = Hashtbl.create 1024 in
+    let inputs =
+      List.map2
+        (fun (f : R.file) (s : Src.summary) ->
+           Hashtbl.replace hashes f s.logical;
+           let first_ms = (f.date * day_ms) + (f.hour * hour_ms) in
+           { Mf.path = s.path
+           ; sha256 = s.logical.sha256
+           ; bytes = s.logical.bytes
+           ; license = o.license
+           ; first_ms
+           ; last_ms = first_ms + hour_ms - 1
+           })
+        files
+        summaries
+    in
+    let total_bytes =
+      List.fold_left (fun a (s : Src.summary) -> a + s.logical.bytes) 0 summaries
     in
     let holds = ref [] in
     let hold h = holds := h :: !holds in
     (* Witness. *)
-    let rejected = count_by Fun.id !rejects in
+    let rejected = scan.rejects in
     if rejected <> [] then hold (Witness_rejected_lines rejected);
-    let witness =
-      W.run { W.h1_config with lag_ms = o.lag_ms; documented = o.documented } !legs
-    in
     (match witness with
      | Error e -> hold (Witness_outside_archive (W.error_name e))
-     | Ok { verdict = W.Pass; _ } -> ()
-     | Ok { verdict = W.Hold { unexplained; shortfalls }; _ } ->
+     | Ok ({ verdict = W.Pass; _ }, _) -> ()
+     | Ok ({ verdict = W.Hold { unexplained; shortfalls }; _ }, _) ->
        let name = function
          | W.Too_few_matches n -> Printf.sprintf "too_few_matches=%d" n
          | W.Too_few_dates n -> Printf.sprintf "too_few_dates=%d" n
@@ -619,7 +775,11 @@ let run ?(pool = Ibit_design.default_pool) o src =
         let theirs =
           List.map (fun (_, l, (tr : R.trigger)) -> tr.u, l = R.R) (R.shadow_events rep)
         in
-        let missing a b = List.length (List.filter (fun x -> not (List.mem x b)) a) in
+        let missing a b =
+          let known = Hashtbl.create 1024 in
+          List.iter (fun x -> Hashtbl.replace known x ()) b;
+          List.length (List.filter (fun x -> not (Hashtbl.mem known x)) a)
+        in
         missing ours theirs + missing theirs ours
     in
     if shadow_diff > 0 then hold (Shadow_disagreement shadow_diff);
@@ -642,106 +802,128 @@ let run ?(pool = Ibit_design.default_pool) o src =
         Some (c.e_b1, S.strict_j (R.check_times sg))
       | _ -> None
     in
+    (* Matching reads a session's own replenished checks and no other day's. *)
+    let r_by_day = Hashtbl.create 256 in
+    List.iter
+      (fun (s : M.structural) ->
+         let d = H.et_day s.d in
+         Hashtbl.replace
+           r_by_day
+           d
+           (s :: Option.value ~default:[] (Hashtbl.find_opt r_by_day d)))
+      (List.rev r_checks);
+    let match_day (ar : A.report) day =
+      let holds = ref [] in
+      let hold h = holds := h :: !holds in
+      (* The day before too: its fills can be received today, and today's files can repeat
+         them. *)
+      let session = R.session ~reuse:o.reuse ~config:cfg ~date:day () in
+      List.iter
+        (fun (f : R.file) ->
+           if f.kind = R.Fills && (f.date = day || f.date = day - 1)
+           then (
+             let lines = ref [] in
+             let s = Src.iter src f (fun _ l -> lines := l :: !lines) |> must in
+             if Some s.logical <> Hashtbl.find_opt hashes f
+             then raise (Stop (Input_changed (canonical_path f)));
+             match R.session_file session f (List.rev !lines) with
+             | Ok () -> ()
+             | Error e -> raise (Stop (Replay_error (R.error_name e)))))
+        files;
+      let trades, flow = R.session_flow session in
+      let replayed =
+        match List.find_opt (fun (d : R.day) -> d.date = day) rep.days with
+        | Some d -> d.flow
+        | None -> { R.trades = 0; hash = 0 }
+      in
+      if flow <> replayed then hold (Session_error (day, "tape_differs_from_replay"));
+      let lo, hi = M.required_span day in
+      let ticks =
+        List.filter_map (fun (_, t) -> M.tick_of_trade ~lag_ms:o.lag_ms t) trades
+        |> List.filter (fun (t : M.tick) -> t.tk >= lo && t.tk <= hi)
+      in
+      let empty =
+        { day
+        ; b0_tally = None
+        ; b1_tally = None
+        ; b0_points = []
+        ; b1_points = []
+        ; matched = None
+        ; design = None
+        }
+      in
+      let out =
+        match M.tape ~lo ~hi ticks with
+        | Error e ->
+          hold (Session_error (day, "tape: " ^ M.tape_error_name e));
+          empty
+        | Ok tp ->
+          (match M.grid M.B0 tp ~day, M.grid M.B1 tp ~day with
+           | Ok (b0, t0), Ok (b1, t1) ->
+             let ads =
+               List.filter (fun (ad : A.admission) -> ad.session = day) ar.admitted
+             in
+             let s = List.filter_map s_of_admission ads in
+             if List.length s <> List.length ads
+             then hold (Session_error (day, "admitted signal without a check"));
+             let r = Option.value ~default:[] (Hashtbl.find_opt r_by_day day) in
+             let matched =
+               match M.match_session M.registered tp ~day ~s ~b0 ~b1 ~r with
+               | Ok mr -> Some mr
+               | Error e ->
+                 hold (Session_error (day, M.match_error_name e));
+                 None
+             in
+             let design =
+               Option.bind matched (fun mr ->
+                 match
+                   Ibit_design.session
+                     pool
+                     tp
+                     ~s_check
+                     ~r_e_b1:(Hashtbl.find_opt shadow_e_b1)
+                     ~r
+                     mr
+                 with
+                 | Ok part -> Some part
+                 | Error e ->
+                   hold (Session_error (day, "design: " ^ e));
+                   None)
+             in
+             { day
+             ; b0_tally = Some t0
+             ; b1_tally = Some t1
+             ; b0_points = b0
+             ; b1_points = b1
+             ; matched
+             ; design
+             }
+           | Error (M.Tape_short { day = d }), _ | _, Error (M.Tape_short { day = d }) ->
+             hold (Session_error (d, "tape_short"));
+             empty)
+      in
+      out, List.rev !holds
+    in
     let sessions =
       match universe, admit with
       | Some u, Some ar ->
-        List.map
-          (fun day ->
-             (* The day before too: its fills can be received today, and today's files can
-                repeat them. *)
-             let tape_files =
-               List.filter
-                 (fun (f : R.file) ->
-                    f.kind = R.Fills && (f.date = day || f.date = day - 1))
-                 files
-             in
-             let lines =
-               List.map
-                 (fun f ->
-                    let bytes = src.read f in
-                    if Some (sha256 bytes) <> Hashtbl.find_opt hashes f
-                    then raise (Stop (Input_changed (canonical_path f)));
-                    f, split_lines bytes)
-                 tape_files
-             in
-             let trades, flow =
-               match R.session_trades ~reuse:o.reuse ~config:cfg ~date:day lines with
-               | Ok r -> r
-               | Error e -> raise (Stop (Replay_error (R.error_name e)))
-             in
-             let replayed =
-               match List.find_opt (fun (d : R.day) -> d.date = day) rep.days with
-               | Some d -> d.flow
-               | None -> { R.trades = 0; hash = 0 }
-             in
-             if flow <> replayed
-             then hold (Session_error (day, "tape_differs_from_replay"));
-             let lo, hi = M.required_span day in
-             let ticks =
-               List.filter_map (fun (_, t) -> M.tick_of_trade ~lag_ms:o.lag_ms t) trades
-               |> List.filter (fun (t : M.tick) -> t.tk >= lo && t.tk <= hi)
-             in
-             let empty =
-               { day
-               ; b0_tally = None
-               ; b1_tally = None
-               ; b0_points = []
-               ; b1_points = []
-               ; matched = None
-               ; design = None
-               }
-             in
-             match M.tape ~lo ~hi ticks with
-             | Error e ->
-               hold (Session_error (day, "tape: " ^ M.tape_error_name e));
-               empty
-             | Ok tp ->
-               (match M.grid M.B0 tp ~day, M.grid M.B1 tp ~day with
-                | Ok (b0, t0), Ok (b1, t1) ->
-                  let ads =
-                    List.filter (fun (ad : A.admission) -> ad.session = day) ar.admitted
-                  in
-                  let s = List.filter_map s_of_admission ads in
-                  if List.length s <> List.length ads
-                  then hold (Session_error (day, "admitted signal without a check"));
-                  let matched =
-                    match M.match_session M.registered tp ~day ~s ~b0 ~b1 ~r:r_checks with
-                    | Ok mr -> Some mr
-                    | Error e ->
-                      hold (Session_error (day, M.match_error_name e));
-                      None
-                  in
-                  let design =
-                    Option.bind matched (fun mr ->
-                      match
-                        Ibit_design.session
-                          pool
-                          tp
-                          ~s_check
-                          ~r_e_b1:(Hashtbl.find_opt shadow_e_b1)
-                          ~r:r_checks
-                          mr
-                      with
-                      | Ok part -> Some part
-                      | Error e ->
-                        hold (Session_error (day, "design: " ^ e));
-                        None)
-                  in
-                  { day
-                  ; b0_tally = Some t0
-                  ; b1_tally = Some t1
-                  ; b0_points = b0
-                  ; b1_points = b1
-                  ; matched
-                  ; design
-                  }
-                | Error (M.Tape_short { day = d }), _
-                | _, Error (M.Tape_short { day = d }) ->
-                  hold (Session_error (d, "tape_short"));
-                  empty))
-          (A.sessions u)
+        let rec go before acc = function
+          | [] -> List.rev acc
+          | day :: days ->
+            (match before with
+             | (out, hs) :: before when out.day = day -> go before ((out, hs) :: acc) days
+             | _ :: _ ->
+               raise (Stop (Input_changed "the sessions differ from the checkpoint's"))
+             | [] ->
+               let acc = match_day ar day :: acc in
+               save (Matching ({ scan; rep; witness }, acc));
+               go [] acc days)
+        in
+        go matched_before [] (A.sessions u)
       | _ -> []
     in
+    List.iter (fun (_, hs) -> List.iter hold hs) sessions;
+    let sessions = List.map fst sessions in
     let policy pts =
       match universe with
       | None -> None
@@ -812,6 +994,10 @@ let run ?(pool = Ibit_design.default_pool) o src =
       @ List.map
           (fun (k : H.trade_key) -> [ "reuse"; k.kcoin; ic k.kevent_ms; ic k.ktid ])
           o.reuse
+      @
+      match plan.leading with
+      | Refuse_leading -> []
+      | Exclude_leading -> [ [ "leading_legs"; "exclude" ] ]
     in
     let calendar_rows =
       List.map (fun d -> [ "candidate"; iso_date d ]) (List.sort compare o.candidates)
@@ -957,7 +1143,7 @@ let run ?(pool = Ibit_design.default_pool) o src =
     in
     let witness_counts =
       match witness with
-      | Ok w -> count_by W.discrepancy_name w.discrepancies
+      | Ok (w, _) -> w.discrepancies
       | Error _ -> []
     in
     let exclusion_rows =
@@ -970,6 +1156,9 @@ let run ?(pool = Ibit_design.default_pool) o src =
       @ [ [ "never_known"; ic rep.never_known ]
         ; [ "cross_midnight"; ic rep.cross_midnight ]
         ]
+      @ (match plan.leading with
+         | Refuse_leading -> []
+         | Exclude_leading -> [ [ "leading_legs"; ic scan.excluded ] ])
       @ (match admit with
          | None -> []
          | Some ar ->
@@ -1043,7 +1232,7 @@ let run ?(pool = Ibit_design.default_pool) o src =
       match
         Mf.make
           o.code
-          !inputs
+          inputs
           Mf.
             [ Config, config_rows
             ; Calendar, calendar_rows
@@ -1065,10 +1254,10 @@ let run ?(pool = Ibit_design.default_pool) o src =
     let witness_json =
       match witness with
       | Error e -> `Assoc [ "error", jstr (W.error_name e) ]
-      | Ok w ->
+      | Ok (w, _) ->
         `Assoc
           [ "legs", jint w.legs
-          ; "matches", jint (List.length w.matches)
+          ; "matches", jint w.matches
           ; "buys", jint w.buys
           ; "sells", jint w.sells
           ; "dates", jint (List.length w.dates)
@@ -1076,7 +1265,7 @@ let run ?(pool = Ibit_design.default_pool) o src =
           ; "slow", jint w.slow
           ; "explained_retransmissions", jint w.explained_retransmissions
           ; "other_actions", jcounts w.other_actions
-          ; "tid_reuse", jint (List.length w.tid_reuse)
+          ; "tid_reuse", jint w.tid_reuse
           ; "order_pairs_across_blocks", jint w.order_pairs_across_blocks
           ; "discrepancies", jcounts witness_counts
           ; ( "verdict"
@@ -1085,6 +1274,12 @@ let run ?(pool = Ibit_design.default_pool) o src =
                  | W.Pass -> "pass"
                  | W.Hold _ -> "hold") )
           ]
+    in
+    let witness_json =
+      match plan.leading, witness_json with
+      | Exclude_leading, `Assoc l ->
+        `Assoc (l @ [ "leading_legs_excluded", jint scan.excluded ])
+      | _ -> witness_json
     in
     let expiries p =
       let e = R.expiries p rep in
@@ -1215,7 +1410,7 @@ let run ?(pool = Ibit_design.default_pool) o src =
                 , jint
                     (List.length
                        (List.filter (fun (f : R.file) -> f.kind = R.Books) files)) )
-              ; "bytes", jint !total_bytes
+              ; "bytes", jint total_bytes
               ] )
         ; ( "inventory"
           , `Assoc
@@ -1311,7 +1506,71 @@ let run ?(pool = Ibit_design.default_pool) o src =
                 ] )
         ]
     in
-    Ok { stage; manifest; report }
+    let provenance =
+      let digest (d : Src.digest) = [ "sha256", jstr d.sha256; "bytes", jint d.bytes ] in
+      `Assoc
+        [ "schema", jstr "mm-ibit-source/1"
+        ; ( "manifest"
+          , match manifest with
+            | None -> `Null
+            | Some m -> jstr (Mf.digest m) )
+        ; ( "witness"
+          , match witness with
+            | Error _ -> `Null
+            | Ok (w, examples) ->
+              `Assoc
+                [ "match_digest", jstr w.match_digest
+                ; ( "examples"
+                  , `Assoc (List.map (fun (k, l) -> k, `List (List.map jstr l)) examples)
+                  )
+                ] )
+        ; ( "hours"
+          , `List
+              (List.map
+                 (fun (s : Src.summary) ->
+                    `Assoc
+                      ([ "path", jstr s.path
+                       ; "lines", jint s.lines
+                       ; "logical", `Assoc (digest s.logical)
+                       ]
+                       @
+                       match s.stored with
+                       | None -> []
+                       | Some st ->
+                         [ "member", jstr st.member
+                         ; "codec", jstr (Src.codec_name st.codec)
+                         ; "frames", jint st.frames
+                         ; "compressed", `Assoc (digest st.compressed)
+                         ]))
+                 summaries) )
+        ]
+    in
+    Ok { stage; manifest; report; provenance }
   with
   | Stop e -> Error e
+;;
+
+(* A reader of whole files as an hour source. *)
+let stream_of (s : source) =
+  let iter h f =
+    let bytes = s.read h in
+    let sp = Src.Splitter.create f in
+    Src.Splitter.feed sp (Bytes.unsafe_of_string bytes) 0 (String.length bytes);
+    let logical, lines = Src.Splitter.finish sp in
+    Ok { Src.path = canonical_path h; logical; lines; stored = None }
+  in
+  let recheck h (before : Src.summary) =
+    match iter h (fun _ _ -> ()) with
+    | Ok s when s.logical = before.logical -> Ok ()
+    | Ok _ -> Error { Src.where = before.path; fault = Src.Changed "bytes differ" }
+    | Error _ as e -> Result.map ignore e
+  in
+  Src.make ~hours:s.files ~iter ~recheck
+;;
+
+let run ?pool o (s : source) =
+  let* () = check_options o s.files in
+  match stream_of s with
+  | Error r -> Error (Input_refused (Src.refusal_name r))
+  | Ok src -> run_source ?pool o src
 ;;
