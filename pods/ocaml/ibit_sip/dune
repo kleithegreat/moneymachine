@@ -22,7 +22,13 @@
 (library
  (name ibit_sip_cli)
  (modules ibit_sip_cli)
- (libraries ibit_sip ibit_manifest ibit_pretarget ibit_quote_file yojson))
+ (libraries
+  ibit_sip
+  ibit_manifest
+  ibit_outputs
+  ibit_pretarget
+  ibit_quote_file
+  yojson))
 
 (test
  (name ibit_sip_test)

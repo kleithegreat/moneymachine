@@ -27,6 +27,7 @@
   ibit_cost
   ibit_manifest
   ibit_freeze_report
+  ibit_outputs
   ibit_pretarget))
 
 (executable
@@ -53,6 +54,7 @@
  (name ibit_pretarget_test)
  (modules ibit_pretarget_test)
  (libraries
+  unix
   yojson
   zarith
   ibit_cost
@@ -63,6 +65,14 @@
   ibit_pretarget
   ibit_pretarget_fixture
   ibit_freeze_cli
+  ibit_outputs
   ibit_sip
   ibit_sip_cli
   ibit_judge_cli))
+
+; What the commands after the handoff may write, shared by all of them.
+
+(library
+ (name ibit_outputs)
+ (modules ibit_outputs)
+ (libraries unix yojson))

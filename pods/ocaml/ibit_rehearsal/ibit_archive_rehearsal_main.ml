@@ -39,6 +39,10 @@ let () =
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     usage;
+  if !tars <> "" && not (Sys.is_directory !tars && Sys.readdir !tars = [||])
+  then (
+    prerr_endline "--tars must be an empty directory";
+    exit 2);
   List.iter
     (fun n ->
        if not (List.exists (fun (c : A.case) -> c.name = n) A.cases)

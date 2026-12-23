@@ -20,7 +20,7 @@ Keep the pages and every output outside the repository. `--dirty` declares uncom
 |---|---|
 | 0 | Plan written, every session `ready`, or quotes exported |
 | 3 | The freeze, approval or audit doesn't match, with the reasons and nothing written; or `normalize` found a HOLD: `report.json` and `provenance.txt` written, one `hold DAY KIND` line per reason |
-| 2 | Bad arguments, supplement or code identity |
+| 2 | Bad arguments, supplement or code identity, or an output name [taken by another file](ibit-target-join.md#commands): nothing changed |
 | 1 | The log or a page cannot be read, or the log contradicts the state machine; no report |
 
 ## Inputs

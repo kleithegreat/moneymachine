@@ -35,6 +35,7 @@
  (modules ibit_judge_cli)
  (libraries
   ibit_judge
+  ibit_outputs
   ibit_pretarget
   ibit_quote_file
   ibit_quotes
