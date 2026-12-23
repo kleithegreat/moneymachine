@@ -53,6 +53,10 @@ type direxion_truth =
   ; trade_date_is_close : bool
   }
 
+(** The assumptions that happen to be right in this world. A real run has no
+    such function: the truth is what a first capture must establish. *)
+val matching_conventions : direxion_truth -> F3_issuer.conventions
+
 type params =
   { seed : int
   ; sessions : int (** from 2025-01-02, at most {!max_sessions} *)

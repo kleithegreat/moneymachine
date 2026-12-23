@@ -1,0 +1,23 @@
+; Bounded-memory external sort and its streaming codecs, for the IBIT witness and the
+; compressed archive reader (wiki/systems/ibit-witness-memory.md).
+
+(library
+ (name ibit_codec)
+ (modules ibit_codec)
+ (foreign_stubs
+  (language c)
+  (flags
+   (:standard -Wall -Wextra -Werror))
+  (names ibit_codec_stubs))
+ (c_library_flags
+  (-lzstd -llz4)))
+
+(library
+ (name ibit_spill)
+ (modules ibit_spill)
+ (libraries ibit_codec digestif unix))
+
+(test
+ (name ibit_spill_test)
+ (modules ibit_spill_test)
+ (libraries ibit_codec ibit_spill))

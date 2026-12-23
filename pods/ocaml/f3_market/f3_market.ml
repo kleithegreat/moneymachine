@@ -49,6 +49,18 @@ type direxion_truth =
   ; trade_date_is_close : bool
   }
 
+let matching_conventions t =
+  { F3_issuer.exposure =
+      (if t.market_value_is_notional
+       then Assume_market_value_is_notional
+       else Assume_shares_times_price)
+  ; dating =
+      (if t.trade_date_is_close
+       then Assume_trade_date_is_close
+       else Assume_trade_date_is_next_session)
+  }
+;;
+
 type params =
   { seed : int
   ; sessions : int
