@@ -14,3 +14,8 @@
  (name redteam_13f_test)
  (modules redteam_13f_test)
  (libraries rt_13f))
+
+(test
+ (name redteam_13f_heads_test)
+ (modules redteam_13f_heads_test)
+ (libraries rt_13f))
