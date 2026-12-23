@@ -1,0 +1,685 @@
+(* The whole path from a frozen source run to a verdict, through the commands: a freeze
+   that is sealed, a person's approval, planning, saved pages, a person's blind audit,
+   export and judging. Every file read is counted, so a refusal can be shown to come before
+   any log, page or quote file. Pages, quotes and signatures are invented. *)
+
+module P = Ibit_pretarget
+module B = Ibit_blind_audit
+module Fx = Ibit_design_fixture
+module T = Ibit_pretarget_fixture
+module Mf = Ibit_manifest
+module Q_ = Ibit_quotes
+module Qf = Ibit_quote_file
+module S = Ibit_sip
+
+let failures = ref 0
+
+let check name ok =
+  if ok
+  then Printf.printf "ok   %s\n%!" name
+  else (
+    incr failures;
+    Printf.printf "FAIL %s\n%!" name)
+;;
+
+let ( / ) = Filename.concat
+let read path = In_channel.with_open_bin path In_channel.input_all
+let write path s = Out_channel.with_open_bin path (fun o -> output_string o s)
+
+let rec remove p =
+  if Sys.is_directory p
+  then (
+    Array.iter (fun f -> remove (p / f)) (Sys.readdir p);
+    Sys.rmdir p)
+  else Sys.remove p
+;;
+
+let empty_dir p =
+  if Sys.file_exists p then remove p;
+  Sys.mkdir p 0o700
+;;
+
+let contains s sub =
+  let n = String.length sub in
+  let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
+  go 0
+;;
+
+let replace_first s a b =
+  let n = String.length a in
+  let rec go i =
+    if i + n > String.length s
+    then failwith ("not in the file: " ^ a)
+    else if String.sub s i n = a
+    then String.sub s 0 i ^ b ^ String.sub s (i + n) (String.length s - i - n)
+    else go (i + 1)
+  in
+  go 0
+;;
+
+(* ---- Counted reads ---- *)
+
+let seen = ref []
+
+let counted path =
+  seen := path :: !seen;
+  read path
+;;
+
+let with_reads f =
+  seen := [];
+  let code = f () in
+  code, !seen
+;;
+
+let root = Filename.temp_dir "ibit_pretarget" ""
+let freeze = root / "freeze"
+let approval = root / "approval.json"
+let audit = root / "audit.json"
+let out = root / "normalized"
+let pages = root / "pages"
+let events = root / "events"
+let plan_dir = root / "plan"
+let log = root / "log.jsonl"
+let supplement = root / "supplement.json"
+let verdict = root / "verdict.json"
+
+(* Reads of anything but the freeze, the approval and the audited files. *)
+let target_reads l =
+  List.filter
+    (fun p ->
+       List.exists
+         (fun d -> String.starts_with ~prefix:d p)
+         [ log; supplement; pages; events ])
+    l
+;;
+
+let sip args =
+  with_reads (fun () ->
+    Ibit_sip_cli.run ~read:counted (Array.of_list ("ibit_sip" :: args)))
+;;
+
+let frozen = [ "--freeze"; freeze; "--approval"; approval ]
+let plan () = sip (("plan" :: frozen) @ [ "--out"; plan_dir ])
+
+let inputs =
+  frozen
+  @ [ "--log"
+    ; log
+    ; "--pages"
+    ; pages
+    ; "--out"
+    ; out
+    ; "--rev"
+    ; String.make 40 'a'
+    ; "--target"
+    ; ".#mmpods"
+    ; "--license"
+    ; "synthetic"
+    ; "--supplement"
+    ; supplement
+    ]
+;;
+
+let normalize () = sip ("normalize" :: inputs)
+let export () = sip (("export" :: inputs) @ [ "--audit"; audit; "--events"; events ])
+
+let judge ?(args = []) () =
+  with_reads (fun () ->
+    Ibit_judge_cli.run
+      ~read:counted
+      (Array.of_list
+         (("ibit_judge" :: frozen)
+          @ [ "--normalized"
+            ; out
+            ; "--audit"
+            ; audit
+            ; "--quotes"
+            ; events
+            ; "--out"
+            ; verdict
+            ]
+          @ args)))
+;;
+
+let identity () = S.sha256 (read (freeze / P.record_name))
+
+(* ---- The freeze ---- *)
+
+let m = Fx.build Fx.default
+
+let source_run ?matches m =
+  let dir = root / "source" in
+  empty_dir dir;
+  let f = T.files ?matches m in
+  write (dir / "manifest.txt") f.manifest;
+  write (dir / "report.json") f.report;
+  write (dir / "source.json") f.source;
+  write (dir / "config.json") f.config;
+  dir
+;;
+
+let seal ?matches ?(costs = [ "--no-additions" ]) m =
+  let dir = source_run ?matches m in
+  Ibit_freeze_cli.run
+    (Array.of_list
+       ([ "ibit_freeze_report"
+        ; "--manifest"
+        ; dir / "manifest.txt"
+        ; "--report"
+        ; dir / "report.json"
+        ; "--source"
+        ; dir / "source.json"
+        ; "--config"
+        ; dir / "config.json"
+        ; "--out"
+        ; freeze
+        ]
+        @ costs))
+;;
+
+let approve ?change () = write approval (T.approval ?change (identity ()))
+
+let sign ?change () =
+  write
+    audit
+    (T.audit
+       ?change
+       ~identity:(identity ())
+       ~report:(read (out / "report.json"))
+       ~provenance:(read (out / "provenance.txt"))
+       ())
+;;
+
+let test_seal () =
+  let record = freeze / P.record_name in
+  let unsealed name code =
+    check ("no record is sealed: " ^ name) (code <> 0 && not (Sys.file_exists record));
+    empty_dir freeze
+  in
+  empty_dir freeze;
+  unsealed "a report with no witness match" (seal ~matches:0 m);
+  unsealed "a source HOLD" (seal (Fx.build { Fx.default with holds = [ "x", "y" ] }));
+  unsealed
+    "too few pairs"
+    (seal (Fx.build { Fx.default with keep_r = (fun d -> d mod 4 = 0) }));
+  unsealed "no choice of extra costs" (seal ~costs:[] m);
+  unsealed "a negative extra cost" (seal ~costs:[ "--addition"; "venue=-1" ] m);
+  check "a ready run seals" (seal m = 0 && Sys.file_exists record);
+  check
+    "and no approval is written"
+    (List.sort compare (Array.to_list (Sys.readdir freeze))
+     = List.sort compare ("freeze.json" :: "freeze.md" :: P.file_names));
+  let kept = read record in
+  check
+    "a sealed freeze is never replaced"
+    (seal ~costs:[ "--addition"; "venue=1" ] m = 2 && read record = kept)
+;;
+
+(* ---- Saved pages ---- *)
+
+let quick = { T.positive with drop = (fun d t -> not (T.near_a_mark d t)) }
+
+let save_pages () =
+  let days = List.map (fun d -> d, T.day_quotes quick d) Fx.sessions in
+  let plan =
+    Result.get_ok
+      (S.plan
+         (Result.get_ok (S.parse_config T.config))
+         (List.map S.regular_session Fx.sessions))
+  in
+  empty_dir pages;
+  write
+    log
+    (T.log
+       ~sent_ms:(Int.div (Option.get (S.ns_of_rfc3339 "2027-03-02T00:00:00Z")) 1_000_000)
+       ~body:(fun name s -> write (pages / name) s)
+       (List.map
+          (fun (r : S.request) -> r, T.pages (List.assoc r.window.date days))
+          (S.requests plan)));
+  write supplement (T.supplement days)
+;;
+
+(* ---- Tampering ---- *)
+
+(* Runs [f] with one file changed and puts the file back. *)
+let changed path edit f =
+  let kept = read path in
+  (match edit kept with
+   | Some s -> write path s
+   | None -> Sys.remove path);
+  f ();
+  write path kept
+;;
+
+let commands =
+  [ "plan", plan; "normalize", normalize; "export", export; "judge", judge ?args:None ]
+;;
+
+let outputs () =
+  List.concat_map
+    (fun d ->
+       List.map (fun f -> d / f, S.sha256 (read (d / f))) (Array.to_list (Sys.readdir d)))
+    [ plan_dir; out; events ]
+  |> List.sort compare
+;;
+
+let refused ?(commands = commands) name path edit =
+  changed path edit (fun () ->
+    List.iter
+      (fun (c, run) ->
+         let before = outputs () in
+         let code, reads = run () in
+         check
+           (Printf.sprintf "%s: %s stops with no log, page or quote read" name c)
+           (code = 3 && target_reads reads = [] && outputs () = before))
+      commands)
+;;
+
+let some f s = Some (f s)
+let swap a b = some (fun s -> replace_first s a b)
+
+let test_tampered_freeze () =
+  let at n = freeze / n in
+  (* The reported case: only the witness count in the handoff report is edited. *)
+  refused
+    "witness.matches set to 0"
+    (at "report.json")
+    (swap {|"matches": 12000|} {|"matches": 0|});
+  refused
+    "a stale report that would still pass its gates"
+    (at "report.json")
+    (swap {|"matches": 12000|} {|"matches": 12001|});
+  refused
+    "a report whose replay found an issue"
+    (at "report.json")
+    (swap {|"validity": []|} {|"validity": [ "conflict" ]|});
+  refused "a respaced report" (at "report.json") (some (fun s -> s ^ " "));
+  refused "no report" (at "report.json") (Fun.const None);
+  refused
+    "another run's manifest"
+    (at "manifest.txt")
+    (Fun.const (Some (Mf.render (Fx.edit m Mf.Matches List.tl))));
+  refused
+    "a HOLD manifest"
+    (at "manifest.txt")
+    (Fun.const
+       (Some (Mf.render (Fx.build { Fx.default with holds = [ "witness_hold", "x" ] }))));
+  refused "another archive hash" (at "source.json") (swap {|"path": "|} {|"path": "x|});
+  refused
+    "another request configuration"
+    (at "config.json")
+    (swap {|"calls_per_minute":200|} {|"calls_per_minute":100|});
+  let record = at P.record_name in
+  refused
+    "a cost added to the record"
+    record
+    (swap {|"additions": []|} {|"additions": [ { "label": "venue", "bps": "1" } ]|});
+  refused
+    "a lower fixed cost"
+    record
+    (swap {|"slippage_bps": "4"|} {|"slippage_bps": "3"|});
+  refused
+    "a wider quote age"
+    record
+    (swap {|"max_quote_age_ms": 2000|} {|"max_quote_age_ms": 9000|});
+  refused "no record" record (Fun.const None)
+;;
+
+let test_approval () =
+  let other name change =
+    refused name approval (Fun.const (Some (T.approval ~change (identity ()))))
+  in
+  refused "no approval" approval (Fun.const None);
+  refused
+    "an approval of another record"
+    approval
+    (Fun.const (Some (T.approval (S.sha256 "another"))));
+  other "rights unresolved" [ "rights_resolved", Some (`Bool false) ];
+  other "rights not mentioned" [ "rights_resolved", None ];
+  other "a decision that is not approval" [ "decision", Some (`String "pending") ];
+  other "nobody's approval" [ "approved_by", Some (`String " ") ];
+  other "an undated approval" [ "approved_at", Some (`String "today") ];
+  other "an unknown field" [ "waived", Some (`Bool true) ]
+;;
+
+let test_audit () =
+  let commands = [ "export", export; "judge", judge ?args:None ] in
+  let refused name path edit = refused ~commands name path edit in
+  let other name change =
+    refused
+      name
+      audit
+      (Fun.const
+         (Some
+            (T.audit
+               ~change
+               ~identity:(identity ())
+               ~report:(read (out / "report.json"))
+               ~provenance:(read (out / "provenance.txt"))
+               ())))
+  in
+  refused "no blind audit" audit (Fun.const None);
+  refused
+    "the approval in place of the audit"
+    audit
+    (Fun.const (Some (T.approval (identity ()))));
+  other "a failed audit" [ "decision", Some (`String "failed") ];
+  other "nobody's audit" [ "signed_by", Some (`String "") ];
+  other "an audit of another freeze" [ "pretarget_sha256", Some (`String (S.sha256 "")) ];
+  other
+    "an audit of another provenance"
+    [ "provenance_sha256", Some (`String (S.sha256 "")) ];
+  other "an audit of another report" [ "report_sha256", Some (`String (S.sha256 "")) ];
+  refused
+    "a report changed after the audit"
+    (out / "report.json")
+    (some (fun s -> s ^ "\n"));
+  refused
+    "a provenance changed after the audit"
+    (out / "provenance.txt")
+    (swap "synthetic" "licensed");
+  (* Re-signing does not help a provenance made under another approval. *)
+  let kept = read approval, read audit in
+  approve ~change:[ "rights_reference", Some (`String "another synthetic one") ] ();
+  sign ();
+  List.iter
+    (fun (c, run) ->
+       let code, reads = run () in
+       check
+         (Printf.sprintf "normalized under another approval: %s stops" c)
+         (code = 3 && target_reads reads = []))
+    commands;
+  write approval (fst kept);
+  write audit (snd kept)
+;;
+
+(* ---- From pages to verdict ---- *)
+
+let quote_file d = events / Qf.file_name d
+let d0 = List.hd Fx.sessions
+
+let test_export () =
+  let nothing name run code =
+    let got, _ = run () in
+    check name (got = code && Sys.readdir events = [||])
+  in
+  let first_page = pages / (S.date_name d0 ^ "-0.json") in
+  changed first_page (swap {|"as":500|} {|"as":400|}) (fun () ->
+    nothing "a page changed after the audit exports nothing" export 3);
+  changed
+    log
+    (some (fun s -> replace_first s {|"done_ms":|} {|"done_ms":1|}))
+    (fun () ->
+       let code, _ = export () in
+       check
+         "a log changed after the audit exports nothing"
+         (code <> 0 && Sys.readdir events = [||]));
+  nothing
+    "another build exports nothing"
+    (fun () ->
+       sip
+         (("export"
+           :: List.map
+                (fun s -> if s = String.make 40 'a' then String.make 40 'b' else s)
+                inputs)
+          @ [ "--audit"; audit; "--events"; events ]))
+    3;
+  let code, reads = export () in
+  check
+    "an audited run exports every session"
+    (code = 0 && Array.length (Sys.readdir events) = 137 && target_reads reads <> []);
+  check "and does not replace them" (fst (export ()) = 2)
+;;
+
+let string_at k =
+  Yojson.Safe.Util.(to_string (member k (Yojson.Safe.from_string (read verdict))))
+;;
+
+let test_judge () =
+  let code, reads = judge () in
+  let quote_reads l = List.filter (String.starts_with ~prefix:events) l in
+  check
+    "the positive world passes from its pages"
+    (code = 0 && string_at "verdict" = "ARCHIVE PASS (independent review only)");
+  check "each quote file read once" (List.length (quote_reads reads) = 137);
+  check
+    "the verdict names the record and both signatures"
+    (string_at "pretarget_sha256" = identity ()
+     && string_at "approval_sha256" = S.sha256 (read approval)
+     && string_at "audit_sha256" = S.sha256 (read audit)
+     && string_at "provenance_sha256" = S.sha256 (read (out / "provenance.txt")));
+  let held name edit =
+    changed (quote_file d0) edit (fun () ->
+      let code, _ = judge ~args:[ "--reps"; "99" ] () in
+      check name (code = 3 && contains (read verdict) (Qf.file_name d0)))
+  in
+  held
+    "a quote file that is not the audited one is a HOLD"
+    (swap {|"ask_size":500|} {|"ask_size":499|});
+  held "so is one that is missing" (Fun.const None);
+  (* Another valid session's file under this name. *)
+  held "and one swapped for another day's" (Fun.const (Some (read (quote_file (d0 + 3)))));
+  let code, _ = judge ~args:[ "--addition"; "venue=1" ] () in
+  check "costs cannot be chosen at judging" (code = 2)
+;;
+
+let test_before_audit () =
+  check
+    "a cleared freeze plans every session"
+    (fst (plan ()) = 0
+     && List.length (String.split_on_char '\n' (read (plan_dir / "requests.jsonl"))) = 138
+    );
+  (* A page fetched before the approval was fetched without it. *)
+  let kept = read approval in
+  approve ~change:[ "approved_at", Some (`String "2027-03-02T00:00:02Z") ] ();
+  let code, reads = normalize () in
+  check
+    "a request sent before the approval stops normalize before any page"
+    (code = 3 && not (List.exists (String.starts_with ~prefix:pages) reads));
+  write approval kept;
+  let code, reads = normalize () in
+  check
+    "a cleared freeze normalizes the saved pages"
+    (code = 0
+     && List.length (List.filter (String.starts_with ~prefix:pages) reads)
+        = Array.length (Sys.readdir pages));
+  check
+    "normalize exports nothing"
+    (Sys.readdir events = [||]
+     && List.sort compare (Array.to_list (Sys.readdir out))
+        = [ "provenance.txt"; "report.json" ]);
+  check
+    "and has no way to"
+    (fst (sip (("normalize" :: inputs) @ [ "--events"; events ])) = 2);
+  check
+    "the provenance names the record and the approval"
+    (let p = read (out / "provenance.txt") in
+     contains p (identity ()) && contains p (S.sha256 kept))
+;;
+
+(* ---- Operator files ---- *)
+
+let test_operator_files () =
+  let report = out / "report.json" in
+  let kept = read report, read (out / "provenance.txt") in
+  let first_ask =
+    match (List.hd (T.day_quotes quick d0)).kind with
+    | Q_.Quote q -> Printf.sprintf "%.4f" (float (Ibit_cost.micros q.ask) *. 1e-6)
+    | _ -> assert false
+  in
+  check
+    "no audited file holds a price"
+    (contains (read (pages / (S.date_name d0 ^ "-0.json"))) first_ask
+     && not (contains (fst kept) first_ask || contains (snd kept) first_ask));
+  let bare = List.filteri (fun i _ -> i < List.length inputs - 2) inputs in
+  check
+    "without a supplement normalize is a HOLD"
+    (fst (sip ("normalize" :: bare)) = 3 && contains (read report) {q|"state": "hold"|q});
+  check "a dirty tree is refused" (fst (sip (("normalize" :: inputs) @ [ "--dirty" ])) = 2);
+  let stops name edit =
+    ignore (normalize ());
+    changed log edit (fun () ->
+      check
+        (name ^ " stops the run and leaves no earlier report")
+        (fst (normalize ()) = 1 && not (Sys.file_exists report)))
+  in
+  let first s = String.sub s 0 (String.index s '\n' + 1) in
+  stops "a record that repeats an attempt" (some (fun s -> s ^ first s));
+  stops
+    "a record that skips one"
+    (some (fun s ->
+       let n = String.length (first s) in
+       String.sub s n (String.length s - n)));
+  changed
+    log
+    (swap ({q|"body":"|q} ^ S.date_name d0) ({q|"body":"../|q} ^ S.date_name d0))
+    (fun () ->
+       check "body names cannot leave the pages directory" (fst (normalize ()) = 1));
+  check "unknown commands are refused" (fst (sip [ "fetch" ]) = 2);
+  check
+    "the same inputs give the same two files"
+    (fst (normalize ()) = 0 && (read report, read (out / "provenance.txt")) = kept)
+;;
+
+(* ---- Costs ---- *)
+
+let test_costs () =
+  let id costs =
+    match P.make (T.files m) ~additions:costs with
+    | Ok t -> P.identity t
+    | Error _ -> ""
+  in
+  let bp s = Q.of_string s in
+  let venue = { Ibit_cost.label = "venue"; bp = bp "3/10" } in
+  check
+    "the cost choice is part of the identity"
+    (id [] <> "" && id [ venue ] <> "" && id [] <> id [ venue ]);
+  let f = T.files m in
+  let t = Result.get_ok (P.make f ~additions:[ venue ]) in
+  match P.clear f ~record:(P.render t) ~approval:(T.approval (P.identity t)) with
+  | Ok c -> check "and is read back exactly" (P.additions c = [ venue ])
+  | Error l -> check (String.concat "; " l) false
+;;
+
+(* ---- Age ---- *)
+
+(* The adapter's label and the judge's, from the exported file, on the same page: one quote
+   whose exact age at the entry mark is 2 s plus [ns]. *)
+let test_age () =
+  let decision_ms = Fx.am_s d0 in
+  let entry = decision_ms + Q_.primary_latency_ms in
+  let exit = entry + Q_.primary_horizon_ms in
+  let at t =
+    match T.day_quotes T.positive d0 with
+    | e :: _ -> { e with event_ms = t; avail_ms = None }
+    | [] -> assert false
+  in
+  let quotes = [ at (entry - Q_.quote_stale_ms); at (exit - 1_000) ] in
+  let schedule =
+    { Q_.decision_ms
+    ; latency_ms = Q_.primary_latency_ms
+    ; horizon_ms = Q_.primary_horizon_ms
+    }
+  in
+  let plan =
+    Result.get_ok
+      (S.plan (Result.get_ok (S.parse_config T.config)) [ S.regular_session d0 ])
+  in
+  let r = List.hd (S.requests plan) in
+  let both older_by =
+    let ns t = if t < exit - 1_000 then -older_by else 0 in
+    let body = List.hd (T.pages ~ns quotes) in
+    let avail ns_ = Some (ns_ + 1_000_000) in
+    let evidence = { S.doc = "synthetic document"; sha256 = String.make 64 'e' } in
+    let covering =
+      Some
+        { S.evidence
+        ; value = { S.from_ns = r.window.start_ns; to_ns = r.window.end_ns; list = [] }
+        }
+    in
+    let sup =
+      { S.nbbo = Some evidence
+      ; time_semantics = Some evidence
+      ; tie_order = None
+      ; absent_side = None
+      ; conditions = Some { S.evidence; value = [ ("C", "X"), S.Firm ] }
+      ; availability = Some { S.evidence; value = avail }
+      ; halts = covering
+      ; corrections =
+          Some
+            { S.evidence
+            ; value =
+                { S.from_ns = r.window.start_ns; to_ns = r.window.end_ns; list = [] }
+            }
+      }
+    in
+    let t0 = Int.div r.window.end_ns 1_000_000 + 86_400_000 in
+    let attempt =
+      { S.request_id = r.id
+      ; page = 0
+      ; attempt = 1
+      ; sent_ms = t0
+      ; done_ms = t0 + 5
+      ; outcome = (fun () -> S.Fetch.Response { status = 200; body })
+      }
+    in
+    let got = ref None in
+    let run =
+      S.replay plan sup (Seq.return attempt) ~on_session:(fun s -> got := Some s)
+    in
+    let s = if Result.is_ok run then Option.get !got else failwith "replay" in
+    let adapter =
+      match S.label (Result.get_ok (S.join s)) ~additions:[] schedule with
+      | Ok l -> l
+      | Error _ -> failwith "label"
+    in
+    let day = Result.get_ok (Qf.of_bytes (Option.get (S.export s))) in
+    let feed = Result.get_ok (Q_.feed day.events) in
+    let judged =
+      Q_.label Q_.Receipt_causal feed ~additions:[] schedule
+      |> Result.get_ok
+      |> Q_.exact_age ~time_ns:(Qf.time_ns day)
+    in
+    adapter, judged
+  in
+  let filled = function
+    | Q_.Complete _ -> true
+    | _ -> false
+  in
+  List.iter
+    (fun (ns, fills) ->
+       let a, j = both ns in
+       check
+         (Printf.sprintf
+            "2 s and %d ns: adapter and judge agree, %s"
+            ns
+            (if fills then "filled" else "stale"))
+         (a = j && filled j = fills))
+    [ 0, true; 1, false; 999_999, false; 1_000_000, false; -1, true ]
+;;
+
+let () =
+  Fun.protect
+    ~finally:(fun () -> remove root)
+    (fun () ->
+       List.iter empty_dir [ out; events; plan_dir ];
+       test_age ();
+       test_costs ();
+       test_seal ();
+       approve ();
+       save_pages ();
+       test_before_audit ();
+       test_operator_files ();
+       sign ();
+       test_tampered_freeze ();
+       test_approval ();
+       test_audit ();
+       test_export ();
+       test_judge ();
+       (* The same tampering once quotes exist. *)
+       test_tampered_freeze ();
+       test_audit ());
+  if !failures > 0 then exit 1;
+  print_endline "all ibit_pretarget checks passed"
+;;

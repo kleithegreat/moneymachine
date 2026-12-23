@@ -116,6 +116,7 @@ type options =
   { sessions : int list
   ; holds : (string * string) list
   ; keep_r : int -> bool (** whether a session's replenished checks exist *)
+  ; keep_s : int -> bool (** whether a session's afternoon buy confirmation exists *)
   ; pool : D.pool_options
   }
 
@@ -123,6 +124,7 @@ let default =
   { sessions
   ; holds = []
   ; keep_r = (fun _ -> true)
+  ; keep_s = (fun _ -> true)
   ; pool = { D.default_pool with step_ms = 600_000 }
   }
 ;;
@@ -145,7 +147,9 @@ let build o =
               let cid = !next in
               incr next;
               { A.cid; decision_ms = d; sign })
-           [ am_s day, A.Up; am_sell day, A.Down; pm_s day, A.Up; pm_sell day, A.Down ])
+           ([ am_s day, A.Up; am_sell day, A.Down ]
+            @ (if o.keep_s day then [ pm_s day, A.Up ] else [])
+            @ [ pm_sell day, A.Down ]))
       o.sessions
   in
   let u = Result.get_ok (A.universe o.sessions) in
@@ -273,9 +277,18 @@ let build o =
         ~sells:(Result.to_option (D.admit_sells u confirmations))
         (List.map (fun (_, p, _) -> p) per_session)
   in
+  let hour_ms = 3_600_000 in
+  let first_ms = H.days_of_civil 2026 4 3 * 24 * hour_ms in
   Mf.make
     code
-    []
+    [ { Mf.path = "fills/20260403/00"
+      ; sha256 = String.make 64 'a'
+      ; bytes = 1
+      ; license = "synthetic"
+      ; first_ms
+      ; last_ms = first_ms + hour_ms - 1
+      }
+    ]
     Mf.
       [ Config, [ [ "coin"; "BTC" ] ]
       ; ( Calendar
@@ -321,7 +334,17 @@ let build o =
             (fun (x : M.structural) -> [ "shadow"; ic x.sid; ic x.u; ic x.d; "up"; "R" ])
             r_all
           @ List.concat_map match_rows results )
-      ; Exclusions, []
+      ; ( Exclusions
+        , [ [ "witness"; "matches"; "12000" ]
+          ; [ "witness"; "dates"; "137" ]
+          ; [ "witness"; "buys"; "6000" ]
+          ; [ "witness"; "sells"; "6000" ]
+          ; [ "witness"; "fast"; "5000" ]
+          ; [ "witness"; "slow"; "7000" ]
+          ; [ "witness_verdict"; "pass" ]
+          ; [ "witness_match_digest"; String.make 64 'c' ]
+          ; [ "replay"; "valid" ]
+          ] )
       ; Design, design_rows
       ]
   |> Result.get_ok

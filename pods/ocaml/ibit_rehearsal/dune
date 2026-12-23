@@ -57,7 +57,9 @@
   ibit_sip
   ibit_judge
   ibit_verdict
-  ibit_freeze_report))
+  ibit_freeze_report
+  ibit_pretarget
+  ibit_pretarget_fixture))
 
 (executable
  (name ibit_archive_rehearsal_main)

@@ -1,6 +1,6 @@
 (* Synthetic checks for Ibit_sip: request bounds, the fetch state machine, strict pages,
-   every hold, the registered label with and without documented supplements, provenance and
-   the command line. Every endpoint, name, code, document and quote here is invented; no
+   every hold, the registered label with and without documented supplements, and provenance. The
+   command is tested in ../ibit_pretarget. Every endpoint, name, code, document and quote here is invented; no
    provider was contacted.
 
    [ibit_sip_test.exe bench K N] measures K synthetic sessions of N quotes. *)
@@ -1091,6 +1091,8 @@ let prov =
       { Ibit_manifest.rev = String.make 40 'a'; target = ".#mmpods"; dirty = false }
   ; license = "synthetic"
   ; source_manifest = hex 'b'
+  ; pretarget_sha256 = hex 'c'
+  ; approval_sha256 = hex 'f'
   ; supplement_sha256 = None
   }
 ;;
@@ -1110,6 +1112,8 @@ let test_provenance () =
     "it names the version, source manifest, license, request, page hash and documents"
     (String.starts_with ~prefix:(S.normalizer_version ^ "\n") text
      && has ("source_manifest\t" ^ hex 'b')
+     && has ("pretarget_sha256\t" ^ hex 'c')
+     && has ("approval_sha256\t" ^ hex 'f')
      && has "license\tsynthetic"
      && has req1.id
      && has (S.sha256 (page [ exit_row ]))
@@ -1139,6 +1143,8 @@ let test_provenance () =
     "provenance needs clean code, a license and the frozen source manifest"
     (refused { prov with license = " " }
      && refused { prov with source_manifest = "" }
+     && refused { prov with pretarget_sha256 = "" }
+     && refused { prov with approval_sha256 = "" }
      && refused { prov with code = { prov.code with dirty = true } }
      && refused { prov with code = { prov.code with rev = "main" } }
      && refused { prov with supplement_sha256 = Some "x" });
@@ -1193,17 +1199,6 @@ let supplement_text =
     span
 ;;
 
-let clean_supplement_text =
-  replace_first
-    (replace_first
-       supplement_text
-       {|{"at":"2026-06-01T18:00:00Z","avail":null,"status":"halted"}|}
-       "")
-    {|{"target":"2026-06-01T14:00:01.5Z","at":"2026-06-01T14:00:03Z",
-"avail":"2026-06-01T14:00:03Z","replacement":{"bp":99.98,"bs":100,"ap":100.01,"as":100,"firm":true}}|}
-    ""
-;;
-
 let test_supplement_file () =
   let s = get (S.parse_supplement supplement_text) in
   check
@@ -1234,160 +1229,6 @@ let test_supplement_file () =
 
 let write path s = Out_channel.with_open_bin path (fun o -> output_string o s)
 let read path = In_channel.with_open_bin path In_channel.input_all
-
-let test_cli () =
-  let dir = Filename.temp_dir "ibit_sip" "" in
-  let ( / ) = Filename.concat in
-  let sh args =
-    Sys.command
-      (Filename.quote_command
-         "./ibit_sip_main.exe"
-         ~stdout:(dir / "stdout")
-         ~stderr:(dir / "stderr")
-         args)
-  in
-  write (dir / "config.json") config_text;
-  write (dir / "sessions.txt") "2026-06-01\n";
-  write (dir / "supplement.json") clean_supplement_text;
-  Sys.mkdir (dir / "pages") 0o700;
-  Sys.mkdir (dir / "out") 0o700;
-  let _, attempts = simulate plan1 (F.Timeout :: example) in
-  let lines =
-    List.mapi
-      (fun i (a : S.attempt) ->
-         let tail =
-           match a.outcome () with
-           | F.Timeout -> {|"timeout":true|}
-           | Response { status; body } ->
-             let name = Printf.sprintf "p%d.json" i in
-             write (dir / "pages" / name) body;
-             Printf.sprintf {|"status":%d,"body":"%s"|} status name
-         in
-         Printf.sprintf
-           {|{"request":"%s","page":%d,"attempt":%d,"sent_ms":%d,"done_ms":%d,%s}|}
-           a.request_id
-           a.page
-           a.attempt
-           a.sent_ms
-           a.done_ms
-           tail)
-      attempts
-  in
-  let log = String.concat "\n" lines ^ "\n" in
-  write (dir / "log.jsonl") log;
-  let common = [ "--config"; dir / "config.json"; "--sessions"; dir / "sessions.txt" ] in
-  (* Planning starts from a frozen source run, never from a bare session list. *)
-  let module Fx = Ibit_design_fixture in
-  let requests = dir / "plan" / "requests.jsonl" in
-  Sys.mkdir (dir / "plan") 0o700;
-  let plan ?digest ?(rights = [ "--rights-resolved" ]) m =
-    write (dir / "manifest.txt") (Ibit_manifest.render m);
-    sh
-      ([ "plan"
-       ; "--config"
-       ; dir / "config.json"
-       ; "--manifest"
-       ; dir / "manifest.txt"
-       ; "--frozen-digest"
-       ; Option.value ~default:(Ibit_manifest.digest m) digest
-       ; "--out"
-       ; dir / "plan"
-       ]
-       @ rights)
-  in
-  let ready = Fx.build Fx.default in
-  let stopped name code =
-    check ("no request is planned: " ^ name) (code = 3 && not (Sys.file_exists requests))
-  in
-  stopped
-    "too few replenished pairs"
-    (plan (Fx.build { Fx.default with keep_r = (fun d -> d mod 4 = 0) }));
-  stopped "source HOLD" (plan (Fx.build { Fx.default with holds = [ "x", "y" ] }));
-  stopped "another digest" (plan ~digest:(hex '0') ready);
-  stopped "rights not attested" (plan ~rights:[] ready);
-  check
-    "a cleared freeze plans every registered session, with each id and query"
-    (plan ready = 0
-     && List.length (String.split_on_char '\n' (read requests)) = 138
-     && contains (read requests) req1.id
-     && contains (read requests) req1.query
-     && contains (read (dir / "plan" / "sessions.txt")) "2026-06-01\n");
-  let normalize =
-    ("normalize" :: common)
-    @ [ "--log"
-      ; dir / "log.jsonl"
-      ; "--pages"
-      ; dir / "pages"
-      ; "--out"
-      ; dir / "out"
-      ; "--rev"
-      ; String.make 40 'a'
-      ; "--target"
-      ; ".#mmpods"
-      ; "--license"
-      ; "synthetic"
-      ; "--source-manifest"
-      ; hex 'b'
-      ]
-  in
-  let report () = read (dir / "out" / "report.json") in
-  check
-    "normalize without a supplement exits 3 and says why"
-    (sh normalize = 3
-     && contains (report ()) {|"state": "hold"|}
-     && contains (read (dir / "stdout")) "hold 2026-06-01 undocumented availability: 2");
-  check
-    "with one it is ready"
-    (sh (normalize @ [ "--supplement"; dir / "supplement.json" ]) = 0
-     && contains (report ()) {|"state": "ready"|}
-     && contains (report ()) (S.sha256 (read (dir / "out" / "provenance.txt"))));
-  Sys.mkdir (dir / "events") 0o700;
-  let events = [ "--events"; dir / "events" ] in
-  let day_file = dir / "events" / "2026-06-01.jsonl" in
-  let supplied = normalize @ [ "--supplement"; dir / "supplement.json" ] @ events in
-  check
-    "a refused run leaves no events behind"
-    (sh (supplied @ [ "--dirty" ]) = 2 && not (Sys.file_exists day_file));
-  write (dir / "log.jsonl") (log ^ List.hd lines ^ "\n");
-  check
-    "nor does one whose record contradicts itself later"
-    (sh supplied = 1 && not (Sys.file_exists day_file));
-  write (dir / "log.jsonl") log;
-  check
-    "a held session writes no events"
-    (sh (normalize @ events) = 3 && not (Sys.file_exists day_file));
-  check
-    "a ready one writes the file ibit_judge reads, once"
-    (let args = normalize @ [ "--supplement"; dir / "supplement.json" ] @ events in
-     sh args = 0 && Result.is_ok (Ibit_quote_file.of_bytes (read day_file)) && sh args = 2);
-  check
-    "with a supplement and no --events it is ready again"
-    (sh (normalize @ [ "--supplement"; dir / "supplement.json" ]) = 0);
-  check
-    "no output holds a price"
-    (List.for_all
-       (fun f ->
-          not (contains (read (dir / f)) "100.1" || contains (read (dir / f)) "99.99"))
-       [ "stdout"; "out" / "report.json"; "out" / "provenance.txt" ]);
-  write (dir / "sessions.txt") "2026-06-01\t2026-06-01T14:00:00Z\t2026-11-01T00:00:00Z\n";
-  check "a window ending at the cutoff is refused as an argument error" (sh normalize = 2);
-  write (dir / "sessions.txt") "2026-06-01\n";
-  write (dir / "log.jsonl") (List.nth lines 1 ^ "\n");
-  check
-    "a record that skips an attempt stops the run and leaves no earlier report"
-    (sh normalize = 1 && not (Sys.file_exists (dir / "out" / "report.json")));
-  write (dir / "log.jsonl") (replace_first log "p1.json" "../p1.json");
-  check "body names cannot leave the pages directory" (sh normalize = 1);
-  check "unknown commands are refused" (sh [ "fetch" ] = 2);
-  let rec remove p =
-    if Sys.is_directory p
-    then (
-      Array.iter (fun f -> remove (p / f)) (Sys.readdir p);
-      Sys.rmdir p)
-    else Sys.remove p
-  in
-  remove dir
-;;
 
 (* ---- Benchmark ---- *)
 
@@ -1534,7 +1375,6 @@ let () =
     test_provenance ();
     test_questions ();
     test_supplement_file ();
-    test_cli ();
     test_streaming ();
     if !failures > 0
     then (

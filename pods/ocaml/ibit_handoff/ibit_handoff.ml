@@ -1146,6 +1146,34 @@ let run_source ?(plan = plain) ?(pool = Ibit_design.default_pool) o src =
       List.map (fun (d, why) -> [ "candidate_dropped"; iso_date d; why ]) inv.dropped
       @ List.map (fun (r, n) -> [ "witness_rejected_line"; r; ic n ]) rejected
       @ List.map (fun (r, n) -> [ "witness_discrepancy"; r; ic n ]) witness_counts
+      (* What report.json says of the witness and the replay, frozen with the rest. *)
+      @ (match witness with
+         | Error _ -> []
+         | Ok (w, _) ->
+           [ [ "witness"; "matches"; ic w.matches ]
+           ; [ "witness"; "dates"; ic (List.length w.dates) ]
+           ; [ "witness"; "buys"; ic w.buys ]
+           ; [ "witness"; "sells"; ic w.sells ]
+           ; [ "witness"; "fast"; ic w.fast ]
+           ; [ "witness"; "slow"; ic w.slow ]
+           ; [ "witness_verdict"
+             ; (match w.verdict with
+                | W.Pass -> "pass"
+                | W.Hold _ -> "hold")
+             ]
+           ; [ "witness_match_digest"; w.match_digest ]
+           ])
+      @ [ [ "replay"
+          ; (if
+               List.exists
+                 (function
+                   | Replay_invalid _ -> true
+                   | _ -> false)
+                 !holds
+             then "invalid"
+             else "valid")
+          ]
+        ]
       @ (match rep.validity with
          | Ok () -> []
          | Error l -> List.map (fun i -> [ "replay_issue"; R.issue_name i ]) l)

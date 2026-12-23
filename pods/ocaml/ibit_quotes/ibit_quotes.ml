@@ -418,6 +418,23 @@ let label clock feed ~additions s =
          Ok (Complete { entry; exit; primary; touch_only })))
 ;;
 
+let exact_age ~time_ns label =
+  let limit = quote_stale_ms * 1_000_000 in
+  let stale (m : mark) =
+    let age = (m.at_ms * 1_000_000) - time_ns m.quote_seq in
+    if age > limit then Some (Stale ((age + 999_999) / 1_000_000)) else None
+  in
+  match label with
+  | Complete { entry; exit; _ } ->
+    (match stale entry, stale exit with
+     | Some r, _ -> No_fill r
+     | None, Some refusal -> Unresolved_exit { entry; refusal }
+     | None, None -> label)
+  | Unresolved_exit { entry; _ } ->
+    Option.fold ~none:label ~some:(fun r -> No_fill r) (stale entry)
+  | No_fill _ -> label
+;;
+
 let opportunity_bp = function
   | Complete { primary; _ } -> Some primary.net
   | No_fill _ -> Some Q.zero

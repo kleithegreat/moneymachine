@@ -66,11 +66,7 @@ type cleared
 
 (** [record] and [approval] are the files' bytes. [Error] lists every reason. No quote,
     page or log is read. *)
-val clear
-  :  files
-  -> record:string
-  -> approval:string
-  -> (cleared, string list) result
+val clear : files -> record:string -> approval:string -> (cleared, string list) result
 
 val identity_of : cleared -> string
 val approval : cleared -> approval

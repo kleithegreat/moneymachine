@@ -55,6 +55,7 @@ type source =
   { manifest : string (** the frozen text *)
   ; digest : string
   ; handoff : Yojson.Safe.t
+  ; provenance : Yojson.Safe.t (** the handoff's source.json *)
   ; ready : bool
   ; seconds : float
   }
@@ -75,6 +76,9 @@ type outcome =
   ; sessions_requested : int (** times a session's quotes were asked for *)
   ; matches : bool
   ; decided_by : (string * string) list
+  ; clearance : (string, string list) result
+    (** the pre-target identity every later command needs ({!Ibit_pretarget.clear}), or
+        why there is none. [matches] requires it exactly when a target may be asked for. *)
   ; freeze : Yojson.Safe.t option
     (** the freeze report, when the manifest is consistent *)
   ; judge : Yojson.Safe.t

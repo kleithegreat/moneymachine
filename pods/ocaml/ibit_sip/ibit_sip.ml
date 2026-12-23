@@ -1460,6 +1460,7 @@ type session =
   ; events : Q.event list
   ; origins : origin array
   ; events_sha256 : string option
+  ; file_sha256 : string option
   }
 
 (* Supplement events for one session, still to be merged with its quotes. *)
@@ -1825,6 +1826,12 @@ let digest_events events =
           events))
 ;;
 
+let export_lines out =
+  List.map
+    (fun ((e : Q.event), o) -> Ibit_quote_file.to_line ~event_ns:o.time_ns e ^ "\n")
+    out
+;;
+
 let finish b request (status : Fetch.status) =
   flush b ~until:None;
   release b ~inclusive:true b.win.end_ns;
@@ -1850,7 +1857,24 @@ let finish b request (status : Fetch.status) =
   ; events = List.map fst out
   ; origins = Array.of_list (List.map snd out)
   ; events_sha256 = (if out = [] then None else Some (digest_events out))
+  ; file_sha256 =
+      (if out = [] || b.kind_order <> []
+       then None
+       else
+         Some
+           Digestif.SHA256.(
+             to_hex
+               (get
+                  (List.fold_left (fun c s -> feed_string c s) empty (export_lines out)))))
   }
+;;
+
+let export (s : session) =
+  if s.holds <> [] || s.events = []
+  then None
+  else
+    Some
+      (String.concat "" (export_lines (List.combine s.events (Array.to_list s.origins))))
 ;;
 
 (* ---- Labels ---- *)
@@ -1890,21 +1914,7 @@ let label j ~additions schedule =
   then Error (Mark_outside_window entry)
   else if outside exit
   then Error (Mark_outside_window exit)
-  else (
-    let stale (m : Q.mark) =
-      let age = (m.at_ms * ns_per_ms) - j.session.origins.(m.quote_seq - 1).time_ns in
-      if age > stale_ns then Some (Q.Stale (ceil_ms age)) else None
-    in
-    Ok
-      (match l with
-       | Q.Complete { entry; exit; _ } ->
-         (match stale entry, stale exit with
-          | Some r, _ -> Q.No_fill r
-          | None, Some refusal -> Q.Unresolved_exit { entry; refusal }
-          | None, None -> l)
-       | Unresolved_exit { entry; _ } ->
-         Option.fold ~none:l ~some:(fun r -> Q.No_fill r) (stale entry)
-       | No_fill _ -> l))
+  else Ok (Q.exact_age ~time_ns:(fun seq -> j.session.origins.(seq - 1).time_ns) l)
 ;;
 
 (* ---- Replay ---- *)
@@ -1924,6 +1934,7 @@ type summary =
   ; coverage : coverage
   ; events : int
   ; events_sha256 : string option
+  ; file_sha256 : string option
   }
 
 type run =
@@ -1940,6 +1951,7 @@ let replay plan sup attempts ~on_session =
     ; coverage = s.coverage
     ; events = Array.length s.origins
     ; events_sha256 = s.events_sha256
+    ; file_sha256 = s.file_sha256
     }
   in
   (* [cur] is the builder of the first request in [todo]. *)
@@ -1997,10 +2009,12 @@ type provenance =
   { code : Ibit_manifest.code
   ; license : string
   ; source_manifest : string
+  ; pretarget_sha256 : string
+  ; approval_sha256 : string
   ; supplement_sha256 : string option
   }
 
-let normalizer_version = "mm-ibit-sip-target/1"
+let normalizer_version = "mm-ibit-sip-target/2"
 
 let escape s =
   if String.exists (fun c -> c = '%' || c = '\t' || c = '\n' || c = '\r') s
@@ -2056,6 +2070,8 @@ let render_provenance p plan sup run =
     code_errors
     @ (if String.trim p.license = "" then [ "missing_license" ] else [])
     @ (if is_sha256 p.source_manifest then [] else [ "bad_source_manifest" ])
+    @ (if is_sha256 p.pretarget_sha256 then [] else [ "bad_pretarget_sha256" ])
+    @ (if is_sha256 p.approval_sha256 then [] else [ "bad_approval_sha256" ])
     @
     if Option.fold ~none:true ~some:is_sha256 p.supplement_sha256
     then []
@@ -2082,6 +2098,8 @@ let render_provenance p plan sup run =
       ; [ "target"; p.code.target ]
       ; [ "license"; p.license ]
       ; [ "source_manifest"; p.source_manifest ]
+      ; [ "pretarget_sha256"; p.pretarget_sha256 ]
+      ; [ "approval_sha256"; p.approval_sha256 ]
       ; [ "supplement_sha256"; opt p.supplement_sha256 ]
       ; [ "symbol"; symbol ]
       ; [ "feed"; "sip" ]
@@ -2151,6 +2169,7 @@ let render_provenance p plan sup run =
             ; (if s.holds = [] then "ready" else "hold")
             ; string_of_int s.events
             ; opt s.events_sha256
+            ; opt s.file_sha256
             ]
             @ coverage_cells s.coverage)
          run.sessions);
@@ -2168,4 +2187,76 @@ let render_provenance p plan sup run =
               s.holds)
          run.sessions);
     Ok (Buffer.contents b))
+;;
+
+type recorded =
+  { r_manifest : string
+  ; r_pretarget : string
+  ; r_approval : string
+  ; r_sessions : (string * recorded_session) list
+  }
+
+and recorded_session =
+  | Ready of string
+  | On_hold
+
+(* Reads only text that {!render_provenance} wrote and a signature covers, so its shape is
+   checked but its cells are not reinterpreted. *)
+let read_provenance text =
+  let exception Bad of string in
+  let bad s = raise (Bad s) in
+  let rec sections acc = function
+    | [] | [ "" ] -> List.rev acc
+    | l :: rest ->
+      (match String.split_on_char '\t' l with
+       | [ s; n ] when String.starts_with ~prefix:"section " s ->
+         let n =
+           match int_of_string_opt n with
+           | Some n when n >= 0 -> n
+           | _ -> bad "bad section count"
+         in
+         let rec take k rows = function
+           | rest when k = 0 -> List.rev rows, rest
+           | [] | [ "" ] -> bad (s ^ " is cut short")
+           | r :: rest -> take (k - 1) (String.split_on_char '\t' r :: rows) rest
+         in
+         let rows, rest = take n [] rest in
+         sections ((String.sub s 8 (String.length s - 8), rows) :: acc) rest
+       | _ -> bad "a line outside its section")
+  in
+  match String.split_on_char '\n' text with
+  | v :: rest when v = normalizer_version ->
+    (try
+       let all = sections [] rest in
+       let section n =
+         match List.filter (fun (m, _) -> m = n) all with
+         | [ (_, rows) ] -> rows
+         | _ -> bad ("not one section " ^ n)
+       in
+       let identity k =
+         match List.filter (fun r -> List.hd r = k) (section "identity") with
+         | [ [ _; v ] ] when is_sha256 v -> v
+         | _ -> bad ("bad " ^ k)
+       in
+       let sessions =
+         List.map
+           (function
+             | date :: _ :: "ready" :: _ :: _ :: file :: _ when is_sha256 file ->
+               date, Ready file
+             | date :: _ :: "hold" :: _ -> date, On_hold
+             | _ -> bad "bad session row")
+           (section "sessions")
+       in
+       let dates = List.map fst sessions in
+       if List.length (List.sort_uniq compare dates) <> List.length dates
+       then bad "repeated session";
+       Ok
+         { r_manifest = identity "source_manifest"
+         ; r_pretarget = identity "pretarget_sha256"
+         ; r_approval = identity "approval_sha256"
+         ; r_sessions = sessions
+         }
+     with
+     | Bad e -> Error e)
+  | _ -> Error ("not " ^ normalizer_version)
 ;;

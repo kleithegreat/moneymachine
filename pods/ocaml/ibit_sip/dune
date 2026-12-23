@@ -10,23 +10,26 @@
   hl_flow_shock
   ibit_cost
   ibit_quotes
+  ibit_quote_file
   ibit_manifest))
 
 (executable
  (name ibit_sip_main)
  (public_name ibit_sip)
  (modules ibit_sip_main)
- (libraries ibit_sip ibit_manifest ibit_freeze_report ibit_quote_file yojson))
+ (libraries ibit_sip_cli))
+
+(library
+ (name ibit_sip_cli)
+ (modules ibit_sip_cli)
+ (libraries ibit_sip ibit_manifest ibit_pretarget ibit_quote_file yojson))
 
 (test
  (name ibit_sip_test)
  (modules ibit_sip_test)
- (deps ibit_sip_main.exe)
  (libraries
   unix
   zarith
-  ibit_design_fixture
-  ibit_quote_file
   ibit_sip
   ibit_quotes
   ibit_cost

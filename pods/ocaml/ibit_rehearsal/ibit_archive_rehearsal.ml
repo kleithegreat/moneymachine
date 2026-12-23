@@ -11,6 +11,8 @@ module H = Hl_flow_shock
 module R = Ibit_replay
 module Ar = Ibit_archive
 module Sp = Ibit_spill
+module P = Ibit_pretarget
+module T = Ibit_pretarget_fixture
 
 type archive =
   | Clean
@@ -133,6 +135,7 @@ type source =
   { manifest : string
   ; digest : string
   ; handoff : Yojson.Safe.t
+  ; provenance : Yojson.Safe.t
   ; ready : bool
   ; seconds : float
   }
@@ -214,11 +217,12 @@ let source ?fast_gap_s ?tar_dir archive =
        match stage with
        | Hd.Hold l -> String.concat ", " (List.map Hd.hold_name l)
        | Hd.Ready_for_target_join -> "ready")
-  | Ok { manifest = Some m; stage; report; _ } ->
+  | Ok { manifest = Some m; stage; report; provenance } ->
     Ok
       { manifest = Mf.render m
       ; digest = Mf.digest m
       ; handoff = report
+      ; provenance
       ; ready = stage = Hd.Ready_for_target_join
       ; seconds
       }
@@ -228,25 +232,8 @@ let source ?fast_gap_s ?tar_dir archive =
 
 let hex c = String.make 64 c
 
-(* Invented request and response names: no provider is claimed to use them. *)
-let config =
-  { S.wire =
-      { S.doc_sha256 = hex 'd'
-      ; endpoint = "https://quotes.example.invalid/v0/IBIT/tape"
-      ; symbol_param = None
-      ; sort_param = "ordering"
-      ; sort_ascending = "up"
-      ; limit_param = "rows_max"
-      ; page_limit = 10_000
-      ; token_param = "resume"
-      ; quotes_key = "rows"
-      ; symbol_key = "sym"
-      ; next_token_key = "more"
-      }
-  ; policy = { S.calls_per_minute = 200; backoff_ms = [ 1_000 ]; max_pages = 100 }
-  }
-;;
-
+(* The configuration sealed into every case's pre-target record. *)
+let config = Result.get_ok (S.parse_config T.config)
 let ns ms = ms * 1_000_000
 
 let price p =
@@ -384,6 +371,7 @@ type outcome =
   ; sessions_requested : int
   ; matches : bool
   ; decided_by : (string * string) list
+  ; clearance : (string, string list) result
   ; freeze : Yojson.Safe.t option
   ; judge : Yojson.Safe.t
   ; seconds : float
@@ -407,8 +395,32 @@ let drop_event text =
   |> String.concat "\n"
 ;;
 
+(* The gate in front of every later command, on the same files: the record is sealed from
+   the source run as it was, then cleared against the files as they are now. The approval is
+   synthetic and says so. *)
+let clearance (src : source) case text =
+  let ( let* ) = Result.bind in
+  let json j = Yojson.Safe.pretty_to_string j ^ "\n" in
+  let files =
+    { P.manifest = src.manifest
+    ; report = json src.handoff
+    ; source = json src.provenance
+    ; config = T.config
+    }
+  in
+  let* sealed = P.make files ~additions:[] in
+  let approval =
+    T.approval
+      ~change:[ "rights_resolved", Some (`Bool case.rights_resolved) ]
+      (P.identity sealed)
+  in
+  P.clear { files with manifest = text } ~record:(P.render sealed) ~approval
+  |> Result.map P.identity_of
+;;
+
 let judge ?reps ?domains (src : source) case =
   let text = if case.edit_after_freeze then drop_event src.manifest else src.manifest in
+  let clearance = clearance src case text in
   let m =
     match Mf.parse text with
     | Ok m -> m
@@ -442,6 +454,8 @@ let judge ?reps ?domains (src : source) case =
     | V.Archive_pass -> []
   in
   let matches =
+    Result.is_ok clearance = (case.expected <> Hold_before_target)
+    &&
     match case.expected, r.decision.verdict with
     | Pass, V.Archive_pass | Kill, V.Archive_kill _ | Inconclusive, V.Inconclusive_hold _
       -> r.targets_requested
@@ -455,6 +469,7 @@ let judge ?reps ?domains (src : source) case =
   ; sessions_requested = !requested
   ; matches
   ; decided_by
+  ; clearance
   ; freeze =
       (match F.make m ~report:src.handoff with
        | Ok t -> Some t.json
@@ -478,6 +493,10 @@ let outcome_json o =
           (List.map
              (fun (n, d) -> `Assoc [ "name", `String n; "detail", `String d ])
              o.decided_by) )
+    ; ( "clearance"
+      , match o.clearance with
+        | Ok id -> `Assoc [ "pretarget_sha256", `String id ]
+        | Error l -> `Assoc [ "refused", `List (List.map (fun s -> `String s) l) ] )
     ; "seconds", `Float o.seconds
     ; "judge", o.judge
     ]

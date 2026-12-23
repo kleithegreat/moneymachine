@@ -28,14 +28,17 @@
  (name ibit_judge_main)
  (public_name ibit_judge)
  (modules ibit_judge_main)
+ (libraries ibit_judge_cli))
+
+(library
+ (name ibit_judge_cli)
+ (modules ibit_judge_cli)
  (libraries
   ibit_judge
+  ibit_pretarget
   ibit_quote_file
   ibit_quotes
-  ibit_cost
-  ibit_manifest
   ibit_verdict
-  zarith
   yojson))
 
 (test
@@ -49,6 +52,7 @@
   ibit_cost
   ibit_design
   ibit_design_fixture
+  ibit_pretarget_fixture
   ibit_infer
   ibit_manifest
   ibit_verdict

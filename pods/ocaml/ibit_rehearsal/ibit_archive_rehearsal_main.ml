@@ -85,6 +85,7 @@ let () =
            src.seconds;
          if !out <> "" then write !out ("manifest-" ^ label ^ ".txt") src.manifest;
          save ("handoff-" ^ label ^ ".json") src.handoff;
+         save ("source-" ^ label ^ ".json") src.provenance;
          List.iter
            (fun (c : A.case) ->
               let o = A.judge ?reps:!reps ?domains:!domains src c in

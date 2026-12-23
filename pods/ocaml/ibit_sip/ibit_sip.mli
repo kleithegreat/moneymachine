@@ -71,6 +71,9 @@ val window_faults : window -> window_fault list
     A list of plain dates is the desktop handoff's own [--sessions] format. *)
 val parse_sessions : string -> (window list, string) result
 
+(** [YYYY-MM-DD]. *)
+val date_name : int -> string
+
 (** {1 Requests} *)
 
 (** Request and response names the repository does not evidence. Nothing has a default.
@@ -440,7 +443,11 @@ type session =
         [Undocumented Availability] exists. *)
   ; origins : origin array (** by [seq - 1] *)
   ; events_sha256 : string option (** of the canonical event rows, when there are any *)
+  ; file_sha256 : string option (** of {!export}'s bytes, for a session without a hold *)
   }
+
+(** The session's {!Ibit_quote_file} bytes: [None] with any hold, or without events. *)
+val export : session -> string option
 
 (** [Ok] only when [holds] is empty. *)
 type joined
@@ -478,6 +485,7 @@ type summary =
   ; coverage : coverage
   ; events : int
   ; events_sha256 : string option
+  ; file_sha256 : string option
   }
 
 type run =
@@ -507,10 +515,12 @@ type provenance =
   { code : Ibit_manifest.code
   ; license : string
   ; source_manifest : string (** digest of the frozen {!Ibit_manifest} *)
+  ; pretarget_sha256 : string (** {!Ibit_pretarget.identity} *)
+  ; approval_sha256 : string (** of the approval file *)
   ; supplement_sha256 : string option (** of the supplement file's bytes *)
   }
 
-(** [mm-ibit-sip-target/1]. *)
+(** [mm-ibit-sip-target/2]. *)
 val normalizer_version : string
 
 (** Canonical text: configuration, documents, requests, every attempt with its raw body
@@ -522,6 +532,21 @@ val render_provenance
   -> supplement
   -> run
   -> (string, string list) result
+
+type recorded =
+  { r_manifest : string
+  ; r_pretarget : string
+  ; r_approval : string
+  ; r_sessions : (string * recorded_session) list (** by [YYYY-MM-DD], plan order *)
+  }
+
+and recorded_session =
+  | Ready of string (** [file_sha256] *)
+  | On_hold
+
+(** What a later step needs from {!render_provenance}'s text. It checks shape only:
+    {!Ibit_blind_audit} first checks that a signature covers these exact bytes. *)
+val read_provenance : string -> (recorded, string) result
 
 (** Lowercase hex SHA-256. *)
 val sha256 : string -> string
