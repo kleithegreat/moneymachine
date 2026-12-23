@@ -1106,7 +1106,8 @@ let issuer_mapping_code = function
 
 (* One lookup for both forms. Two issuers for one CUSIP (at one time) are refused: any choice between them would
    be a guess, and picking by list order made the result depend on it. *)
-let issuer_lookup (input : input) = function
+let issuer_of ?dated_issuers (input : input) =
+  match dated_issuers with
   | None ->
     let m =
       List.fold_left
@@ -1163,7 +1164,7 @@ let run ?dated_issuers (input : input) c =
     | None -> invalid_arg ("Thirteenf_reconcile.run: period end " ^ input.period_end)
   in
   validate input pe;
-  let issuer_of = issuer_lookup input dated_issuers in
+  let issuer_of = issuer_of ?dated_issuers input in
   let results = List.map (fun (m : manager) -> screen_manager c m) input.managers in
   let excluded =
     List.map

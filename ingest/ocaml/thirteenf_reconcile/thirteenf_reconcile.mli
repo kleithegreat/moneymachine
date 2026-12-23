@@ -308,6 +308,15 @@ type step =
   ; scores : stratum_score list (** one per stratum of [report] *)
   }
 
+(** The mapping {!run} applies: a CUSIP's issuer as known at a filing. Raises as {!run} does for a mapping it
+    refuses. *)
+val issuer_of
+  :  ?dated_issuers:dated_issuer list
+  -> input
+  -> string
+  -> Thirteenf.submission
+  -> string option
+
 (** CUSIPs with positive shares in one filing's rows after the convention's share-class, row and duplicate rules:
     the positions the screen sees, sorted. *)
 val held_cusips : convention -> Thirteenf.holding list -> string list
