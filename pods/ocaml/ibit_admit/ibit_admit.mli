@@ -101,8 +101,20 @@ type inventory_error =
       ; expected : int
       ; got : int
       }
+  | Session_identity of
+      { missing : int list
+      ; extra : int list
+      } (** the dates are not {!registered_dates}, whatever their counts *)
 
-(** [Ok] only when dates, fast, slow and weeks equal the registered 137/50/87/29; the
+val inventory_error_name : inventory_error -> string
+
+(** The registered session identities (H-1, "Population and clocks"): weekdays from
+    2026-04-03 to 2026-10-31 less the five closures and less July 8, July 13-17, August 24,
+    September 4 and September 17, whose books miss an hour. 137 dates, ascending. *)
+val registered_dates : int list
+
+(** [Ok] only when the dates are exactly {!registered_dates}. The counts 137/50/87/29
+    are also reported field by field, since another set can share them; the
     universe is then built from [dates] with {!registered_universe}'s checks. *)
 val registered_inventory
   :  inventory

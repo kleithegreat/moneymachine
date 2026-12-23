@@ -132,6 +132,48 @@ type inventory_error =
       ; expected : int
       ; got : int
       }
+  | Session_identity of
+      { missing : int list
+      ; extra : int list
+      }
+
+let iso d =
+  let y, m, dd = H.civil_of_days d in
+  Printf.sprintf "%04d-%02d-%02d" y m dd
+;;
+
+let inventory_error_name = function
+  | Inventory_mismatch { field; expected; got } ->
+    Printf.sprintf "%s expected %d got %d" field expected got
+  | Session_identity { missing; extra } ->
+    let l = function
+      | [] -> "none"
+      | ds ->
+        let shown = List.filteri (fun i _ -> i < 5) ds in
+        Printf.sprintf
+          "%d (%s%s)"
+          (List.length ds)
+          (String.concat " " (List.map iso shown))
+          (if List.length ds > 5 then " ..." else "")
+    in
+    Printf.sprintf "dates missing %s, unexpected %s" (l missing) (l extra)
+;;
+
+(* H-1's own construction: weekdays of the interval less the five closures, less the
+   weekdays with a missing book hour. *)
+let registered_dates =
+  let first = H.days_of_civil 2026 4 3
+  and last = H.days_of_civil 2026 10 31 in
+  let no_books =
+    List.map
+      (fun (m, d) -> H.days_of_civil 2026 m d)
+      [ 7, 8; 7, 13; 7, 14; 7, 15; 7, 16; 7, 17; 8, 24; 9, 4; 9, 17 ]
+  in
+  List.init (last - first + 1) (fun i -> first + i)
+  |> List.filter (fun d ->
+    let w = H.weekday d in
+    w <> 0 && w <> 6 && (not (List.mem d H.nyse_2026_closed)) && not (List.mem d no_books))
+;;
 
 let registered_inventory inv =
   let want field expected got =
@@ -142,6 +184,16 @@ let registered_inventory inv =
     @ want "fast" 50 inv.fast
     @ want "slow" 87 inv.slow
     @ want "weeks" 29 inv.weeks
+    @
+    if inv.dates = registered_dates
+    then []
+    else (
+      let without a b = List.filter (fun d -> not (List.mem d b)) a in
+      [ Session_identity
+          { missing = without registered_dates inv.dates
+          ; extra = without inv.dates registered_dates
+          }
+      ])
   in
   if errs <> []
   then Error (`Inventory errs)

@@ -205,7 +205,8 @@ val rank_key : ?seed:string -> placebo:string -> rep:int -> session:int -> int -
     SHA-256 of [seed|placebo|replication|cluster], mapped to [+1] or [-1]. *)
 val sign : ?seed:string -> placebo:string -> rep:int -> int -> float
 
-(** [(1 + #{b : draw_b >= actual - tol}) / (B + 1)]; [tol] defaults to 0. *)
+(** [(1 + #{b : draw_b >= actual - tol}) / (B + 1)]; [tol] defaults to 0. A NaN draw counts
+    as at least as extreme, and a NaN [actual] gives 1. *)
 val plus_one_p : ?tol:float -> actual:float -> float array -> float
 
 (** {1 Structural placebos (§11.4)} *)
