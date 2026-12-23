@@ -1,0 +1,339 @@
+(* Items 3 and 5: nothing after the freeze reads a log, page or quote file unless the whole
+   pre-target record, its approval and, for quotes, the audit still stand. *)
+
+open Repair_kit
+open Repair_path
+
+let m = Fx.build Fx.default
+let r = Random.State.make [| 2026; 12; 23 |]
+let intact = source_run m
+
+let tree t =
+  List.concat_map
+    (fun d ->
+       List.map (fun f -> d // f, sha (read (d // f))) (Array.to_list (Sys.readdir d)))
+    [ t.freeze; t.normalized; t.events; t.planned; t.pages ]
+  |> List.sort compare
+;;
+
+(* With the files in [change] replaced ([None]: removed), every command stops with exit 3,
+   opens nothing of the provider's and leaves the directories as they were. *)
+let stops ?(commands = commands) t change =
+  let kept = List.map (fun (p, _) -> p, read p) change in
+  let same = List.for_all (fun (p, c) -> c = Some (read p)) change in
+  List.iter
+    (function
+      | p, Some s -> write p s
+      | p, None -> Sys.remove p)
+    change;
+  let faults =
+    List.filter_map
+      (fun (name, run) ->
+         let before = tree t in
+         let code, reads = run t in
+         if code = 3 && reads = [] && tree t = before then None else Some name)
+      commands
+  in
+  List.iter (fun (p, s) -> write p s) kept;
+  if same then failwith "nothing was changed";
+  faults
+;;
+
+let refused ?commands t name change = check name (stops ?commands t change = [])
+
+(* ---- The reported cases ---- *)
+
+let witness_edits t =
+  let report = t.freeze // "report.json" in
+  let set k v =
+    match Yojson.Safe.from_string (read report) with
+    | `Assoc l ->
+      let w =
+        match List.assoc "witness" l with
+        | `Assoc w -> `Assoc (List.map (fun (k', v') -> k', if k' = k then v else v') w)
+        | _ -> assert false
+      in
+      Yojson.Safe.pretty_to_string
+        (`Assoc (List.map (fun (k, v) -> k, if k = "witness" then w else v) l))
+      ^ "\n"
+    | _ -> assert false
+  in
+  refused t "witness.matches set to 0" [ report, Some (set "matches" (`Int 0)) ];
+  List.iter
+    (fun k ->
+       refused t ("witness." ^ k ^ " raised") [ report, Some (set k (`Int 999_999)) ])
+    [ "matches"; "dates"; "buys"; "sells"; "fast"; "slow" ];
+  refused
+    t
+    "a disagreement added"
+    [ report, Some (set "discrepancies" (`Assoc [ "px", `Int 1 ])) ];
+  (* The same edits before sealing: no record is made at all. *)
+  List.iter
+    (fun k ->
+       let out = temp () in
+       let code = seal { intact with report = set k (`Int 0) } ~out in
+       check
+         (Printf.sprintf
+            "witness.%s of 0 is a HOLD in the freeze report and seals nothing"
+            k)
+         (code = 3 && not (Sys.file_exists (out // "pretarget.json"))))
+    [ "matches"; "dates"; "buys"; "slow" ]
+;;
+
+(* ---- Any byte, any file ---- *)
+
+let random_edits t =
+  let files =
+    t.approval
+    :: List.map
+         (( // ) t.freeze)
+         [ "manifest.txt"; "report.json"; "source.json"; "config.json"; "pretarget.json" ]
+  in
+  let bad = ref [] in
+  List.iter
+    (fun p ->
+       let s = read p in
+       for _ = 1 to 6 do
+         let i = Random.State.int r (String.length s) in
+         let b = Bytes.of_string s in
+         let c = Char.chr (32 + Random.State.int r 95) in
+         Bytes.set b i (if c = s.[i] then '~' else c);
+         let edited = Bytes.to_string b in
+         (* The approval's free text may change; that is another approval, and quotes made
+            under the first one no longer pass. *)
+         let commands =
+           if p = t.approval
+           then List.filter (fun (n, _) -> n = "export" || n = "judge") commands
+           else commands
+         in
+         if edited <> s && stops ~commands t [ p, Some edited ] <> []
+         then bad := Printf.sprintf "%s byte %d" (Filename.basename p) i :: !bad
+       done;
+       if stops t [ p, None ] <> [] then bad := (p ^ " missing") :: !bad;
+       if stops t [ p, Some (String.sub s 0 (String.length s / 2)) ] <> []
+       then bad := (p ^ " cut") :: !bad)
+    files;
+  List.iter print_endline !bad;
+  check
+    "every random edit, cut or removal of the six gate files stops all commands"
+    (!bad = [])
+;;
+
+(* ---- Whole freezes ---- *)
+
+let other_freezes t =
+  let all files =
+    List.map
+      (fun (n, s) -> t.freeze // n, Some s)
+      [ "manifest.txt", files.Ibit_pretarget.manifest
+      ; "report.json", files.report
+      ; "source.json", files.source
+      ]
+  in
+  (* A HOLD run made to look whole, with the signed approval left as it is. *)
+  let held = Fx.build { Fx.default with holds = [ "witness_hold", "2026-04-07" ] } in
+  refused t "a whole HOLD run beside the old record" (all (T.files held));
+  let another = Fx.build { Fx.default with keep_r = (fun d -> d mod 5 <> 0) } in
+  refused t "another clean run beside the old record" (all (T.files another));
+  let out = temp () in
+  check
+    "that other run seals by itself"
+    (seal
+       { intact with
+         report = (T.files another).report
+       ; manifest = (T.files another).manifest
+       ; source = (T.files another).source
+       }
+       ~out
+     = 0);
+  refused
+    t
+    "another run's sealed freeze under this approval"
+    (List.filter_map
+       (fun n ->
+          let s = read (out // n) in
+          if s = read (t.freeze // n) then None else Some (t.freeze // n, Some s))
+       [ "manifest.txt"; "report.json"; "source.json"; "config.json"; "pretarget.json" ]);
+  (* Costs chosen again, sealed properly, with the first approval. *)
+  let out = temp () in
+  check
+    "another cost choice seals"
+    (seal intact ~costs:[ "--addition"; "venue=1" ] ~out = 0);
+  refused
+    t
+    "another cost choice under this approval"
+    [ t.freeze // "pretarget.json", Some (read (out // "pretarget.json")) ]
+;;
+
+let approvals t =
+  let id = identity t in
+  let doc change = Some (approval ~change id) in
+  let twice =
+    (* A refusal followed by an approval of the same name. *)
+    let s = approval id in
+    Some ("{\"decision\":\"rejected\"," ^ String.sub s 1 (String.length s - 1))
+  in
+  List.iter
+    (fun (name, v) -> refused t name [ t.approval, v ])
+    [ "no approval", None
+    ; "a rejection", doc [ "decision", Some (`String "rejected") ]
+    ; "a decision given twice", twice
+    ; "rights open", doc [ "rights_resolved", Some (`Bool false) ]
+    ; "rights as text", doc [ "rights_resolved", Some (`String "true") ]
+    ; "no name", doc [ "approved_by", None ]
+    ; "the manifest's digest in place of the identity", Some (approval (Mf.digest m))
+    ; "the identity in capitals", Some (approval (String.uppercase_ascii id))
+    ]
+;;
+
+(* ---- Quotes ---- *)
+
+let quoted = List.filter (fun (n, _) -> n = "export" || n = "judge") commands
+
+let audits t =
+  let report = t.normalized // "report.json"
+  and provenance = t.normalized // "provenance.txt" in
+  refused ~commands:quoted t "no blind audit" [ t.audit, None ];
+  refused ~commands:quoted t "the approval as audit" [ t.audit, Some (read t.approval) ];
+  refused
+    ~commands:quoted
+    t
+    "a failed audit"
+    [ ( t.audit
+      , Some
+          (T.audit
+             ~change:[ "decision", Some (`String "failed") ]
+             ~identity:(identity t)
+             ~report:(read report)
+             ~provenance:(read provenance)
+             ()) )
+    ];
+  refused ~commands:quoted t "no provenance" [ provenance, None ];
+  refused
+    ~commands:quoted
+    t
+    "a provenance touched later"
+    [ provenance, Some (read provenance ^ "\n") ];
+  refused ~commands:quoted t "a report touched later" [ report, Some (read report ^ " ") ]
+;;
+
+(* Quote files of the right shape that are not the exported ones. *)
+let quote_files t =
+  let day = List.nth Fx.sessions 40 in
+  let p = t.events // Ibit_quote_file.file_name day in
+  let refusal name change =
+    let kept = read p in
+    (match change kept with
+     | Some s -> write p s
+     | None -> Sys.remove p);
+    let code, _ = judge t in
+    let refused = field t [ "target"; "sessions_refused" ] in
+    write p kept;
+    check name (code = 3 && refused = `Int 1)
+  in
+  let days = Result.get_ok (Ibit_quote_file.of_bytes (read p)) in
+  let shaped events =
+    String.concat
+      ""
+      (List.map2
+         (fun e event_ns -> Ibit_quote_file.to_line ~event_ns e ^ "\n")
+         events
+         days.event_ns)
+  in
+  check "the exported file is its own canonical form" (shaped days.events = read p);
+  refusal "a hand-made quote file with one other size is refused" (fun _ ->
+    Some
+      (shaped
+         (List.mapi
+            (fun i (e : Ibit_quotes.event) ->
+               match e.kind with
+               | Ibit_quotes.Quote q when i = 3 ->
+                 { e with kind = Quote { q with ask_size = Some 299 } }
+               | _ -> e)
+            days.events)));
+  refusal "a last quote cut off is refused" (fun s ->
+    Some (String.sub s 0 (String.rindex_from s (String.length s - 2) '\n' + 1)));
+  refusal "a missing file is refused" (Fun.const None)
+;;
+
+(* The provider's time says when a quote was made, not when it could be known. *)
+let undated t =
+  let sup = read t.supplement
+  and normalized =
+    read (t.normalized // "report.json"), read (t.normalized // "provenance.txt")
+  and signed = read t.audit in
+  (match Yojson.Safe.from_string sup with
+   | `Assoc l ->
+     write
+       t.supplement
+       (Yojson.Safe.to_string
+          (`Assoc (List.map (fun (k, v) -> k, if k = "availability" then `Null else v) l)))
+   | _ -> assert false);
+  let code, _ = normalize t in
+  let j = Yojson.Safe.from_string (read (t.normalized // "report.json")) in
+  let states =
+    Yojson.Safe.Util.(to_list (member "sessions" j) |> List.map (member "state"))
+  in
+  check
+    "with no documented availability every session is a HOLD"
+    (code = 3 && List.for_all (( = ) (`String "hold")) states && List.length states = 137);
+  let kept = Array.map (fun f -> f, read (t.events // f)) (Sys.readdir t.events) in
+  Array.iter (fun (f, _) -> Sys.remove (t.events // f)) kept;
+  sign t;
+  let _ = export t in
+  check "and even a signature exports no quote" (Sys.readdir t.events = [||]);
+  Array.iter (fun (f, s) -> write (t.events // f) s) kept;
+  let code, reads = judge t in
+  check "or lets the judge open one" (code = 3 && reads = []);
+  write t.supplement sup;
+  write (t.normalized // "report.json") (fst normalized);
+  write (t.normalized // "provenance.txt") (snd normalized);
+  write t.audit signed
+;;
+
+let () =
+  let t = make () in
+  check "the clean run seals" (seal intact ~out:t.freeze = 0);
+  check "without an approval nothing is planned" (plan t = (3, []));
+  write t.approval (approval (identity t));
+  let code, reads = plan t in
+  check "then 137 requests are planned" (code = 0 && reads = []);
+  respond t m ~age_ns:(fun _ _ -> 1_000_000_000);
+  check "saved pages normalize" (fst (normalize t) = 0);
+  check
+    "but export waits for the audit"
+    (export t = (3, []) && Sys.readdir t.events = [||]);
+  check "and so does the judge" (judge t = (3, []));
+  sign t;
+  (* A page changed after the audit: nothing is left behind. *)
+  let page = t.pages // "p60.json" in
+  let kept = read page in
+  let i = String.index kept '3' in
+  write page (String.mapi (fun j c -> if j = i then '4' else c) kept);
+  let code, _ = export t in
+  check
+    "a page edited after the audit exports nothing"
+    (code <> 0 && Sys.readdir t.events = [||]);
+  write page kept;
+  check
+    "the audited pages export"
+    (fst (export t) = 0 && Array.length (Sys.readdir t.events) = 137);
+  let _, reads = judge t in
+  check
+    "the judge reads the 137 files and refuses none"
+    (List.length reads = 137 && field t [ "target"; "sessions_refused" ] = `Int 0);
+  witness_edits t;
+  random_edits t;
+  other_freezes t;
+  approvals t;
+  audits t;
+  quote_files t;
+  undated t;
+  (* The two directories hold files of the same name. *)
+  let sealed = read (t.freeze // "report.json") in
+  let _ = normalize ~out:t.freeze t in
+  check
+    "normalize never replaces the sealed report"
+    (read_opt (t.freeze // "report.json") = Some sealed);
+  finish ()
+;;

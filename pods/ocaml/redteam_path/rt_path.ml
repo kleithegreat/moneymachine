@@ -158,7 +158,7 @@ let studies m seed (w : Mk.world) ns =
        let quotes day =
          let r = Random.State.make [| seed; n; day |] in
          (* The digest is provenance only, and hashing the text is most of a study's time. *)
-         Ok { Ibit_quote_file.events = shake r (quotes_of day); sha256 = "synthetic" }
+         Ok (Ibit_quote_file.of_events ~sha256:"synthetic" (shake r (quotes_of day)))
        in
        let judged reps =
          J.run

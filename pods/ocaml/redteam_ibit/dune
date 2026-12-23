@@ -9,6 +9,8 @@
   ibit_design_fixture
   ibit_freeze_report
   ibit_manifest
+  ibit_pretarget
+  ibit_pretarget_fixture
   yojson))
 
 (test

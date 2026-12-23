@@ -54,10 +54,10 @@ let marks (f : D.frozen) =
   fun day -> List.sort_uniq compare (Option.value ~default:[] (Hashtbl.find_opt tbl day))
 ;;
 
-(* One quote for each mark, [age_ns] old when it is read, unless a later mark's quote is
+(* One quote for each mark (ms), [age_ns mark] old when it is read, unless a later mark's quote is
    nearer: then that one serves both. *)
 let quotes f ~age_ns day =
-  List.map (fun x -> (x * 1_000_000) - age_ns) (marks f day) |> List.sort_uniq compare
+  List.map (fun x -> (x * 1_000_000) - age_ns x) (marks f day) |> List.sort_uniq compare
 ;;
 
 let row t =

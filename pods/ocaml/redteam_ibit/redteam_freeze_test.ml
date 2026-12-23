@@ -3,6 +3,8 @@
    wiki/systems/red-team-w23.md. *)
 
 module F = Ibit_freeze_report
+module P = Ibit_pretarget
+module T = Ibit_pretarget_fixture
 module Fx = Ibit_design_fixture
 module Mf = Ibit_manifest
 module D = Ibit_design
@@ -17,41 +19,29 @@ let check name ok =
     Printf.printf "FAIL %s\n%!" name)
 ;;
 
-let witness =
-  `Assoc
-    [ "matches", `Int 12_000
-    ; "dates", `Int 137
-    ; "buys", `Int 6_000
-    ; "sells", `Int 6_000
-    ; "fast", `Int 5_000
-    ; "slow", `Int 7_000
-    ; "discrepancies", `Assoc []
-    ; "verdict", `String "pass"
-    ]
-;;
-
-let report ?(witness = witness) digest =
-  `Assoc
-    [ "schema", `String "mm-ibit-handoff/1"
-    ; "manifest", `Assoc [ "digest", `String digest ]
-    ; "witness", witness
-    ; "replay", `Assoc [ "validity", `List [] ]
-    ; "admissions", `Assoc [ "buys_in_mask", `Int 274 ]
-    ]
-;;
+let witness_of m = Yojson.Safe.Util.(to_assoc (member "witness" (T.report m)))
 
 let ready ?witness m =
-  match F.make m ~report:(report ?witness (Mf.digest m)) with
+  let report =
+    match T.report m, witness with
+    | `Assoc l, Some w ->
+      `Assoc (List.map (fun (k, v) -> k, if k = "witness" then w else v) l)
+    | r, _ -> r
+  in
+  match F.make m ~report with
   | Ok t -> Some (t.blocking = [])
   | Error _ -> None
 ;;
 
-let clears ?digest m =
-  Result.is_ok
-    (F.clear
-       ~rights_resolved:true
-       ~frozen_digest:(Option.value ~default:(Mf.digest m) digest)
-       m)
+let seal files = P.make files ~additions:[]
+
+let clears m =
+  let files = T.files m in
+  match seal files with
+  | Error _ -> false
+  | Ok t ->
+    Result.is_ok
+      (P.clear files ~record:(P.render t) ~approval:(T.approval (P.identity t)))
 ;;
 
 (* The page a person reads and the gate that lets quotes be requested must agree. *)
@@ -127,7 +117,10 @@ let edit r text =
 let tampering r =
   let m = Fx.build Fx.default in
   let text = Mf.render m in
-  let digest = Mf.digest m in
+  let files = T.files m in
+  let sealed = Result.get_ok (seal files) in
+  let record = P.render sealed
+  and approval = T.approval (P.identity sealed) in
   let changed = ref 0
   and parsed = ref 0
   and cleared = ref 0 in
@@ -140,11 +133,17 @@ let tampering r =
       | Error _ -> ()
       | Ok m' ->
         incr parsed;
-        if clears ~digest m' then incr cleared)
+        (* The manifest alone, then the whole freeze made again around it. *)
+        let alone = P.clear { files with manifest = t } ~record ~approval
+        and again =
+          let files = { (T.files m') with manifest = t } in
+          Result.bind (seal files) (fun s -> P.clear files ~record:(P.render s) ~approval)
+        in
+        if Result.is_ok alone || Result.is_ok again then incr cleared)
   done;
   check
     (Printf.sprintf
-       "%d edits of the frozen text, %d still read, %d cleared under the recorded digest"
+       "%d edits of the frozen text, %d still read, %d cleared under the first approval"
        !changed
        !parsed
        !cleared)
@@ -157,22 +156,21 @@ let () =
   tampering r;
   let m = Fx.build Fx.default in
   check "the fixture is ready and clears" (ready m = Some true && clears m);
-  (match witness with
-   | `Assoc l ->
-     List.iter
-       (fun (k, _) ->
-          let less = `Assoc (List.filter (fun (k', _) -> k' <> k) l) in
-          let ok = ready ~witness:less m in
-          (* The count of disagreements is shown; the verdict is what gates. *)
-          if k <> "discrepancies"
-          then check ("a witness without its " ^ k ^ " is not ready") (ok <> Some true))
-       l);
+  let witness = witness_of m in
+  List.iter
+    (fun (k, _) ->
+       let less = `Assoc (List.remove_assoc k witness) in
+       (* The count of disagreements is shown; the verdict is what gates. *)
+       if k <> "discrepancies"
+       then
+         check
+           ("a witness without its " ^ k ^ " is not ready")
+           (ready ~witness:less m <> Some true))
+    witness;
   let contradictory =
-    match witness with
-    | `Assoc l ->
-      `Assoc
-        (("discrepancies", `Assoc [ "price", `Int 4 ])
-         :: List.remove_assoc "discrepancies" l)
+    `Assoc
+      (("discrepancies", `Assoc [ "price", `Int 4 ])
+       :: List.remove_assoc "discrepancies" witness)
   in
   Printf.printf
     "%s freeze report: a witness that counts disagreements and still says pass is ready\n"
