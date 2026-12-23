@@ -46,6 +46,8 @@ let () =
        write p (G.text shape h))
     hours;
   write (root / "sessions.txt") "2026-06-15\n";
+  write (root / "other_sessions.txt") "2026-06-16\n";
+  write (root / "reuse.txt") "BTC\t1\t2\n";
   write (root / "documented.txt") "7\t2026-06-15T14:00:00.000Z\n"
 ;;
 
@@ -242,7 +244,10 @@ let test_mixed () =
     ; "--rev", "1123456789abcdef0123456789abcdef01234567"
     ; "--target", ".#other"
     ; "--documented", root / "documented.txt"
+    ; "--sessions", root / "other_sessions.txt"
+    ; "--reuse", root / "reuse.txt"
     ; "--spill", "41"
+    ; "--fan-in", "4"
     ; "--witness", "memory"
     ; "--leading-legs", "exclude"
     ; "--pool-step-ms", "5000"

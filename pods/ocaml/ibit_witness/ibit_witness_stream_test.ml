@@ -188,6 +188,13 @@ let test_global () =
   check
     "a copy filed 100 days later is still a repeat"
     (same && count "repeat_across_lines" s = 2);
+  (* Known at the same instant as the original: the first in source order is kept. *)
+  let twin pos (l : W.leg) = { l with source = { l.source with line = 8; pos } } in
+  let original = List.hd clean in
+  let s, same = planted (clean @ [ twin 5 original; twin 6 original ]) in
+  check
+    "of copies known at one instant the first in source order is kept"
+    (same && count "repeat_within_line" s = 2 && count "repeat_across_lines" s = 0);
   let split = [ List.hd clean; late (List.nth clean 1) ] in
   let s, same = planted split in
   check

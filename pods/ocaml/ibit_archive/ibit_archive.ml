@@ -156,7 +156,7 @@ let pax_records ~where s =
         | None -> bad ()
       in
       match int_of_string_opt (String.sub s pos (sp - pos)) with
-      | Some len when len > sp - pos + 1 && pos + len <= n && s.[pos + len - 1] = '\n' ->
+      | Some len when len > sp - pos + 1 && len <= n - pos && s.[pos + len - 1] = '\n' ->
         let body = String.sub s (sp + 1) (pos + len - sp - 2) in
         (match String.index_opt body '=' with
          | Some e ->
@@ -229,6 +229,11 @@ let entries s =
       | 'K' -> go next ~long ~pax acc
       | 'x' ->
         let r = pax_records ~where (meta ()) in
+        (* Other readers take the last of repeated records, so either choice here could hide
+           the name or the length that they see. *)
+        let repeated key = List.length (List.filter (fun (k, _) -> k = key) r) > 1 in
+        if repeated "path" || repeated "size"
+        then refuse where (S.Corrupt "repeated pax path or size");
         if List.exists (fun (k, _) -> String.starts_with ~prefix:"GNU.sparse" k) r
         then refuse where (S.Unsafe "sparse member");
         go next ~long ~pax:r acc

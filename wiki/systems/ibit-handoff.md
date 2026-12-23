@@ -99,7 +99,7 @@ These details are **not settled** by anything in the repository. The reader hand
 5. **Frame checksums.** If the objects carry none, a flipped bit can decode to different text. Only `--sums` catches that.
 6. **Legacy LZ4 frames** are refused.
 
-A tar is refused as a whole, before any object is read, for: an unsafe name (absolute, `..`, unprintable), any date from 2026-11-01 on, two objects for one hour, a bad header, or a missing end. A truncated or corrupt object stops the run with exit 1; it is never a short hour.
+A tar is refused as a whole, before any object is read, for: an unsafe name (absolute, `..`, unprintable), any date from 2026-11-01 on, two objects for one hour, a bad header, or a missing end. A truncated or corrupt object stops the run with exit 1; it is never read as a short hour. One case can't be seen: an object that was already cut exactly between two frames before it was put in the tar. Compare `frames` in `source.json` with its neighbours.
 
 ### The archive's first file
 
@@ -202,7 +202,7 @@ Measured on synthetic archives on a four-core cloud machine. The real archive ha
 |---|---|---:|---:|
 | 212 days, 2.1 million BTC legs, 137 sessions | tree, in-memory witness, before this change | 3,287 MiB | 152 s |
 | The same | tree, bounded, checkpoints, killed two thirds through the reading and resumed | 507 MiB | 205 s in all |
-| 4 days at the archive's average density (1.06 GB of lines a day) | split tar, bounded, checkpoints | 1,539 MiB | about 6 min |
+| 4 days at the archive's average density (1.06 GB of lines a day) | split tar, bounded, checkpoints | 1,539 MiB | 7 min |
 
 The first two gave the same `report.json` and `manifest.txt`, and the resumed run the same three files as an uninterrupted one. At average density expect roughly 40 seconds to read a day and 30 seconds to match a session, so three to four hours for the full archive on such a machine. That is an extrapolation. So is the busiest day: it has [1.21 million BTC trades](../../audit/context/2026-12-15-hl-ibit-bip-feasibility.md), about 3.5 times the median, which suggests about 5 GiB and is why the command above caps the run at 8 GiB.
 
@@ -223,7 +223,7 @@ A checkpoint belongs to one run. It is bound to the executable's hash, `--rev`, 
 
 To recover an interrupted run:
 
-1. **Check that it has stopped.** `--work` is locked while a run uses it, and a second run is refused.
+1. **Check that it has stopped.** `--work` is locked while a run uses it, and a second run is refused. Do not start one to find out: without `--resume` it clears `--out` before it reaches the lock.
 2. **Repeat the same command with `--resume`.** Same checkout, same build, same inputs, same flags. It prints where it continues. The outputs are the same bytes as those of an uninterrupted run.
 3. **If it is refused as another run's,** either restore the value it names or accept starting over with `--restart`, which deletes that checkpoint and its spill files and nothing else. Never edit or copy a checkpoint between runs.
 4. **If it is refused as damaged,** use `--restart`. A run killed before its first save also needs `--restart`.
