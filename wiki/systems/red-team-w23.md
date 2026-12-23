@@ -2,7 +2,7 @@
 
 An independent attack on the three programs' code: can the machinery report something when there is nothing to find? Everything runs on synthetic worlds. No result here says anything about a real market.
 
-Two branches hold the tests. `duet/w23-redteam-work` attacks the code on main. `duet/w23-redteam-heads` merges the owners' Wave 23 branches and attacks what they added.
+Two branches hold the tests. `duet/w23-redteam-work` attacks the code on main. `duet/w23-redteam-heads` merges the owners' Wave 23 branches and attacks what they added, in `redteam_f3`, `redteam_witness` and `redteam_13f_heads_test`.
 
 | Folder | Attacks |
 |---|---|
@@ -19,12 +19,12 @@ As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail
 |---|---|---|---|
 | Medium | A CUSIP to issuer mapping had no known time, so a merger learned later created an earlier 13F decision. | 13F | Fixed at 0a54fdea, retested |
 | Medium | A CUSIP listed under two issuers was settled by list order. | 13F | Fixed at 0a54fdea, retested |
-| Medium | `filing_date_then_accession` on the known-at clock takes the prior report by filing date alone, so a report received after the decision sets its direction. | 13F | Open at 0a54fdea |
+| Medium | `filing_date_then_accession` on the known-at clock takes the prior report by filing date alone, so a report received after the decision sets its direction. | 13F | Open at 4c7073e2 |
 | Medium | An F3 leg did not say when its returns were known. A late return measured through the 15:59 exit was certified as executable, and legs were right 85% of the time instead of 50%. | F3 | Fixed at 06e5fbdc, retested |
 | Medium | In the IBIT handoff, two fill blocks received in the same millisecond are ordered by file line, not event time. The last line becomes the price, which moves the B0 grid. | Source, Verdict | Fixed at 9ac38b9b, retested |
 | Medium | The rehearsal's policy comparison averages only blocks where both strategies traded. The parent specification (section 6.6A) gives an abstention zero. Found by reading; no test yet. | Verdict | Read as fixed: the new `ibit_judge` counts every cell. The 14-case rehearsal keeps the old average |
-| Low | `F3_select.executable_disagreement` stays true when the certificate is unresolved, for example for untimed returns. | F3 | Open at 06e5fbdc |
-| Low | The F3 participation limit reads a dollar ADV that nothing compares with the checked roster. | F3 | Open at 06e5fbdc |
+| Low | `F3_select.executable_disagreement` stays true when the certificate is unresolved, for example for untimed returns. | F3 | Fixed at 95ca3a43, retested |
+| Low | The F3 participation limit reads a dollar ADV that nothing compares with the checked roster. | F3 | Fixed at 95ca3a43, retested |
 | Low | `Ibit_infer.plus_one_p` counts a NaN draw as beaten, so all-NaN draws give the smallest p-value. Only a diagnostic can reach it today. | Verdict | Fix under way |
 
 ## Calibration of the IBIT tests
@@ -106,7 +106,7 @@ Noise alone rarely passes the three-point gate in both windows. With 1,150 indep
 
 ## F3 selectors
 
-On 400 random sessions, the naive and structural books differ in 18 when both always trade. With `flat_unless_robust` they differ in 362, because abstaining counts as a different position. none of the differences is robust in either case.
+On 400 random sessions, the naive and structural books differ in 18 when both always trade. With `flat_unless_robust` they differed in 362, because abstaining counted as a different position. None of the differences is robust in either case. Since 95ca3a43 the selector counts disagreement that comes only from abstaining apart.
 
 ## Performance
 
