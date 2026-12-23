@@ -552,6 +552,13 @@ let rec tree p =
     |> List.sort compare
     |> List.concat_map (fun f -> tree (p / f))
   | S_LNK -> [ p, "-> " ^ Unix.readlink p ]
+  | _
+    when List.exists
+           (fun d -> String.starts_with ~prefix:d p)
+           [ pages; events; log; supplement ] ->
+    (* Too many bytes to hash for every case. *)
+    let s = Unix.lstat p in
+    [ p, Printf.sprintf "%d %d %.6f" s.st_ino s.st_size s.st_mtime ]
   | _ -> [ p, S.sha256 (read p) ]
 ;;
 
@@ -577,7 +584,17 @@ let test_other_files () =
       ~read:counted
       (Array.of_list
          (("ibit_judge" :: frozen)
-          @ [ "--normalized"; out; "--audit"; audit; "--quotes"; events; "--out"; path ]))
+          @ [ "--normalized"
+            ; out
+            ; "--audit"
+            ; audit
+            ; "--quotes"
+            ; events
+            ; "--out"
+            ; path
+            ; "--reps"
+            ; "99"
+            ]))
   in
   let normalize_to dir = sip ("normalize" :: with_arg "--out" dir inputs) in
   let plan_to dir = sip (("plan" :: frozen) @ [ "--out"; dir ]) in
@@ -682,15 +699,165 @@ let test_other_files () =
     let second = run () in
     check
       (name ^ " replaces its own output and keeps files beside it")
-      (first = 0
-       && second = 0
+      (first <> 2
+       && second = first
        && List.for_all (fun p -> read p = mine) strangers
        && List.length (tree other) = 2 * List.length files)
   in
   replaces "plan" [ "sessions.txt"; "requests.jsonl" ] (plan_to other);
   replaces "normalize" [ "report.json"; "provenance.txt" ] (normalize_to other);
   replaces "a freeze report" [ "freeze.json"; "freeze.md" ] (explain other);
-  replaces "a verdict" [ "judge.json" ] (judge_to (other / "judge.json"))
+  replaces "a verdict" [ "judge.json" ] (judge_to (other / "judge.json"));
+  (* Only a whole, unedited output is this tool's own: a marker anywhere in a file, its
+     first line included, says nothing about the rest. *)
+  let edits text =
+    let n = String.length text in
+    [ "one with a note after it", text ^ "notes: keep\n"
+    ; "one with a note before it", "notes: keep\n" ^ text
+    ; "one with a comment", "/* keep */" ^ text
+    ; "half of one", String.sub text 0 (Int.div n 2)
+    ; "one without its last byte", String.sub text 0 (n - 1)
+    ; "one given twice", text ^ text
+    ; "one with other line ends", String.concat "\r\n" (String.split_on_char '\n' text)
+    ; ( "one with a byte changed"
+      , String.mapi
+          (fun i c -> if i = Int.div n 3 then if c = 'x' then 'y' else 'x' else c)
+          text )
+    ; "an empty file", ""
+    ]
+  in
+  let marked schema =
+    [ "its schema and notes", Printf.sprintf {q|{"schema":"%s","notes":"keep"}|q} schema
+    ; "its schema named second", Printf.sprintf {q|{"schema":"x","schema":"%s"}|q} schema
+    ; "its schema named first", Printf.sprintf {q|{"schema":"%s","schema":"x"}|q} schema
+    ; "its schema inside", Printf.sprintf {q|{"schema":"x","input_schema":"%s"}|q} schema
+    ]
+  in
+  let look_alikes what file run others =
+    empty_dir other;
+    let code = run () in
+    let own = read (other / file) in
+    let kept =
+      List.filter
+        (fun (name, text) ->
+           empty_dir other;
+           write (other / file) text;
+           let before = tree root in
+           let code, reads = with_reads run in
+           let ok = code = 2 && target_reads reads = [] && tree root = before in
+           if not ok then Printf.printf "     %s over %s: exit %d\n" what name code;
+           ok)
+        (edits own @ others)
+    in
+    check
+      (Printf.sprintf "%s keeps every look-alike of its %s" what file)
+      (code <> 2 && List.length kept = List.length (edits own @ others))
+  in
+  let note first = [ "its first line and notes", first ^ "\nnotes: keep\n" ] in
+  look_alikes
+    "normalize"
+    "report.json"
+    (normalize_to other)
+    (marked "mm-ibit-sip-report/1");
+  look_alikes
+    "normalize"
+    "provenance.txt"
+    (normalize_to other)
+    (note S.normalizer_version);
+  look_alikes
+    "a verdict"
+    "judge.json"
+    (judge_to (other / "judge.json"))
+    (marked "mm-ibit-judge/1");
+  look_alikes "a freeze report" "freeze.json" (explain other) (marked "mm-ibit-freeze/1");
+  look_alikes "a freeze report" "freeze.md" (explain other) (note "# H-1 source freeze");
+  look_alikes "plan" "sessions.txt" (plan_to other) [ "a list of dates", "2026-04-06\n" ];
+  look_alikes "plan" "requests.jsonl" (plan_to other) [];
+  (* Any sealed freeze, not only the one in use, and however its record looks. *)
+  let record = other / P.record_name in
+  List.iter
+    (fun (state, make) ->
+       List.iter
+         (fun (name, run) ->
+            with_other make (Printf.sprintf "%s beside %s" name state) run)
+         [ "normalize", normalize_to other
+         ; "plan", plan_to other
+         ; "export", export_to other
+         ; "a verdict", judge_to (other / "judge.json")
+         ; "a freeze report", explain other
+         ])
+    [ ("another freeze's record", fun () -> write record (read (freeze / P.record_name)))
+    ; ("a malformed record", fun () -> write record "{")
+    ; ("a record that is a broken link", fun () -> Unix.symlink (root / "nowhere") record)
+    ; ("a record that is a directory", fun () -> Sys.mkdir record 0o700)
+    ];
+  (* A freeze that lost its record is still evidence. *)
+  let damaged () =
+    List.iter
+      (fun f -> if f <> P.record_name then write (other / f) (read (freeze / f)))
+      (Array.to_list (Sys.readdir freeze))
+  in
+  List.iter
+    (fun (name, run) ->
+       with_other damaged (name ^ " into a freeze without its record") run)
+    [ "normalize", normalize_to other
+    ; "plan", plan_to other
+    ; "export", export_to other
+    ; "a verdict", judge_to (other / "judge.json")
+    ; "a freeze report", explain other
+    ];
+  check
+    "the handoff knows a freeze by the same names"
+    (List.sort compare Ibit_handoff_fs.markers = List.sort compare Ibit_outputs.markers);
+  (* A file that arrives while a command runs is no more its own than one found at the
+     start. *)
+  let late name ~on ~arrives run =
+    empty_dir other;
+    let came = ref false in
+    let hooked path =
+      if (not !came) && String.starts_with ~prefix:on path
+      then (
+        came := true;
+        write (other / arrives) mine);
+      read path
+    in
+    let code = run hooked in
+    check
+      ("kept, and the run fails: a file that arrives during " ^ name)
+      (!came
+       && code = 1
+       && Sys.readdir other = [| arrives |]
+       && read (other / arrives) = mine)
+  in
+  let sip_with args hooked =
+    Ibit_sip_cli.run ~read:hooked (Array.of_list ("ibit_sip" :: args))
+  in
+  let judge_with hooked =
+    Ibit_judge_cli.run
+      ~read:hooked
+      (Array.of_list
+         (("ibit_judge" :: frozen)
+          @ [ "--normalized"
+            ; out
+            ; "--audit"
+            ; audit
+            ; "--quotes"
+            ; events
+            ; "--out"
+            ; other / "judge.json"
+            ; "--reps"
+            ; "99"
+            ]))
+  in
+  let into = sip_with ("normalize" :: with_arg "--out" other inputs) in
+  late "normalize" ~on:pages ~arrives:"report.json" into;
+  late "normalize, sealing its directory" ~on:pages ~arrives:P.record_name into;
+  late
+    "export"
+    ~on:pages
+    ~arrives:day
+    (sip_with (("export" :: inputs) @ [ "--audit"; audit; "--events"; other ]));
+  late "judging" ~on:events ~arrives:"judge.json" judge_with
 ;;
 
 (* ---- Costs ---- *)

@@ -523,12 +523,42 @@ let test_fs () =
        "files on disk give the in-memory report"
        (Yojson.Safe.to_string o.report = Yojson.Safe.to_string mem.report);
      let out = Filename.temp_dir "ibit_handoff_out" "" in
-     Out_channel.with_open_bin (Filename.concat out "report.json") (fun oc ->
-       Out_channel.output_string oc "stale");
-     Fs.clear ~dir:out;
+     let report = Filename.concat out "report.json" in
+     Out_channel.with_open_bin report (fun oc -> Out_channel.output_string oc "stale");
      check
-       "clear removes an earlier report"
-       (not (Sys.file_exists (Filename.concat out "report.json")));
+       "clear keeps a file that is not a report"
+       (match Fs.clear ~dir:out with
+        | () -> false
+        | exception Sys_error _ -> Fs.read_file report = "stale");
+     Sys.remove report;
+     Fs.write ~dir:out o ~skipped:s.skipped;
+     check "a run's own outputs may be replaced" (Fs.refusals ~dir:out = []);
+     Fs.clear ~dir:out;
+     check "clear removes an earlier run's outputs" (Sys.readdir out = [||]);
+     (* A run whose manifest could not be made writes none, and its files say so. *)
+     let without = function
+       | `Assoc l ->
+         `Assoc
+           (List.map
+              (function
+                | "manifest", _ -> "manifest", `Null
+                | "stage", _ -> "stage", `String "hold"
+                | f -> f)
+              l)
+       | j -> j
+     in
+     Fs.write
+       ~dir:out
+       { o with
+         manifest = None
+       ; report = without o.report
+       ; provenance = without o.provenance
+       }
+       ~skipped:s.skipped;
+     check
+       "so may those of a run without a manifest"
+       (Array.length (Sys.readdir out) = 2 && Fs.refusals ~dir:out = []);
+     Fs.clear ~dir:out;
      Fs.write ~dir:out o ~skipped:s.skipped;
      check "report written" (Sys.file_exists (Filename.concat out "report.json"));
      check "manifest written" (Sys.file_exists (Filename.concat out "manifest.txt"));

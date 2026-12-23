@@ -278,7 +278,7 @@ let additions c = c.t.extra
 
 (* ---- Files ---- *)
 
-let record_name = "pretarget.json"
+let record_name = Ibit_outputs.seal
 let sources = [ "manifest.txt"; "report.json"; "source.json"; "config.json" ]
 let file_names = sources @ [ record_name ]
 

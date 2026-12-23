@@ -24,6 +24,13 @@ type form =
   | Tree of Fs.scan
   | Archive of Ibit_archive.t
 
+(* --out holds nothing but what an earlier run of this tool left there. *)
+let check_replaceable out =
+  match Fs.refusals ~dir:out with
+  | [] -> ()
+  | l -> fail 2 (String.concat "\n" l)
+;;
+
 (* Nothing is written or deleted until every directory has been checked: no two of them
    may be one place under two names, nothing of ours may land among the inputs, and no
    output may replace a file this tool did not write. *)
@@ -62,15 +69,10 @@ let check_places ~out ~work ~root ~inputs =
             then fail 2 (Printf.sprintf "%s would replace the input %s" o input))
          Fs.outputs)
     inputs;
-  match Fs.occupied ~dir:out with
-  | [] -> ()
-  | l ->
-    fail
-      2
-      (Printf.sprintf
-         "%s holds files that are not this tool's: %s"
-         out
-         (String.concat ", " l))
+  (match if work = "" then [] else Fs.sealed ~dir:work with
+   | [] -> ()
+   | l -> fail 2 (Fs.sealed_text ~dir:work l));
+  check_replaceable out
 ;;
 
 let command ~on_event argv =
@@ -266,6 +268,9 @@ let command ~on_event argv =
     try Ck.release own with
     | Sys_error _ | Unix.Unix_error _ -> ())
   @@ fun () ->
+  (* Again, now that --out is locked: reading the inputs can take hours, and nothing may
+     touch the checkpoint if the answer has changed. *)
+  check_replaceable !out;
   let refused_work r = fail 2 (!work ^ ": " ^ Ck.refusal_name r) in
   let checkpoint =
     if !work = ""
@@ -313,7 +318,8 @@ let command ~on_event argv =
      prerr_endline ("ibit_handoff: resuming, " ^ Hd.progress_note p));
   (* Every refusal is behind us. *)
   Ck.remove_leftovers own;
-  Fs.clear ~dir:!out;
+  (try Fs.clear ~dir:!out with
+   | Sys_error e -> fail 1 e);
   let save =
     Option.map
       (fun (c, _) p ->
@@ -349,7 +355,10 @@ let command ~on_event argv =
     stopped ("spill file: " ^ e)
   | Ok o ->
     (* Recovery state goes only once the outputs would survive a power loss. *)
-    Fs.write ~volumes ~on_event ~stage:(Ck.temporary own) ~dir:!out o ~skipped;
+    (try Fs.write ~volumes ~on_event ~stage:(Ck.temporary own) ~dir:!out o ~skipped with
+     | Sys_error e -> stopped e
+     | Unix.Unix_error (e, f, p) ->
+       stopped (Printf.sprintf "%s %s: %s" f p (Unix.error_message e)));
     Option.iter (fun (c, _) -> Ck.finish c) checkpoint;
     (match o.stage with
      | Hd.Ready_for_target_join ->

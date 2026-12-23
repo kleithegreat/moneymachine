@@ -88,7 +88,7 @@ Locked, crossed, non-firm, undersized and stale quotes are not holds. They reach
 
 ## Outputs
 
-`report.json` (`mm-ibit-sip-report/1`) gives each session's holds, counts and times, and the open questions. `provenance.txt` (`mm-ibit-sip-target/2`) binds the pre-target identity and its approval, the code, license tag, configuration, documents, requests, every attempt with its raw hash, and the hash of the quote file each ready session would be exported to. Neither contains a price or size, so both can be read in the blind audit of Gate 1B.
+`report.json` (`mm-ibit-sip-report/1`) gives each session's holds, counts and times, and the open questions. `provenance.txt` (`mm-ibit-sip-target/3`) binds the pre-target identity and its approval, the code, license tag, configuration, documents, requests, every attempt with its raw hash, and the hash of the quote file each ready session would be exported to. Neither contains a price or size, so both can be read in the blind audit of Gate 1B.
 
 [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) has no place for quotes, which is how it proves that the target join changed nothing upstream. It is unchanged. This record is separate, comes after it, and names its digest.
 

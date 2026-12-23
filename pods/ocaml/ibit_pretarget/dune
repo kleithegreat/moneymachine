@@ -15,6 +15,7 @@
   ibit_design
   ibit_freeze_report
   ibit_judge
+  ibit_outputs
   ibit_verdict
   ibit_sip))
 
@@ -65,6 +66,7 @@
   ibit_pretarget
   ibit_pretarget_fixture
   ibit_freeze_cli
+  ibit_handoff_fs
   ibit_outputs
   ibit_sip
   ibit_sip_cli
@@ -75,4 +77,4 @@
 (library
  (name ibit_outputs)
  (modules ibit_outputs)
- (libraries unix yojson))
+ (libraries digestif unix yojson))

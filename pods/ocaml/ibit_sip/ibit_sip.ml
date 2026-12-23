@@ -2014,7 +2014,16 @@ type provenance =
   ; supplement_sha256 : string option
   }
 
-let normalizer_version = "mm-ibit-sip-target/2"
+let normalizer_version = "mm-ibit-sip-target/3"
+let provenance_seal text = "section output\t1\nsha256\t" ^ sha256 text ^ "\n"
+let seal_provenance text = text ^ provenance_seal text
+
+let own_provenance text =
+  let n = String.length text - String.length (provenance_seal "") in
+  String.starts_with ~prefix:(normalizer_version ^ "\n") text
+  && n >= 0
+  && seal_provenance (String.sub text 0 n) = text
+;;
 
 let escape s =
   if String.exists (fun c -> c = '%' || c = '\t' || c = '\n' || c = '\r') s
@@ -2186,7 +2195,7 @@ let render_provenance p plan sup run =
                  ])
               s.holds)
          run.sessions);
-    Ok (Buffer.contents b))
+    Ok (seal_provenance (Buffer.contents b)))
 ;;
 
 type recorded =
@@ -2225,7 +2234,7 @@ let read_provenance text =
        | _ -> bad "a line outside its section")
   in
   match String.split_on_char '\n' text with
-  | v :: rest when v = normalizer_version ->
+  | v :: rest when v = normalizer_version && own_provenance text ->
     (try
        let all = sections [] rest in
        let section n =
@@ -2258,5 +2267,5 @@ let read_provenance text =
          }
      with
      | Bad e -> Error e)
-  | _ -> Error ("not " ^ normalizer_version)
+  | _ -> Error ("not a whole, unedited " ^ normalizer_version)
 ;;

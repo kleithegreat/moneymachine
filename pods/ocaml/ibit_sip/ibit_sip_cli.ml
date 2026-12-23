@@ -69,6 +69,13 @@ let may_write ~freeze ~dir names =
   | l -> fail 2 (String.concat "\n" l)
 ;;
 
+(* The run is over by now, so a file that arrived meanwhile makes it a failed one. *)
+let publish ~freeze ~dir files =
+  match O.publish ~freeze:(Some freeze) ~dir files with
+  | Ok () -> ()
+  | Error l -> fail 1 (String.concat "\n" l)
+;;
+
 (* Ahead of any target data in every command: nothing else is read unless the freeze still stands. *)
 let load ~read freeze approval =
   match P.load ~read ~dir:freeze ~approval with
@@ -106,12 +113,14 @@ let plan ~read argv =
   (* Neither format names its writer, and a list of dates may be the operator's own: only
      the same bytes are taken for an earlier plan. *)
   let files =
-    [ "sessions.txt", String.concat "" (List.map date rs)
-    ; "requests.jsonl", String.concat "" (List.map line rs)
-    ]
+    List.map
+      (fun (n, s) -> n, String.equal s, s)
+      [ "sessions.txt", String.concat "" (List.map date rs)
+      ; "requests.jsonl", String.concat "" (List.map line rs)
+      ]
   in
-  may_write ~freeze:!freeze ~dir:!out (List.map (fun (n, s) -> n, String.equal s) files);
-  (try List.iter (fun (n, s) -> O.write (Filename.concat !out n) s) files with
+  may_write ~freeze:!freeze ~dir:!out (List.map (fun (n, own, _) -> n, own) files);
+  (try publish ~freeze:!freeze ~dir:!out files with
    | Sys_error e -> fail 1 e);
   Printf.printf "%d requests\n" (List.length rs)
 ;;
@@ -322,17 +331,12 @@ let replay i ~on_session =
 ;;
 
 let normalize ~read argv =
-  let provenance_line text =
-    List.hd (String.split_on_char '\n' text) = S.normalizer_version
-  in
-  let rest, _, _, _ =
+  let own_report = O.own_json "mm-ibit-sip-report/1" in
+  let rest, _, _, freeze =
     inputs
       ~read
       ~more:[]
-      ~outputs:
-        [ "report.json", O.schema "mm-ibit-sip-report/1"
-        ; "provenance.txt", provenance_line
-        ]
+      ~outputs:[ "report.json", own_report; "provenance.txt", S.own_provenance ]
       argv
   in
   let i = rest () in
@@ -343,17 +347,20 @@ let normalize ~read argv =
     List.iter (fun p -> if Sys.file_exists p then Sys.remove p) [ report; provenance ];
     let run, text = replay i ~on_session:ignore in
     let ready = S.ready run in
-    O.write provenance text;
-    O.write
-      report
-      (json
-         (`Assoc
-             [ "schema", `String "mm-ibit-sip-report/1"
-             ; "state", `String (if ready then "ready" else "hold")
-             ; "provenance_sha256", `String (S.sha256 text)
-             ; "sessions", `List (List.map summary_json run.sessions)
-             ; "questions", `List (List.map question_json S.unresolved)
-             ]));
+    publish
+      ~freeze
+      ~dir:i.out
+      [ "provenance.txt", S.own_provenance, text
+      ; ( "report.json"
+        , own_report
+        , O.json
+            [ "schema", `String "mm-ibit-sip-report/1"
+            ; "state", `String (if ready then "ready" else "hold")
+            ; "provenance_sha256", `String (S.sha256 text)
+            ; "sessions", `List (List.map summary_json run.sessions)
+            ; "questions", `List (List.map question_json S.unresolved)
+            ] )
+      ];
     List.iter
       (fun (s : S.summary) ->
          List.iter
@@ -430,9 +437,11 @@ let export ~read argv =
     then
       hold [ "the pages, log, supplement or code are not those the audit was signed for" ];
     let parts = !written in
+    publish ~freeze ~dir:!events [];
     List.iter
       (fun p ->
          let name = Filename.chop_suffix p ".part" in
+         if O.taken name then fail 1 ("already there: " ^ name);
          Sys.rename p name;
          written := name :: List.filter (( <> ) p) !written)
       parts

@@ -1,10 +1,30 @@
 type owned = string -> bool
 
-let schema name text =
+let sha256 s = Digestif.SHA256.(to_hex (digest_string s))
+let hash_field = "output_sha256"
+let render l = Yojson.Safe.pretty_to_string (`Assoc l) ^ "\n"
+let json l = render (l @ [ hash_field, `String (sha256 (render l)) ])
+
+(* Rendering the fields again finds what parsing would forgive: comments, spacing and
+   anything after the object. *)
+let own_json schema text =
   match Yojson.Safe.from_string text with
-  | `Assoc l -> List.assoc_opt "schema" l = Some (`String name)
+  | `Assoc l ->
+    let fields = List.filter (fun (k, _) -> k <> hash_field) l in
+    List.assoc_opt "schema" fields = Some (`String schema) && json fields = text
   | _ | (exception _) -> false
 ;;
+
+let comment h = Printf.sprintf "\n<!-- SHA-256 of the text above: %s -->\n" h
+let markdown text = text ^ comment (sha256 text)
+
+let own_markdown text =
+  let n = String.length text - String.length (comment (sha256 "")) in
+  n >= 0 && markdown (String.sub text 0 n) = text
+;;
+
+let seal = "pretarget.json"
+let markers = [ seal; "freeze.json"; "freeze.md" ]
 
 let sys f x =
   try f x with
@@ -25,9 +45,14 @@ let same a b =
   | exception Unix.Unix_error _ -> false
 ;;
 
-let refusals ~freeze ~dir names =
-  if Option.fold ~none:false ~some:(same dir) freeze
-  then [ dir ^ " is the sealed freeze, which no command writes to" ]
+let refusals ?(markers = markers) ~freeze ~dir names =
+  let there n =
+    match taken (Filename.concat dir n) with
+    | b -> b
+    | exception Sys_error _ -> true
+  in
+  if List.exists there markers || Option.fold ~none:false ~some:(same dir) freeze
+  then [ dir ^ " is a freeze, which no later step writes to" ]
   else
     List.filter_map
       (fun (name, owned) ->
@@ -54,6 +79,16 @@ let write path text =
   | exception e ->
     if Sys.file_exists tmp then Sys.remove tmp;
     raise e
+;;
+
+let publish ?markers ~freeze ~dir files =
+  match
+    refusals ?markers ~freeze ~dir (List.map (fun (n, owned, _) -> n, owned) files)
+  with
+  | [] ->
+    List.iter (fun (n, _, text) -> write (Filename.concat dir n) text) files;
+    Ok ()
+  | l -> Error l
 ;;
 
 let create path text =

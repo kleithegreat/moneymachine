@@ -151,58 +151,148 @@ let sync_dir dir =
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
 ;;
 
-(* Each output with the text its first bytes must hold. *)
-let schemas =
-  [ "report.json", "\"mm-ibit-handoff/1\""
-  ; "manifest.txt", "mm-ibit-manifest/1\n"
-  ; "source.json", "\"mm-ibit-source/1\""
+(* What only the freeze step writes ([Ibit_freeze_cli], which depends on this library). It
+   writes the record last, so the other two still tell a freeze that has lost it. *)
+let markers = [ "pretarget.json"; "freeze.json"; "freeze.md" ]
+let outputs = [ "report.json"; "manifest.txt"; "source.json" ]
+
+(* Anything under this name, a dangling link included. A name that cannot be looked up
+   counts as taken. *)
+let taken p =
+  match Unix.lstat p with
+  | _ -> true
+  | exception Unix.Unix_error (ENOENT, _, _) -> false
+  | exception Unix.Unix_error _ -> true
+;;
+
+(* The freeze markers in [dir]. A marker counts whatever it is, even empty, broken, a link
+   or a directory: a damaged freeze is still evidence. *)
+let sealed ~dir = List.filter (fun n -> taken (Filename.concat dir n)) markers
+
+let sealed_text ~dir l =
+  Printf.sprintf "%s holds %s: a freeze is never written to" dir (String.concat ", " l)
+;;
+
+(* The top-level fields of each JSON output, in order. The tests hold every run's own
+   outputs to this list. *)
+let report_fields =
+  [ "schema"
+  ; "complete"
+  ; "stage"
+  ; "holds"
+  ; "options"
+  ; "files"
+  ; "inventory"
+  ; "witness_rejected_lines"
+  ; "witness"
+  ; "replay"
+  ; "admissions"
+  ; "slow_quality"
+  ; "shadow"
+  ; "matching"
+  ; "policies"
+  ; "support"
+  ; "manifest"
+  ; "skipped"
   ]
 ;;
 
-let outputs = List.map fst schemas
+let source_fields = [ "schema"; "manifest"; "witness"; "hours"; "volumes" ]
 
-let contains s sub =
-  let n = String.length sub in
-  let rec at i = i + n <= String.length s && (String.sub s i n = sub || at (i + 1)) in
-  at 0
+(* The manifest digest that an earlier output [name] with this text belongs to ([None]: a
+   run without a manifest), or [Error] when the text is not exactly what this tool writes.
+   The whole text decides: a mention of a schema, a second [schema] field, a missing or
+   added field, or another program's spacing makes it someone else's. *)
+let run_of name text =
+  let digest = function
+    | `Null -> Ok None
+    | `String d -> Ok (Some d)
+    | _ -> Error ()
+  in
+  let fields schema names =
+    match Yojson.Safe.from_string text with
+    | `Assoc l as j
+      when List.map fst l = names
+           && List.assoc "schema" l = `String schema
+           && Yojson.Safe.pretty_to_string j ^ "\n" = text -> Ok (fun k -> List.assoc k l)
+    | _ -> Error ()
+  in
+  match name with
+  | "manifest.txt" ->
+    (match Ibit_manifest.parse text with
+     | Ok m when Ibit_manifest.render m = text -> Ok (Some (Ibit_manifest.digest m))
+     | _ -> Error ())
+  | "report.json" ->
+    Result.bind (fields "mm-ibit-handoff/1" report_fields) (fun f ->
+      match f "complete", f "stage", f "holds", f "skipped", f "manifest" with
+      | ( `Bool true
+        , `String ("ready_for_target_join" | "hold")
+        , `List _
+        , `List _
+        , `Assoc [ ("digest", (`String _ as d)); ("sections", `Assoc _) ] ) -> digest d
+      | `Bool true, `String "hold", `List _, `List _, `Null -> Ok None
+      | _ -> Error ())
+  | "source.json" ->
+    Result.bind (fields "mm-ibit-source/1" source_fields) (fun f ->
+      match f "witness", f "hours", f "volumes" with
+      | (`Null | `Assoc _), `List _, `List _ -> digest (f "manifest")
+      | _ -> Error ())
+  | _ -> Error ()
 ;;
 
-let head p n =
-  In_channel.with_open_bin p (fun ic ->
-    let b = Bytes.create n in
-    let rec go k =
-      if k = n
-      then k
-      else (
-        match In_channel.input ic b k (n - k) with
-        | 0 -> k
-        | m -> go (k + m))
+(* Why the outputs may not be replaced in [dir], empty when they may: the directory is a
+   freeze, by whatever path; or an output name is taken by a link, by anything but
+   a regular file, or by a file that is not wholly this tool's; or the files are of
+   different runs, which no run or interruption leaves. Any part of one run's set is
+   accepted: that is what an interrupted publication or cleanup leaves. *)
+let refusals ~dir =
+  match sealed ~dir with
+  | _ :: _ as l -> [ sealed_text ~dir l ]
+  | [] ->
+    let found =
+      List.filter_map
+        (fun n ->
+           let p = Filename.concat dir n in
+           match Unix.lstat p with
+           | exception Unix.Unix_error (ENOENT, _, _) -> None
+           | { st_kind = S_REG; _ } ->
+             Some
+               ( n
+               , match run_of n (read_file p) with
+                 | r -> r
+                 | exception _ -> Error () )
+           | _ | (exception Unix.Unix_error _) -> Some (n, Error ()))
+        outputs
     in
-    Bytes.sub_string b 0 (go 0))
-;;
-
-(* Output names in [dir] that something else occupies: a link, a directory, a file of
-   another kind. Those are never replaced. *)
-let occupied ~dir =
-  List.filter
-    (fun (n, mark) ->
-       let p = Filename.concat dir n in
-       match Unix.lstat p with
-       | exception Unix.Unix_error (ENOENT, _, _) -> false
-       | { st_kind = S_REG; _ } -> not (contains (head p 200) mark)
-       | _ -> true)
-    schemas
-  |> List.map fst
+    (match List.filter (fun (_, r) -> Result.is_error r) found with
+     | _ :: _ as l ->
+       [ Printf.sprintf
+           "%s holds files that are not this tool's: %s"
+           dir
+           (String.concat ", " (List.map fst l))
+       ]
+     | [] ->
+       (match List.sort_uniq compare (List.map snd found) with
+        | [] | [ _ ] -> []
+        | _ ->
+          [ Printf.sprintf
+              "%s holds files of different runs: %s"
+              dir
+              (String.concat ", " (List.map fst found))
+          ]))
 ;;
 
 (* Remove an earlier run's outputs before a new one starts: a run that then stops leaves
-   no report that could be mistaken for its own. Call it only on a directory whose
-   {!occupied} is empty. *)
+   no report that could be mistaken for its own. Raises [Sys_error] and removes nothing
+   if {!refusals} has any. *)
 let clear ~dir =
+  (match refusals ~dir with
+   | [] -> ()
+   | l -> raise (Sys_error (String.concat "; " l)));
   List.iter
     (fun n ->
        let p = Filename.concat dir n in
-       if Sys.file_exists p then Sys.remove p)
+       if taken p then Sys.remove p)
     outputs;
   sync_dir dir
 ;;
@@ -228,7 +318,10 @@ let with_field k v = function
 (* Outputs are written and synced under temporary names ([stage], on the same file
    system), then renamed, then their directory is synced: a file's own fsync does not make
    its new name durable. The report goes last and after the others are durable, so a
-   report on disk always has them beside it. On return everything survives a power loss. *)
+   report on disk always has them beside it. On return everything survives a power loss.
+
+   {!clear} left the names free, so one that is taken now is someone else's: [Sys_error],
+   and it is kept. *)
 let write
       ?(volumes = [])
       ?(on_event = ignore)
@@ -241,7 +334,18 @@ let write
     Option.value stage ~default:(fun name -> Filename.concat dir (name ^ ".tmp"))
   in
   let put (name, contents) = write_synced (stage name) contents in
-  let publish (name, _) = Sys.rename (stage name) (Filename.concat dir name) in
+  let vacant names =
+    match List.filter (fun n -> taken (Filename.concat dir n)) (markers @ names) with
+    | [] -> ()
+    | l ->
+      raise
+        (Sys_error
+           (Printf.sprintf "%s: appeared during the run: %s" dir (String.concat ", " l)))
+  in
+  let publish (name, _) =
+    vacant [ name ];
+    Sys.rename (stage name) (Filename.concat dir name)
+  in
   let report =
     match o.report with
     | `Assoc l ->
@@ -282,6 +386,7 @@ let write
   on_event "outputs write";
   List.iter put (others @ [ report ]);
   on_event "outputs rename";
+  vacant outputs;
   List.iter publish others;
   sync_dir dir;
   on_event "others synced";
