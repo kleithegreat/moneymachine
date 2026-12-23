@@ -510,6 +510,115 @@ let test_loader () =
      && refused (fun () -> dated "a1\t\t2025-01-01T00:00:00Z\n"))
 ;;
 
+(* The walk between the four desktop conventions passes through steps of its own. Only the steps that finish a
+   named convention answer for that convention's recorded counts. *)
+let test_named_steps () =
+  let data = D.load (extract (small 7)) ~periods:[ summer; spring ] in
+  let r =
+    V.reconcile
+      ~isolate:false
+      (V.prepare data ~period:summer ~prior:spring ~issuers:V.Security ~families:None)
+      (List.map
+         (fun n -> n, Option.get (V.profile n))
+         [ "desktop_all"
+         ; "desktop_com"
+         ; "desktop_continuing"
+         ; "desktop_both"
+         ; "point_in_time"
+         ])
+  in
+  let compared =
+    List.filter_map
+      (fun (c : V.comparison) ->
+         if String.starts_with ~prefix:"desktop" c.figure.r_label
+         then Some (c.at_step, c.figure.r_label)
+         else None)
+      r.comparisons
+  in
+  expect
+    "named: the desktop's four figures are compared at steps 0, 1, 3 and 4, once each"
+    (compared
+     = [ 0, "desktop_all"; 1, "desktop_com"; 3, "desktop_continuing"; 4, "desktop_both" ]
+    );
+  let names = List.map (fun (s : V.step) -> s.names) r.steps in
+  expect
+    "named: each step carries the convention it completes, and a step on the way none"
+    (List.filteri (fun i _ -> i < 5) names
+     = [ [ "desktop_all" ]
+       ; [ "desktop_com" ]
+       ; []
+       ; [ "desktop_continuing" ]
+       ; [ "desktop_both" ]
+       ]
+     && List.nth names (List.length names - 1) = [ "point_in_time" ]
+     && List.length (List.concat names) = 5);
+  let md = V.to_markdown r in
+  expect
+    "named: the summary's rows say so"
+    (contains md "| 0 | desktop_all | start |"
+     && contains md "| 1 | desktop_com | share_class ="
+     && contains md "| 2 | - | share_class ="
+     && contains md "| 3 | desktop_continuing | entries_exits ="
+     && contains md "| 4 | desktop_both | share_class =");
+  let all = Option.get (V.profile "desktop_all") in
+  let r =
+    V.reconcile
+      ~isolate:false
+      (V.prepare data ~period:summer ~prior:spring ~issuers:V.Security ~families:None)
+      [ "desktop_all", all; "again", all ]
+  in
+  expect
+    "named: a second name for one convention shares its step"
+    (List.map (fun (s : V.step) -> s.names) r.steps = [ [ "desktop_all"; "again" ] ])
+;;
+
+(* June against December skips a quarter: every change would be a two-quarter change. *)
+let test_adjacent_quarters () =
+  let dir = extract (small 5) in
+  let data = D.load dir ~periods:[ summer; spring; "2024-12-31" ] in
+  let refused period prior =
+    match V.prepare data ~period ~prior ~issuers:V.Security ~families:None with
+    | _ -> false
+    | exception D.Refused _ -> true
+  in
+  expect
+    "adjacent: only the quarter just before can be the prior one"
+    (refused summer "2024-12-31"
+     && refused summer summer
+     && refused spring summer
+     && not (refused summer spring || refused spring "2024-12-31"));
+  let out = tmp_dir () in
+  let run prior =
+    Sys.command
+      (Filename.quote_command
+         ~stdout:"/dev/null"
+         ~stderr:(Filename.concat out "err")
+         "./mm13freconcile.exe"
+         [ "--data"
+         ; dir
+         ; "--period"
+         ; summer
+         ; "--prior"
+         ; prior
+         ; "--walk"
+         ; "desktop_all"
+         ; "--issuers"
+         ; "cusip"
+         ; "--no-isolate"
+         ; "--out"
+         ; Filename.concat out "r.json"
+         ; "--summary"
+         ; Filename.concat out "r.md"
+         ])
+  in
+  expect
+    "adjacent: the command refuses 2025-06-30 against 2024-12-31 and writes nothing"
+    (run "2024-12-31" = 2
+     && contains (read_file (Filename.concat out "err")) "2025-03-31"
+     && (not (Sys.file_exists (Filename.concat out "r.json")))
+     && run spring = 0)
+;;
+
 let test_cli () =
   let dir = extract (small 5) in
   let out = tmp_dir () in
@@ -567,6 +676,8 @@ let () =
   test_accounting ();
   test_split_suspects ();
   test_loader ();
+  test_named_steps ();
+  test_adjacent_quarters ();
   test_cli ();
   finish ()
 ;;

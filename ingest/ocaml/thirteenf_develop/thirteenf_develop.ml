@@ -181,6 +181,7 @@ type prepared =
   }
 
 let prepare data ~period ~prior ~issuers ~families =
+  D.require_adjacent ~period ~prior;
   let current_filings = D.filings data period
   and prior_filings = D.filings data prior in
   let before = List.fold_left (fun m (cik, l) -> SM.add cik l m) SM.empty prior_filings in
@@ -411,6 +412,7 @@ let change (a : R.step) (b : R.step) =
 
 type step =
   { result : R.step
+  ; names : string list
   ; change : change option
   ; managers_in : int
   ; managers_out : int
@@ -621,14 +623,19 @@ let reconcile ?(isolate = true) ?(progress = ignore) (p : prepared) walk =
   let conventions =
     match walk with
     | [] -> invalid_arg "Thirteenf_develop.reconcile: empty walk"
-    | (_, first) :: rest ->
+    | (name, first) :: rest ->
+      (* Reversed: a convention and the names it completes. One equal to the last adds a name, not a step. *)
       let _, l =
         List.fold_left
-          (fun (at, acc) (_, next) -> next, acc @ List.tl (R.path at next))
-          (first, [ first ])
+          (fun (at, acc) (name, next) ->
+             let on_the_way = List.map (fun c -> c, []) (List.tl (R.path at next)) in
+             match List.rev_append on_the_way acc with
+             | (c, names) :: l -> next, (c, names @ [ name ]) :: l
+             | [] -> assert false)
+          (first, [ first, [ name ] ])
           rest
       in
-      l
+      List.rev l
   in
   let changed a b =
     List.find_map
@@ -637,13 +644,14 @@ let reconcile ?(isolate = true) ?(progress = ignore) (p : prepared) walk =
   in
   let _, steps =
     List.fold_left
-      (fun (prev, acc) c ->
+      (fun (prev, acc) (c, names) ->
          let result = run c in
          let who = SS.of_list result.R.screened in
          let step =
            match prev with
            | None ->
              { result
+             ; names
              ; change = None
              ; managers_in = 0
              ; managers_out = 0
@@ -651,6 +659,7 @@ let reconcile ?(isolate = true) ?(progress = ignore) (p : prepared) walk =
              }
            | Some (c0, (s0 : R.step), who0) ->
              { result = { result with changed = changed c0 c }
+             ; names
              ; change = Some (change s0 result)
              ; managers_in = SS.cardinal (SS.diff who who0)
              ; managers_out = SS.cardinal (SS.diff who0 who)
@@ -662,8 +671,8 @@ let reconcile ?(isolate = true) ?(progress = ignore) (p : prepared) walk =
       conventions
   in
   let steps = List.rev steps in
-  let first = List.hd conventions
-  and last = List.nth conventions (List.length conventions - 1) in
+  let first = fst (List.hd conventions)
+  and last = fst (List.nth conventions (List.length conventions - 1)) in
   let isolated =
     if not isolate
     then []
@@ -710,7 +719,8 @@ let reconcile ?(isolate = true) ?(progress = ignore) (p : prepared) walk =
                  if
                    Some f.r_window = window
                    && (f.r_label = run3_label
-                       || Option.map R.codes (profile f.r_label) = Some (R.codes c))
+                       || (s.names <> []
+                           && Option.map R.codes (profile f.r_label) = Some (R.codes c)))
                  then Some (compare_with i f s.result)
                  else None)
               recorded)
@@ -750,7 +760,7 @@ let accessions_json a =
 let to_json t =
   let period, prior = t.window in
   `Assoc
-    [ "schema", `String "thirteenf_develop/1"
+    [ "schema", `String "thirteenf_develop/2"
     ; "period", `String period
     ; "prior", `String prior
     ; "issuer_mapping", `String t.mapping
@@ -785,7 +795,8 @@ let to_json t =
           (List.map
              (fun s ->
                 `Assoc
-                  [ "step", R.step_to_json s.result
+                  [ "conventions", strings s.names
+                  ; "step", R.step_to_json s.result
                   ; "managers_in", `Int s.managers_in
                   ; "managers_out", `Int s.managers_out
                   ; "raw_ties_on_decided", `Int s.ties
@@ -884,9 +895,9 @@ let to_markdown t =
     t.rows.r_zero
     t.rows.r_kept;
   pr
-    "| Step | Changed | Managers | In | Out | Events | Gained | Lost | Moved | Flipped | \
-     Decided | Adjusted correct | Raw correct | Raw ties |\n";
-  pr "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+    "| Step | Convention | Changed | Managers | In | Out | Events | Gained | Lost | \
+     Moved | Flipped | Decided | Adjusted correct | Raw correct | Raw ties |\n";
+  pr "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
   List.iteri
     (fun i s ->
        let r = s.result in
@@ -899,8 +910,11 @@ let to_markdown t =
          | Some c -> string_of_int (List.length (f c))
        in
        pr
-         "| %d | %s | %d | %d | %d | %d | %s | %s | %s | %s | %d | %d | %d | %d |\n"
+         "| %d | %s | %s | %d | %d | %d | %d | %s | %s | %s | %s | %d | %d | %d | %d |\n"
          i
+         (match s.names with
+          | [] -> "-"
+          | l -> String.concat ", " l)
          (match r.changed with
           | None -> "start"
           | Some (k, _, v) ->
@@ -918,6 +932,10 @@ let to_markdown t =
          (sum (fun x -> x.b.correct))
          s.ties)
     t.steps;
+  pr
+    "\n\
+     A row without a convention is a step on the way to the next one and is no \
+     convention of its own.\n";
   if t.isolated <> []
   then (
     pr "\nEach change alone (events / decided):\n\n";

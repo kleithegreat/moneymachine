@@ -31,6 +31,24 @@ let sha256 path =
     go H.empty)
 ;;
 
+let previous_quarter p =
+  match Scanf.sscanf_opt p "%4d-%2d-%2d%!" (fun y m d -> y, m, d) with
+  | Some (y, 3, 31) -> Printf.sprintf "%04d-12-31" (y - 1)
+  | Some (y, 6, 30) -> Printf.sprintf "%04d-03-31" y
+  | Some (y, 9, 30) -> Printf.sprintf "%04d-06-30" y
+  | Some (y, 12, 31) -> Printf.sprintf "%04d-09-30" y
+  | _ -> raise (Refused (p ^ " is not a quarter end"))
+;;
+
+let require_adjacent ~period ~prior =
+  let expected = previous_quarter period in
+  if prior <> expected
+  then
+    raise
+      (Refused
+         (Printf.sprintf "the prior period of %s is %s, not %s" period expected prior))
+;;
+
 let load dir ~periods =
   let refuse fmt = Printf.ksprintf (fun m -> raise (Refused m)) fmt in
   List.iter

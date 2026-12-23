@@ -65,7 +65,8 @@ type prepared =
   ; prior_filings : (string * Thirteenf_data.filing list) list
   }
 
-(** [prepare data ~period ~prior ~issuers ~families]: one window. [families] is a graph for conventions with
+(** [prepare data ~period ~prior ~issuers ~families]: one window. Raises {!Thirteenf_data.Refused} unless [prior] is
+    the quarter just before [period]. [families] is a graph for conventions with
     [Supplied_families]. *)
 val prepare
   :  Thirteenf_data.t
@@ -119,6 +120,9 @@ type change =
 (** Manager-level counterpart: filers that enter or leave the screen. *)
 type step =
   { result : Thirteenf_reconcile.step
+  ; names : string list
+    (** the walk's conventions that this step completes, in walk order. Empty for a step on the way to one, which
+        is no named convention even when its choices equal some profile's *)
   ; change : change option (** against the previous step; [None] for the first *)
   ; managers_in : int
   ; managers_out : int
@@ -167,7 +171,7 @@ type t =
   ; isolated : isolated list
   ; suspects : split_suspect list
   ; comparisons : comparison list
-    (** the desktop's figures against the step of its own profile, and Run 3's against every step *)
+    (** the desktop's figures against the steps named for its own profile, and Run 3's against every step *)
   }
 
 (** [reconcile prepared walk]: [walk] names conventions in order; the path between consecutive ones changes one
