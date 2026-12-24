@@ -318,7 +318,7 @@ let command ~on_event argv =
      prerr_endline ("ibit_handoff: resuming, " ^ Hd.progress_note p));
   (* Every refusal is behind us. *)
   Ck.remove_leftovers own;
-  (try Fs.clear ~dir:!out with
+  (try Fs.clear ~on_event ~dir:!out () with
    | Sys_error e -> fail 1 e);
   let save =
     Option.map

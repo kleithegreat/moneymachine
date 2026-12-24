@@ -174,8 +174,13 @@ let test_kill name input want stride =
     | Exit _ -> false
     | Killed ->
       incr steps;
-      let clean = List.for_all (fun (_, s) -> s = None) (outputs out) in
-      let ordered = clean || outputs out = want in
+      (* Inside publication: source.json, then manifest.txt, then report.json. *)
+      let ordered =
+        let there f = List.assoc f (outputs out) <> None in
+        List.for_all (fun (f, s) -> s = None || s = List.assoc f want) (outputs out)
+        && ((not (there "manifest.txt")) || there "source.json")
+        && ((not (there "report.json")) || there "manifest.txt")
+      in
       (* Kill the resumed run too, a few steps in, then resume again. *)
       let again = run ~kill_at:(1 + (n mod 11)) (args @ [ "--resume" ]) in
       if again = Killed then incr twice;
@@ -599,10 +604,13 @@ let test_publication () =
           || e = "checkpoint finish"
           || on = [ false; false; false ]
           || on = [ true; false; true ]
-          || on = [ true; false; false ]
+          || on = [ false; false; true ]
           || on = [ true; true; true ])
        l
-     && index (fun (e, on) -> e = "others synced" && on = [ true; false; true ]) >= 0)
+     && index (fun (e, on) -> e = "others synced" && on = [ true; false; true ]) >= 0);
+  check
+    "source.json is durable before manifest.txt appears"
+    (index (fun (e, on) -> e = "source synced" && on = [ false; false; true ]) >= 0)
 ;;
 
 (* ---- What counts as this tool's own output ---- *)
@@ -811,6 +819,43 @@ let test_edited () =
     edits
 ;;
 
+(* A valid manifest says nothing about who left it here. Only a JSON output beside it that
+   names its digest does. *)
+let test_lone_manifest () =
+  let manifest = genuine "manifest.txt" in
+  let relicensed =
+    (* Every input row's license, so that the rows still agree. *)
+    String.split_on_char '\n' manifest
+    |> List.map (fun row ->
+      String.split_on_char '\t' row
+      |> List.map (fun cell -> if cell = "synthetic" then "local-use" else cell)
+      |> String.concat "\t")
+    |> String.concat "\n"
+  in
+  assert (relicensed <> manifest);
+  check
+    "the edited manifest is itself a valid one"
+    (match Ibit_manifest.parse relicensed with
+     | Ok m -> Ibit_manifest.render m = relicensed
+     | Error _ -> false);
+  let other = temp () in
+  assert (run (tree @ replace "--rev" (String.make 40 'c') (common other)) = Exit 3);
+  every_mode "a valid edited manifest.txt alone" (filled [ "manifest.txt", relicensed ]);
+  every_mode
+    "another run's manifest.txt alone"
+    (filled [ "manifest.txt", read (other / "manifest.txt") ]);
+  every_mode "this run's own manifest.txt alone" (filled [ "manifest.txt", manifest ]);
+  every_mode
+    "a manifest.txt beside an unrelated file"
+    (filled [ "manifest.txt", manifest; "notes.txt", "keep\n" ]);
+  List.iter
+    (fun f ->
+       every_mode
+         ("a valid edited manifest.txt beside " ^ f)
+         (filled [ "manifest.txt", relicensed; f, genuine f ]))
+    [ "source.json"; "report.json" ]
+;;
+
 (* A sealed freeze holds true copies of this tool's outputs, so only its marker tells. *)
 let test_sealed () =
   let sealed mark =
@@ -886,9 +931,11 @@ let test_recovery () =
       (fun l ->
          let out = filled (List.map (fun f -> f, genuine f) l) in
          not (run (tree @ common out) = Exit 3 && outputs out = tree_out))
-      (subsets files)
+      (List.filter (( <> ) [ "manifest.txt" ]) (subsets files))
   in
-  check "a new run replaces any part of an earlier run's outputs" (bad = []);
+  check
+    "a new run replaces any part of an earlier run's outputs but a lone manifest"
+    (bad = []);
   List.iter
     (fun label ->
        let killed () =
@@ -909,11 +956,38 @@ let test_recovery () =
        ends "a plain run" (fun out _ -> run (tree @ common out) = Exit 3))
     [ "outputs write"
     ; "outputs rename"
+    ; "source synced"
     ; "others synced"
     ; "report renamed"
     ; "outputs synced"
     ; "checkpoint finish"
-    ]
+    ];
+  (* The next run's cleanup of a whole set, killed at each step. *)
+  List.iter
+    (fun label ->
+       let killed () =
+         let out = filled (List.map (fun f -> f, genuine f) files) in
+         let args = tree @ common out @ small_work (temp ()) in
+         out, args, run_until label args
+       in
+       List.iter
+         (fun (name, again) ->
+            let out, args, ended = killed () in
+            let alone =
+              Sys.readdir out |> Array.to_list |> List.mem "manifest.txt"
+              && not (Sys.file_exists (out / "source.json"))
+            in
+            check
+              (Printf.sprintf "cleanup killed at %S, then %s: the same bytes" label name)
+              (ended = Killed
+               && (not alone)
+               && run (again out args) = Exit 3
+               && outputs out = tree_out))
+         [ ("--resume", fun _ args -> args @ [ "--resume" ])
+         ; ("--restart", fun _ args -> args @ [ "--restart" ])
+         ; ("a plain run", fun out _ -> tree @ common out)
+         ])
+    [ "report removed"; "manifest removed"; "cleanup synced"; "source removed" ]
 ;;
 
 (* A run lasts hours: what appears in --out meanwhile is not overwritten at its end. *)
@@ -1045,6 +1119,7 @@ let () =
   test_publication ();
   test_ownership ();
   test_edited ();
+  test_lone_manifest ();
   test_sealed ();
   test_recovery ();
   test_late_stranger ();
