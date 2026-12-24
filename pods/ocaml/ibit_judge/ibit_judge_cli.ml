@@ -19,10 +19,10 @@ let fail code msg =
 
 let own = Ibit_outputs.own_json "mm-ibit-judge/1"
 
-let write ~freeze path fields =
+let write ~freeze ~held path fields =
   let dir = Filename.dirname path
-  and file = Filename.basename path, own, Ibit_outputs.json fields in
-  match Ibit_outputs.publish ~freeze:(Some freeze) ~dir [ file ] with
+  and file = Filename.basename path, Ibit_outputs.json fields in
+  match Ibit_outputs.publish ~freeze:(Some freeze) ~dir held [ file ] with
   | Ok () -> ()
   | Error l -> fail 1 (String.concat "\n" l)
   | exception Sys_error e -> fail 1 e
@@ -36,10 +36,11 @@ let show (l : V.finding list) =
 ;;
 
 (* Stopped before any quote file: the freeze, the approval or the signature does not hold. *)
-let refused ~freeze ~out l =
+let refused ~freeze ~held ~out l =
   let jstr s = `String s in
   write
     ~freeze
+    ~held
     out
     [ "schema", jstr "mm-ibit-judge/1"
     ; "verdict", jstr "HOLD"
@@ -101,15 +102,17 @@ let command ~read argv =
     ; "--out", out
     ];
   if Option.fold ~none:false ~some:(fun n -> n < 1) !reps then fail 2 "--reps below 1";
-  (match
-     Ibit_outputs.refusals
-       ~freeze:(Some !freeze)
-       ~dir:(Filename.dirname !out)
-       [ Filename.basename !out, own ]
-   with
-   | [] -> ()
-   | l -> fail 2 (String.concat "\n" l));
-  let refused l = refused ~freeze:!freeze ~out:!out l in
+  let held =
+    match
+      Ibit_outputs.survey
+        ~freeze:(Some !freeze)
+        ~dir:(Filename.dirname !out)
+        [ Filename.basename !out, own ]
+    with
+    | Ok held -> held
+    | Error l -> fail 2 (String.concat "\n" l)
+  in
+  let refused l = refused ~freeze:!freeze ~held ~out:!out l in
   let cleared =
     match P.load ~read ~dir:!freeze ~approval:!approval with
     | Ok c -> c
@@ -151,6 +154,7 @@ let command ~read argv =
   in
   write
     ~freeze:!freeze
+    ~held
     !out
     (Yojson.Safe.Util.to_assoc r.report @ List.map (fun (k, v) -> k, `String v) identity);
   print_endline (V.verdict_name r.decision.verdict);

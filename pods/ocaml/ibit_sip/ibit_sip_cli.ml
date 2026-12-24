@@ -64,14 +64,14 @@ let directory (name, d) =
 
 (* Before anything is written or removed. *)
 let may_write ~freeze ~dir names =
-  match O.refusals ~freeze:(Some freeze) ~dir names with
-  | [] -> ()
-  | l -> fail 2 (String.concat "\n" l)
+  match O.survey ~freeze:(Some freeze) ~dir names with
+  | Ok held -> held
+  | Error l -> fail 2 (String.concat "\n" l)
 ;;
 
-(* The run is over by now, so a file that arrived meanwhile makes it a failed one. *)
-let publish ~freeze ~dir files =
-  match O.publish ~freeze:(Some freeze) ~dir files with
+(* The inputs have been read by now, so a file that arrived meanwhile makes the run a failed
+   one. *)
+let in_time = function
   | Ok () -> ()
   | Error l -> fail 1 (String.concat "\n" l)
 ;;
@@ -113,14 +113,14 @@ let plan ~read argv =
   (* Neither format names its writer, and a list of dates may be the operator's own: only
      the same bytes are taken for an earlier plan. *)
   let files =
-    List.map
-      (fun (n, s) -> n, String.equal s, s)
-      [ "sessions.txt", String.concat "" (List.map date rs)
-      ; "requests.jsonl", String.concat "" (List.map line rs)
-      ]
+    [ "sessions.txt", String.concat "" (List.map date rs)
+    ; "requests.jsonl", String.concat "" (List.map line rs)
+    ]
   in
-  may_write ~freeze:!freeze ~dir:!out (List.map (fun (n, own, _) -> n, own) files);
-  (try publish ~freeze:!freeze ~dir:!out files with
+  let held =
+    may_write ~freeze:!freeze ~dir:!out (List.map (fun (n, s) -> n, String.equal s) files)
+  in
+  (try in_time (O.publish ~freeze:(Some !freeze) ~dir:!out held files) with
    | Sys_error e -> fail 1 e);
   Printf.printf "%d requests\n" (List.length rs)
 ;;
@@ -278,7 +278,7 @@ let inputs ~read ~more ~outputs argv =
      @ List.map (fun (k, r, _) -> k, r) more);
   directory ("--out", !out);
   directory ("--pages", !pages);
-  may_write ~freeze:!freeze ~dir:!out outputs;
+  let held = may_write ~freeze:!freeze ~dir:!out outputs in
   let cleared = load ~read !freeze !approval in
   let approved = P.approval cleared in
   let rest () =
@@ -315,7 +315,7 @@ let inputs ~read ~more ~outputs argv =
     ; out = !out
     }
   in
-  rest, cleared, !out, !freeze
+  rest, cleared, !out, !freeze, held
 ;;
 
 let report_path out = Filename.concat out "report.json"
@@ -331,28 +331,27 @@ let replay i ~on_session =
 ;;
 
 let normalize ~read argv =
-  let own_report = O.own_json "mm-ibit-sip-report/1" in
-  let rest, _, _, freeze =
+  let rest, _, _, freeze, held =
     inputs
       ~read
       ~more:[]
-      ~outputs:[ "report.json", own_report; "provenance.txt", S.own_provenance ]
+      ~outputs:
+        [ "report.json", O.own_json "mm-ibit-sip-report/1"
+        ; "provenance.txt", S.own_provenance
+        ]
       argv
   in
   let i = rest () in
-  let report = report_path i.out
-  and provenance = provenance_path i.out in
+  let freeze = Some freeze
+  and dir = i.out in
   try
     (* No earlier result may survive a run that does not finish. *)
-    List.iter (fun p -> if Sys.file_exists p then Sys.remove p) [ report; provenance ];
+    in_time (O.clear ~freeze ~dir held [ "report.json"; "provenance.txt" ]);
     let run, text = replay i ~on_session:ignore in
     let ready = S.ready run in
-    publish
-      ~freeze
-      ~dir:i.out
-      [ "provenance.txt", S.own_provenance, text
+    let files =
+      [ "provenance.txt", text
       ; ( "report.json"
-        , own_report
         , O.json
             [ "schema", `String "mm-ibit-sip-report/1"
             ; "state", `String (if ready then "ready" else "hold")
@@ -360,7 +359,9 @@ let normalize ~read argv =
             ; "sessions", `List (List.map summary_json run.sessions)
             ; "questions", `List (List.map question_json S.unresolved)
             ] )
-      ];
+      ]
+    in
+    in_time (O.publish ~freeze ~dir O.nothing files);
     List.iter
       (fun (s : S.summary) ->
          List.iter
@@ -384,7 +385,7 @@ let normalize ~read argv =
 let export ~read argv =
   let audit = ref ""
   and events = ref "" in
-  let rest, cleared, dir, freeze =
+  let rest, cleared, dir, freeze, _ =
     inputs
       ~read
       ~more:
@@ -395,7 +396,7 @@ let export ~read argv =
       argv
   in
   directory ("--events", !events);
-  may_write ~freeze ~dir:!events [];
+  let held = may_write ~freeze ~dir:!events [] in
   let signed =
     let get p =
       match read p with
@@ -422,13 +423,13 @@ let export ~read argv =
        (S.requests (P.plan cleared)));
   let i = rest () in
   let written = ref [] in
-  let drop () = List.iter (fun p -> if Sys.file_exists p then Sys.remove p) !written in
+  let drop () = List.iter (fun (p, sha) -> O.remove_written p sha) !written in
   let on_session (s : S.session) =
     Option.iter
       (fun bytes ->
          let p = final s.request ^ ".part" in
          O.create p bytes;
-         written := p :: !written)
+         written := (p, S.sha256 bytes) :: !written)
       (S.export s)
   in
   match
@@ -437,13 +438,13 @@ let export ~read argv =
     then
       hold [ "the pages, log, supplement or code are not those the audit was signed for" ];
     let parts = !written in
-    publish ~freeze ~dir:!events [];
+    in_time (O.publish ~freeze:(Some freeze) ~dir:!events held []);
     List.iter
-      (fun p ->
+      (fun (p, sha) ->
          let name = Filename.chop_suffix p ".part" in
          if O.taken name then fail 1 ("already there: " ^ name);
          Sys.rename p name;
-         written := name :: List.filter (( <> ) p) !written)
+         written := (name, sha) :: List.remove_assoc p !written)
       parts
   with
   | () -> Printf.printf "%d sessions exported\n" (List.length !written)

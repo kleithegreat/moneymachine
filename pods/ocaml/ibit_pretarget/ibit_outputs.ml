@@ -45,25 +45,66 @@ let same a b =
   | exception Unix.Unix_error _ -> false
 ;;
 
-let refusals ?(markers = markers) ~freeze ~dir names =
+type held = (string * string) list
+
+let nothing = []
+
+let survey ?(markers = markers) ~freeze ~dir names =
   let there n =
     match taken (Filename.concat dir n) with
     | b -> b
     | exception Sys_error _ -> true
   in
   if List.exists there markers || Option.fold ~none:false ~some:(same dir) freeze
-  then [ dir ^ " is a freeze, which no later step writes to" ]
-  else
-    List.filter_map
-      (fun (name, owned) ->
-         let p = Filename.concat dir name in
-         match lstat p with
-         | None -> None
-         | Some { st_kind = S_REG; _ }
-           when owned (In_channel.with_open_bin p In_channel.input_all) -> None
-         | Some _ | (exception (Unix.Unix_error _ | Sys_error _)) ->
-           Some (p ^ " is there and is not this command's own output"))
-      names
+  then Error [ dir ^ " is a freeze, which no later step writes to" ]
+  else (
+    let found =
+      List.filter_map
+        (fun (name, owned) ->
+           let p = Filename.concat dir name in
+           let theirs =
+             Some (Error (p ^ " is there and is not this command's to replace"))
+           in
+           match lstat p with
+           | None -> None
+           | Some { st_kind = S_REG; _ } ->
+             (match In_channel.with_open_bin p In_channel.input_all with
+              | text when owned text -> Some (Ok (name, sha256 text))
+              | _ | (exception Sys_error _) -> theirs)
+           | Some _ | (exception Unix.Unix_error _) -> theirs)
+        names
+    in
+    match
+      List.partition_map
+        (function
+          | Ok h -> Left h
+          | Error e -> Right e)
+        found
+    with
+    | held, [] -> Ok held
+    | _, l -> Error l)
+;;
+
+(* Being this command's own is not enough by now: only the very bytes the first look found
+   may go. *)
+let still held name text = List.assoc_opt name held = Some (sha256 text)
+
+let recheck ?markers ~freeze ~dir held names =
+  survey ?markers ~freeze ~dir (List.map (fun n -> n, still held n) names)
+;;
+
+let clear ~freeze ~dir held names =
+  Result.map
+    (List.iter (fun (n, _) -> Sys.remove (Filename.concat dir n)))
+    (recheck ~freeze ~dir held names)
+;;
+
+let remove_written path sha =
+  match sys lstat path with
+  | Some { st_kind = S_REG; _ }
+    when sha256 (In_channel.with_open_bin path In_channel.input_all) = sha ->
+    Sys.remove path
+  | _ -> ()
 ;;
 
 let write path text =
@@ -81,14 +122,10 @@ let write path text =
     raise e
 ;;
 
-let publish ?markers ~freeze ~dir files =
-  match
-    refusals ?markers ~freeze ~dir (List.map (fun (n, owned, _) -> n, owned) files)
-  with
-  | [] ->
-    List.iter (fun (n, _, text) -> write (Filename.concat dir n) text) files;
-    Ok ()
-  | l -> Error l
+let publish ?markers ~freeze ~dir held files =
+  Result.map
+    (fun _ -> List.iter (fun (n, text) -> write (Filename.concat dir n) text) files)
+    (recheck ?markers ~freeze ~dir held (List.map fst files))
 ;;
 
 let create path text =

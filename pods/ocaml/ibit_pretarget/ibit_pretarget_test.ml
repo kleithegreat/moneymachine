@@ -72,6 +72,7 @@ let with_reads f =
   code, !seen
 ;;
 
+let sip_exe = Filename.concat (Sys.getcwd ()) "../ibit_sip/ibit_sip_main.exe"
 let root = Filename.temp_dir "ibit_pretarget" ""
 let freeze = root / "freeze"
 let approval = root / "approval.json"
@@ -878,7 +879,151 @@ let test_other_files () =
     ~on:pages
     ~arrives:day
     (sip_with (("export" :: inputs) @ [ "--audit"; audit; "--events"; other ]));
-  late "judging" ~on:events ~arrives:"judge.json" judge_with
+  late "judging" ~on:events ~arrives:"judge.json" judge_with;
+  (* [normalize] clears its earlier outputs once its inputs are read, however long that
+     took. [change] happens during the read; whatever it leaves must stay, all of it. *)
+  let during ?(start = []) name change run =
+    empty_dir other;
+    List.iter (fun (n, s) -> write (other / n) s) start;
+    let left = ref [] in
+    let code =
+      run (fun () ->
+        change ();
+        left := tree other)
+    in
+    let ok = code = 1 && !left <> [] && tree other = !left in
+    if not ok
+    then Printf.printf "     exit %d, %d files left\n" code (List.length (tree other));
+    check ("kept, and the run fails: during the read, " ^ name) ok
+  in
+  (* As a slow reader meets it: the log is a pipe, and the change comes after the command
+     has opened it and before it sees the end. *)
+  let fifo = root / "fifo" in
+  Unix.mkfifo fifo 0o600;
+  let through_fifo change =
+    let args = with_arg "--log" fifo (with_arg "--out" other inputs) in
+    let null = Unix.openfile "/dev/null" [ O_RDWR ] 0 in
+    let pid =
+      Unix.create_process
+        sip_exe
+        (Array.of_list (sip_exe :: "normalize" :: args))
+        null
+        null
+        null
+    in
+    Unix.close null;
+    let exit_code = function
+      | _, Unix.WEXITED code -> code
+      | _ -> -1
+    in
+    (* A writer can open the pipe only once a reader has; a command that stops before that
+       must not leave the test waiting. *)
+    let rec attach () =
+      match Unix.openfile fifo [ O_WRONLY; O_NONBLOCK ] 0 with
+      | hold ->
+        change ();
+        Unix.close hold;
+        exit_code (Unix.waitpid [] pid)
+      | exception Unix.Unix_error (ENXIO, _, _) ->
+        (match Unix.waitpid [ WNOHANG ] pid with
+         | 0, _ ->
+           Unix.sleepf 0.01;
+           attach ()
+         | ended -> exit_code ended)
+    in
+    attach ()
+  in
+  let hooked ~on change =
+    let came = ref false in
+    into (fun path ->
+      if (not !came) && String.starts_with ~prefix:on path
+      then (
+        came := true;
+        change ());
+      read path)
+  in
+  let put files () = List.iter (fun (n, s) -> write (other / n) s) files in
+  let sealed =
+    List.map (fun f -> f, read (freeze / f)) (Array.to_list (Sys.readdir freeze))
+  in
+  let audited =
+    List.map (fun f -> f, read (out / f)) [ "report.json"; "provenance.txt" ]
+  in
+  let foreign = [ "report.json", {q|{"schema":"desktop-summary/1"}|q} ^ "\n" ] in
+  check "a sealed freeze is seven files" (List.length sealed = 7);
+  during "a whole freeze, through a pipe" (put sealed) through_fifo;
+  during "someone's report.json, through a pipe" (put foreign) through_fifo;
+  List.iter
+    (fun (input, on) ->
+       let run = hooked ~on in
+       let during ?start name = during ?start (Printf.sprintf "%s (%s)" name input) in
+       during "a whole freeze" (put sealed) run;
+       during "someone's report.json" (put foreign) run;
+       during "someone's provenance.txt" (put [ "provenance.txt", mine ]) run;
+       (* Another run's genuine pair may be the one that was signed. *)
+       during "another run's two files" (put audited) run;
+       during ~start:audited "a freeze over earlier outputs" (put sealed) run;
+       List.iter
+         (fun n ->
+            during ~start:audited (n ^ " beside earlier outputs") (put [ n, mine ]) run)
+         Ibit_outputs.markers;
+       List.iter
+         (fun (n, s) ->
+            during
+              ~start:audited
+              ("an edit of the earlier " ^ n)
+              (put [ n, s ^ mine ])
+              run;
+            during
+              ~start:audited
+              ("a link in place of the earlier " ^ n)
+              (fun () ->
+                 Sys.remove (other / n);
+                 Unix.symlink (out / n) (other / n))
+              run)
+         audited)
+    [ "log", log; "supplement", supplement ];
+  empty_dir other;
+  put audited ();
+  let code = through_fifo ignore in
+  check
+    "earlier outputs that nobody touched are still replaced"
+    (code = 3
+     && read (other / "report.json") <> List.assoc "report.json" audited
+     && List.length (tree other) = 2);
+  (* The other long runs, with a genuine output of another run. *)
+  let verdict_of_another = read verdict in
+  empty_dir other;
+  let came = ref false in
+  let code =
+    judge_with (fun path ->
+      if (not !came) && String.starts_with ~prefix:events path
+      then (
+        came := true;
+        write (other / "judge.json") verdict_of_another);
+      read path)
+  in
+  check
+    "kept, and the run fails: another run's verdict that arrives during judging"
+    (!came && code = 1 && read (other / "judge.json") = verdict_of_another);
+  (* A failed export removes what it wrote, not what has taken its place. *)
+  empty_dir other;
+  let part = day ^ ".part" in
+  let later = pages / S.date_name (List.nth Fx.sessions 5) in
+  let code =
+    sip_with
+      (("export" :: inputs) @ [ "--audit"; audit; "--events"; other ])
+      (fun path ->
+         if String.starts_with ~prefix:later path
+         then List.iter (fun n -> write (other / n) mine) [ day; part ];
+         read path)
+  in
+  check
+    "kept, and the run fails: a file that takes the place of a partial export"
+    (code = 1
+     && List.sort compare (Array.to_list (Sys.readdir other)) = [ day; part ]
+     && read (other / part) = mine
+     && read (other / day) = mine)
 ;;
 
 (* ---- Costs ---- *)

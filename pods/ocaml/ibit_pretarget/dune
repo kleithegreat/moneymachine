@@ -54,6 +54,7 @@
 (test
  (name ibit_pretarget_test)
  (modules ibit_pretarget_test)
+ (deps ../ibit_sip/ibit_sip_main.exe)
  (libraries
   unix
   yojson
