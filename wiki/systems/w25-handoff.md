@@ -21,7 +21,7 @@ The branches stack, so merge in this order. The last one contains the other four
 | Pull request | Head |
 |---|---|
 | #51 | `19f187df` |
-| #52 | `987d76ac` |
+| #52 | `2651a8aa` |
 | #49 | `a97754c4` |
 | #50 | `1d42ba9a` |
 
@@ -195,7 +195,7 @@ Tests were added where a mutation survived: zero for an abstaining baseline, mis
 
 ### Repaired before the merge
 
-Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects or on `5ff73937` for the December 24 ones, with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
+Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects, or on `5ff73937` and later heads for the December 24 ones, with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
 
 | Defect | Now | Fixed on | Independent test |
 |---|---|---|---|
@@ -209,6 +209,7 @@ Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects 
 | `normalize` read pages under a HOLD, and the judge accepted quote files of any origin | One sealed identity, an approval and an audit, checked before any read | #52 | `repair_gate_test` |
 | `normalize` could replace the sealed report when pointed at the freeze directory, and four other commands could overwrite files that weren't theirs, or that only began like theirs | Refused with nothing changed | #52 | `repair_gate_test` |
 | `normalize` deleted files that arrived in `--out` while it read its log or supplement | Checked again just before cleanup. Unless the directory is as it was first seen, nothing is deleted and the run fails | #52 | `repair_arrival_test` |
+| `ibit_freeze_report` sealed an edited `report.json` or `source.json` when the manifest didn't cover the edited field, such as the license or a compressed file's hash. Every later command then used that freeze | Both files' closing hashes are checked before anything is written, and again in every command that opens a sealed freeze, before any target input | #52 | `repair_seal_test` |
 | With only `witness.matches` edited to 0, the planner still planned 137 requests | Every command exits 3 | #52 | `repair_gate_test` |
 | The judge used a quote up to 1 ms older than 2 s | Exactly 2 s is used, and 1 ns more is not | #52 | `repair_age_test` |
 | Two mutations survived: S's own abstention, and S−B coverage counting only the control | Both fail `ibit_judge_test`. A third, S−B0 coverage counting events that lack B1, fails here | #52 | `repair_pairs_test` |
@@ -222,6 +223,7 @@ Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects 
 - Another program that writes into an output directory between a command's last check and its rename, a moment later, can still lose its file. Locks stop only other runs of the same tool.
 - Outputs of `ibit_handoff`, `ibit_sip`, `ibit_judge` and `ibit_freeze_report` from before the closing hash count as somebody else's. Move them or use a new directory. An older `provenance.txt` needs `normalize` run again and a new audit.
 - An older `ibit_handoff` killed while publishing can have left a `manifest.txt` alone. It is kept and refused. Move it by hand.
-- Sealing compares `report.json` and `source.json` with the manifest but doesn't check their closing hash, so an edit to a field the manifest doesn't cover, such as the license, can be sealed. The seal then binds the bytes it was given.
+- A freeze sealed before this check keeps its identity and approval only if both source files end with a good closing hash. Files that `ibit_handoff` wrote before December 24 have none, so a freeze over them is refused: run `ibit_handoff` again, then seal and approve again.
+- Without the sealing options, `ibit_freeze_report` explains an edited report as it stands and can print `ready`. It seals nothing.
 - Publication of the source outputs is tested by the order of its steps, not by cutting the power.
 - An ETF trade reported again under a new identity cannot be recognised and still adds flow. No reader for real trades exists yet.

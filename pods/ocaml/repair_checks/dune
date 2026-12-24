@@ -155,3 +155,19 @@
  (name repair_manifest_test)
  (modules repair_manifest_test)
  (libraries ibit_manifest ibit_replay repair_kit unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_seal_test.exe)))
+
+(executable
+ (name repair_seal_test)
+ (modules repair_seal_test)
+ (libraries
+  ibit_design_fixture
+  ibit_outputs
+  ibit_pretarget
+  repair_kit
+  repair_path
+  yojson))
