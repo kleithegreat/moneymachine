@@ -118,9 +118,11 @@ let report ?(matches = 12_000) m =
           ; "fast", `Int 5_000
           ; "slow", `Int 7_000
           ; "discrepancies", `Assoc []
+          ; "explained_order_pairs", `Int 0
           ; "verdict", jstr "pass"
           ] )
     ; "replay", `Assoc [ "validity", `List [] ]
+    ; "options", `Assoc [ "license", jstr "synthetic" ]
     ; "admissions", `Assoc [ "buys_in_mask", `Int 274 ]
     ]
 ;;
@@ -141,6 +143,8 @@ let source m =
                      [ "path", jstr i.path
                      ; ( "logical"
                        , `Assoc [ "sha256", jstr i.sha256; "bytes", `Int i.bytes ] )
+                     ; ( "compressed"
+                       , `Assoc [ "sha256", jstr (S.sha256 i.sha256); "bytes", `Int 1 ] )
                      ])
                 (Mf.inputs m)) )
        ]

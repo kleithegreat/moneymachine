@@ -113,6 +113,25 @@ let command argv =
     | Ok held -> held
     | Error l -> fail 2 (String.concat "\n" l)
   in
+  let refused l =
+    List.iter (fun x -> print_endline ("  not sealed: " ^ x)) l;
+    raise (Stop 3)
+  in
+  let sealing =
+    if seal
+    then
+      Some
+        { P.manifest = manifest_text
+        ; report = report_text
+        ; source = read !source
+        ; config = read !config
+        }
+    else None
+  in
+  (* Before anything is written, the explanation included. *)
+  (match Option.map P.edited sealing with
+   | None | Some [] -> ()
+   | Some l -> refused l);
   match F.make m ~report:r with
   | Error l -> fail 1 (String.concat "\n" l)
   | Ok t ->
@@ -132,27 +151,19 @@ let command argv =
     Printf.printf "%s %s\n" (if t.blocking = [] then "ready" else "hold") t.digest;
     List.iter (fun x -> print_endline ("  " ^ x)) t.blocking;
     if t.blocking <> [] then raise (Stop 3);
-    if seal
-    then (
-      let files =
-        { P.manifest = manifest_text
-        ; report = report_text
-        ; source = read !source
-        ; config = read !config
-        }
-      in
-      match P.make files ~additions:(List.rev !additions) with
-      | Error l ->
-        List.iter (fun x -> print_endline ("  not sealed: " ^ x)) l;
-        raise (Stop 3)
-      | Ok p ->
-        create (inside "manifest.txt") files.manifest;
-        create (inside "report.json") files.report;
-        create (inside "source.json") files.source;
-        create (inside "config.json") files.config;
-        (* Last: a record on disk has its files beside it. *)
-        create (inside P.record_name) (P.render p);
-        Printf.printf "sealed %s\n" (P.identity p))
+    Option.iter
+      (fun (files : P.files) ->
+         match P.make files ~additions:(List.rev !additions) with
+         | Error l -> refused l
+         | Ok p ->
+           create (inside "manifest.txt") files.manifest;
+           create (inside "report.json") files.report;
+           create (inside "source.json") files.source;
+           create (inside "config.json") files.config;
+           (* Last: a record on disk has its files beside it. *)
+           create (inside P.record_name) (P.render p);
+           Printf.printf "sealed %s\n" (P.identity p))
+      sealing
 ;;
 
 let run argv =

@@ -23,12 +23,17 @@ type files =
   ; config : string (** the quote request configuration ({!Ibit_sip.parse_config}) *)
   }
 
+(** One reason for each of [report.json] and [source.json] that does not end with the
+    SHA-256 of its whole text, as {!Ibit_handoff} writes it. It finds accidents and edits;
+    anyone can compute the hash. *)
+val edited : files -> string list
+
 type t
 
-(** [Error] unless the source side is ready: every blocking gate of
-    {!Ibit_freeze_report.make}, a report or archive list that is not the manifest's own, a
-    configuration that plans no valid request, or bad cost choices. [additions = \[\]]
-    asserts that no extra cost applies. *)
+(** [Error] if a file is {!edited}, before anything in it is used. [Error] too unless the
+    source side is ready: every blocking gate of {!Ibit_freeze_report.make}, a report or
+    archive list that is not the manifest's own, a configuration that plans no valid
+    request, or bad cost choices. [additions = \[\]] asserts that no extra cost applies. *)
 val make : files -> additions:Ibit_cost.addition list -> (t, string list) result
 
 (** Canonical JSON, schema [mm-ibit-pretarget/1], the bytes of [pretarget.json]. *)
