@@ -121,3 +121,37 @@
  (name repair_owned_test)
  (modules repair_owned_test)
  (libraries ibit_design_fixture ibit_replay repair_kit repair_path unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run
+   ./repair_integrity_test.exe
+   %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_integrity_test)
+ (modules repair_integrity_test)
+ (libraries ibit_replay repair_kit unix yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_arrival_test.exe %{exe:../ibit_sip/ibit_sip_main.exe})))
+
+(executable
+ (name repair_arrival_test)
+ (modules repair_arrival_test)
+ (libraries repair_kit repair_path unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run
+   ./repair_manifest_test.exe
+   %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_manifest_test)
+ (modules repair_manifest_test)
+ (libraries ibit_manifest ibit_replay repair_kit unix))

@@ -324,7 +324,6 @@ let test_recovery () =
     [ "all three", []
     ; "no report yet", [ "report.json" ]
     ; "only source.json", [ "report.json"; "manifest.txt" ]
-    ; "only manifest.txt", [ "report.json"; "source.json" ]
     ; "no manifest", [ "manifest.txt" ]
     ; "none", names
     ]

@@ -149,7 +149,17 @@ let chains r =
         match run ~kill_at (if first then a else a @ [ "--resume" ]) with
         | Killed when n < 60 ->
           incr kills;
-          if outputs out <> nothing && outputs out <> snd want then incr early;
+          (* Killed inside publication: source.json, then manifest.txt, then
+             report.json. *)
+          if
+            not
+              (match outputs out, snd want with
+               | [ m; r; s ], [ m'; r'; s' ] ->
+                 (s = None || s = s')
+                 && (m = None || (m = m' && s <> None))
+                 && (r = None || (r = r' && m <> None))
+               | _ -> false)
+          then incr early;
           go (n + 1) false
         | Exit 3 -> n, outputs out = snd want
         | Exit 2 ->
@@ -168,7 +178,7 @@ let chains r =
        !kills
        !longest)
     (!bad = 0 && !kills > 12);
-  check "none left partial outputs behind" (!early = 0)
+  check "none left outputs that are wrong or out of publication order" (!early = 0)
 ;;
 
 (* ---- A checkpoint that is not the one the run left ---- *)

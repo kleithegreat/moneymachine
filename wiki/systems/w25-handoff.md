@@ -16,12 +16,12 @@ The branches stack, so merge in this order. The last one contains the other four
 
 `duet/w25-integration` is all of them merged and tested together. It has no pull request.
 
-**December 23 repairs.** A second round fixed the defects under [repaired before the merge](#repaired-before-the-merge). No registration, threshold or open decision changed. The heads it ended on:
+**December 23 and 24 repairs.** A second round fixed the defects under [repaired before the merge](#repaired-before-the-merge). No registration, threshold or open decision changed. The heads it ended on:
 
 | Pull request | Head |
 |---|---|
-| #51 | `fe0b0be3` |
-| #52 | `d0a11e24` |
+| #51 | `19f187df` |
+| #52 | `987d76ac` |
 | #49 | `a97754c4` |
 | #50 | `1d42ba9a` |
 
@@ -78,7 +78,7 @@ Stop there. The [later commands](ibit-target-join.md#commands) need the source f
 2. A person approves that identity in `approval.json`. `ibit_sip plan`, `normalize` and `export`, and `ibit_judge`, all take `--freeze` and `--approval`, rebuild the record first, and exit 3 before reading a log, page or quote file if anything differs.
 3. A person signs `audit.json` over what `normalize` wrote. Only then do `export` and `ibit_judge` handle quotes.
 
-**Keep the identity and both signed files where the run cannot write.** The tools check what they say and cannot check who wrote them. The hash that closes each later output only tells a command its own unedited file from another. Anyone can compute it, so it protects no evidence.
+**Keep the identity and both signed files where the run cannot write.** The tools check what they say and cannot check who wrote them. The hash that closes each output only tells a command its own unedited file from another. Anyone can compute it, so it protects no evidence.
 
 ### 2. 13F reconciliation of 2025
 
@@ -195,7 +195,7 @@ Tests were added where a mutation survived: zero for an abstaining baseline, mis
 
 ### Repaired before the merge
 
-Each case was reproduced on `ecb62640`, or on `fa6d0015` for the ownership defects, with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
+Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects or on `5ff73937` for the December 24 ones, with tests written from the report, not from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
 
 | Defect | Now | Fixed on | Independent test |
 |---|---|---|---|
@@ -203,9 +203,12 @@ Each case was reproduced on `ecb62640`, or on `fa6d0015` for the ownership defec
 | A documented copy filed two or more dates later counted as new flow | Counted once, or a HOLD | #51 | `repair_source_test` |
 | Restart, a plain run and a refused `--work` each deleted files that weren't the tool's. The checkpoint went before the outputs were safely on disk | Refused with nothing changed. The directory is synced first | #51 | `repair_files_test` |
 | `ibit_handoff` took any file that mentioned its schema in the first 200 bytes for its own, and replaced it. Pointed at a sealed freeze, it replaced three sealed files | Only its own whole, unedited files are replaced. A directory with any freeze file is refused before anything changes | #51 | `repair_owned_test` |
+| An edited `report.json` or `source.json` that kept its field order and spacing was replaced | Both end with the SHA-256 of their own text. Any edit is refused | #51 | `repair_integrity_test` |
+| A valid `manifest.txt` alone, edited or from another run, was replaced | Refused. `source.json` is published first and removed last, so no interruption leaves a manifest alone | #51 | `repair_manifest_test` |
 | Files put into `--out` during a run of hours were replaced at its end | Kept. The run stops and `--resume` finishes it | #51 | `repair_owned_test` |
 | `normalize` read pages under a HOLD, and the judge accepted quote files of any origin | One sealed identity, an approval and an audit, checked before any read | #52 | `repair_gate_test` |
 | `normalize` could replace the sealed report when pointed at the freeze directory, and four other commands could overwrite files that weren't theirs, or that only began like theirs | Refused with nothing changed | #52 | `repair_gate_test` |
+| `normalize` deleted files that arrived in `--out` while it read its log or supplement | Checked again just before cleanup. Unless the directory is as it was first seen, nothing is deleted and the run fails | #52 | `repair_arrival_test` |
 | With only `witness.matches` edited to 0, the planner still planned 137 requests | Every command exits 3 | #52 | `repair_gate_test` |
 | The judge used a quote up to 1 ms older than 2 s | Exactly 2 s is used, and 1 ns more is not | #52 | `repair_age_test` |
 | Two mutations survived: S's own abstention, and S−B coverage counting only the control | Both fail `ibit_judge_test`. A third, S−B0 coverage counting events that lack B1, fails here | #52 | `repair_pairs_test` |
@@ -217,6 +220,8 @@ Each case was reproduced on `ecb62640`, or on `fa6d0015` for the ownership defec
 
 - An archive object already cut exactly between two compressed frames before it was stored reads as a shorter hour. Compare `frames` in `source.json`.
 - Another program that writes into an output directory between a command's last check and its rename, a moment later, can still lose its file. Locks stop only other runs of the same tool.
-- Outputs of `ibit_sip`, `ibit_judge` and `ibit_freeze_report` from before the closing hash count as somebody else's. Move them or use a new directory. An older `provenance.txt` needs `normalize` run again and a new audit.
+- Outputs of `ibit_handoff`, `ibit_sip`, `ibit_judge` and `ibit_freeze_report` from before the closing hash count as somebody else's. Move them or use a new directory. An older `provenance.txt` needs `normalize` run again and a new audit.
+- An older `ibit_handoff` killed while publishing can have left a `manifest.txt` alone. It is kept and refused. Move it by hand.
+- Sealing compares `report.json` and `source.json` with the manifest but doesn't check their closing hash, so an edit to a field the manifest doesn't cover, such as the license, can be sealed. The seal then binds the bytes it was given.
 - Publication of the source outputs is tested by the order of its steps, not by cutting the power.
 - An ETF trade reported again under a new identity cannot be recognised and still adds flow. No reader for real trades exists yet.
