@@ -149,10 +149,35 @@ let identity () = S.sha256 (read (freeze / P.record_name))
 
 let m = Fx.build Fx.default
 
+(* With fields of a real run that the manifest does not hold. *)
+let with_unheld (f : P.files) =
+  let compressed = `Assoc [ "sha256", `String (S.sha256 ""); "bytes", `Int 1 ] in
+  let more = function
+    | "witness", `Assoc l -> "witness", `Assoc (l @ [ "explained_order_pairs", `Int 0 ])
+    | "hours", `List hours ->
+      let more = function
+        | `Assoc l -> `Assoc (l @ [ "compressed", compressed ])
+        | j -> j
+      in
+      "hours", `List (List.map more hours)
+    | x -> x
+  in
+  let fields text =
+    Yojson.Safe.(Util.to_assoc (from_string text))
+    |> List.remove_assoc "output_sha256"
+    |> List.map more
+  in
+  let options = "options", `Assoc [ "license", `String "synthetic" ] in
+  { f with
+    report = Ibit_outputs.json (fields f.report @ [ options ])
+  ; source = Ibit_outputs.json (fields f.source)
+  }
+;;
+
 let source_run ?matches m =
   let dir = root / "source" in
   empty_dir dir;
-  let f = T.files ?matches m in
+  let f = with_unheld (T.files ?matches m) in
   write (dir / "manifest.txt") f.manifest;
   write (dir / "report.json") f.report;
   write (dir / "source.json") f.source;
