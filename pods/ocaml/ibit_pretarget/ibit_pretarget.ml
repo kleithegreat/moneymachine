@@ -96,7 +96,20 @@ let costs_json additions =
     ]
 ;;
 
+(* The manifest covers only part of what these two files say, so nothing in them is used
+   unless each still ends with the hash of its whole text. *)
+let edited files =
+  let whole name schema text =
+    if Ibit_outputs.own_json schema text
+    then []
+    else [ name ^ ": not a whole, unedited output of ibit_handoff (output_sha256)" ]
+  in
+  whole "report.json" "mm-ibit-handoff/1" files.report
+  @ whole "source.json" "mm-ibit-source/1" files.source
+;;
+
 let make files ~additions =
+  let* () = if edited files = [] then Ok () else Error (edited files) in
   let* m =
     Result.map_error (fun e -> [ "manifest.txt: " ^ e ]) (Mf.parse files.manifest)
   in

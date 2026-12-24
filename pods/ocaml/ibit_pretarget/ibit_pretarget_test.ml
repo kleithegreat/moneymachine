@@ -149,10 +149,35 @@ let identity () = S.sha256 (read (freeze / P.record_name))
 
 let m = Fx.build Fx.default
 
+(* With fields of a real run that the manifest does not hold. *)
+let with_unheld (f : P.files) =
+  let compressed = `Assoc [ "sha256", `String (S.sha256 ""); "bytes", `Int 1 ] in
+  let more = function
+    | "witness", `Assoc l -> "witness", `Assoc (l @ [ "explained_order_pairs", `Int 0 ])
+    | "hours", `List hours ->
+      let more = function
+        | `Assoc l -> `Assoc (l @ [ "compressed", compressed ])
+        | j -> j
+      in
+      "hours", `List (List.map more hours)
+    | x -> x
+  in
+  let fields text =
+    Yojson.Safe.(Util.to_assoc (from_string text))
+    |> List.remove_assoc "output_sha256"
+    |> List.map more
+  in
+  let options = "options", `Assoc [ "license", `String "synthetic" ] in
+  { f with
+    report = Ibit_outputs.json (fields f.report @ [ options ])
+  ; source = Ibit_outputs.json (fields f.source)
+  }
+;;
+
 let source_run ?matches m =
   let dir = root / "source" in
   empty_dir dir;
-  let f = T.files ?matches m in
+  let f = with_unheld (T.files ?matches m) in
   write (dir / "manifest.txt") f.manifest;
   write (dir / "report.json") f.report;
   write (dir / "source.json") f.source;
@@ -160,8 +185,7 @@ let source_run ?matches m =
   dir
 ;;
 
-let seal ?matches ?(costs = [ "--no-additions" ]) m =
-  let dir = source_run ?matches m in
+let seal_from dir ~out ~costs =
   Ibit_freeze_cli.run
     (Array.of_list
        ([ "ibit_freeze_report"
@@ -174,9 +198,13 @@ let seal ?matches ?(costs = [ "--no-additions" ]) m =
         ; "--config"
         ; dir / "config.json"
         ; "--out"
-        ; freeze
+        ; out
         ]
         @ costs))
+;;
+
+let seal ?matches ?(costs = [ "--no-additions" ]) m =
+  seal_from (source_run ?matches m) ~out:freeze ~costs
 ;;
 
 let approve ?change () = write approval (T.approval ?change (identity ()))
@@ -1147,6 +1175,189 @@ let test_age () =
     [ 0, true; 1, false; 999_999, false; 1_000_000, false; -1, true ]
 ;;
 
+(* ---- Edited source runs ---- *)
+
+(* The source run's two JSON files with one value edited, and their closing hash left as it
+   was. The manifest is intact. *)
+
+let rec set keys v j =
+  match keys, j with
+  | [], _ -> v
+  | "0" :: tl, `List (x :: rest) -> `List (set tl v x :: rest)
+  | k :: tl, `Assoc l when List.mem_assoc k l ->
+    `Assoc (List.map (fun (n, x) -> n, if n = k then set tl v x else x) l)
+  | k :: _, _ -> failwith ("no field " ^ k)
+;;
+
+let on_json f text =
+  Yojson.Safe.pretty_to_string (f (Yojson.Safe.from_string text)) ^ "\n"
+;;
+
+let edited keys v = on_json (set keys v)
+
+let without_hash =
+  on_json (function
+    | `Assoc l -> `Assoc (List.remove_assoc "output_sha256" l)
+    | j -> j)
+;;
+
+let source_edits =
+  let hash = "output_sha256" in
+  let zero = `String (String.make 64 '0') in
+  [ "report.json", "its license", edited [ "options"; "license" ] (`String "local-use")
+  ; "report.json", "a witness count", edited [ "witness"; "buys" ] (`Int 6_001)
+  ; ( "report.json"
+    , "a witness count the manifest does not hold"
+    , edited [ "witness"; "explained_order_pairs" ] (`Int 1) )
+  ; "source.json", "an archive hash", edited [ "hours"; "0"; "compressed"; "sha256" ] zero
+  ; ( "source.json"
+    , "an archive byte count"
+    , edited [ "hours"; "0"; "compressed"; "bytes" ] (`Int 0) )
+  ; "source.json", "a logical hash", edited [ "hours"; "0"; "logical"; "sha256" ] zero
+  ; ( "source.json"
+    , "a logical byte count"
+    , edited [ "hours"; "0"; "logical"; "bytes" ] (`Int 0) )
+  ; "source.json", "the witness digest", edited [ "witness"; "match_digest" ] zero
+  ]
+  @ List.concat_map
+      (fun file ->
+         [ file, "no closing hash", without_hash
+         ; file, "another closing hash", edited [ hash ] zero
+         ; file, "a closing hash that is not one", edited [ hash ] (`String "none")
+         ; file, "a null closing hash", edited [ hash ] `Null
+         ; (file, "a space after it", fun s -> s ^ " ")
+         ])
+      [ "report.json"; "source.json" ]
+;;
+
+(* What sealing made of a run edited before it checked the closing hash: a record of the
+   edited files, approved, normalized and audited as it stood. Everything is put back. *)
+let with_sealed_edit (file, _, edit) f =
+  let record = freeze / P.record_name
+  and report = out / "report.json"
+  and provenance = out / "provenance.txt" in
+  let kept =
+    List.map
+      (fun p -> p, read p)
+      [ freeze / file; record; approval; report; provenance; audit ]
+  in
+  let was = identity ()
+  and signed = S.sha256 (read approval) in
+  let text = edit (read (freeze / file)) in
+  write (freeze / file) text;
+  let j = Yojson.Safe.from_string (read record) in
+  let j = set [ Filename.chop_extension file ^ "_sha256" ] (`String (S.sha256 text)) j in
+  let j =
+    if file = "report.json"
+    then
+      set
+        [ "witness" ]
+        (Yojson.Safe.Util.member "witness" (Yojson.Safe.from_string text))
+        j
+    else j
+  in
+  write record (Yojson.Safe.pretty_to_string ~std:true j ^ "\n");
+  approve ();
+  let p = replace_first (read provenance) was (identity ()) in
+  let p = replace_first p signed (S.sha256 (read approval)) in
+  let closing h = "section output\t1\nsha256\t" ^ h ^ "\n" in
+  let body = String.sub p 0 (String.length p - String.length (closing (S.sha256 ""))) in
+  write provenance (body ^ closing (S.sha256 body));
+  (match
+     Yojson.Safe.from_string (without_hash (read report))
+     |> set [ "provenance_sha256" ] (`String (S.sha256 (read provenance)))
+   with
+   | `Assoc l -> write report (Ibit_outputs.json l)
+   | _ -> assert false);
+  sign ();
+  f ();
+  List.iter (fun (p, s) -> write p s) kept
+;;
+
+let test_edited_source_run () =
+  let other = root / "edited"
+  and costs = [ "--no-additions" ] in
+  empty_dir other;
+  check "a whole run seals" (seal_from (source_run m) ~out:other ~costs = 0);
+  check
+    "into the same freeze as before"
+    (List.for_all
+       (fun n -> read (other / n) = read (freeze / n))
+       (Array.to_list (Sys.readdir freeze)));
+  let to_other k run = sip (with_arg k other run) in
+  let commands =
+    [ ("plan", fun () -> sip (("plan" :: frozen) @ [ "--out"; other ]))
+    ; "normalize", normalize
+    ; ( "export"
+      , fun () -> to_other "--events" (("export" :: inputs) @ [ "--audit"; audit ]) )
+    ; "judge", judge ?args:None
+    ]
+  in
+  (* With nothing edited, the freeze made by hand here goes through every command. *)
+  with_sealed_edit ("report.json", "", Fun.id) (fun () ->
+    let before = outputs () in
+    List.iter
+      (fun (c, run) ->
+         empty_dir other;
+         let code, _ = run () in
+         check ("a whole run goes through: " ^ c) (code = 0 && outputs () = before))
+      commands);
+  List.iter
+    (fun ((file, what, edit) as e) ->
+       let name = Printf.sprintf "%s with %s" file what in
+       empty_dir other;
+       let dir = source_run m in
+       write (dir / file) (edit (read (dir / file)));
+       let code = seal_from dir ~out:other ~costs in
+       check
+         (name ^ ": not sealed, nothing written")
+         (code = 3 && Sys.readdir other = [||]);
+       with_sealed_edit e (fun () ->
+         (match P.load ~read ~dir:freeze ~approval with
+          | Ok _ -> check (name ^ ": the reason names the file") false
+          | Error l ->
+            check
+              (name ^ ": the reason names the file")
+              (List.exists (fun s -> contains s file && contains s "output_sha256") l));
+         let before = outputs () in
+         List.iter
+           (fun (c, run) ->
+              empty_dir other;
+              let code, reads = run () in
+              check
+                (Printf.sprintf "%s, sealed earlier: %s stops" name c)
+                (code = 3
+                 && target_reads reads = []
+                 && outputs () = before
+                 && Sys.readdir other = [||]))
+           commands))
+    source_edits;
+  (* An earlier explanation stays when sealing is refused. *)
+  empty_dir other;
+  let dir = source_run m in
+  let explained =
+    Ibit_freeze_cli.run
+      [| "ibit_freeze_report"
+       ; "--manifest"
+       ; dir / "manifest.txt"
+       ; "--report"
+       ; dir / "report.json"
+       ; "--out"
+       ; other
+      |]
+  in
+  let before = tree other in
+  write (dir / "source.json") (without_hash (read (dir / "source.json")));
+  check
+    "a refused seal changes nothing in a directory with an explanation"
+    (explained = 0
+     && List.length before = 2
+     && seal_from dir ~out:other ~costs = 3
+     && tree other = before);
+  ignore (source_run m);
+  remove other
+;;
+
 let () =
   Fun.protect
     ~finally:(fun () -> remove root)
@@ -1166,6 +1377,7 @@ let () =
        test_export ();
        test_judge ();
        test_other_files ();
+       test_edited_source_run ();
        (* The same tampering once quotes exist. *)
        test_tampered_freeze ();
        test_audit ());
