@@ -23,6 +23,7 @@
  (name ibit_handoff_fs)
  (modules ibit_handoff_fs)
  (libraries
+  digestif
   ibit_archive
   ibit_handoff
   ibit_replay

@@ -560,6 +560,39 @@ let test_fs () =
        (Array.length (Sys.readdir out) = 2 && Fs.refusals ~dir:out = []);
      Fs.clear ~dir:out;
      Fs.write ~dir:out o ~skipped:s.skipped;
+     (* Any one letter or digit changed makes a JSON output someone else's. *)
+     List.iter
+       (fun name ->
+          let p = Filename.concat out name in
+          let whole = Fs.read_file p in
+          let put s = Out_channel.with_open_bin p (fun oc -> output_string oc s) in
+          let edited i = function
+            | '0' .. '8' as c -> Some (Char.chr (Char.code c + 1))
+            | '9' -> Some '1'
+            | 'a' .. 'z' as c -> Some (if i mod 2 = 0 && c <> 'z' then 'z' else 'q')
+            | _ -> None
+          in
+          let step = max 1 (String.length whole / 1_500) in
+          let tried = ref 0
+          and accepted = ref 0 in
+          String.iteri
+            (fun i c ->
+               match if i mod step = 0 then edited i c else None with
+               | Some c' when c' <> c ->
+                 put (String.mapi (fun j c -> if j = i then c' else c) whole);
+                 incr tried;
+                 if Fs.refusals ~dir:out = [] then incr accepted
+               | _ -> ())
+            whole;
+          put whole;
+          check
+            (Printf.sprintf
+               "%s: one character changed is refused, %d of %d accepted"
+               name
+               !accepted
+               !tried)
+            (!tried > 500 && !accepted = 0 && Fs.refusals ~dir:out = []))
+       [ "report.json"; "source.json" ];
      check "report written" (Sys.file_exists (Filename.concat out "report.json"));
      check "manifest written" (Sys.file_exists (Filename.concat out "manifest.txt"));
      check

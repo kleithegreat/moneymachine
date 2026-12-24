@@ -731,6 +731,86 @@ let test_ownership () =
     files
 ;;
 
+(* Our own JSON after a change that keeps its fields, their order and its spacing: only a
+   check of every value can tell. The first three were reported from the desktop. *)
+let test_edited () =
+  let swap a b s =
+    let n = String.length a in
+    let rec at i = if String.sub s i n = a then i else at (i + 1) in
+    let i = at 0 in
+    String.sub s 0 i ^ b ^ String.sub s (i + n) (String.length s - i - n)
+  in
+  let next_digit key s =
+    (* The first hexadecimal digit of this field's value, changed. *)
+    let key = Printf.sprintf "\"%s\": \"" key in
+    let n = String.length key in
+    let rec at i = if String.sub s i n = key then i + n else at (i + 1) in
+    let i = at 0 in
+    String.mapi (fun j c -> if j <> i then c else if c = '0' then '1' else '0') s
+  in
+  let more_bytes s =
+    (* A logical byte count, one higher. *)
+    let j = Yojson.Safe.from_string s in
+    let member k j = Yojson.Safe.Util.member k j in
+    let first = List.hd (Yojson.Safe.Util.to_list (member "hours" j)) in
+    let n = Yojson.Safe.Util.to_int (member "bytes" (member "logical" first)) in
+    swap (Printf.sprintf "\"bytes\": %d\n" n) (Printf.sprintf "\"bytes\": %d\n" (n + 1)) s
+  in
+  let report = genuine "report.json"
+  and source = genuine "source.json" in
+  let edits =
+    [ ( "report.json with another license"
+      , [ "report.json", swap {|"license": "synthetic"|} {|"license": "local-use"|} report
+        ] )
+    ; ( "source.json with a digit of its witness digest changed"
+      , [ "source.json", next_digit "match_digest" source ] )
+    ; "source.json with a byte count changed", [ "source.json", more_bytes source ]
+    ; ( "both JSON files edited"
+      , [ "report.json", swap {|"license": "synthetic"|} {|"license": "local-use"|} report
+        ; "source.json", more_bytes source
+        ] )
+    ]
+  in
+  let hash = "output_sha256" in
+  let unhashed f =
+    List.remove_assoc
+      hash
+      (Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string (genuine f)))
+  in
+  let text l = Yojson.Safe.pretty_to_string (`Assoc l) ^ "\n" in
+  let hashed l =
+    text (l @ [ hash, `String Digestif.SHA256.(to_hex (digest_string (text l))) ])
+  in
+  List.iter
+    (fun f ->
+       check (f ^ " ends with the hash of the rest") (genuine f = hashed (unhashed f)))
+    [ "report.json"; "source.json" ];
+  let edits =
+    edits
+    @ List.concat_map
+        (fun f ->
+           let l = unhashed f in
+           let foreign = ("schema", `String "desktop-summary/1") :: List.tl l in
+           let twice = l @ [ "schema", `String "desktop-summary/1" ] in
+           [ f ^ " without its hash, as before this format", [ f, text l ]
+           ; f ^ " of another schema, rightly hashed", [ f, hashed foreign ]
+           ; f ^ " with a second schema, rightly hashed", [ f, hashed twice ]
+           ])
+        [ "report.json"; "source.json" ]
+  in
+  List.iter
+    (fun (name, edited) ->
+       assert (List.for_all (fun (f, s) -> s <> genuine f) edited);
+       every_mode (name ^ ", alone") (filled edited);
+       every_mode
+         (name ^ ", in a complete set")
+         (filled
+            (List.map
+               (fun f -> f, Option.value ~default:(genuine f) (List.assoc_opt f edited))
+               files)))
+    edits
+;;
+
 (* A sealed freeze holds true copies of this tool's outputs, so only its marker tells. *)
 let test_sealed () =
   let sealed mark =
@@ -964,6 +1044,7 @@ let () =
   test_leftovers ();
   test_publication ();
   test_ownership ();
+  test_edited ();
   test_sealed ();
   test_recovery ();
   test_late_stranger ();
