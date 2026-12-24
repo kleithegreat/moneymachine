@@ -400,11 +400,10 @@ let drop_event text =
    synthetic and says so. *)
 let clearance (src : source) case text =
   let ( let* ) = Result.bind in
-  let json j = Yojson.Safe.pretty_to_string j ^ "\n" in
   let files =
     { P.manifest = src.manifest
-    ; report = json src.handoff
-    ; source = json src.provenance
+    ; report = T.json src.handoff
+    ; source = T.json src.provenance
     ; config = T.config
     }
   in

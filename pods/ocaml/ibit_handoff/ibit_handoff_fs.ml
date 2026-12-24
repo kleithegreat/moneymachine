@@ -173,69 +173,50 @@ let sealed_text ~dir l =
   Printf.sprintf "%s holds %s: a freeze is never written to" dir (String.concat ", " l)
 ;;
 
-(* The top-level fields of each JSON output, in order. The tests hold every run's own
-   outputs to this list. *)
-let report_fields =
-  [ "schema"
-  ; "complete"
-  ; "stage"
-  ; "holds"
-  ; "options"
-  ; "files"
-  ; "inventory"
-  ; "witness_rejected_lines"
-  ; "witness"
-  ; "replay"
-  ; "admissions"
-  ; "slow_quality"
-  ; "shadow"
-  ; "matching"
-  ; "policies"
-  ; "support"
-  ; "manifest"
-  ; "skipped"
-  ]
+let sha256 s = Digestif.SHA256.(to_hex (digest_string s))
+let hash_field = "output_sha256"
+let render l = Yojson.Safe.pretty_to_string (`Assoc l) ^ "\n"
+
+(* A JSON output: its last field is the SHA-256 of the text without that field, the form
+   every later H-1 step uses ([Ibit_outputs], which this library can't depend on). It
+   finds accidents and edits; anyone can compute it. *)
+let sealed_json l = render (l @ [ hash_field, `String (sha256 (render l)) ])
+
+(* The fields of a JSON output with this schema whose text still has its hash. Writing the
+   fields again also finds what parsing forgives: comments, spacing, text after the
+   object. *)
+let own_json schema text =
+  match Yojson.Safe.from_string text with
+  | `Assoc l ->
+    let fields = List.filter (fun (k, _) -> k <> hash_field) l in
+    if
+      List.filter (fun (k, _) -> k = "schema") fields = [ "schema", `String schema ]
+      && sealed_json fields = text
+    then Ok fields
+    else Error ()
+  | _ -> Error ()
 ;;
 
-let source_fields = [ "schema"; "manifest"; "witness"; "hours"; "volumes" ]
-
 (* The manifest digest that an earlier output [name] with this text belongs to ([None]: a
-   run without a manifest), or [Error] when the text is not exactly what this tool writes.
-   The whole text decides: a mention of a schema, a second [schema] field, a missing or
-   added field, or another program's spacing makes it someone else's. *)
+   run without a manifest), or [Error] when the text is not, to the byte, what this tool
+   wrote. *)
 let run_of name text =
-  let digest = function
-    | `Null -> Ok None
-    | `String d -> Ok (Some d)
-    | _ -> Error ()
-  in
-  let fields schema names =
-    match Yojson.Safe.from_string text with
-    | `Assoc l as j
-      when List.map fst l = names
-           && List.assoc "schema" l = `String schema
-           && Yojson.Safe.pretty_to_string j ^ "\n" = text -> Ok (fun k -> List.assoc k l)
-    | _ -> Error ()
-  in
   match name with
   | "manifest.txt" ->
     (match Ibit_manifest.parse text with
      | Ok m when Ibit_manifest.render m = text -> Ok (Some (Ibit_manifest.digest m))
      | _ -> Error ())
   | "report.json" ->
-    Result.bind (fields "mm-ibit-handoff/1" report_fields) (fun f ->
-      match f "complete", f "stage", f "holds", f "skipped", f "manifest" with
-      | ( `Bool true
-        , `String ("ready_for_target_join" | "hold")
-        , `List _
-        , `List _
-        , `Assoc [ ("digest", (`String _ as d)); ("sections", `Assoc _) ] ) -> digest d
-      | `Bool true, `String "hold", `List _, `List _, `Null -> Ok None
+    Result.bind (own_json "mm-ibit-handoff/1" text) (fun l ->
+      match List.assoc_opt "manifest" l with
+      | Some `Null -> Ok None
+      | Some (`Assoc (("digest", `String d) :: _)) -> Ok (Some d)
       | _ -> Error ())
   | "source.json" ->
-    Result.bind (fields "mm-ibit-source/1" source_fields) (fun f ->
-      match f "witness", f "hours", f "volumes" with
-      | (`Null | `Assoc _), `List _, `List _ -> digest (f "manifest")
+    Result.bind (own_json "mm-ibit-source/1" text) (fun l ->
+      match List.assoc_opt "manifest" l with
+      | Some `Null -> Ok None
+      | Some (`String d) -> Ok (Some d)
       | _ -> Error ())
   | _ -> Error ()
 ;;
@@ -244,7 +225,9 @@ let run_of name text =
    freeze, by whatever path; or an output name is taken by a link, by anything but
    a regular file, or by a file that is not wholly this tool's; or the files are of
    different runs, which no run or interruption leaves. Any part of one run's set is
-   accepted: that is what an interrupted publication or cleanup leaves. *)
+   accepted, as an interrupted publication or cleanup leaves it, but not a manifest alone:
+   a valid manifest doesn't show who left it here, and {!write} and {!clear} never leave
+   one without its source.json. *)
 let refusals ~dir =
   match sealed ~dir with
   | _ :: _ as l -> [ sealed_text ~dir l ]
@@ -273,6 +256,12 @@ let refusals ~dir =
        ]
      | [] ->
        (match List.sort_uniq compare (List.map snd found) with
+        | [ _ ] when List.map fst found = [ "manifest.txt" ] ->
+          [ Printf.sprintf
+              "%s holds a manifest.txt with neither source.json nor report.json beside \
+               it to show whose it is"
+              dir
+          ]
         | [] | [ _ ] -> []
         | _ ->
           [ Printf.sprintf
@@ -285,15 +274,22 @@ let refusals ~dir =
 (* Remove an earlier run's outputs before a new one starts: a run that then stops leaves
    no report that could be mistaken for its own. Raises [Sys_error] and removes nothing
    if {!refusals} has any. *)
-let clear ~dir =
+let clear ?(on_event = ignore) ~dir () =
   (match refusals ~dir with
    | [] -> ()
    | l -> raise (Sys_error (String.concat "; " l)));
-  List.iter
-    (fun n ->
-       let p = Filename.concat dir n in
-       if taken p then Sys.remove p)
-    outputs;
+  let remove n =
+    let p = Filename.concat dir n in
+    if taken p then Sys.remove p;
+    on_event (Filename.remove_extension n ^ " removed")
+  in
+  remove "report.json";
+  remove "manifest.txt";
+  (* source.json shows whose the manifest is, so it goes only once the manifest is gone
+     for good. *)
+  sync_dir dir;
+  on_event "cleanup synced";
+  remove "source.json";
   sync_dir dir
 ;;
 
@@ -310,15 +306,16 @@ let write_synced path contents =
        Unix.fsync (Unix.descr_of_out_channel oc))
 ;;
 
-let with_field k v = function
-  | `Assoc l -> `Assoc (l @ [ k, v ])
-  | j -> j
+let fields = function
+  | `Assoc l -> l
+  | _ -> invalid_arg "Ibit_handoff_fs: an output that is not an object"
 ;;
 
 (* Outputs are written and synced under temporary names ([stage], on the same file
    system), then renamed, then their directory is synced: a file's own fsync does not make
-   its new name durable. The report goes last and after the others are durable, so a
-   report on disk always has them beside it. On return everything survives a power loss.
+   its new name durable. source.json goes first, so a manifest
+   on disk always has beside it what shows whose it is. The report goes last and after the
+   others are durable, so a report on disk always has them beside it. On return everything survives a power loss.
 
    {!clear} left the names free, so one that is taken now is someone else's: [Sys_error],
    and it is kept. *)
@@ -346,18 +343,11 @@ let write
     vacant [ name ];
     Sys.rename (stage name) (Filename.concat dir name)
   in
-  let report =
-    match o.report with
-    | `Assoc l ->
-      `Assoc
-        (l
-         @ [ ( "skipped"
-             , `List
-                 (List.map
-                    (fun (p, why) -> `Assoc [ "path", `String p; "reason", `String why ])
-                    skipped) )
-           ])
-    | j -> j
+  let skipped =
+    `List
+      (List.map
+         (fun (p, why) -> `Assoc [ "path", `String p; "reason", `String why ])
+         skipped)
   in
   let volumes =
     `List
@@ -373,21 +363,23 @@ let write
               ])
          volumes)
   in
-  let others =
-    (match o.manifest with
-     | Some m -> [ "manifest.txt", Ibit_manifest.render m ]
-     | None -> [])
-    @ [ ( "source.json"
-        , Yojson.Safe.pretty_to_string (with_field "volumes" volumes o.provenance) ^ "\n"
-        )
-      ]
+  let source =
+    "source.json", sealed_json (fields o.provenance @ [ "volumes", volumes ])
   in
-  let report = "report.json", Yojson.Safe.pretty_to_string report ^ "\n" in
+  let manifest =
+    match o.manifest with
+    | Some m -> [ "manifest.txt", Ibit_manifest.render m ]
+    | None -> []
+  in
+  let report = "report.json", sealed_json (fields o.report @ [ "skipped", skipped ]) in
   on_event "outputs write";
-  List.iter put (others @ [ report ]);
+  List.iter put ((source :: manifest) @ [ report ]);
   on_event "outputs rename";
   vacant outputs;
-  List.iter publish others;
+  publish source;
+  sync_dir dir;
+  on_event "source synced";
+  List.iter publish manifest;
   sync_dir dir;
   on_event "others synced";
   publish report;

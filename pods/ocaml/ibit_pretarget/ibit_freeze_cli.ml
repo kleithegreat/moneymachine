@@ -102,15 +102,17 @@ let command argv =
      else if Ibit_outputs.taken (inside "freeze.json")
      then [ P.record_name; "config.json" ]
      else [ P.record_name ]);
-  (match
-     Ibit_outputs.refusals
-       ~markers:[ P.record_name ]
-       ~freeze:None
-       ~dir:!out
-       [ "freeze.json", own_json; "freeze.md", Ibit_outputs.own_markdown ]
-   with
-   | [] -> ()
-   | l -> fail 2 (String.concat "\n" l));
+  let held =
+    match
+      Ibit_outputs.survey
+        ~markers:[ P.record_name ]
+        ~freeze:None
+        ~dir:!out
+        [ "freeze.json", own_json; "freeze.md", Ibit_outputs.own_markdown ]
+    with
+    | Ok held -> held
+    | Error l -> fail 2 (String.concat "\n" l)
+  in
   match F.make m ~report:r with
   | Error l -> fail 1 (String.concat "\n" l)
   | Ok t ->
@@ -119,8 +121,9 @@ let command argv =
          ~markers:[ P.record_name ]
          ~freeze:None
          ~dir:!out
-         [ "freeze.json", own_json, Ibit_outputs.json (Yojson.Safe.Util.to_assoc t.json)
-         ; "freeze.md", Ibit_outputs.own_markdown, Ibit_outputs.markdown t.summary
+         held
+         [ "freeze.json", Ibit_outputs.json (Yojson.Safe.Util.to_assoc t.json)
+         ; "freeze.md", Ibit_outputs.markdown t.summary
          ]
      with
      | Ok () -> ()

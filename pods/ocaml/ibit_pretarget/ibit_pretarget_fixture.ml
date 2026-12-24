@@ -125,24 +125,25 @@ let report ?(matches = 12_000) m =
     ]
 ;;
 
+let json j = Ibit_outputs.json (Yojson.Safe.Util.to_assoc j)
+
 let source m =
-  Yojson.Safe.pretty_to_string
-    (`Assoc
-        [ "schema", jstr "mm-ibit-source/1"
-        ; "manifest", jstr (Mf.digest m)
-        ; "witness", `Assoc [ "match_digest", jstr (digest_of m "witness_match_digest") ]
-        ; ( "hours"
-          , `List
-              (List.map
-                 (fun (i : Mf.input) ->
-                    `Assoc
-                      [ "path", jstr i.path
-                      ; ( "logical"
-                        , `Assoc [ "sha256", jstr i.sha256; "bytes", `Int i.bytes ] )
-                      ])
-                 (Mf.inputs m)) )
-        ])
-  ^ "\n"
+  json
+  @@ `Assoc
+       [ "schema", jstr "mm-ibit-source/1"
+       ; "manifest", jstr (Mf.digest m)
+       ; "witness", `Assoc [ "match_digest", jstr (digest_of m "witness_match_digest") ]
+       ; ( "hours"
+         , `List
+             (List.map
+                (fun (i : Mf.input) ->
+                   `Assoc
+                     [ "path", jstr i.path
+                     ; ( "logical"
+                       , `Assoc [ "sha256", jstr i.sha256; "bytes", `Int i.bytes ] )
+                     ])
+                (Mf.inputs m)) )
+       ]
 ;;
 
 let page_limit = 1_000
@@ -160,7 +161,7 @@ let config =
 
 let files ?matches m =
   { Ibit_pretarget.manifest = Mf.render m
-  ; report = Yojson.Safe.pretty_to_string (report ?matches m) ^ "\n"
+  ; report = json (report ?matches m)
   ; source = source m
   ; config
   }
