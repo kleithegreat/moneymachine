@@ -48,6 +48,7 @@
   ibit_quotes
   ibit_manifest
   ibit_design_fixture
+  ibit_outputs
   ibit_pretarget
   ibit_sip))
 

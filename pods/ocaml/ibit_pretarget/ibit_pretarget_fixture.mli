@@ -25,6 +25,9 @@ val near_a_mark : int -> int -> bool
 
 (** {1 Files of the source run} *)
 
+(** The text of a JSON output of the handoff, closing hash included. *)
+val json : Yojson.Safe.t -> string
+
 val report : ?matches:int -> Ibit_manifest.t -> Yojson.Safe.t
 val source : Ibit_manifest.t -> string
 val config : string

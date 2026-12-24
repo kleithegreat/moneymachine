@@ -831,6 +831,10 @@ let test_other_files () =
   check
     "the handoff knows a freeze by the same names"
     (List.sort compare Ibit_handoff_fs.markers = List.sort compare Ibit_outputs.markers);
+  let l = [ "schema", `String "x/1"; "n", `List [ `Int 1; `Null ] ] in
+  check
+    "the handoff closes its JSON files the same way"
+    (Ibit_handoff_fs.sealed_json l = Ibit_outputs.json l);
   (* A file that arrives while a command runs is no more its own than one found at the
      start. *)
   let late name ~on ~arrives run =
