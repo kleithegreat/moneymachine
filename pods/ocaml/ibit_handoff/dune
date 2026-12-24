@@ -85,6 +85,7 @@
   ibit_handoff
   ibit_handoff_cli
   ibit_handoff_gen
+  ibit_manifest
   ibit_replay
   ibit_source
   unix

@@ -239,14 +239,15 @@ To recover an interrupted run:
 5. **Exit 1 with "progress is kept"** means an input was unreadable, corrupt or changed. Restore the input, check it against `SHA256SUMS`, then `--resume`.
 6. **If it is refused for files that are not this tool's,** move them out of `--work` yourself, then repeat the command. The tool never deletes them.
 
-When a run finishes, each output is written and synced under a temporary name, renamed, and its directory synced, `report.json` after the other two. Only then are the checkpoint and spill files deleted, so a power loss leaves either the outputs or the means to rebuild them. If a run dies between the two, `--resume` either rebuilds the same bytes or says there is nothing to resume and leaves the outputs alone.
+When a run finishes, each output is written and synced under a temporary name, renamed, and its directory synced: `source.json` first, then `manifest.txt`, then `report.json`. Only then are the checkpoint and spill files deleted, so a power loss leaves either the outputs or the means to rebuild them. If a run dies between the two, `--resume` either rebuilds the same bytes or says there is nothing to resume and leaves the outputs alone.
 
 ### Files it will not touch
 
 - **Work directory:** it must be empty, or have been this tool's. Its `lock` file carries an ownership line with a random token, and every spill file carries that token in its name. Anything else there, and any link, refuses every mode, `--restart` included.
 - **Output directory:** it may hold other files. While a run is active it keeps a locked `.ibit-handoff-TOKEN/` there for temporary outputs and, without `--work`, for spill files. A second run into the same directory is refused. The next accepted run removes what a killed one left, unless it holds a foreign file.
 - **Output names:** a `report.json`, `manifest.txt` or `source.json` that is a link, an input or anything but this tool's own unchanged file refuses the run. Each JSON file ends with `output_sha256`, the SHA-256 of its text without that field, so any edit to it is noticed. `manifest.txt` must be exactly the rendering of the manifest it parses to. Edited, cut, combined or reformatted files are kept.
-- **One run's files:** the three must name the same manifest digest. Any part of one run's set is accepted, since that is what an interruption leaves.
+- **One run's files:** the three must name the same manifest digest. Any part of one run's set that an interruption can leave is accepted.
+- **A lone manifest:** a valid `manifest.txt` doesn't show who left it there. It is this tool's own only beside a `source.json` or `report.json` that still has its hash and names its digest. Alone it is refused, edited or not. Publishing and cleanup never leave one without its `source.json`.
 - **Freezes:** an `--out` or `--work` that holds `pretarget.json`, `freeze.json` or `freeze.md` is refused by any path, whatever that entry is. A freeze holds true copies of the three outputs, so only these names tell it from a run's own directory.
 - **Overlap:** `--out` can't be `--work` or lie inside it, and neither may lie inside `--root`, under any name.
 
@@ -265,5 +266,5 @@ Without `--work`, an interrupted run leaves no output and starts again from the 
 - **Output check:** another program that writes into `--out` between the last check and the rename, a moment later, can still lose its file. The lock stops only other runs of this tool.
 - **Older outputs:** JSON outputs made before `output_sha256` was added count as somebody else's. They are kept and the run is refused. Use a new directory or move them.
 - **What the hash proves:** it finds accidents and edits. Anyone can compute it, so it is no protection against someone who also rewrites it.
-- **A lone manifest:** a `manifest.txt` with neither JSON file beside it, edited so that it is still a valid manifest, is taken for this tool's own. Beside either JSON file its digest gives it away.
+- **A manifest left by an older version:** versions before December 24, 2026 published `manifest.txt` first, so a run of theirs killed at that moment can leave it alone. It is kept and the run is refused. Move it by hand.
 - **Not covered:** the tool builds no quote labels, costs, inference or economic verdict. Those come after the target join, against the frozen manifest.

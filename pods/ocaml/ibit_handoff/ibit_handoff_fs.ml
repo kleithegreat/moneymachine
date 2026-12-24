@@ -225,7 +225,9 @@ let run_of name text =
    freeze, by whatever path; or an output name is taken by a link, by anything but
    a regular file, or by a file that is not wholly this tool's; or the files are of
    different runs, which no run or interruption leaves. Any part of one run's set is
-   accepted: that is what an interrupted publication or cleanup leaves. *)
+   accepted, as an interrupted publication or cleanup leaves it, but not a manifest alone:
+   a valid manifest doesn't show who left it here, and {!write} and {!clear} never leave
+   one without its source.json. *)
 let refusals ~dir =
   match sealed ~dir with
   | _ :: _ as l -> [ sealed_text ~dir l ]
@@ -254,6 +256,12 @@ let refusals ~dir =
        ]
      | [] ->
        (match List.sort_uniq compare (List.map snd found) with
+        | [ _ ] when List.map fst found = [ "manifest.txt" ] ->
+          [ Printf.sprintf
+              "%s holds a manifest.txt with neither source.json nor report.json beside \
+               it to show whose it is"
+              dir
+          ]
         | [] | [ _ ] -> []
         | _ ->
           [ Printf.sprintf
@@ -266,15 +274,22 @@ let refusals ~dir =
 (* Remove an earlier run's outputs before a new one starts: a run that then stops leaves
    no report that could be mistaken for its own. Raises [Sys_error] and removes nothing
    if {!refusals} has any. *)
-let clear ~dir =
+let clear ?(on_event = ignore) ~dir () =
   (match refusals ~dir with
    | [] -> ()
    | l -> raise (Sys_error (String.concat "; " l)));
-  List.iter
-    (fun n ->
-       let p = Filename.concat dir n in
-       if taken p then Sys.remove p)
-    outputs;
+  let remove n =
+    let p = Filename.concat dir n in
+    if taken p then Sys.remove p;
+    on_event (Filename.remove_extension n ^ " removed")
+  in
+  remove "report.json";
+  remove "manifest.txt";
+  (* source.json shows whose the manifest is, so it goes only once the manifest is gone
+     for good. *)
+  sync_dir dir;
+  on_event "cleanup synced";
+  remove "source.json";
   sync_dir dir
 ;;
 
@@ -298,8 +313,9 @@ let fields = function
 
 (* Outputs are written and synced under temporary names ([stage], on the same file
    system), then renamed, then their directory is synced: a file's own fsync does not make
-   its new name durable. The report goes last and after the others are durable, so a
-   report on disk always has them beside it. On return everything survives a power loss.
+   its new name durable. source.json goes first, so a manifest
+   on disk always has beside it what shows whose it is. The report goes last and after the
+   others are durable, so a report on disk always has them beside it. On return everything survives a power loss.
 
    {!clear} left the names free, so one that is taken now is someone else's: [Sys_error],
    and it is kept. *)
@@ -347,18 +363,23 @@ let write
               ])
          volumes)
   in
-  let others =
-    (match o.manifest with
-     | Some m -> [ "manifest.txt", Ibit_manifest.render m ]
-     | None -> [])
-    @ [ "source.json", sealed_json (fields o.provenance @ [ "volumes", volumes ]) ]
+  let source =
+    "source.json", sealed_json (fields o.provenance @ [ "volumes", volumes ])
+  in
+  let manifest =
+    match o.manifest with
+    | Some m -> [ "manifest.txt", Ibit_manifest.render m ]
+    | None -> []
   in
   let report = "report.json", sealed_json (fields o.report @ [ "skipped", skipped ]) in
   on_event "outputs write";
-  List.iter put (others @ [ report ]);
+  List.iter put ((source :: manifest) @ [ report ]);
   on_event "outputs rename";
   vacant outputs;
-  List.iter publish others;
+  publish source;
+  sync_dir dir;
+  on_event "source synced";
+  List.iter publish manifest;
   sync_dir dir;
   on_event "others synced";
   publish report;
