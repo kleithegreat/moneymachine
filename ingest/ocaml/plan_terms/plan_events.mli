@@ -63,6 +63,9 @@ type written =
   ; written : int
   ; before_entry : int (** left out *)
   ; after_exit : int (** left out *)
+  ; entry_protected : int (** left out, and counted in [rows] under the header *)
+  ; exit_protected : int
+    (** the same, for a hold that starts before the window and ends in it *)
   }
 
 (** Wave 27 event rows (hypothesis 24D) for dividends whose answer at the decision is [market] and

@@ -315,6 +315,8 @@ type written =
   ; written : int
   ; before_entry : int
   ; after_exit : int
+  ; entry_protected : int
+  ; exit_protected : int
   }
 
 let event_header =
@@ -445,8 +447,9 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
   let b = Buffer.create 4096 in
   let early = ref 0
   and late = ref 0
+  and entries = ref 0
+  and exits = ref 0
   and written = ref 0 in
-  Buffer.add_string b (Plan_tsv.row event_header);
   List.iter
     (fun (v : L.dividend) ->
        let r = L.at_decision docs v in
@@ -480,7 +483,6 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
            | Some x -> decimal x
          in
          let write share =
-           incr written;
            (* High: all of it inside the hold. Low: spread evenly over the stated window, and only the
               minutes inside the hold. Unknown when a side of the window is. *)
            let high = Option.map (fun y -> y *. part.high /. turnover.low) (num 4) in
@@ -492,8 +494,6 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
            (match low, high with
             | Some l, Some h when l > h -> refuse "%s: size low is above high" what
             | _ -> ());
-           if entry v.payment >= Plan_date.protected_from
-           then refuse "%s: the entry is in the protected window" what;
            if
              v.event_id = "?"
              || List.exists
@@ -513,30 +513,38 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
                  | Some (_, at) when L.get src "source" = "switch" -> [ at ]
                  | _ -> []))
            in
-           Buffer.add_string
-             b
-             (Plan_tsv.row
-                [ v.event_id
-                ; "24D"
-                ; v.issuer
-                ; c.(1)
-                ; c.(2)
-                ; (if c.(1) = "?" then "?" else c.(1) ^ "@" ^ day)
-                ; Plan_date.instant_to_string known
-                ; Plan_date.to_string (entry v.payment)
-                ; day
-                ; "1"
-                ; show low
-                ; show high
-                ; "?"
-                ; "?"
-                ; "1"
-                ; "1"
-                ; show (num 5)
-                ; show (num 6)
-                ; c.(7)
-                ; (if synthetic then "yes" else "no")
-                ])
+           (* The hold ends the next session, which the consumer can't see in the columns. *)
+           let day_in = entry v.payment in
+           if day_in >= Plan_date.protected_from
+           then incr entries
+           else if Plan_date.session_from (day_in + 1) >= Plan_date.protected_from
+           then incr exits
+           else (
+             incr written;
+             Buffer.add_string
+               b
+               (Plan_tsv.row
+                  [ v.event_id
+                  ; "24D"
+                  ; v.issuer
+                  ; c.(1)
+                  ; c.(2)
+                  ; (if c.(1) = "?" then "?" else c.(1) ^ "@" ^ day)
+                  ; Plan_date.instant_to_string known
+                  ; Plan_date.to_string (entry v.payment)
+                  ; day
+                  ; "1"
+                  ; show low
+                  ; show high
+                  ; "?"
+                  ; "?"
+                  ; "1"
+                  ; "1"
+                  ; show (num 5)
+                  ; show (num 6)
+                  ; c.(7)
+                  ; (if synthetic then "yes" else "no")
+                  ]))
          in
          (match overlap ~payment:v.payment window with
           | Before_entry -> incr early
@@ -544,9 +552,18 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
           | Inside share -> write share)
        | _ -> ())
     events;
-  { rows = Buffer.contents b
+  let excluded reason n =
+    if n = 0 then "" else Plan_tsv.row [ "#excluded"; "24D"; reason; string_of_int n ]
+  in
+  { rows =
+      Plan_tsv.row event_header
+      ^ excluded "entry_protected" !entries
+      ^ excluded "exit_protected" !exits
+      ^ Buffer.contents b
   ; written = !written
   ; before_entry = !early
   ; after_exit = !late
+  ; entry_protected = !entries
+  ; exit_protected = !exits
   }
 ;;

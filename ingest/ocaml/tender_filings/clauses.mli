@@ -19,6 +19,9 @@ type field =
   | Minimum (** none, shares:N or percent:N *)
   | Conditions (** yes *)
   | Odd_lots (** yes or no *)
+  | Proration_rule
+  (** pro_rata or none: what an original says it will do if too many shares are tendered. Not the
+        share finally taken, which is {!Accept_rate}. *)
   | Adviser
   | Tendered (** shares *)
   | Accepted (** shares *)

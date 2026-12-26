@@ -19,5 +19,6 @@
   interface.tsv
   interface_entry.tsv
   ; mmtender's output, the same files as in ingest/ocaml/tender_filings.
-  (glob_files missing_expiry/*.tsv))
+  (glob_files missing_expiry/*.tsv)
+  (glob_files protected_window/*.tsv))
  (libraries tender_payoff))

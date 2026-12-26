@@ -180,10 +180,12 @@ let prepare out =
 
 let save path s = Out_channel.with_open_bin path (fun oc -> output_string oc s)
 
-let table path columns rows =
+(* [notes] go between the header and the rows. *)
+let table ?(notes = []) path columns rows =
   Out_channel.with_open_bin path (fun oc ->
     let line cells = output_string oc (String.concat "\t" cells ^ "\n") in
     line columns;
+    List.iter line notes;
     List.iter (fun r -> line (List.map cell r)) rows)
 ;;
 
@@ -341,7 +343,8 @@ let is_partial e =
   | None -> E.value e Size_shares <> None || E.value e Size_usd <> None
 ;;
 
-let proration_readable e =
+(* The share of tendered stock that was finally taken. A rule for taking it is [Proration_rule]. *)
+let acceptance_found e =
   E.value e C.Accept_rate <> None
   || (E.value e Accepted <> None && E.value e Tendered <> None)
 ;;
@@ -433,6 +436,31 @@ let floor_if_completed e =
   | _ -> "?"
 ;;
 
+(* {2 The protected window}
+
+   The modeled hold runs from the entry through the expiry to the last settlement day, all as known at
+   entry. An offer whose hold has a day in the window stays in every count and is left out of
+   events-27h.tsv, whatever the reader there can see in its columns. *)
+
+let rec settled day n = if n = 0 then day else settled (Clock.next_weekday day) (n - 1)
+let reaches day = settled day settlement_weekdays >= Clock.protected_from
+let date_at_entry e = Option.map (fun s -> String.sub s 0 10) (at_entry e C.Expiry)
+
+(* The first reason that applies. The entry is always before the window's end, so an expiry beyond it
+   leaves the whole window inside the hold. An unknown expiry gives no reason. *)
+let left_out e =
+  let day = (entry e).date in
+  if day >= Clock.protected_from
+  then Some "entry_protected"
+  else (
+    match date_at_entry e with
+    | Some x when x >= Clock.protected_from -> Some "expiry_protected"
+    | Some x when reaches (max x day) -> Some "settlement_protected"
+    | _ -> None)
+;;
+
+let reasons = [ "entry_protected"; "expiry_protected"; "settlement_protected" ]
+
 let entry_columns =
   [ "event_id"
   ; "group"
@@ -443,7 +471,13 @@ let entry_columns =
   ; "terms_known_et"
   ]
   @ List.map C.name terms
-  @ [ "adviser"; "cancelled"; "priority"; "floor_if_completed_and_equal_priority" ]
+  @ [ "adviser"
+    ; "cancelled"
+    ; "priority"
+    ; "floor_if_completed_and_equal_priority"
+    ; "proration_rule"
+    ; "in_events_27h"
+    ]
 ;;
 
 let entry_row word e =
@@ -451,7 +485,15 @@ let entry_row word e =
   let n = entry e in
   [ e.E.id; E.group_name e.group; word e; e.launched; n.date; n.decided; terms_known e ]
   @ List.map get terms
-  @ [ get Adviser; get Cancelled; priority e; floor_if_completed e ]
+  @ [ get Adviser
+    ; get Cancelled
+    ; priority e
+    ; floor_if_completed e
+    ; get Proration_rule
+    ; (if standing e = Counted
+       then Option.value ~default:"yes" (left_out e)
+       else "not_counted")
+    ]
 ;;
 
 let outcome_columns =
@@ -500,7 +542,7 @@ let outcome_row (e : E.event) =
    zero: until it ends, any offer can be cancelled. *)
 let power_row o (e : E.event) =
   let n = entry e in
-  let expiry = Option.map (fun s -> String.sub s 0 10) (at_entry e C.Expiry) in
+  let expiry = date_at_entry e in
   let hold =
     match expiry with
     | Some x when x >= n.date ->
@@ -547,6 +589,79 @@ let sample events =
   |> List.map snd
 ;;
 
+(* What a reviewer sees of an offer: terms as they stood at entry, each with its place in the filing.
+   Whatever came later is in a file of its own, so that it can't steer the reading. *)
+let reviewed : C.field list = [ Expiry; Price; Proration_rule ]
+
+let sample_columns =
+  [ "event_id"; "launched"; "entry_date"; "decided_et" ]
+  @ List.concat_map
+      (fun f ->
+         C.name f
+         :: List.map
+              (fun s -> C.name f ^ s)
+              [ "_accession"; "_document"; "_offset"; "_clause" ])
+      reviewed
+  @ List.map (fun f -> C.name f ^ "_ok") reviewed
+;;
+
+let sample_row (e : E.event) =
+  let n = entry e in
+  let standing f =
+    List.fold_left
+      (fun last (h : E.entry) ->
+         if h.field = f && h.usable <= n.decided then Some h else last)
+      None
+      e.history
+  in
+  [ e.id; e.launched; n.date; n.decided ]
+  @ List.concat_map
+      (fun f ->
+         match standing f with
+         | None -> [ ""; ""; ""; ""; "" ]
+         | Some h ->
+           [ h.value
+           ; h.accession
+           ; h.cite.doc_type
+           ; string_of_int h.cite.offset
+           ; h.cite.clause
+           ])
+      reviewed
+  @ List.map (fun _ -> "") reviewed
+;;
+
+let sample_later_columns =
+  [ "event_id"
+  ; "field"
+  ; "value"
+  ; "known_et"
+  ; "accession"
+  ; "document"
+  ; "offset"
+  ; "clause"
+  ]
+;;
+
+(* Every id has a row, so that both files list the same offers. *)
+let sample_later_rows (e : E.event) =
+  let n = entry e in
+  match List.filter (fun (h : E.entry) -> h.usable > n.decided) e.history with
+  | [] -> [ [ e.id; "nothing_later"; ""; ""; ""; ""; ""; "" ] ]
+  | later ->
+    List.map
+      (fun (h : E.entry) ->
+         [ e.id
+         ; C.name h.field
+         ; h.value
+         ; h.usable
+         ; h.accession
+         ; h.cite.doc_type
+         ; string_of_int h.cite.offset
+         ; h.cite.clause
+         ])
+      later
+;;
+
 let markdown json =
   let open Yojson.Safe.Util in
   let i k = to_int (member k json)
@@ -573,6 +688,17 @@ let markdown json =
   section "Abstentions, certain offers" "abstentions";
   section "Unresolved, by reason" "unresolved";
   section "Input problems" "input_problems";
+  section "`events-27h.tsv`" "events_27h";
+  if
+    List.exists
+      (fun r -> to_int (member ("left out: " ^ r) (member "events_27h" json)) > 0)
+      reasons
+  then
+    line
+      "The offers left out are in every count above. Their modeled hold has a day in the \
+       protected window, so the power file says nothing about them.\n";
+  section "Readability sample, terms at entry (the memo's second test)" "sample";
+  section "The same offers after entry (not part of that test)" "sample_later";
   let gaps = to_list (member "date_gaps" json) in
   if gaps <> []
   then
@@ -745,26 +871,37 @@ let count interval o l ~docs ~out =
     [ "accession"; "sha256"; "usable_et" ]
     (Hashtbl.fold (fun a (h, u) acc -> [ a; h; u ] :: acc) sources [] |> List.sort compare);
   let chosen = sample certain in
+  table (out / "sample.tsv") sample_columns (List.map sample_row chosen);
   table
-    (out / "sample.tsv")
-    [ "event_id"
-    ; "launched"
-    ; "expiry"
-    ; "price"
-    ; "accept_rate"
-    ; "expiry_ok"
-    ; "price_ok"
-    ; "proration_ok"
-    ]
-    (List.map
-       (fun (e : E.event) ->
-          [ e.id; e.launched; get e Expiry; get e Price; get e Accept_rate; ""; ""; "" ])
-       chosen);
+    (out / "sample_later.tsv")
+    sample_later_columns
+    (List.concat_map sample_later_rows chosen);
   table (out / "entry.tsv") entry_columns (List.map (entry_row word) events);
   table (out / "outcomes.tsv") outcome_columns (List.map outcome_row events);
-  table (out / "events-27h.tsv") power_columns (List.map (power_row o) certain);
+  let kept = List.filter (fun e -> left_out e = None) certain in
+  let dropped =
+    List.map
+      (fun r -> r, List.length (List.filter (fun e -> left_out e = Some r) certain))
+      reasons
+  in
+  table
+    (out / "events-27h.tsv")
+    power_columns
+    (List.map (power_row o) kept)
+    ~notes:
+      (List.filter_map
+         (fun (r, n) ->
+            if n > 0 then Some [ "#excluded"; "24C"; r; string_of_int n ] else None)
+         dropped);
   let n p = List.length (List.filter p certain) in
   let share p l = List.length (List.filter p l) in
+  let undated e = date_at_entry e = None in
+  let read_at_entry f e = at_entry e f <> None in
+  let after_entry f (e : E.event) =
+    List.exists
+      (fun (h : E.entry) -> h.field = f && h.usable > (entry e).decided)
+      e.history
+  in
   let distinct f = List.length (List.sort_uniq compare (List.map f certain)) in
   let json =
     `Assoc
@@ -804,7 +941,8 @@ let count interval o l ~docs ~out =
                    List.length
                      (List.filter (fun (h : E.entry) -> h.field = Expiry) e.history)
                    > 1) )
-             ; "final acceptance found", n proration_readable
+             ; "proration rule stated", n (read_at_entry C.Proration_rule)
+             ; "final acceptance found", n acceptance_found
              ; "fund deregistered later", n (fun e -> e.deregistered <> None)
              ; "no acceptance time", n (fun e -> e.clock = Filing_day)
              ] )
@@ -837,12 +975,42 @@ let count interval o l ~docs ~out =
              ; "filings by operating companies, not read", List.length of_operating
              ; "malformed index rows", l.stats.malformed
              ] )
+       ; ( "events_27h"
+         , counts
+             ([ "rows", List.length kept ]
+              @ List.map (fun (r, n) -> "left out: " ^ r, n) dropped
+              @ [ "kept with no known expiry", share undated kept
+                ; ( "of these, launched late enough to reach the window"
+                  , share
+                      (fun e ->
+                         undated e && reaches (Clock.add_days e.launched E.longest_days))
+                      kept )
+                ; ( "kept, though a later extension reaches the window"
+                  , share
+                      (fun e ->
+                         after_entry C.Expiry e
+                         && Option.fold
+                              ~none:false
+                              ~some:(fun s -> reaches (String.sub s 0 10))
+                              (E.value e C.Expiry))
+                      kept )
+                ]) )
        ; ( "sample"
          , counts
              [ "offers", List.length chosen
-             ; "expiry read", share (fun e -> E.value e C.Expiry <> None) chosen
-             ; "price read", share (fun e -> E.value e C.Price <> None) chosen
-             ; "proration read", share proration_readable chosen
+             ; "expiry read", share (read_at_entry C.Expiry) chosen
+             ; "price read", share (read_at_entry C.Price) chosen
+             ; "proration rule read", share (read_at_entry C.Proration_rule) chosen
+             ; ( "all three read"
+               , share
+                   (fun e -> List.for_all (fun f -> read_at_entry f e) reviewed)
+                   chosen )
+             ] )
+       ; ( "sample_later"
+         , counts
+             [ "expiry changed", share (after_entry C.Expiry) chosen
+             ; "cancelled", share (after_entry C.Cancelled) chosen
+             ; "final acceptance found", share acceptance_found chosen
              ] )
        ]
        @ inputs interval ~at:o.at l)

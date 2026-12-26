@@ -101,5 +101,8 @@ val group : rows:Edgar_index.row list -> launched:string -> facts -> cik:string 
     ignored. *)
 val build : ?until:string -> issuer list -> (string -> (facts, unread) result) -> outcome
 
+(** The most days after its launch that an offer's expiry is believed. *)
+val longest_days : int
+
 (** The value last known at an instant, or at the end when none is given. *)
 val value : ?at:string -> event -> Clauses.field -> string option

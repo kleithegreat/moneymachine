@@ -137,7 +137,8 @@ let offer ~style t =
         ^ p
             "The Offer is not conditioned upon any minimum number of Shares being \
              tendered. The Offer is subject to certain other conditions. The Fund will \
-             not give priority to odd lots."
+             not give priority to odd lots. If more Shares are duly tendered than the \
+             Fund offers to purchase, the Fund will purchase Shares on a pro rata basis."
         ^ p
             (match t.exchange with
              | Some e ->
@@ -178,8 +179,9 @@ let offer ~style t =
         ^ p
             "The Offer is not contingent upon a minimum number of Shares being tendered. \
              The Fund may purchase up to an additional 2% of its outstanding Shares \
-             without extending the Offer. Conditions of the Offer are described in \
-             Section 5."
+             without extending the Offer. If the number of Shares tendered exceeds the \
+             number sought, Shares will be accepted in proportion to the number that \
+             each holder tendered. Conditions of the Offer are described in Section 5."
         ^ p
             (match t.exchange with
              | Some e ->
