@@ -31,7 +31,7 @@ All of these are price-blind. Build from a clean checkout: `git status --porcela
 
 ### 1. Bitcoin source stage on the real archive
 
-This is the most valuable next step. It decides whether H-1 has enough events to be tested at all. It reads no quote or return.
+The December 26 source-only replay was launched at `34d18e69`. Use the [desktop acceptance procedure](ibit-handoff.md#desktop-acceptance-for-the-december-26-run) after completion. The commands below document the recipe from that clean revision; do not start another run.
 
 **Inputs:** the fourteen `fills_by_block` and `raw` parts and `SHA256SUMS` in [the archive directory](../operations.md#local-space--reference-restore) on `prodesk7`. The parts are read in place and nothing is extracted. `prodesk7` is also the recorder host, so run there at idle priority or mount the directory read-only elsewhere. Allow 20 GB of disk for `$WORK`, 8 GB of memory and, by extrapolation, three to four hours.
 
@@ -60,17 +60,17 @@ echo "$FILLS"; echo "$RAW"
 
 nix run .#heavy -- 8G ionice -c 3 nice -n 19 ./result/bin/ibit_handoff \
   --tar "$FILLS" --tar "$RAW" --sums "$A/SHA256SUMS" \
-  --sessions "$SESSIONS" --out "$OUT" --work "$WORK" \
+  --sessions "$SESSIONS" --out "$OUT" --work "$WORK" --leading-legs exclude \
   --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG"
 ./result/bin/ibit_freeze_report --manifest "$OUT/manifest.txt" --report "$OUT/report.json" --out "$FREEZE"
 ```
 
 - **Give it directories of its own.** It refuses a `$WORK` that holds anything it didn't write, an `$OUT` whose `report.json`, `manifest.txt` or `source.json` isn't wholly its own, and any freeze. It [deletes nothing](ibit-handoff.md#files-it-will-not-touch) in these cases. Don't write the freeze report into `$OUT`, or later runs refuse that directory too.
-- **Expect a HOLD on the first run,** because the first file opens with blocks stamped April 2. If you accept [leaving out those legs](ibit-handoff.md#the-archives-first-file), add `--leading-legs exclude`. A HOLD still writes every count.
-- **After an interruption,** repeat the same command with `--resume`. The [recovery steps](ibit-handoff.md#checkpoints-and-recovery) cover the rest.
+- **First file:** [only the approved April 2 spillover](ibit-handoff.md#the-archives-first-file) is excluded. Record its count.
+- **After an interruption,** preserve the logs and checkpoint and consult the [recovery steps](ibit-handoff.md#checkpoints-and-recovery).
 - **Read** `$FREEZE/freeze.md` first. This command only explains the run. Nothing is sealed until the request configuration and the extra costs are given too.
 - **Tested:** these commands ran as written on a small synthetic archive in split tars, and gave the expected HOLD for too few dates.
-- **Send back** `report.json`, `freeze.json` and `freeze.md`. They hold counts and hashes, no archive records.
+- **Preserve the full evidence set privately**, including `source.json` and `manifest.txt`. A summary alone cannot establish integrity.
 
 Stop there. The [later commands](ibit-target-join.md#commands) need the source freeze, human reviews H3–H5 and H12, and a decision on the label clock. Their arguments changed on December 23:
 
@@ -110,7 +110,7 @@ All on synthetic data, on a four-core cloud machine.
 
 | Question | Now? | What stands in the way |
 |---|---|---|
-| Does the archive pass its identity and direction checks, and hold enough S events and matches? | **Yes** | Kevin's choice on the April 2 legs |
+| Does the archive pass its identity and direction checks, and hold enough S events and matches? | **Source only** | Independent verification of the completed run |
 | Why did the 2025 13F counts not reproduce? | **Yes** | Nothing |
 | Does the 13F graph beat breadth in summer 2025? Development data only, by filing day | **Yes** | One learning quarter. Not a validation |
 | The same by acceptance time | No | A file of acceptance times |
@@ -127,10 +127,10 @@ Each has a default in code that refuses or states its choice. Nothing was settle
 **Blocks a test**
 
 1. **IBIT label clock.** Is the SIP timestamp enough for a historical label, or is documented availability required? The code requires it, and our records of the provider show none, so every real session would be a HOLD. [Details](ibit-sip.md#decision-needed-the-label-clock)
-2. **April 2 legs.** Leave them out of the first file, or keep the registered HOLD for the whole archive?
+2. **April 2 legs — settled.** Exclude eligible first-file spillover only, as [approved before counts](../../audit/decisions.md).
 3. **13F effective sample size.** No formula is registered. Two readings of the same synthetic window give 330 to 350, below the floor of 450, or 1,010 to 1,797.
 4. **F3 robustness rule and flow proxy.** Without fund flows the structural book almost never differs robustly from the naive one, so any robust result rests on treating signed ETF turnover as creations. Check that proxy against daily share counts before anything else. [Details](f3-selectors.md#without-flows-f3-is-almost-the-naive-rule)
-5. **Clock-placebo pools.** At least 95% of S events need comparable instants in their own block. 12 of 25 fresh synthetic archives missed this by a little, with 5.1% to 6.9% of events lacking a pool, and were a HOLD before any quote. The rehearsal's own seed passes at 4.3%. Keep the gate as registered if the real archive also lands just outside it? Better settled before the first source run shows the number. [Details](red-team-w23.md#the-whole-ibit-path)
+5. **Clock-placebo pools — settled.** Kevin retained the registered 5% missing-pool limit before counts. In [synthetic rehearsals](red-team-w23.md#the-whole-ibit-path), 12 of 25 archives missed it with 5.1% to 6.9% lacking a pool.
 
 **Can change a verdict**
 
