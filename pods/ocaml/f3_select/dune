@@ -1,0 +1,11 @@
+; Competing F3 position selectors behind one contract; see f3_select.mli.
+
+(library
+ (name f3_select)
+ (modules f3_select)
+ (libraries f3_guard f3_reset f3_stress))
+
+(test
+ (name f3_select_test)
+ (modules f3_select_test)
+ (libraries f3_guard f3_reset f3_select f3_stress))

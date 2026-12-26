@@ -50,6 +50,34 @@ val stress_radius : scored -> float
 (** Naive L(L-1) score, the unchanged baseline. *)
 val naive : scored -> float
 
+(** The same three scores with their rounding bounds, for a selector that must
+    not order two legs on a rounding residue. *)
+val delta_s_guarded : scored -> F3_guard.t
+
+val stress_radius_guarded : scored -> F3_guard.t
+
+(** The dollar ADV the leg was scored with; 0 for {!zero}. *)
+val dollar_adv : scored -> float
+
+val naive_guarded : scored -> F3_guard.t
+
+(** The zero score as a leg named {!zero_name}: every score and the radius are
+    exactly 0. A comparison against it states a sign, e.g. [above = X],
+    [below = zero_name] survives iff dS_X > J_X, which a rule that buys only
+    positive scores needs. It carries no input, so it never makes a
+    certificate [Checked]: that still needs at least one other leg, all
+    checked. *)
+val zero : provenance -> scored
+
+val zero_name : string
+
+(** When a leg's inputs became known: [first] is the latest receipt behind [r_a],
+    [late] the latest behind [r_late] and the innovations. *)
+type known =
+  { first : F3_input.instant
+  ; late : F3_input.instant
+  }
+
 (** A leg from a checked roster. The reset part, J and the naive score come
     from [F3_input.delta_s_guarded], [stress_radius_guarded] and
     [naive_guarded] over the checked AUM and ADV. [innov] adds each fund's
@@ -57,9 +85,16 @@ val naive : scored -> float
     ticker; every ticker must be a checked fund of this underlying and appear
     once, with finite amounts. Missing tickers get none. Raises
     [Invalid_argument] for an underlying outside the roster, a non-finite
-    return or an invalid innovation. *)
+    return or an invalid innovation.
+
+    Without [known], or with [first] after the decision (15:25) or [late] after
+    [F3_input.second_mark] (15:45), comparisons are still evaluated but the
+    execution stays unresolved ({!execution_reason.Returns_untimed},
+    {!execution_reason.Returns_late}): a return chosen in hindsight must not
+    read as an executable position (red team 23N). *)
 val of_checked
-  :  F3_input.checked
+  :  ?known:known
+  -> F3_input.checked
   -> ?innov:(string * F3_reset.innovation) list
   -> F3_input.leg
   -> scored
@@ -67,7 +102,8 @@ val of_checked
 (** A synthetic leg: the funds of one underlying, its dollar ADV, the 15:25
     return [r_a], the late return [r_late] and each fund's innovations
     (looked up by ticker; missing tickers get none). Raises
-    [Invalid_argument] on an empty fund list, duplicate tickers, a
+    [Invalid_argument] on the name {!zero_name}, an empty fund list, duplicate
+    tickers, a
     non-positive or non-finite ADV or net assets, or any non-finite input. *)
 val synthetic
   :  underlying:string
@@ -168,6 +204,8 @@ type execution_reason =
   | Identical_positions (** naive and structural positions are the same *)
   | Comparisons_unevaluated (** contract invalid or without comparisons *)
   | Comparison_not_surviving of comparison
+  | Returns_untimed of string (** checked leg whose returns carry no receipt *)
+  | Returns_late of string (** checked leg with a return known too late *)
 
 type execution =
   | Executable
@@ -176,13 +214,15 @@ type execution =
   | Not_executable of execution_reason list
   (** decided: identical positions or a comparison that does not survive *)
   | Execution_unresolved of execution_reason list
-  (** no selector, not frozen, no positions or nothing evaluated *)
+  (** no selector, not frozen, no positions, nothing evaluated, or a checked
+      leg whose returns are untimed or late *)
 
 type certificate =
   { status : status
   ; execution : execution
   ; provenance : provenance
-    (** [Checked] only when legs were supplied and every one is checked *)
+    (** [Checked] only when a leg other than {!zero} was supplied and every
+      leg is checked *)
   ; notes : string list
     (** known gaps carried for review, e.g. no innovations on checked legs *)
   }

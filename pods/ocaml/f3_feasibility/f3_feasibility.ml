@@ -53,6 +53,8 @@ type gate =
   | Invalid_contract of string list
   | Selector_not_frozen
   | No_positions
+  | Untimed_returns of string list
+  | Late_returns of string list
   | Tie of
       { comparison : F3_stress.comparison
       ; margin : margin
@@ -136,6 +138,8 @@ let gate_code = function
   | Invalid_contract _ -> "invalid_contract"
   | Selector_not_frozen -> "selector_not_frozen"
   | No_positions -> "no_positions"
+  | Untimed_returns _ -> "untimed_returns"
+  | Late_returns _ -> "late_returns"
   | Tie _ -> "tie"
   | Not_surviving _ -> "not_surviving"
   | Identical_positions _ -> "identical_positions"
@@ -261,6 +265,11 @@ let gates (cert : F3_stress.certificate) =
     | Not_executable rs | Execution_unresolved rs -> rs
   in
   let has r = List.mem r reasons in
+  let named f gate =
+    match List.filter_map f reasons with
+    | [] -> []
+    | us -> [ gate us ]
+  in
   let outcomes =
     match cert.status with
     | Evaluated os ->
@@ -279,6 +288,16 @@ let gates (cert : F3_stress.certificate) =
     [ status
     ; (if has Selector_not_frozen then [ Selector_not_frozen ] else [])
     ; (if has No_positions then [ No_positions ] else [])
+    ; named
+        (function
+          | F3_stress.Returns_untimed u -> Some u
+          | _ -> None)
+        (fun us -> Untimed_returns us)
+    ; named
+        (function
+          | F3_stress.Returns_late u -> Some u
+          | _ -> None)
+        (fun us -> Late_returns us)
     ; List.filter
         (function
           | Tie _ -> true
@@ -406,7 +425,8 @@ let reason_detail = function
   | Input { detail; _ } -> detail
   | Gate (Empty_selection s) -> s
   | Gate (Invalid_contract ls) -> String.concat "; " ls
-  | Gate (Unchecked_legs us) -> String.concat " " us
+  | Gate (Unchecked_legs us | Untimed_returns us | Late_returns us) ->
+    String.concat " " us
   | Gate (Tie { comparison; margin }) | Gate (Not_surviving { comparison; margin }) ->
     comparison_s comparison ^ "\t" ^ margin_s margin
   | Gate (Identical_positions { rank_disagreements }) ->

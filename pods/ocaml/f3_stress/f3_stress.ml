@@ -11,6 +11,16 @@ type provenance =
   | Checked
   | Synthetic
 
+type known =
+  { first : F3_input.instant
+  ; late : F3_input.instant
+  }
+
+type timing =
+  | In_time (* or synthetic, which has no clock *)
+  | Untimed
+  | Late
+
 (* Scores carry their F3_guard rounding bound; comparisons use only those. *)
 type scored =
   { s_underlying : string
@@ -18,6 +28,8 @@ type scored =
   ; ds : G.t
   ; j : G.t
   ; naive : G.t
+  ; s_adv : float
+  ; timing : timing
   ; innovations : bool (* any non-zero innovation was applied *)
   }
 
@@ -26,6 +38,26 @@ let provenance (s : scored) = s.s_provenance
 let delta_s s = s.ds.value
 let stress_radius s = s.j.value
 let naive s = s.naive.value
+let delta_s_guarded s = s.ds
+let stress_radius_guarded s = s.j
+let naive_guarded s = s.naive
+let dollar_adv s = s.s_adv
+let zero_name = "(zero)"
+
+let zero p =
+  let o = G.exact 0. in
+  { s_underlying = zero_name
+  ; s_provenance = p
+  ; ds = o
+  ; j = o
+  ; naive = o
+  ; s_adv = 0.
+  ; timing = In_time
+  ; innovations = false
+  }
+;;
+
+let is_zero s = s.s_underlying = zero_name
 let finite = Float.is_finite
 let nonzero (i : F3_reset.innovation) = i.dm <> 0. || i.df <> 0. || i.dk <> 0.
 
@@ -51,7 +83,7 @@ let innovation_term ~lev (i : F3_reset.innovation) =
   G.sub (G.mul (G.exact lev) (G.add (G.input i.dm) (G.input i.df))) (G.input i.dk)
 ;;
 
-let of_checked c ?(innov = []) (leg : F3_input.leg) =
+let of_checked ?known c ?(innov = []) (leg : F3_input.leg) =
   let u = leg.leg_underlying in
   let funds = F3_input.funds_of c u in
   let tickers = List.map (fun (f : F3_input.checked_fund) -> f.cf_ticker) funds in
@@ -75,17 +107,25 @@ let of_checked c ?(innov = []) (leg : F3_input.leg) =
            adv)
     else base
   in
+  let d = F3_input.decision_of c in
   { s_underlying = u
   ; s_provenance = Checked
+  ; timing =
+      (match known with
+       | None -> Untimed
+       | Some k ->
+         if k.first <= d.at && k.late <= F3_input.second_mark d then In_time else Late)
   ; ds
   ; j = F3_input.stress_radius_guarded c u
   ; naive = F3_input.naive_guarded c u ~r_late:leg.r_late
+  ; s_adv = adv.value
   ; innovations = applied
   }
 ;;
 
 let synthetic ~underlying ~adv ~r_a ~r_late ?(innov = []) (funds : F3_reset.fund list) =
   let bad msg = invalid_arg ("F3_stress.synthetic: " ^ msg) in
+  if underlying = zero_name then bad "reserved name";
   if funds = [] then bad "no funds";
   if not (finite adv && adv > 0.) then bad "ADV must be positive and finite";
   if not (finite r_a && finite r_late) then bad "non-finite return";
@@ -151,6 +191,8 @@ let synthetic ~underlying ~adv ~r_a ~r_late ?(innov = []) (funds : F3_reset.fund
   ; ds
   ; j
   ; naive
+  ; s_adv = adv
+  ; timing = In_time
   ; innovations = List.exists (fun t -> nonzero (lookup t)) tickers
   }
 ;;
@@ -221,6 +263,8 @@ type execution_reason =
   | Identical_positions
   | Comparisons_unevaluated
   | Comparison_not_surviving of comparison
+  | Returns_untimed of string
+  | Returns_late of string
 
 type execution =
   | Executable
@@ -370,7 +414,9 @@ let issues sel legs =
 let notes_for legs =
   let synthetic = List.exists (fun s -> s.s_provenance = Synthetic) legs in
   let bare_checked =
-    List.exists (fun s -> s.s_provenance = Checked && not s.innovations) legs
+    List.exists
+      (fun s -> s.s_provenance = Checked && (not s.innovations) && not (is_zero s))
+      legs
   in
   List.concat
     [ (if synthetic then [ "synthetic legs: not evidence of a real pass" ] else [])
@@ -385,7 +431,7 @@ let normalize side = List.sort compare (List.filter (fun (_, q) -> q <> 0) side)
 
 (* Unresolved reasons dominate: a decided "not executable" needs a frozen
    selector with positions, so nothing is claimed about an unfrozen one. *)
-let execution_of sel status =
+let execution_of sel legs status =
   match sel with
   | None -> Execution_unresolved [ No_selector ]
   | Some sel ->
@@ -396,6 +442,15 @@ let execution_of sel status =
         ; (match status with
            | Evaluated _ -> []
            | Unresolved _ | Invalid _ -> [ Comparisons_unevaluated ])
+        ; List.sort
+            compare
+            (List.filter_map
+               (fun s ->
+                  match s.timing with
+                  | In_time -> None
+                  | Untimed -> Some (Returns_untimed s.s_underlying)
+                  | Late -> Some (Returns_late s.s_underlying))
+               legs)
         ]
     in
     if unresolved <> []
@@ -423,9 +478,12 @@ let execution_of sel status =
 ;;
 
 let certify sel legs =
-  (* Checked only when every leg is: an empty or mixed list never claims it. *)
+  (* Checked only when every leg is: an empty or mixed list never claims it, nor
+     does the zero reference alone, which carries no input. *)
   let provenance =
-    if legs <> [] && List.for_all (fun s -> s.s_provenance = Checked) legs
+    if
+      List.exists (fun s -> not (is_zero s)) legs
+      && List.for_all (fun s -> s.s_provenance = Checked) legs
     then Checked
     else Synthetic
   in
@@ -440,7 +498,7 @@ let certify sel legs =
          then Unresolved (Empty_selection sel.selector)
          else Evaluated (List.map (evaluate legs) sel.comparisons))
   in
-  { status; execution = execution_of sel status; provenance; notes = notes_for legs }
+  { status; execution = execution_of sel legs status; provenance; notes = notes_for legs }
 ;;
 
 let certify_check sel input builders =
@@ -449,7 +507,7 @@ let certify_check sel input builders =
   | Error issues ->
     let status = Unresolved (Input_refused (List.map F3_input.issue_to_tsv issues)) in
     { status
-    ; execution = execution_of sel status
+    ; execution = execution_of sel [] status
     ; provenance = Synthetic
     ; notes = [ "checked input refused: no leg scored" ]
     }
@@ -475,6 +533,8 @@ let execution_reason_to_tsv = function
   | Comparisons_unevaluated -> "comparisons_unevaluated"
   | Comparison_not_surviving c ->
     "comparison_not_surviving:" ^ clean c.above ^ ">" ^ clean c.below
+  | Returns_untimed u -> "returns_untimed:" ^ clean u
+  | Returns_late u -> "returns_late:" ^ clean u
 ;;
 
 let execution_to_tsv p e =

@@ -110,6 +110,10 @@ type gate =
   | Invalid_contract of string list (** [F3_stress.issue_to_tsv] lines *)
   | Selector_not_frozen
   | No_positions
+  | Untimed_returns of string list
+  (** sorted underlyings whose returns carry no receipt time *)
+  | Late_returns of string list
+  (** sorted underlyings with a return known after its observation *)
   | Tie of
       { comparison : F3_stress.comparison
       ; margin : margin
@@ -154,7 +158,7 @@ type diagnostic =
     (** every input reason, sorted by kind then detail, then every gate in
         this order: [Unchecked_legs], selector and contract gates,
         [Selector_not_frozen],
-        [No_positions], ties and failures in contract order,
+        [No_positions], [Untimed_returns], [Late_returns], ties and failures in contract order,
         [Identical_positions], [Synthetic_provenance]. Empty exactly when the
         inputs checked and the certificate is [Executable] with [Checked]
         provenance. *)

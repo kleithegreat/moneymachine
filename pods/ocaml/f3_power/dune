@@ -1,0 +1,11 @@
+; Sample-size arithmetic for the F3 confirmation wall; see f3_power.mli.
+
+(library
+ (name f3_power)
+ (modules f3_power)
+ (libraries f3_reset))
+
+(test
+ (name f3_power_test)
+ (modules f3_power_test)
+ (libraries f3_power f3_reset))

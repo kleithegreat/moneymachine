@@ -287,6 +287,14 @@ val check
 
 val unresolved : checked -> note list
 
+(** The decision the roster was checked against. *)
+val decision_of : checked -> decision
+
+(** 15:45 ET, the second observation (Phase 2 section 1.2): the last instant at
+    which the late return and any flow innovation may have become known. The
+    roster itself must be known by [decision.at], 15:25. *)
+val second_mark : decision -> instant
+
 (** Stable machine-readable code, e.g. ["missing_fund"]. *)
 val issue_code : issue -> string
 
@@ -340,6 +348,9 @@ val delta_s_guarded : checked -> string -> r_a:float -> r_late:float -> F3_guard
 val stress_radius_guarded : checked -> string -> F3_guard.t
 val naive_guarded : checked -> string -> r_late:float -> F3_guard.t
 
+(** [r_a]: prior close to 15:25. [r_late]: 15:25 to 15:45. A leg does not say
+    when its returns were known; [F3_stress.of_checked] takes that separately and
+    resolves no execution without it. *)
 type leg =
   { leg_underlying : string
   ; r_a : float

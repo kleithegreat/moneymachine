@@ -1,0 +1,14 @@
+; Counts over F3 observations; see f3_diagnostics.mli.
+
+(library
+ (name f3_diagnostics)
+ (modules f3_diagnostics)
+ (libraries
+  f3_guard
+  f3_input
+  f3_observe
+  f3_pit
+  f3_reset
+  f3_select
+  f3_stress
+  yojson))
