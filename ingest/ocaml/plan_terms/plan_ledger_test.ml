@@ -28,7 +28,7 @@ let dividend ?declared ?(known = "2020-01-02") ?decision ?nav record payment =
   ; payment = day payment
   ; known_at = at known
   ; decision = at (Option.value decision ~default:payment)
-  ; nav = Option.map (fun (s, d) -> s, at d) nav
+  ; nav = Option.map (fun (s, d) -> L.Side s, at d) nav
   }
 ;;
 
@@ -230,7 +230,7 @@ let () =
     }
   in
   let below = dividend "2020-06-10" "2020-06-30" ~nav:(L.Below, "2020-06-29") in
-  let above = { below with event_id = "f"; nav = Some (L.Above, at "2020-06-29") } in
+  let above = { below with event_id = "f"; nav = Some (L.Side Above, at "2020-06-29") } in
   let economics =
     String.concat "\t" Plan_events.economics_header
     ^ "\ne\tsponsor\tmuni\t0.01\t0.02\t36\t76\tyes\n"
@@ -419,6 +419,290 @@ let () =
   in
   expect
     "an answer where the reader abstained is invented"
-    (kind = "invented" && t.wrong = 0);
+    (kind = "invented" && t.wrong = 0)
+;;
+
+(* The second desktop review: a side of NAV belongs to the line it was settled against. *)
+let () =
+  let plan
+        ?(line = "100")
+        ?(cls = "plan")
+        ?(below = "market")
+        ?(above = "issue")
+        id
+        accepted
+        eff
+    =
+    doc
+      id
+      accepted
+      ~cls
+      ~eff
+      "switch"
+      ~fields:
+        [ "below_nav", below
+        ; "at_nav", above
+        ; "above_nav", above
+        ; "switch_line_pct", line
+        ; "other_terms", "unchanged"
+        ]
+  in
+  let on nav known =
+    { (dividend "2025-07-15" "2025-07-29" ~known:"2025-07-02") with
+      nav = Some (nav, at known)
+    }
+  in
+  let below = on (L.Side Below) "2025-07-28"
+  and above = on (L.Side Above) "2025-07-28"
+  and priced p = on (L.Price p) "2025-07-28" in
+  let first = plan "o" "2025-01-10" "2025-01-02" in
+  let late line = plan ~line ~cls:"amendment" "a" "2025-07-30" "2025-07-01" in
+  let line = "abstain:nav_line" in
+  check
+    "price 97, line moved back to 95"
+    [ first; late "95" ]
+    (priced 97.)
+    "market"
+    "issue";
+  check "the same with only its side" [ first; late "95" ] below "market" line;
+  check "price 94 is below both lines" [ first; late "95" ] (priced 94.) "market" "market";
+  check "price 95 is at the new line" [ first; late "95" ] (priced 95.) "market" "issue";
+  check "below 100 is below 102" [ first; late "102" ] below "market" "market";
+  check "above 100 is above 95" [ first; late "95" ] above "issue" "issue";
+  check "above 100 may be below 102" [ first; late "102" ] above "issue" line;
+  check
+    "at 100 is above 95"
+    [ first; late "95" ]
+    (on (L.Side At) "2025-07-28")
+    "issue"
+    "issue";
+  check
+    "at 100 is below 102"
+    [ first; late "102" ]
+    (on (L.Side At) "2025-07-28")
+    "issue"
+    "market";
+  check "the line is unchanged" [ first; late "100" ] below "market" "market";
+  let low = plan ~line:"95" "o" "2025-01-10" "2025-01-02" in
+  check "price 97, line moved up to 100" [ low; late "100" ] (priced 97.) "issue" "market";
+  check "the same with only its side, up" [ low; late "100" ] above "issue" line;
+  (* The amendment is filed after the comparison and before the decision. *)
+  let between = plan ~line:"95" ~cls:"amendment" "a" "2025-07-20" "2025-07-01" in
+  check
+    "line moved between the comparison and the decision"
+    [ first; between ]
+    (on (L.Side Below) "2025-07-18")
+    line
+    line;
+  check "settled after it" [ first; between ] below "market" "market";
+  check
+    "two moves, back to the first line"
+    [ first; between; plan "b" "2025-07-22" "2025-07-02" ]
+    (on (L.Side Below) "2025-07-18")
+    "market"
+    "market";
+  check
+    "two moves, price above"
+    [ first; between; plan "b" "2025-07-22" "2025-07-02" ]
+    (on (L.Side Above) "2025-07-18")
+    line
+    line;
+  (* No line was public when the side was settled, or none that a switching rule used. *)
+  let filed_late = plan ~line:"95" "a" "2025-07-30" "2025-07-01" in
+  check "no plan was public" [ filed_late ] below "abstain:no_version" line;
+  check
+    "no plan was public, price given"
+    [ filed_late ]
+    (priced 97.)
+    "abstain:no_version"
+    "issue";
+  check
+    "it always bought, then switched"
+    [ doc "o" "2025-01-10" ~eff:"2025-01-02" "market"; filed_late ]
+    below
+    "market"
+    line;
+  check
+    "a silent amendment keeps the old line"
+    [ first
+    ; doc
+        "a"
+        "2025-07-30"
+        ~cls:"amendment"
+        ~eff:"2025-07-01"
+        "abstain_silent"
+        ~fields:[ "other_terms", "unchanged" ]
+    ]
+    below
+    "market"
+    "market";
+  check
+    "the line changes between record and payment"
+    [ first; plan ~line:"95" ~cls:"amendment" "a" "2025-07-30" "2025-07-20" ]
+    (priced 97.)
+    "market"
+    "abstain:boundary";
+  check
+    "a later undated document with another line"
+    [ first
+    ; { (late "95") with fields = List.remove_assoc "effective_date" (late "95").fields }
+    ]
+    (priced 97.)
+    "market"
+    "abstain:undated_change";
+  check
+    "one date, two lines"
+    [ first; plan ~line:"95" "a" "2025-07-30" "2025-01-02" ]
+    (priced 97.)
+    "market"
+    "abstain:same_day";
+  expect
+    "undated descriptions with two lines don't bracket"
+    (L.bracketed
+       [ doc "x" "2025-01-01" "switch"
+       ; doc "y" "2025-08-01" "switch" ~fields:[ "switch_line_pct", "95" ]
+       ]
+       below
+     = None);
+  (* The same from text, with amendments that move the line and never name a source. *)
+  let read id accepted text =
+    { L.doc_id = id
+    ; issuer = "F"
+    ; accepted = at accepted
+    ; fields =
+        List.map
+          (fun (f : Plan_extract.field) -> f.name, f.value)
+          (Plan_extract.run (Plan_text.of_string text))
+    }
+  in
+  let original =
+    read
+      "o"
+      "2025-01-10"
+      "Dividend Reinvestment Plan. If the market price is below net asset value, the \
+       Agent will buy shares in the open market. If the market price is equal to or \
+       above net asset value, the Fund will issue new shares. These terms are effective \
+       as of January 2, 2025."
+  in
+  let amended text =
+    read
+      "a"
+      "2025-07-30"
+      ("Amendment No. 1 to the Dividend Reinvestment Plan. "
+       ^ text
+       ^ " This amendment is effective July 1, 2025. All other terms of the Plan remain \
+          unchanged.")
+  in
+  let restated =
+    amended
+      "If the market price is below 95% of net asset value, the Agent will buy shares in \
+       the open market. If the market price is equal to or above 95% of net asset value, \
+       the Fund will issue new shares."
+  in
+  expect
+    "both lines are read"
+    (L.get original "switch_line_pct" = "100"
+     && L.get restated "switch_line_pct" = "95"
+     && L.get restated "effective_date" = "2025-07-01");
+  check "from text, price 97" [ original; restated ] (priced 97.) "market" "issue";
+  check "from text, only its side" [ original; restated ] below "market" line;
+  List.iter
+    (fun text ->
+       check text [ original; amended text ] (priced 97.) "market" "abstain:source")
+    [ "The threshold in Section 4 is lowered from 100% to 95%."
+    ; "The words \"net asset value\" in the test of the market price are replaced by \
+       \"95% of net asset value\"."
+    ; "The price at which the Plan switches is now 95% of net asset value."
+    ];
+  check
+    "a fee amendment still keeps the old rule"
+    [ original; amended "The fee for a withdrawal is raised from 1% to 2%." ]
+    (priced 97.)
+    "market"
+    "market";
+  (* The table. *)
+  let table side =
+    String.concat "\t" Plan_events.dividends_header
+    ^ "\ne\tF\t?\t2025-07-15\t2025-07-29\t2025-07-02T21:00:00Z\t2025-07-29T19:40:00Z\t"
+    ^ side
+    ^ "\t2025-07-28T23:00:00Z\n"
+  in
+  let nav side = (List.hd (Plan_events.dividends (table side))).L.nav in
+  expect
+    "a price as a percentage of NAV"
+    (nav "97.25" = Some (L.Price 97.25, at "2025-07-28" + 7200));
+  List.iter
+    (fun s -> raises ("nav_side " ^ s) (fun () -> nav s))
+    [ "0.97"; "9.7e1"; "0x61"; "-97"; "nan"; "Below" ]
+;;
+
+(* Numbers of the event file, which its consumer takes only as digits and a dot. *)
+let () =
+  let d = Plan_events.decimal in
+  List.iter
+    (fun (x, s) -> expect (Printf.sprintf "%h is %s (got %s)" x s (d x)) (d x = s))
+    [ 0., "0"
+    ; -0., "0"
+    ; 1., "1"
+    ; 0.4, "0.4"
+    ; 36., "36"
+    ; 100., "100"
+    ; 0.000427972, "0.000427972"
+    ; 0.0001, "0.0001"
+    ; 3.07692307e-06, "0.00000307692"
+    ; 1e-12, "0.000000000001"
+    ; 1234567., "1234567"
+    ; 1e6, "1000000"
+    ; 99999.95, "99999.9"
+    ];
+  let state = Random.State.make [| 20261226 |] in
+  let ok = ref true in
+  for _ = 1 to 100_000 do
+    let x = 10. ** (Random.State.float state 40. -. 30.) in
+    let s = d x in
+    let y = float_of_string s in
+    if
+      (not (String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') s))
+      || y <= 0.
+      || Float.abs ((y /. x) -. 1.) > 5.1e-6
+    then ok := false
+  done;
+  expect "from 1e-30 to 1e10: no exponent, never 0, six digits kept" !ok;
+  raises "no infinite size" (fun () -> d Float.infinity);
+  let export ?(payment = "2025-07-14") economics =
+    (Plan_events.events
+       ~docs:
+         [ doc
+             "w"
+             "2025-01-10"
+             ~eff:"2025-01-02"
+             "market"
+             ~fields:[ "window_days", "0..27" ]
+         ]
+       ~economics:
+         (String.concat "\t" Plan_events.economics_header
+          ^ "\ne\ts\tmuni\t"
+          ^ economics
+          ^ "\n")
+       ~participation:{ low = 0.03; high = 0.12 }
+       ~turnover:{ low = 0.003; high = 0.01 }
+       ~synthetic:true
+       [ dividend payment payment ])
+      .rows
+    |> String.split_on_char '\n'
+    |> fun l -> List.nth (String.split_on_char '\t' (List.nth l 1)) 10
+  in
+  let low = export "0.0001\t0.0001\t36\t76\tyes" in
+  expect ("the desktop's yield of 0.0001 (got " ^ low ^ ")") (low = "0.00000307692");
+  List.iter
+    (fun (name, cells) -> raises name (fun () -> export cells))
+    [ "yield upside down", "0.02\t0.01\t36\t76\tyes"
+    ; "cost upside down", "0.01\t0.02\t76\t36\tyes"
+    ; "executable maybe", "0.01\t0.02\t36\t76\tmaybe"
+    ; "a yield with an exponent", "1e-4\t0.02\t36\t76\tyes"
+    ; "a hexadecimal cost", "0.01\t0.02\t0x24\t76\tyes"
+    ];
+  raises "paid on Saturday, October 31, so entered in the protected window" (fun () ->
+    export ~payment:"2026-10-31" "0.01\t0.02\t36\t76\tyes");
   finish ()
 ;;

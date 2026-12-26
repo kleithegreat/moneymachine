@@ -10,6 +10,10 @@ type side =
   | At
   | Above
 
+type nav =
+  | Side of side
+  | Price of float
+
 type dividend =
   { event_id : string
   ; issuer : string
@@ -18,7 +22,7 @@ type dividend =
   ; payment : Plan_date.t
   ; known_at : int
   ; decision : int
-  ; nav : (side * int) option
+  ; nav : (nav * int) option
   }
 
 type answer =
@@ -49,6 +53,7 @@ let reasons =
   ; "amendment_silent", "an amendment doesn't say whether the old source stands"
   ; "revocable", "the source in use could have changed since the document"
   ; "nav_unknown", "no public price and NAV comparison"
+  ; "nav_line", "the side of NAV was settled against another switching line"
   ; "side_open", "the text leaves this side of NAV open"
   ; "source", "the governing text doesn't settle the source"
   ]
@@ -119,13 +124,74 @@ let rec settle = function
        else raise (Stop "amendment_silent"))
 ;;
 
-let resolve docs (v : dividend) ~by =
-  let docs =
-    List.filter
-      (fun (d : doc) ->
-         d.issuer = v.issuer && d.accepted <= by && get d "doc_class" <> "other")
-      docs
+let public docs (v : dividend) ~by =
+  List.filter
+    (fun (d : doc) ->
+       d.issuer = v.issuer && d.accepted <= by && get d "doc_class" <> "other")
+    docs
+;;
+
+let line d = float_of_string_opt (get d "switch_line_pct")
+
+let against price line =
+  if price < line then Below else if price > line then Above else At
+;;
+
+(* A side says nothing without the line it was settled against, and an amendment can move the line
+   (or be filed late and move it back in time). The row doesn't name that line, so take every one it
+   could have been: those in force and public from the comparison to the decision. The side holds at
+   the governing line only if each of them implies the same one there. *)
+let side_at docs (v : dividend) src =
+  let unknown () = raise (Stop "nav_line") in
+  let now =
+    match line src with
+    | Some l -> l
+    | None -> unknown ()
   in
+  match v.nav with
+  | None -> raise (Stop "nav_unknown")
+  | Some (Price p, _) -> against p now
+  | Some (Side side, at) ->
+    let first = min at v.decision
+    and last = max at v.decision in
+    let times =
+      first
+      :: last
+      :: List.filter_map
+           (fun (d : doc) ->
+              if d.accepted > first && d.accepted < last then Some d.accepted else None)
+           docs
+    in
+    let lines_at t =
+      let dated = List.filter (fun d -> effective d <> None) (public docs v ~by:t) in
+      List.concat_map
+        (fun default ->
+           match settle (in_force dated v ~default) with
+           | _, d when get d "source" = "switch" ->
+             (match line d with
+              | Some l -> [ l ]
+              | None -> unknown ())
+           | _ -> []
+           | exception Stop "no_version" -> []
+           | exception Stop _ -> unknown ())
+        [ v.record; v.payment ]
+    in
+    let implied was =
+      if was = now
+      then side
+      else (
+        match side, against was now with
+        | (Below | At), Below -> Below
+        | (Above | At), Above -> Above
+        | _ -> unknown ())
+    in
+    (match List.sort_uniq compare (List.map implied (List.concat_map lines_at times)) with
+     | [ s ] -> s
+     | _ -> unknown ())
+;;
+
+let resolve every (v : dividend) ~by =
+  let docs = public every v ~by in
   let dated, undated = List.partition (fun d -> effective d <> None) docs in
   let governing = ref None
   and from_ = ref None in
@@ -172,11 +238,11 @@ let resolve docs (v : dividend) ~by =
         | "issue_for_now" -> now Issue
         | "switch" ->
           (match v.nav with
-           | Some (side, at) when at <= by ->
+           | Some (_, at) when at <= by ->
              plain
                (get
                   src
-                  (match side with
+                  (match side_at every v src with
                    | Below -> "below_nav"
                    | At -> "at_nav"
                    | Above -> "above_nav"))

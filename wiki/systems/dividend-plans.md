@@ -35,9 +35,9 @@ Two helpers each wrote one set. They saw the reading guide and nothing of the pr
 | Missed (it abstained and shouldn't have) | 13 | 1 |
 | Both abstain | 14 | 9 |
 
-**The second column is the only fair score, and it belongs to version 2.** The reader is now version 3, changed after [the desktop review](#version-3), and has no score on unseen plans. After the first run I rewrote much of the reader for the kinds of wording it had missed, with 18 new cases of my own. The first set has been development data since. It now shows 33 right and none wrong, which says little. Version 2 did not change after it met the second set.
+**The second column is the only fair score, and it belongs to version 2.** The reader is now version 4, changed after [two](#version-3) [desktop reviews](#version-4), and has no score on unseen plans. After the first run I rewrote much of the reader for the kinds of wording it had missed, with 18 new cases of my own. The first set has been development data since. It now shows 33 right and none wrong, which says little. Version 2 did not change after it met the second set.
 
-**It isn't reliable enough to label plans.** 3 of version 2's 26 answers were not right, and the exact 90% interval for that rate is 3% to 27%. Version 3 still makes the three mistakes:
+**It isn't reliable enough to label plans.** 3 of version 2's 26 answers were not right, and the exact 90% interval for that rate is 3% to 27%. Version 4 still makes the three mistakes:
 
 - `s20`: a termination notice that recalls where shares used to come from was read as a plan that buys in the market.
 - `s27`: "none other than shares bought on the exchange", with a clause that NAV makes no difference, was read as a switching rule.
@@ -63,7 +63,24 @@ The [desktop review of December 26](https://github.com/kleithegreat/moneymachine
 
 The same class of mistake is now closed more widely: if a sentence makes the source depend on NAV or on an exception and the reader can't read it, the answer is an abstention. Before, such a sentence could be ignored beside a plain one. The price is more misses. On the second set, the reader now abstains on two sides of `s07` that it used to get right, and no longer invents one for `s28`. **These are development results, not a new score.** A fair one needs a third set.
 
-The desktop also wrote 16 passages of its own. On source, version 2 had 8 right, 1 wrong, 1 invented, 2 missed and 4 quiet. Those passages aren't in the repository, and version 3 has not been run on them.
+The desktop also wrote 16 passages of its own. On source, version 2 had 8 right, 1 wrong, 1 invented, 2 missed and 4 quiet. Those passages aren't in the repository, and neither version 3 nor 4 has been run on them.
+
+### Version 4
+
+One rule is new. An amendment that touches the test of price against NAV without naming a source ("the threshold is lowered from 100% to 95%") was called silent, so with "all other terms remain unchanged" the old line stood. It is now `abstain_unclear`. Both pinned scores are the same as with version 3. An amendment on fees, taxes or enrollment is still silent.
+
+## The side of NAV
+
+A side means nothing without the line it was settled against. The desktop's second review showed it: price at 97% of NAV, line at 100%, so the plan buys. An amendment filed the day after the decision moves the line back to 95% from before the dividend. The decision stays `market`, but in hindsight the plan issues. The program kept the old side and said `market`.
+
+`nav_side` in the dividends table now takes either form:
+
+| `nav_side` | What `resolve` does |
+|---|---|
+| The price as a percentage of NAV, such as `97` | Compares it with whichever line governs, at the decision and in hindsight. **Prefer this one** |
+| `below`, `at` or `above` | Takes every line that was in force and public from the comparison to the decision. Keeps the side only if each implies the same one at the governing line, and otherwise abstains with `nav_line` |
+
+Below 100% is also below 102%, so that side carries over. Below 100% may be above 95%, so that one doesn't. The same holds when an amendment is filed between the comparison and the decision, and when no switching line was public yet. A ratio such as `0.97` is refused.
 
 ## Event rows
 
@@ -73,9 +90,12 @@ The desktop also wrote 16 passages of its own. On source, version 2 had 8 right,
 - **Size, high end:** highest yield × highest enrollment ÷ lowest turnover, all bought inside the hold.
 - **Size, low end:** the reverse, spread evenly over the stated window's sessions, counting only the 80 minutes inside the hold. Unknown if the window or its first day isn't stated. An agent with discretion may buy nothing in the hold, so this is an assumption and not a floor.
 - **Enrollment** is the share of shares outstanding if the document states one. A share of holders says nothing about size. Otherwise it is an assumed 3% to 12%, and turnover an assumed 0.3% to 1.0% a day, both from the Wave 24 memo and provisional.
+- **Numbers** are digits and a dot, six significant digits, never an exponent. Anything above zero stays above zero. What 27H would refuse a file for (a range upside down, an unknown flag, an entry inside the protected window) is refused here first, with the event's name.
 - **Known at** is the last of the dividend's announcement, the filing of the terms and, for a switching plan, the last public NAV.
 
 The synthetic world of 120 funds and 12 quarters gives 785 rows out of 1,440 dividends. None is left out, because every invented window starts on the payment date. The two ends of the size range lie a factor of more than a thousand apart, so on assumptions alone the size of the buying is unknown. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/tree/duet/w27-power-hhkzfy/pods/ocaml/feasibility) at `d2068ddd` reads the rows as valid and shows what that costs: its power is 100% in the favourable case and 0% when only the size turns bad. No other single assumption does that. The disclosed purchases in the audit are what would narrow it, so record them first.
+
+The two programs live in projects that can't link. [`plan_eval/events/24D.tsv`](../../ingest/ocaml/plan_eval/events/24D.tsv) is a small file with the sizes that used to break the reader, pinned to what `events` writes. 27H's tests should take those bytes.
 
 **A weakness of the switching idea itself.** The usual rule compares price and NAV on the payment date, after the close. A trade entered at 15:40 that day knows only the previous NAV. For a fund near NAV the forced buyer may not appear. `resolve` uses the last public side and can't see this. A price test would need a margin from NAV, chosen before it runs.
 
@@ -86,7 +106,7 @@ All await outside verification. Questions for the external research team, primar
 1. Which form types and exhibits hold plan terms for closed-end funds, BDCs and operating companies, and since when? The tool assumes that a plan's terms fit in one HTML or text file.
 2. Do fund reports state the date from which their plan description applies? How, and how soon, is an amendment disclosed?
 3. Where are shares bought in the market for a plan disclosed, by period, and apart from newly issued shares and buybacks?
-4. For the ten largest closed-end fund sponsors: is price compared with NAV on the payment date or on an earlier valuation date, at what time, and with or without estimated commissions? The tool ignores commissions in the switching line.
+4. For the ten largest closed-end fund sponsors: is price compared with NAV on the payment date or on an earlier valuation date, at what time, and with or without estimated commissions? The tool ignores commissions in the switching line, and doesn't read an amendment that moves the valuation date instead of the line.
 5. Which issuers publish how much of their stock is enrolled?
 6. When inside the window do agents usually buy?
 

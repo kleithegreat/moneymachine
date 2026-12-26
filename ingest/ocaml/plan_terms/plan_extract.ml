@@ -7,8 +7,9 @@ type field =
   ; evidence : T.span list
   }
 
-(* 1 met the first evaluation set and 2 the second. 3 answers the desktop review of December 26. *)
-let version = 3
+(* 1 met the first evaluation set and 2 the second. 3 and 4 answer the two desktop reviews of
+   December 26. *)
+let version = 4
 
 let names =
   [ "doc_class"
@@ -2325,6 +2326,30 @@ let classify (t : T.t) segs stmts =
     field "doc_class" "other" "a plan is mentioned but no terms are stated" (at mechanics)
 ;;
 
+(* An amendment can move the switching line without naming a source. Called silent, it would leave the
+   old line standing. *)
+let test_re =
+  re
+    "threshold|\\btriggers?\\b|(?:price|point|level|percentage|discount|premium) at \
+     which|(?:price|pricing|market) test|(?:compar\\w+|test) (?:of|between|with)"
+;;
+
+let step_re = re "from \\d[\\d.]* ?(?:%|percent)[^;]{0,40} to \\d[\\d.]* ?(?:%|percent)"
+let not_line_re = re "\\bfees?\\b|commission|\\btax|withh|charge|enrol|particip"
+
+let moves_line segs =
+  List.filter_map
+    (fun (seg : segment) ->
+       if
+         seg.topic <> Elsewhere
+         && (has nav_re seg.s
+             || ((has test_re seg.s || has step_re seg.s) && not (has not_line_re seg.s))
+            )
+       then Some seg.at
+       else None)
+    segs
+;;
+
 let run (t : T.t) =
   let segs = segments t in
   let stmts = read_statements segs in
@@ -2337,7 +2362,16 @@ let run (t : T.t) =
       let src =
         if c = "termination"
         then [ field "source" "abstain_silent" "reinvestment has ended" [] ]
-        else src
+        else (
+          match src, moves_line segs with
+          | [ { value = "abstain_silent"; _ } ], (_ :: _ as at) when c = "amendment" ->
+            [ field
+                "source"
+                "abstain_unclear"
+                "the amendment may change the test of price against NAV"
+                at
+            ]
+          | _ -> src)
       in
       src
       @ remainder segs

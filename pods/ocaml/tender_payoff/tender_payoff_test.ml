@@ -296,6 +296,41 @@ let interface () =
     events
 ;;
 
+(* mmtender's own output for three offers. Two don't say when they end, and one of those is dated only
+   after entry. *)
+let missing_expiry () =
+  let events = Tender_audit.read "missing_expiry/events.tsv"
+  and entries = Tender_audit.read_entries "missing_expiry/entry.tsv" in
+  check "no row is dropped" (List.length events = 3 && List.length entries = 3);
+  check
+    "an unknown end stays unknown"
+    (List.map (fun (e : Tender_audit.event) -> e.expiry) events
+     = [ Some "2016-02-19"; None; Some "2016-02-26" ]);
+  check
+    "and contradicts nothing"
+    (List.for_all (fun e -> Tender_audit.problems e = []) events);
+  (* The limit rests on price and size, so it doesn't need the end. *)
+  match List.map (fun e -> Tender_audit.floor_limit e) entries with
+  | [ Some a; Some b; Some c ] -> check "the same limit" (a = b && b = c)
+  | _ -> check "every offer has a limit" false
+;;
+
+let decimals () =
+  List.iter
+    (fun (f, s) ->
+       check
+         (s ^ " is printed in full")
+         (Tender_audit.decimal f = s && float_of_string s = f))
+    [ 0., "0"
+    ; 0.625, "0.625"
+    ; 3.07692e-06, "0.00000307692"
+    ; 1e-12, "0.000000000001"
+    ; 1234567.5, "1234567.5"
+    ; 100., "100"
+    ];
+  check "rounding noise is dropped" (Tender_audit.decimal (0.3 /. 0.4) = "0.75")
+;;
+
 let cases =
   [ "memo", memo
   ; "ledger", ledger
@@ -307,6 +342,8 @@ let cases =
   ; "paired", paired
   ; "priority", priority
   ; "interface", interface
+  ; "missing_expiry", missing_expiry
+  ; "decimals", decimals
   ]
 ;;
 

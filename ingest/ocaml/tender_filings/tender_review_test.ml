@@ -86,13 +86,16 @@ let world ?(extra = "") ?(missing = []) rows filings =
   dir
 ;;
 
-let count ?at dir =
+let count ?at ?cost dir =
   let out = fresh () in
   let args =
     [ "count"; "--synthetic"; "--docs"; dir / "docs"; "--out"; out ]
     @ (match at with
        | None -> []
        | Some t -> [ "--at"; t ])
+    @ (match cost with
+       | None -> []
+       | Some c -> [ "--cost"; c ])
     @ [ dir / "index" ]
   in
   let code =
@@ -126,21 +129,34 @@ let table path =
     List.map (fun r -> List.combine names (String.split_on_char '\t' r)) rows
 ;;
 
-let offer ?(size = 25) ?(more = "") party filed expiry =
+let statement ?(size = "25") ?(more = "") party filed ending =
   filing
     party
     "SC TO-I"
     filed
     (Printf.sprintf
        "Invented Fund, Inc. is a closed-end management investment company. It offers to \
-        purchase up to %d%% of its outstanding common shares at a price equal to 98%% of \
-        net asset value per share. The offer will expire at 5:00 p.m., New York City \
-        time, on %s. The common shares are listed on the New York Stock Exchange. %s"
+        purchase up to %s%% of its outstanding common shares at a price equal to 98%% of \
+        net asset value per share. %sThe common shares are listed on the New York Stock \
+        Exchange. %s"
        size
-       (W.long expiry)
+       ending
        more)
 ;;
 
+let offer ?(size = 25) ?more party filed expiry =
+  statement
+    ~size:(string_of_int size)
+    ?more
+    party
+    filed
+    (Printf.sprintf
+       "The offer will expire at 5:00 p.m., New York City time, on %s. "
+       (W.long expiry))
+;;
+
+(* The same statement without the sentence on its end. *)
+let silent ?size party filed = statement ?size party filed ""
 let amendment ?time party filed body = filing ?time party "SC TO-I/A" filed body
 
 (* {2 Rows filed after the cutoff} *)
@@ -357,11 +373,126 @@ let entry_population () =
   Printf.printf "  %d of %d offers changed after entry\n" (List.length changed) certain
 ;;
 
+(* {2 An offer that doesn't say when it ends} *)
+
+(* Three listed offers: a complete one, one that is silent on its end, and one whose end is only
+   announced after entry. The files in missing_expiry/ are this command's own output, for readers in
+   other packages. *)
+let missing_expiry () =
+  let refer = "This amends the Schedule TO originally filed on January 15, 2016. " in
+  let numbered n (f : W.filing) =
+    { f with accession = Printf.sprintf "0000770000-16-%06d" n }
+  in
+  let three =
+    [ numbered 900001 (offer (fund 1) "2016-01-15" "2016-02-19")
+    ; numbered 900002 (silent (fund 2) "2016-01-15")
+    ; numbered 900003 (silent (fund 3) "2016-01-15")
+    ; numbered
+        900004
+        (amendment
+           (fund 3)
+           "2016-02-10"
+           (refer
+            ^ "The Fund has extended the offer until 5:00 p.m., New York City time, on \
+               February 26, 2016."))
+    ]
+  in
+  let world filings =
+    world (List.concat_map (fun i -> reports (fund i)) [ 1; 2; 3 ]) filings
+  in
+  let out = count ~cost:"96,136" (world three) in
+  List.iter
+    (fun f -> equal f (read_file ("missing_expiry" / f)) (read_file (out / f)))
+    [ "events.tsv"; "entry.tsv"; "outcomes.tsv"; "events-27h.tsv" ];
+  equal "all are counted" "3 3 Undecided" (summary out);
+  let cells file column =
+    String.concat " " (List.map (List.assoc column) (table (out / file)))
+  in
+  equal "event dates" "2016-02-19 ? ?" (cells "events-27h.tsv" "event_date");
+  equal "holds" "30 ? ?" (cells "events-27h.tsv" "hold_sessions");
+  equal "at entry" "2016-02-19T17:00 ? ?" (cells "entry.tsv" "expiry");
+  equal
+    "in the end"
+    "2016-02-19T17:00 ? 2016-02-26T17:00"
+    (cells "outcomes.tsv" "final_expiry");
+  equal
+    "the gap is reported"
+    "expiry not_stated, expiry not_stated"
+    (String.concat
+       ", "
+       (List.filter_map
+          (fun r ->
+             if List.assoc "field" r = "expiry"
+             then Some ("expiry " ^ List.assoc "reason" r)
+             else None)
+          (table (out / "abstentions.tsv"))));
+  (* With no known end, a count of shares is a result only if the text says that the offer is over. *)
+  let result body =
+    let out =
+      count
+        (world
+           [ silent (fund 2) "2016-01-15"
+           ; amendment (fund 2) "2016-02-10" (refer ^ body)
+           ])
+    in
+    let r = List.hd (table (out / "events.tsv")) in
+    List.assoc "tendered" r ^ " " ^ List.assoc "accept_rate" r
+  in
+  equal
+    "a count without an end"
+    "? ?"
+    (result
+       "As of February 9, 2016, approximately 1,200,000 common shares had been tendered.");
+  equal
+    "a year isn't a count"
+    "1200000 ?"
+    (result
+       "The offer expired on February 9, 2016. As of February 9, 2016, approximately \
+        1,200,000 common shares had been tendered.");
+  equal
+    "a result"
+    "? 0.4"
+    (result "The offer expired on February 9, 2016. The proration factor is 40%.")
+;;
+
+(* {2 Numbers another program must read} *)
+
+let plain_numbers () =
+  let f = fund 1 in
+  let out =
+    count
+      ~cost:"0.00001,1234567.5"
+      (world (reports f) [ statement ~size:"0.00002" f "2016-01-15" "" ])
+  in
+  let r = List.hd (table (out / "events-27h.tsv")) in
+  equal
+    "costs"
+    "0.00001 1234567.5"
+    (List.assoc "cost_bp_low" r ^ " " ^ List.assoc "cost_bp_high" r);
+  equal
+    "a tiny offer's floor is above zero"
+    "0.0000002"
+    (List.assoc
+       "floor_if_completed_and_equal_priority"
+       (List.hd (table (out / "entry.tsv"))));
+  List.iter
+    (fun cost ->
+       equal
+         ("cost " ^ cost)
+         "refused"
+         (match count ~cost (world (reports f) []) with
+          | _ -> "accepted"
+          | exception Failure _ -> "refused"))
+    [ "0,inf"; "0x10,0x20"; "nan,nan"; "1_0,2_0"; "2,1" ]
+;;
+
 let cases =
   [ "lookahead", lookahead
   ; "counting", counting
   ; "entry_terms", entry_terms
   ; "entry_population", entry_population
+  ; "missing_expiry", missing_expiry
+  ; "plain_numbers", plain_numbers
   ]
 ;;
 

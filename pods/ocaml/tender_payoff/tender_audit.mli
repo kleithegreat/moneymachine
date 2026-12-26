@@ -19,6 +19,10 @@ type event =
 
 exception Refused of string
 
+(** Twelve significant digits and never an exponent, so other programs can read it and a small value
+    doesn't print as 0. *)
+val decimal : float -> string
+
 val read : string -> event list
 
 (** Days since January 1, 1970, a Thursday, of a real ISO date. *)

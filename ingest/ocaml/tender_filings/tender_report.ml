@@ -164,7 +164,11 @@ let clean s =
   |> String.trim
 ;;
 
-let cell s = if s = "" then "?" else clean s
+let cell s =
+  match clean s with
+  | "" -> "?"
+  | s -> s
+;;
 
 let prepare out =
   if Sys.file_exists out
@@ -503,10 +507,9 @@ let power_row o (e : E.event) =
       string_of_int (1 + Clock.weekdays_between n.date x + settlement_weekdays)
     | _ -> "?"
   in
-  let bp v = Printf.sprintf "%g" v in
   let low, high =
     match o.cost_bp with
-    | Some (a, b) -> bp a, bp b
+    | Some (a, b) -> C.decimal a, C.decimal b
     | None -> "?", "?"
   in
   let gone = at_entry e C.Cancelled <> None in

@@ -1,0 +1,4 @@
+event_id	cik	company	group	detail	counted	launched	usable_et	clock	announced_et	deregistered	filings	expiry	price	nav_reference	size_percent	size_shares	size_usd	minimum	conditions	odd_lots	adviser	tendered	accepted	accept_rate	result_stage	cancelled
+0000770000-16-900001:0007000001	0007000001	INVENTED FUND 1	listed_closed_end_fund	NYSE	certain	2016-01-15	2016-01-15T10:15:00	accepted	?	?	1	2016-02-19T17:00	nav:0.98	?	25	?	?	?	?	?	?	?	?	?	?	?
+0000770000-16-900002:0007000002	0007000002	INVENTED FUND 2	listed_closed_end_fund	NYSE	certain	2016-01-15	2016-01-15T10:15:00	accepted	?	?	1	?	nav:0.98	?	25	?	?	?	?	?	?	?	?	?	?	?
+0000770000-16-900003:0007000003	0007000003	INVENTED FUND 3	listed_closed_end_fund	NYSE	certain	2016-01-15	2016-01-15T10:15:00	accepted	?	?	2	2016-02-26T17:00	nav:0.98	?	25	?	?	?	?	?	?	?	?	?	?	?
