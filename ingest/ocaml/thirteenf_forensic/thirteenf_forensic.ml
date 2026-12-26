@@ -98,31 +98,37 @@ let rows_of path f =
       go 2)
 ;;
 
-let max_decimals = 4
+let rec pow10 k = if k = 0 then 1 else 10 * pow10 (k - 1)
 
-(* Whole shares scaled by [scale], or the number of decimals that would be needed. *)
+(* A share count times [scale]: the merged program reads any whole or decimal number exactly, so one that would not
+   fit is [`Too_long] and refuses the run. Only what is no number there is [`Bad] here. *)
 let parse_shares scale s =
-  let whole w = if digits w && String.length w <= 17 then int_of_string_opt w else None in
+  let rec drop keep s =
+    let n = String.length s in
+    match keep with
+    | `Front when String.starts_with ~prefix:"0" s -> drop keep (String.sub s 1 (n - 1))
+    | `Back when String.ends_with ~suffix:"0" s -> drop keep (String.sub s 0 (n - 1))
+    | _ -> s
+  in
+  let read whole decimals =
+    let decimals = drop `Back decimals in
+    let k = String.length decimals in
+    if k > 17
+    then `Too_long
+    else if pow10 k > scale
+    then `Decimals k
+    else (
+      let digits = drop `Front (whole ^ decimals) in
+      let factor = scale / pow10 k in
+      if digits = ""
+      then `Ok 0
+      else if String.length digits > 18 || int_of_string digits > max_int / factor
+      then `Too_long
+      else `Ok (int_of_string digits * factor))
+  in
   match String.split_on_char '.' s with
-  | [ w ] ->
-    (match whole w with
-     | Some n when n <= max_int / 1024 / scale -> `Ok (n * scale)
-     | _ -> `Bad)
-  | [ w; f ] when digits f ->
-    let rec trim f =
-      if String.ends_with ~suffix:"0" f
-      then trim (String.sub f 0 (String.length f - 1))
-      else f
-    in
-    let f = trim f in
-    let k = String.length f in
-    let rec pow n = if n = 0 then 1 else 10 * pow (n - 1) in
-    (match whole w with
-     | None -> `Bad
-     | Some _ when k > max_decimals -> `Bad
-     | Some _ when pow k > scale -> `Decimals k
-     | Some n when n > max_int / 1024 / scale -> `Bad
-     | Some n -> `Ok ((n * scale) + if k = 0 then 0 else int_of_string f * (scale / pow k)))
+  | [ w ] when digits w -> read w ""
+  | [ w; f ] when digits w && digits f -> read w f
   | _ -> `Bad
 ;;
 
@@ -215,7 +221,7 @@ let load_scaled scale dir =
     and option = at "PUTCALL"
     and discretion = at "INVESTMENTDISCRETION"
     and other = at "OTHERMANAGER" in
-    fun _ a ->
+    fun line a ->
       if a.(acc) <> !current
       then (
         flush ();
@@ -227,6 +233,11 @@ let load_scaled scale dir =
           match parse_shares scale a.(shares) with
           | `Ok n -> n, true
           | `Decimals k -> raise (Needs_scale k)
+          | `Too_long ->
+            refuse
+              "holdings line %d: a share count with too many digits to hold exactly \
+               beside the others"
+              line
           | `Bad ->
             count "rows: unreadable share count";
             0, false
@@ -274,8 +285,7 @@ let load_scaled scale dir =
 
 let load dir =
   let rec go k =
-    let scale = int_of_float (10. ** float_of_int k) in
-    match load_scaled scale dir with
+    match load_scaled (pow10 k) dir with
     | t -> t
     | exception Needs_scale k' when k' > k -> go k'
   in

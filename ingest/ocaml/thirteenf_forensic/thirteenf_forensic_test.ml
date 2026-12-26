@@ -668,11 +668,147 @@ let test_output () =
     F.load (extract [ report 1 q2 "01-NOV-2026" (own 1 3) ]))
 ;;
 
+(* Replaces, in one accession, the share count of its first row on [cusip]. *)
+let rewrite_shares dir ~accession ~cusip text =
+  let path = Filename.concat dir "holdings.tsv" in
+  let edit l =
+    match String.split_on_char '\t' l with
+    | acc :: a :: b :: c :: id :: figi :: _ :: rest when acc = accession && id = cusip ->
+      String.concat "\t" (acc :: a :: b :: c :: id :: figi :: text :: rest)
+    | _ -> l
+  in
+  write_file
+    path
+    (String.concat "\n" (List.map edit (String.split_on_char '\n' (read_file path))))
+;;
+
+let positive_rows =
+  (List.find (fun (r : F.reading) -> r.key = "positive_rows_only") F.readings).options
+;;
+
+(* The three programs' first convention under the recipe's row rule: probe, mm13freconcile, rebuild. *)
+let three dir w =
+  let t = F.load dir in
+  let first (f : F.figures) = f.(0) in
+  ( first (F.run t w positive_rows).figures
+  , first (merged_program ~suffix:"_positive_rows" dir w)
+  , first (rebuild_program dir w)
+  , first (F.run t w F.rebuilt).figures )
+;;
+
+let agree (a, b, c, d) = a = b && b = c && c = d
+
+(* The desktop's row of 12.34567 shares (audit/context/2026-12-26-wave26-desktop.md): the 301st positive row beside
+   300 whole ones and ten zeros. The filer is over the limit whichever program reads it. *)
+let test_decimals () =
+  let june = "0000000003-25-000002" in
+  let zeros = List.map (fun r -> { r with shares = 0 }) (own 9 10) in
+  let summer whole =
+    around (two ((row x 400 :: own 2 (whole - 1)) @ (row "ZAAAAAAAA" 7 :: zeros)))
+  in
+  let with_count whole text =
+    let dir = summer whole in
+    rewrite_shares dir ~accession:june ~cusip:"ZAAAAAAAA" text;
+    dir
+  in
+  let figures (a, _, _, _) =
+    let (c : F.counts) = a in
+    c.events, c.decided
+  in
+  List.iter
+    (fun text ->
+       let over = three (with_count 300 text) Summer
+       and inside = three (with_count 299 text) Summer in
+       expect
+         (Printf.sprintf
+            "a 301st row of %s shares excludes the filer in every program"
+            text)
+         (agree over && figures over = (1, 0));
+       expect
+         (Printf.sprintf "a 300th row of %s shares keeps the filer in every program" text)
+         (agree inside && figures inside = (1, 1)))
+    [ "12.34567"; "0.00001"; "12.5"; "7.000000"; "007" ];
+  List.iter
+    (fun text ->
+       let r = three (with_count 300 text) Summer in
+       expect
+         (Printf.sprintf "a 301st row of %S does not count in any program" text)
+         (agree r && figures r = (1, 1)))
+    [ "0.00000"; "-5"; "12."; ".5"; "1,000"; "1e3"; "" ];
+  (* 440.00001 against a median of one and 400 before is just over 1.1; 440 is a tie with the cut. *)
+  let near text =
+    let dir = around (two (row x 220 :: own 2 30)) in
+    rewrite_shares dir ~accession:june ~cusip:x text;
+    three dir Summer
+  in
+  expect
+    "a hundred-thousandth of a share decides a vote in every program"
+    (let above = near "220.00001"
+     and at = near "220" in
+     agree above && agree at && figures above = (1, 1) && figures at = (1, 0));
+  let refused name f =
+    expect
+      name
+      (match f () with
+       | _ -> false
+       | exception (F.Refused _ | Thirteenf_rebuild.Input.Refused _) -> true)
+  in
+  let huge = with_count 300 "9999999999999999999" in
+  let deep = with_count 300 "0.1234567890123456789" in
+  List.iter
+    (fun (name, dir) ->
+       refused ("the probe refuses " ^ name) (fun () -> ignore (F.load dir));
+       refused ("the rebuild refuses " ^ name) (fun () ->
+         ignore (rebuild_program dir Summer)))
+    [ "a count too large to hold", huge; "more decimals than fit", deep ]
+;;
+
+(* The desktop's three output findings, on the program itself. *)
+let test_program () =
+  let data = around (two up) in
+  let dir = tmp_dir () in
+  let at = Filename.concat dir in
+  let run out summary =
+    Sys.command
+      (Filename.quote_command
+         "./mm13fforensic.exe"
+         ~stdout:"/dev/null"
+         ~stderr:"/dev/null"
+         [ "--data"; data; "--out"; out; "--summary"; summary ])
+  in
+  let entries () = List.sort compare (Array.to_list (Sys.readdir dir)) in
+  expect "equal report paths are refused" (run (at "r") (at "r") = 2 && entries () = []);
+  expect
+    "one file under two names is refused"
+    (run (at "r") (Filename.concat (at ".") "r") = 2 && entries () = []);
+  expect
+    "a summary named as the JSON's partial is refused"
+    (run (at "r") (at "r.partial") = 2 && entries () = []);
+  write_file (at "r.json") "kept";
+  expect
+    "an existing JSON is kept"
+    (run (at "r.json") (at "r.md") = 2
+     && read_file (at "r.json") = "kept"
+     && entries () = [ "r.json" ]);
+  write_file (at "s.md.partial") "kept";
+  expect
+    "an existing partial is kept"
+    (run (at "s.json") (at "s.md") = 2
+     && read_file (at "s.md.partial") = "kept"
+     && entries () = [ "r.json"; "s.md.partial" ]);
+  expect
+    "two new reports are written"
+    (run (at "t.json") (at "t.md") = 0
+     && entries () = [ "r.json"; "s.md.partial"; "t.json"; "t.md" ])
+;;
+
 let () =
   test_equals_merged ();
   test_zero_votes ();
   test_cases ();
   test_moves_only ();
   test_output ();
+  test_decimals ();
+  test_program ();
   finish ()
 ;;

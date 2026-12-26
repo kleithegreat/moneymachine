@@ -4,7 +4,8 @@
    mm13fforensic --data DIR --out R.json --summary R.md
    mm13fforensic --list
 
-   DIR is mm13fextract's output. Both reports hold counts only. Exit 0 when written, 2 when refused. *)
+   DIR is mm13fextract's output. Both reports hold counts only and
+   neither replaces a file. Exit 0 when written, 2 when refused. *)
 
 module F = Thirteenf_forensic
 
@@ -37,19 +38,15 @@ let () =
     let progress m =
       Printf.eprintf "%6.1f s  %s\n%!" (Unix.gettimeofday () -. started) m
     in
-    let write path text =
-      let partial = path ^ ".partial" in
-      Out_channel.with_open_bin partial (fun oc -> output_string oc text);
-      Sys.rename partial path
-    in
     try
+      Thirteenf_publish.check [ !out; !summary ];
       let t = F.load !data in
       progress "loaded";
       let r = F.report ~progress t in
-      write !out (Yojson.Safe.pretty_to_string (F.to_json t r) ^ "\n");
       let text = F.to_markdown t r in
-      write !summary text;
+      Thirteenf_publish.publish
+        [ !out, Yojson.Safe.pretty_to_string (F.to_json t r) ^ "\n"; !summary, text ];
       print_string text
     with
-    | F.Refused m | Sys_error m -> fail m)
+    | F.Refused m | Thirteenf_publish.Refused m | Sys_error m -> fail m)
 ;;

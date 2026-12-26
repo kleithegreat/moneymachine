@@ -261,6 +261,10 @@ let read_report (input : Input.t) o canonical ~com ~limit counts (f : Input.fili
       (fun acc (p : position) ->
          match acc with
          | (q : position) :: rest when q.cusip = p.cusip ->
+           if q.shares > max_int - p.shares
+           then
+             raise
+               (Input.Refused "the shares of one security add up to too large a number");
            { q with shares = q.shares + p.shares; com = q.com || p.com } :: rest
          | _ -> p :: acc)
       []
@@ -431,7 +435,7 @@ let prepare (input : Input.t) o ~com =
 
 (* --- Votes --------------------------------------------------------------------------------------------- *)
 
-let direction o median (now : position) (earlier : position) =
+let direction o ~scale median (now : position) (earlier : position) =
   let inclusive = Recipe.is "cuts" "inclusive" o in
   let sign above below =
     (* [above] and [below] order the change against its two cuts *)
@@ -454,8 +458,8 @@ let direction o median (now : position) (earlier : position) =
     else if Recipe.is "arithmetic" "float_quotient" o
     then sign (Float.compare (x /. m) 1.1) (Float.compare (x /. m) 0.9)
     else (
-      let shares = float_of_int now.shares
-      and base = float_of_int earlier.shares in
+      let shares = float_of_int now.shares /. scale
+      and base = float_of_int earlier.shares /. scale in
       sign
         (Float.compare shares (1.1 *. m *. base))
         (Float.compare shares (0.9 *. m *. base))))
@@ -472,7 +476,8 @@ let votes p (c : Recipe.convention) =
   let o = p.options in
   let vote_com = c.com_only && not (com_in_rows o c) in
   let one = { Exact.num = 1; den = 1 } in
-  let flat = { low = one; high = one } in
+  let flat = { low = one; high = one }
+  and scale = float_of_int p.input.scale in
   let carried = Recipe.is "early_filing" "carried" o in
   let out = ref [] in
   List.iter
@@ -495,7 +500,7 @@ let votes p (c : Recipe.convention) =
               let adjusted, raw =
                 match kind, now, earlier with
                 | Continuing, Some a, Some b ->
-                  direction o median a b, direction o flat a b
+                  direction o ~scale median a b, direction o ~scale flat a b
                 | Entry, _, _ -> 1, 1
                 | _ -> -1, -1
               in

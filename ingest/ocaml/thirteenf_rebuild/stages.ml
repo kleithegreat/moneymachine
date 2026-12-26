@@ -128,6 +128,19 @@ let rows (r : Core.result) name emit =
   let p = r.prepared in
   let cusip = Core.cusip_name p in
   let int = string_of_int in
+  let shares n =
+    let scale = p.input.scale in
+    if n mod scale = 0
+    then int (n / scale)
+    else (
+      let places = String.length (int scale) - 1 in
+      let text = Printf.sprintf "%d.%0*d" (n / scale) places (n mod scale) in
+      let last = ref (String.length text) in
+      while text.[!last - 1] = '0' do
+        decr last
+      done;
+      String.sub text 0 !last)
+  in
   let by_name name_of l =
     List.stable_sort
       (fun (a, _) (b, _) -> String.compare a b)
@@ -157,7 +170,7 @@ let rows (r : Core.result) name emit =
       List.iter
         (fun (side, a) ->
            List.iter
-             (fun (c, (x : Core.position)) -> emit [ m.cik; side; c; int x.shares ])
+             (fun (c, (x : Core.position)) -> emit [ m.cik; side; c; shares x.shares ])
              (by_name (fun (x : Core.position) -> cusip x.cusip) (Array.to_list a)))
         [ "current", m.now; "prior", m.earlier ])
   | "3-positions" ->

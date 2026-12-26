@@ -48,7 +48,9 @@ type filing =
 type t =
   { filings : filing list
   ; names : string array (** identifier number to its text as filed *)
-  ; scale : int (** 1 unless some share count has a fraction *)
+  ; scale : int
+    (** a power of ten that makes every share count whole: 1 unless one has decimals. A count that would not fit
+        beside it is {!Refused}, never dropped *)
   ; census : (string * int) list (** rows and filings of each kind, by name *)
   }
 

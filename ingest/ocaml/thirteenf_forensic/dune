@@ -10,11 +10,12 @@
  (public_name mm13fforensic)
  (package mmingest)
  (modules mm13fforensic)
- (libraries thirteenf_forensic unix yojson))
+ (libraries thirteenf_forensic thirteenf_publish unix yojson))
 
 (test
  (name thirteenf_forensic_test)
  (modules thirteenf_forensic_test)
+ (deps mm13fforensic.exe)
  (libraries
   thirteenf_data
   thirteenf_develop

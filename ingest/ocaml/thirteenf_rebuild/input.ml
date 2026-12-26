@@ -66,6 +66,7 @@ type t =
   ; prior : Day.t
   ; filings : filing list
   ; rows : rows
+  ; scale : int
   ; spans : (string, int * int) Hashtbl.t
   ; cusip_names : names
   ; submissions_read : int
@@ -208,7 +209,51 @@ let read_submissions path ~period ~prior =
     go 1 [])
 ;;
 
-let read_holdings path wanted rows cusip_names spans =
+(* Raised at the first count with more decimals than the scale of this read holds. *)
+exception More_decimals of int
+
+let rec ten_to k = if k = 0 then 1 else 10 * ten_to (k - 1)
+
+type count =
+  | Shares of int
+  | Not_a_number
+  | Needs of int
+  | Too_long
+
+(* [text] is a whole or decimal number of shares, held as an exact count of 1/[scale] shares. *)
+let count_of ~scale text =
+  let digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s in
+  let whole, decimals =
+    match String.index_opt text '.' with
+    | None -> text, "0"
+    | Some i -> String.sub text 0 i, String.sub text (i + 1) (String.length text - i - 1)
+  in
+  if not (digits whole && digits decimals)
+  then Not_a_number
+  else (
+    let places = ref (String.length decimals) in
+    while !places > 0 && decimals.[!places - 1] = '0' do
+      decr places
+    done;
+    if !places > 18
+    then Too_long
+    else if ten_to !places > scale
+    then Needs !places
+    else (
+      (* at most eighteen digits, so that no intermediate value can wrap *)
+      let next n c =
+        match n with
+        | Some n when n < ten_to 17 -> Some ((10 * n) + Char.code c - 48)
+        | _ -> None
+      in
+      let n = String.fold_left next (Some 0) (whole ^ String.sub decimals 0 !places) in
+      let unit = scale / ten_to !places in
+      match n with
+      | Some n when n <= max_int / unit -> Shares (n * unit)
+      | _ -> Too_long))
+;;
+
+let read_holdings path ~scale wanted rows cusip_names spans =
   In_channel.with_open_bin path (fun ic ->
     let what = "holdings.tsv" in
     let ix, width =
@@ -237,7 +282,7 @@ let read_holdings path wanted rows cusip_names spans =
     and start = ref 0
     and keep = ref false in
     let close () = if !keep then Hashtbl.replace spans !current (!start, rows.used) in
-    let row l =
+    let row line l =
       let a = Array.of_list (String.split_on_char '\t' l) in
       if Array.length a <> width
       then push rows ~shares:0 ~cusip:(intern cusip_names "") ~title:0 ~flags:0
@@ -256,15 +301,17 @@ let read_holdings path wanted rows cusip_names spans =
             Hashtbl.replace title_flags title b;
             b
         in
-        let digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s in
         let shares =
-          let s = a.(i_shares) in
-          let s' =
-            if String.starts_with ~prefix:"-" s
-            then String.sub s 1 (String.length s - 1)
-            else s
-          in
-          if digits s' && String.length s' <= 18 then int_of_string_opt s else None
+          match count_of ~scale a.(i_shares) with
+          | Shares n -> Some n
+          | Not_a_number -> None
+          | Needs places -> raise (More_decimals places)
+          | Too_long ->
+            refuse
+              "%s line %d: a share count with too many digits to hold exactly beside the \
+               others"
+              what
+              line
         in
         let bit b v = if b then v else 0 in
         let fold = String.uppercase_ascii in
@@ -321,7 +368,7 @@ let read_holdings path wanted rows cusip_names spans =
           current := acc;
           start := rows.used;
           keep := Hashtbl.mem wanted acc);
-        if !keep then row l;
+        if !keep then row (n + 2) l;
         go (n + 1)
     in
     go 0)
@@ -345,16 +392,22 @@ let load ~data ~period =
     [ period; prior ];
   let wanted = Hashtbl.create 32768 in
   List.iter (fun (f : filing) -> Hashtbl.replace wanted f.accession ()) filings;
-  let rows = new_rows ()
-  and cusip_names = names ()
-  and spans = Hashtbl.create 32768 in
-  let holdings_read =
-    read_holdings (Filename.concat data "holdings.tsv") wanted rows cusip_names spans
+  let rec read places =
+    let rows = new_rows ()
+    and cusip_names = names ()
+    and spans = Hashtbl.create 32768
+    and scale = ten_to places in
+    let path = Filename.concat data "holdings.tsv" in
+    match read_holdings path ~scale wanted rows cusip_names spans with
+    | n -> rows, scale, cusip_names, spans, n
+    | exception More_decimals more -> read more
   in
+  let rows, scale, cusip_names, spans, holdings_read = read 0 in
   { period
   ; prior
   ; filings
   ; rows
+  ; scale
   ; spans
   ; cusip_names
   ; submissions_read

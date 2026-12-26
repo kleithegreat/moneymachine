@@ -296,6 +296,55 @@ let test_refusals () =
     (refused (fun () -> Stages.write ~dir:d ~inputs:"synthetic" r))
 ;;
 
+(* Decimal counts are exact, in the least power of ten that holds them all, and are printed as filed. *)
+let test_decimals () =
+  let base = (List.hd Examples.all).world in
+  let with_first text =
+    let first = ref true in
+    List.map
+      (fun (r : Examples.report) ->
+         { r with
+           rows =
+             List.map
+               (fun (h : Examples.row) ->
+                  if !first
+                  then (
+                    first := false;
+                    { h with shares = text })
+                  else h)
+               r.rows
+         })
+      base
+  in
+  let scale text = (load (with_first text)).scale in
+  check "whole counts keep a scale of one" (scale "7" = 1 && scale "0007.000" = 1);
+  check "the scale is the least that fits" (scale "7.25" = 100 && scale "7.2500" = 100);
+  let plain = Core.run (load base) Recipe.reference (convention "all") in
+  let run text = Core.run (load (with_first text)) Recipe.reference (convention "all") in
+  let holdings r =
+    In_channel.with_open_bin
+      (Filename.concat (write r) "2-holdings.tsv")
+      In_channel.input_all
+  in
+  let decimal = holdings (run "1234.05670") in
+  check
+    "holdings are printed in shares, whatever the scale"
+    (Input.contains ~sub:"\t1234.0567\n" decimal
+     && List.length
+          (List.filter
+             (fun l -> not (List.mem l (String.split_on_char '\n' (holdings plain))))
+             (String.split_on_char '\n' decimal))
+        = 1);
+  check
+    "a count that cannot be held exactly refuses the run"
+    (List.for_all
+       (fun text -> refused (fun () -> load (with_first text)))
+       [ "1000000000000000000"; "0.0000000000000000001"; "123456789012.12345678" ]);
+  check
+    "the largest count is read"
+    (not (refused (fun () -> load (with_first "999999999999999999"))))
+;;
+
 (* What another program does not expose is reported as such and never as agreement or difference. *)
 let test_hidden () =
   let r =
@@ -381,6 +430,7 @@ let () =
   test_second_cause ();
   test_raw_tie ();
   test_refusals ();
+  test_decimals ();
   test_hidden ();
   test_commands ();
   if !failures > 0
