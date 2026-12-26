@@ -1,0 +1,38 @@
+; Price-blind preferred-stock ledger and eligibility counter (24B, 27F); see wiki/systems/preferred-eligibility.md.
+
+(library
+ (name preferred)
+ (modules
+  pref_ledger
+  pref_screen
+  pref_cover
+  pref_economics
+  pref_cases
+  pref_world)
+ (wrapped false)
+ (libraries hl_flow_shock digestif yojson))
+
+(executable
+ (name mmpreferred)
+ (public_name mmpreferred)
+ (package mmpods)
+ (modules mmpreferred)
+ (libraries preferred hl_flow_shock digestif yojson))
+
+(tests
+ (names pref_ledger_test pref_screen_test pref_cover_test pref_world_test)
+ (modules pref_ledger_test pref_screen_test pref_cover_test pref_world_test)
+ (libraries preferred hl_flow_shock))
+
+; The command line, run on a synthetic universe and on synthetic cover pages.
+
+(rule
+ (alias runtest)
+ (deps cli_test.exe mmpreferred.exe)
+ (action
+  (run ./cli_test.exe ./mmpreferred.exe)))
+
+(executable
+ (name cli_test)
+ (modules cli_test)
+ (libraries preferred unix yojson))

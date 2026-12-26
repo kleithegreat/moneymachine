@@ -1,0 +1,157 @@
+48 documents
+
+field               right  wrong  invented  missed  quiet
+doc_class              39      9         0       0      0
+source                 19      1         1      13     14
+below_nav               5      0         1       7     35
+at_nav                  2      0         1       7     38
+above_nav               3      0         1       7     37
+switch_line_pct         0      0         0       3     45
+remainder               8      0         0       4     36
+effective_date         15      0         0      11     22
+applies_to              6      0         0       3     39
+discount_pct           10      2         1       6     29
+window_days             4      3         0       8     33
+agent_discretion        4      0         1       8     35
+enrollment             16      0         0      17     15
+participation_pct       1      0         0       2     45
+notice_days             8      0         0       5     35
+other_terms             1      0         0       6     41
+
+Differences (a quiet one is two kinds of abstention)
+wrong    d004       doc_class          label plan             got other
+wrong    d019       doc_class          label plan             got amendment
+wrong    d024       doc_class          label other            got plan
+wrong    d032       doc_class          label amendment        got plan
+wrong    d036       doc_class          label amendment        got plan
+wrong    d040       doc_class          label amendment        got plan
+wrong    d042       doc_class          label termination      got plan
+wrong    d046       doc_class          label termination      got other
+wrong    d047       doc_class          label plan             got amendment
+missed   d002       source             label switch           got abstain_unclear
+wrong    d003       source             label switch           got issue
+missed   d004       source             label switch           got abstain_silent
+missed   d006       source             label switch           got abstain_conflict
+invented d010       source             label abstain_choice   got switch
+missed   d013       source             label issue_for_now    got abstain_unclear
+missed   d015       source             label issue            got abstain_unclear
+quiet    d016       source             label abstain_silent   got abstain_unclear
+quiet    d018       source             label abstain_unclear  got abstain_silent
+quiet    d019       source             label abstain_unclear  got abstain_choice
+quiet    d020       source             label abstain_conflict got abstain_unclear
+quiet    d024       source             label abstain_silent   got abstain_unclear
+missed   d025       source             label issue            got abstain_unclear
+missed   d026       source             label switch           got abstain_unclear
+missed   d033       source             label issue            got abstain_unclear
+missed   d035       source             label market           got abstain_silent
+missed   d039       source             label issue_for_now    got abstain_unclear
+missed   d041       source             label switch           got abstain_conflict
+missed   d045       source             label issue            got abstain_conflict
+missed   d047       source             label switch           got abstain_conflict
+missed   d002       below_nav          label market           got ?
+missed   d003       below_nav          label market           got ?
+missed   d004       below_nav          label issue            got ?
+missed   d006       below_nav          label market           got ?
+invented d010       below_nav          label ?                got issue
+missed   d026       below_nav          label market           got ?
+missed   d041       below_nav          label market           got ?
+missed   d047       below_nav          label market           got ?
+missed   d002       at_nav             label issue            got ?
+quiet    d003       at_nav             label open             got ?
+missed   d004       at_nav             label market           got ?
+missed   d005       at_nav             label issue            got open
+missed   d006       at_nav             label issue            got ?
+invented d008       at_nav             label open             got issue
+quiet    d010       at_nav             label ?                got open
+missed   d026       at_nav             label market           got ?
+missed   d041       at_nav             label issue            got ?
+missed   d047       at_nav             label issue            got ?
+missed   d002       above_nav          label issue            got ?
+missed   d003       above_nav          label issue            got ?
+missed   d004       above_nav          label market           got ?
+missed   d006       above_nav          label issue            got ?
+invented d008       above_nav          label open             got issue
+quiet    d010       above_nav          label ?                got open
+missed   d026       above_nav          label issue            got ?
+missed   d041       above_nav          label issue            got ?
+missed   d047       above_nav          label issue            got ?
+missed   d002       switch_line_pct    label 98               got 100
+missed   d006       switch_line_pct    label 102              got 100
+missed   d041       switch_line_pct    label 95               got 100
+missed   d002       remainder          label cash             got not_stated
+missed   d004       remainder          label carry            got not_stated
+missed   d014       remainder          label carry            got not_stated
+missed   d047       remainder          label issue            got not_stated
+missed   d004       effective_date     label 2020-01-02       got not_stated
+missed   d006       effective_date     label 2022-09-15       got not_stated
+missed   d025       effective_date     label 2020-07-01       got not_stated
+missed   d026       effective_date     label 2024-02-28       got not_stated
+missed   d029       effective_date     label 2021-07-01       got not_stated
+missed   d031       effective_date     label 2016-06-01       got not_stated
+missed   d033       effective_date     label 2018-10-01       got not_stated
+missed   d034       effective_date     label 2020-01-15       got unclear
+missed   d040       effective_date     label 2021-02-01       got not_stated
+missed   d041       effective_date     label 2016-11-01       got not_stated
+missed   d046       effective_date     label 2024-01-02       got not_stated
+missed   d004       applies_to         label payment          got not_stated
+missed   d026       applies_to         label payment          got not_stated
+missed   d046       applies_to         label payment          got not_stated
+missed   d003       discount_pct       label 0-5              got not_stated
+missed   d005       discount_pct       label 0-5              got not_stated
+invented d021       discount_pct       label unclear          got 2
+missed   d022       discount_pct       label 0                got not_stated
+missed   d025       discount_pct       label 1.5              got not_stated
+wrong    d026       discount_pct       label 0-5              got 5
+missed   d038       discount_pct       label 0                got not_stated
+missed   d045       discount_pct       label 4                got not_stated
+wrong    d047       discount_pct       label 0-5              got 5
+wrong    d002       window_days        label -3b..20          got -3b..?
+missed   d004       window_days        label 0..15b           got not_stated
+missed   d005       window_days        label 0..25            got not_stated
+missed   d006       window_days        label 0..10b           got not_stated
+wrong    d011       window_days        label -5b..30          got -5b..?
+missed   d014       window_days        label 0..5b            got not_stated
+wrong    d026       window_days        label 1b..30           got ?..30
+missed   d034       window_days        label -2b..10b         got not_stated
+missed   d035       window_days        label ?..30            got not_stated
+missed   d041       window_days        label ?..20            got not_stated
+missed   d043       window_days        label -3b..15          got not_stated
+missed   d002       agent_discretion   label no               got not_stated
+missed   d003       agent_discretion   label yes              got not_stated
+invented d005       agent_discretion   label not_stated       got yes
+missed   d006       agent_discretion   label yes              got not_stated
+missed   d011       agent_discretion   label yes              got not_stated
+missed   d022       agent_discretion   label yes              got not_stated
+missed   d026       agent_discretion   label no               got not_stated
+missed   d041       agent_discretion   label no               got not_stated
+missed   d043       agent_discretion   label yes              got not_stated
+missed   d003       enrollment         label automatic        got not_stated
+missed   d004       enrollment         label opt_in           got not_stated
+missed   d005       enrollment         label automatic        got not_stated
+missed   d007       enrollment         label automatic        got not_stated
+missed   d013       enrollment         label opt_in           got not_stated
+missed   d016       enrollment         label opt_in           got not_stated
+missed   d017       enrollment         label opt_in           got not_stated
+missed   d020       enrollment         label automatic        got not_stated
+missed   d021       enrollment         label opt_in           got not_stated
+missed   d026       enrollment         label automatic        got not_stated
+missed   d030       enrollment         label automatic        got not_stated
+missed   d031       enrollment         label opt_in           got not_stated
+missed   d034       enrollment         label opt_in           got not_stated
+missed   d035       enrollment         label automatic        got not_stated
+missed   d041       enrollment         label automatic        got not_stated
+missed   d045       enrollment         label opt_in           got not_stated
+missed   d047       enrollment         label automatic        got not_stated
+missed   d017       participation_pct  label 41 holders       got not_stated
+missed   d044       participation_pct  label 6.2 shares       got not_stated
+missed   d014       notice_days        label 90               got not_stated
+missed   d019       notice_days        label 45               got not_stated
+missed   d027       notice_days        label 30               got not_stated
+missed   d045       notice_days        label 10               got not_stated
+missed   d047       notice_days        label 30               got not_stated
+missed   d029       other_terms        label unchanged        got not_stated
+missed   d032       other_terms        label unchanged        got not_stated
+missed   d036       other_terms        label unchanged        got not_stated
+missed   d037       other_terms        label unchanged        got not_stated
+missed   d039       other_terms        label unchanged        got not_stated
+missed   d048       other_terms        label unchanged        got not_stated

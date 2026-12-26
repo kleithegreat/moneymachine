@@ -2,6 +2,8 @@
 
 **Reject the one-proxy shadow NAV. Keep a different trade in the same funds:** dated tender offers priced off NAV. [Wave 24 index](index.md)
 
+**Since built:** an [offer counter and a separate payoff model](../../systems/tender-feasibility.md). The example below reproduces. A better proration forecast adds little to a simple baseline under that model's assumptions.
+
 **Earlier record.** [Run 2, rank 6](../../../audit/context/2026-12-15-astra-run2-high-n.md), untested. [Wave 17](../../../audit/context/2026-12-15-wave17-preflight.md#reserves--planning-checks-only) found it needs 35.57% fresh dislocations to reach 582.
 
 ## Why the simple shadow NAV has no headroom

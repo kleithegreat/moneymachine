@@ -1,0 +1,31 @@
+event_id	answer	governing_doc	hindsight_answer	why
+e01	issue	d027	abstain	rules 2 and 7: first plan, price above; hindsight sees the undated report d030 (rule 3)
+e02	market	d028	abstain	rule 2: payment date is the first day of d028, record date before it does not matter; hindsight sees d030 (rule 3)
+e03	market	d029	abstain	rule 5: silent amendment keeps other terms, so market from d028; hindsight sees d030 (rule 3)
+e04	abstain	d029	abstain	rule 3: undated later report d030 says issue
+e05	issue	d031	issue	rule 2: first plan; later amendments do not reach back
+e06	market	d032	abstain	rule 1: d033 not yet accepted; hindsight has two versions of the same date (rule 4)
+e07	abstain	?	abstain	rule 4: d032 and d033 share an effective date and disagree
+e08	abstain	?	abstain	rule 4: d032 and d033 share an effective date and disagree
+e09	abstain	?	abstain	rule 2: restated plan starts between record and payment date
+e10	market	d034	market	rule 2: restated plan ends the earlier conflict
+e11	market	d035	abstain	rule 1: d036 not yet accepted; in hindsight it starts between record and payment date (rule 2)
+e12	market	d035	issue	rule 1: d036 already in effect but accepted in November 2019
+e13	issue	d037	issue	rule 5: silent amendment keeps other terms, so issue from d036
+e14	market	d038	market	rule 6: paid on the day d038 was accepted
+e15	issue	d039	issue	rule 6: paid on the day d039 was accepted
+e16	abstain	d039	abstain	rule 6: paid after d039 was accepted
+e17	abstain	d040	abstain	rule 5: silent amendment without a clause keeping other terms
+e18	abstain	d040	abstain	rule 5: silent amendment without a clause keeping other terms
+e19	abstain	d041	issue	rule 7: comparison published after the decision
+e20	market	d041	market	rules 2 and 7: declared before the suspension starts, price below the 95% line
+e21	cash	d042	cash	rule 2: declared after the suspension starts
+e22	abstain	?	abstain	rule 2: no version on the record date, d043 on the payment date
+e23	market	d043	market	rule 3: undated later report d044 agrees
+e24	abstain	?	issue	rule 8: d045 not yet accepted
+e25	cash	d046	cash	rule 2: termination goes by payment date, record date is earlier
+e26	market	d047	abstain	rule 7: price below; hindsight sees d048 without a clear date (rule 3)
+e27	abstain	d047	abstain	rule 3: d048 depends on an event and states another source
+e28	abstain	d007	abstain	rule 7: the side above is open
+e29	market	d026	market	rule 7: equal counts as a market side; decision after the comparison
+e30	abstain	d006	issue	rule 7: comparison published after the decision
