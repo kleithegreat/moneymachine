@@ -128,10 +128,7 @@ let brute (w : Fz_depend.weights) unknowns (events : (Fz_event.t * float) list) 
                   on w.issuer (same a.issuer b.issuer)
                   +. on w.batch (same a.batch b.batch)
                   +. on w.day (a.event = b.event)
-                  +. on
-                       w.sector_day
-                       ((a.event = b.event || (a.sector = None && b.sector = None))
-                        && same a.sector b.sector)
+                  +. on w.sector_day (a.event = b.event && same a.sector b.sector)
                   +. on w.week (monday a.event = monday b.event)
                   +. on w.family (same a.family b.family))
               in
@@ -184,6 +181,16 @@ let dependence () =
     (near
        (Fz_depend.n_eff set)
        (20. /. (1. +. (0.18 *. 3.) +. (0.01 *. 4.) +. (0.003 *. 4.))));
+  let blank =
+    List.map
+      (fun (e : Fz_event.t) -> { e with sector = None; issuer = None; batch = None })
+      balanced
+  in
+  let set = Fz_depend.create { Fz_depend.independent with sector_day = 0.04 } Together in
+  List.iter (fun e -> Fz_depend.add set e ~s:3.) blank;
+  check
+    "unknown sectors only meet on the same day"
+    (near (Fz_depend.n_eff set) (20. /. (1. +. (0.04 *. 4.))));
   let many =
     List.init 5000 (fun i ->
       { sample with
@@ -464,6 +471,27 @@ let by_hand () =
   let good = run ~events:[ fixed ] Fz_screen.best in
   check "a stated ceiling wins over size" (near good.mean 60.);
   check "a fixed payoff prefers low volatility" (good.sigma_used = 100.);
+  let same_day = List.init 9 (fun i -> { e with id = string_of_int i }) in
+  let daily = run ~events:same_day Fz_screen.by_day in
+  check "nine events of one day are one observation" (near daily.n_eff 1.);
+  let nine_days =
+    List.mapi (fun i (e : Fz_event.t) -> { e with event = e.event + i }) same_day
+  in
+  check "nine days are nine" (near (run ~events:nine_days Fz_screen.by_day).n_eff 9.);
+  let huge = { e with size = { low = Some 0.5; high = Some 1.5 } } in
+  let judged e = Fz_report.judge p [ e ] [] in
+  check
+    "a trade above a day's volume is flagged"
+    (has_reason "1 events could trade more" (judged huge));
+  check "one below it is not" (not (has_reason "could trade more" (judged e)));
+  check
+    "nor is one with its own ceiling"
+    (not (has_reason "could trade more" (judged { huge with ceiling = point 5. })));
+  let late = { e with id = "late"; known = Date e.entry } in
+  let maybe = { e with id = "maybe"; executable = Unknown } in
+  check
+    "usable events leave out the late one and keep the unknown"
+    (Fz_screen.usable [ e; late; maybe ] = [ e; maybe ]);
   let hidden = { fixed with cost = { low = None; high = None } } in
   check
     "an unknown cost is free at best"

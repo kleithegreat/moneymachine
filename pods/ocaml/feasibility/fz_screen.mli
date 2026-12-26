@@ -13,6 +13,7 @@ type dependence =
   | Independent
   | Planning
   | Adverse
+  | One_a_day
 
 (** Which end of each range a case uses. Volatility is tried at both ends, since
     it raises a flow's payoff and everyone's noise: [Good] keeps the better
@@ -36,6 +37,10 @@ val best : case
 (** everything favourable, Run 3's dependence *)
 val likely_best : case
 
+(** Everything favourable, but each calendar day is one observation. This needs
+    no weights. *)
+val by_day : case
+
 val worst : case
 
 type outcome =
@@ -57,6 +62,9 @@ val multiplier : float
     never saturates, so it is what cases are compared by. Zero when no event
     is used, since trading nothing earns nothing. *)
 val strength : outcome -> float
+
+(** Events that were, or may have been, public before entry and tradable. *)
+val usable : Fz_event.t list -> Fz_event.t list
 
 val run : Fz_profile.t -> case -> Fz_event.t list -> outcome
 

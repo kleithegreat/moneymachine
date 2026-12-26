@@ -6,6 +6,7 @@ type dependence =
   | Independent
   | Planning
   | Adverse
+  | One_a_day
 
 type case =
   { payoff : ending
@@ -31,6 +32,7 @@ let best =
 ;;
 
 let likely_best = { best with dependence = Planning }
+let by_day = { best with dependence = One_a_day }
 
 let worst =
   { payoff = Bad
@@ -74,6 +76,8 @@ let offered case (events : Fz_event.t list) =
     events
 ;;
 
+let usable = offered best
+
 (* [None]: nothing in the file limits the payoff. An unknown end is read as the
    end of what is possible, not as the other end of its range. *)
 let net (p : Fz_profile.t) case ~sigma (e : Fz_event.t) =
@@ -108,6 +112,7 @@ let weights = function
   | Independent -> Fz_depend.independent, Fz_depend.Apart
   | Planning -> Fz_depend.planning, Fz_depend.Together
   | Adverse -> Fz_depend.adverse, Fz_depend.Together
+  | One_a_day -> Fz_depend.one_a_day, Fz_depend.Together
 ;;
 
 let noise ~sigma (e : Fz_event.t) = sigma *. sqrt (float_of_int e.hold)
