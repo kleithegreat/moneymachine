@@ -47,31 +47,48 @@ let judge (profile : Fz_profile.t) events evidence =
       evidence
   in
   let impossible =
-    if favourable.offered = 0
+    (* An undated row might be the one that pays. *)
+    if favourable.offered = 0 || favourable.undated > 0
     then None
     else (
+      let left_out = List.length events - favourable.offered in
+      let scope =
+        if left_out = 0
+        then ""
+        else sprintf ", with %d left out as public too late or not tradable" left_out
+      in
       match needed, profile.max_events with
       | None, _ ->
         Some
           (sprintf
-             "no event in this file can pay its own cost: the best one nets %.0f bp"
+             "no event in this file can pay its own cost: the best one nets %.0f bp%s"
              (Float.max
                 (Fz_screen.run profile { Fz_screen.best with sigma = Bad } events).top
-                favourable.top))
+                favourable.top)
+             scope)
       | Some n, Some most when n > most ->
         Some
           (sprintf
              "if every event paid like the best one, a study would need %.0f independent \
-              events, and at most %.0f can exist"
+              events, and at most %.0f can exist%s"
              n
-             most)
+             most
+             scope)
       | Some _, _ -> None)
   in
   let reasons () =
     let open Fz_screen in
     let some ok text = if ok then [ text ] else [] in
     let unknown_time =
-      List.length (List.filter (fun e -> Fz_event.known_in_time e = Unknown) events)
+      List.length
+        (List.filter (fun (e : Fz_event.t) -> e.known = Fz_event.Unknown_time) events)
+    and unclear_time =
+      List.length
+        (List.filter
+           (fun (e : Fz_event.t) ->
+              e.known <> Fz_event.Unknown_time
+              && Fz_event.known_in_time profile.clock e = Unknown)
+           events)
     and oversized =
       List.length
         (List.filter
@@ -97,6 +114,17 @@ let judge (profile : Fz_profile.t) events evidence =
         (sprintf
            "%d events have no upper limit on what they could pay"
            favourable.unbounded)
+    @ some
+        (favourable.undated > 0)
+        (sprintf
+           "%d events have no event date or hold: they are counted, and never priced"
+           favourable.undated)
+    @ some
+        (unclear_time > 0)
+        (sprintf
+           "%d events became public on the entry date, at an hour that may or may not be \
+            before the entry"
+           unclear_time)
     @ some (unknown_time > 0) (sprintf "%d events have no publication time" unknown_time)
     @ some (unknown_route > 0) (sprintf "%d events may not be tradable" unknown_route)
     @ some
@@ -183,8 +211,13 @@ let access (s : section) =
     in
     if v = [] then 0. else List.fold_left ( +. ) 0. v /. float_of_int (List.length v)
   in
-  [ line "public before entry" Fz_event.known_in_time
+  [ line "public before entry" (Fz_event.known_in_time s.profile.clock)
   ; line "tradable by a US account" (fun e -> e.executable)
+  ; sprintf
+      "  %-28s event date on %d, hold on %d"
+      "unknown"
+      (count (fun (e : Fz_event.t) -> e.event = None) s.events)
+      (count (fun (e : Fz_event.t) -> e.hold = None) s.events)
   ; sprintf
       "  %-28s %.0f%% to %.0f%% of the position on average"
       "filled or accepted"
@@ -210,6 +243,8 @@ let floors (s : section) =
       (count (fun (e : Fz_event.t) -> e.cost.high = None) s.events)
   ; (if s.favourable.offered = 0
      then "  best single event, net       none can be used"
+     else if s.favourable.undated = s.favourable.offered
+     then "  best single event, net       none has a date and a hold"
      else if s.favourable.unbounded > 0
      then
        sprintf
@@ -217,9 +252,9 @@ let floors (s : section) =
          s.favourable.unbounded
      else sprintf "  best single event, net       %s bp" (bp s.favourable.top))
   ; (match s.needed with
-     | _ when s.favourable.unbounded > 0 || s.favourable.offered = 0 ->
+     | _ when s.favourable.unbounded > 0 || s.favourable.offered = s.favourable.undated ->
        "  events needed at that payoff cannot be stated"
-     | None -> "  events needed at that payoff no number is enough"
+     | None -> "  events needed at that payoff no number of these is enough"
      | Some n -> sprintf "  events needed at that payoff %.0f independent" n)
   ]
 ;;
@@ -299,7 +334,7 @@ let render_one (s : section) =
        [ sprintf "Who pays: %s" p.payer
        ; sprintf "Baseline to beat: %s" p.baseline
        ; sprintf "Its own provisional gate: %s. Here: %s" p.gate (p.gate_check s.events)
-       ; (let usable = Fz_screen.usable s.events in
+       ; (let usable = Fz_screen.usable p s.events in
           if List.length usable = n
           then "  every event was public in time and tradable, or may have been"
           else
@@ -310,6 +345,16 @@ let render_one (s : section) =
               (p.gate_check usable))
        ; ""
        ; "Assumptions of this hypothesis only"
+       ; (let show m = sprintf "%d:%02d" (m / 60) (m mod 60) in
+          if p.clock.earliest = p.clock.latest
+          then sprintf "  %-10s %s New York. %s" "entry" (show p.clock.latest) p.clock_why
+          else
+            sprintf
+              "  %-10s between %s and %s New York: %s"
+              "entry"
+              (show p.clock.earliest)
+              (show p.clock.latest)
+              p.clock_why)
        ; span "volatility" " bp a day" p.sigma
        ; span "capture" "" p.capture
        ; span "impact Y" "" p.impact
@@ -379,6 +424,7 @@ let to_json sections =
   let outcome (o : Fz_screen.outcome) =
     `Assoc
       [ "offered", `Int o.offered
+      ; "undated", `Int o.undated
       ; "unbounded", `Int o.unbounded
       ; "used", `Int o.used
       ; "n_eff", num o.n_eff

@@ -59,15 +59,27 @@ let format () =
     ; "known_at", "2027-01-30"
     ; "entry_date", "2026-12-26"
     ; "event_date", "2026-11-15"
-    ; "event_date", "?"
+    ; "event_date", ""
     ; "hold_sessions", "0"
     ; "hold_sessions", "1.5"
-    ; "hold_sessions", "?"
+    ; "hold_sessions", "-1"
     ; "size_over_volume_low", "9"
     ; "size_over_volume_high", "-1"
     ; "size_over_volume_high", "nan"
     ; "size_over_volume_high", "0x1p3"
-    ; "ceiling_bp_high", "1e3"
+    ; "ceiling_bp_high", "1e"
+    ; "ceiling_bp_high", "e3"
+    ; "ceiling_bp_high", "1e+"
+    ; "ceiling_bp_high", "1e3.0"
+    ; "ceiling_bp_high", "1e3e3"
+    ; "ceiling_bp_high", "-1e3"
+    ; "ceiling_bp_high", "+1"
+    ; "ceiling_bp_high", "1_000"
+    ; "ceiling_bp_high", "inf"
+    ; "ceiling_bp_high", "1e999"
+    ; "size_over_volume_low", "1e-999"
+    ; "size_over_volume_low", "."
+    ; "size_over_volume_low", "1.2.3"
     ; "fill_high", "1.5"
     ; "cost_bp_low", "36"
     ; "executable", "maybe"
@@ -95,15 +107,101 @@ let format () =
     (refused (fun () -> Fz_event.parse ~file:"t" ("event_id\n" ^ row)))
 ;;
 
+(* What the writers print must come back as it was meant. *)
+let numbers () =
+  let low text =
+    (* The upper end is unknown, so that any lower end is in order. *)
+    let row = Fz_event.to_line { sample with size = { low = Some 0.5; high = None } } in
+    let cells = String.split_on_char '\t' row in
+    let row =
+      String.concat "\t" (List.mapi (fun i c -> if i = 10 then text else c) cells)
+    in
+    match parse [ row ] with
+    | [ e ] -> Option.get e.size.low
+    | _ -> assert false
+  in
+  List.iter
+    (fun (text, x) -> check (Printf.sprintf "%s is read" text) (Float.equal (low text) x))
+    [ "3.07692e-06", 0.00000307692
+    ; "1e-07", 0.0000001
+    ; "4.1E-3" |> String.lowercase_ascii, 0.0041
+    ; "0", 0.
+    ; "0.000", 0.
+    ; "0e-7", 0.
+    ; "0.000288963", 0.000288963
+    ];
+  let sizes = [ 3.07692e-06; 1e-300; 5e-324; 0.1; 1. /. 3.; 0.000288963; 0.; 1. ] in
+  List.iter
+    (fun x ->
+       let e = { sample with size = { low = Some x; high = Some 1. } } in
+       let line = Fz_event.to_line e in
+       check
+         (Printf.sprintf "%g survives writing" x)
+         (match parse [ line ] with
+          | [ e' ] -> e' = e
+          | _ -> false);
+       check
+         (Printf.sprintf "%g is written without an exponent" x)
+         (String.for_all
+            (fun c -> (c >= '0' && c <= '9') || c = '.')
+            (Fz_event.show_decimal x)))
+    sizes;
+  (* [%.6g], as the 24H and the first 24D writer print. *)
+  List.iter
+    (fun x ->
+       check (Printf.sprintf "%%.6g of %g is read" x) (low (Printf.sprintf "%.6g" x) > 0.))
+    [ 3.07692e-06; 1e-5; 0.00012345678; 0.99 ];
+  (* What mmplans wrote for invented payments with yields down to nearly nothing. *)
+  let name = "mmplans_small_sizes.tsv" in
+  let rows =
+    Fz_event.parse ~file:name (In_channel.with_open_bin name In_channel.input_all)
+  in
+  check "every row of the small plan file is read" (List.length rows = 8);
+  check
+    "with its smallest size"
+    (List.exists (fun (e : Fz_event.t) -> e.size.low = Some 0.0000000000307692) rows)
+;;
+
+let clock h m : Fz_event.clock = { earliest = (h * 60) + m; latest = (h * 60) + m }
+let any_time = (Fz_profile.get H24C).clock
+
 let timing () =
-  let entry = day "2024-06-03" in
-  let known k = Fz_event.known_in_time { sample with known = k; entry } in
-  check "a bare date is usable the next day" (known (Date (entry - 1)) = Yes);
-  check "a bare date is not usable that day" (known (Date entry) = No);
-  let at h m = Fz_event.Instant ((entry * 86400) + (h * 3600) + (m * 60)) in
-  check "a time before the open is in time" (known (at 13 29) = Yes);
-  check "a time at the open is too late" (known (at 13 30) = No);
-  check "no time is unknown" (known Unknown_time = Unknown)
+  let utc date h m = Fz_event.Instant ((day date * 86400) + (h * 3600) + (m * 60)) in
+  let known ?(clock = any_time) entry k =
+    Fz_event.known_in_time clock { sample with known = k; entry = day entry }
+  in
+  let june = "2024-06-03" in
+  check "a bare date is usable the next day" (known june (Date (day "2024-06-02")) = Yes);
+  check "nobody knows the hour of a bare date" (known june (Date (day june)) = Unknown);
+  check "a later date is late" (known june (Date (day "2024-06-04")) = No);
+  check "no time is unknown" (known june Unknown_time = Unknown);
+  (* A session that opens at 13:30 UTC in summer and closes at 20:00. *)
+  check "before the open is in time" (known june (utc june 13 29) = Yes);
+  check "at the open it depends on the entry" (known june (utc june 13 30) = Unknown);
+  check "just before the close too" (known june (utc june 19 59) = Unknown);
+  check "at the close it is late" (known june (utc june 20 0) = No);
+  let at_1540 = known ~clock:(clock 15 40) in
+  List.iter
+    (fun (date, hour, what) ->
+       check (what ^ ": 15:39 is in time") (at_1540 date (utc date hour 39) = Yes);
+       check (what ^ ": 15:40 is not") (at_1540 date (utc date hour 40) = No))
+    [ "2025-07-29", 19, "summer"
+    ; "2025-01-29", 20, "winter"
+    ; "2025-03-07", 20, "Friday before daylight time"
+    ; "2025-03-10", 19, "Monday after it starts"
+    ; "2024-10-31", 19, "last Thursday of daylight time"
+    ; "2024-11-04", 20, "Monday after it ends"
+    ; "2020-03-09", 19, "the earliest start, March 8"
+    ; "2021-03-12", 20, "the latest start, March 14"
+    ; "2021-11-05", 19, "the latest end, November 7"
+    ; "2020-11-02", 20, "the earliest end, November 1"
+    ];
+  let old = "2005-07-29" in
+  check "before 2007 the offset is left open" (at_1540 old (utc old 19 45) = Unknown);
+  check "but not beyond it" (at_1540 old (utc old 20 40) = No);
+  check
+    "24D enters at 15:40 New York, as its memo says"
+    ((Fz_profile.get H24D).clock = clock 15 40)
 ;;
 
 (* The same variance from the full correlation matrix, pair by pair. *)
@@ -124,7 +222,7 @@ let brute (w : Fz_depend.weights) unknowns (events : (Fz_event.t * float) list) 
                 then 1.
                 else (
                   let on w ok = if ok then w else 0. in
-                  let monday d = (d + 3) / 7 in
+                  let monday d = Option.map (fun d -> (d + 3) / 7) d in
                   on w.issuer (same a.issuer b.issuer)
                   +. on w.batch (same a.batch b.batch)
                   +. on w.day (a.event = b.event)
@@ -171,7 +269,7 @@ let dependence () =
       ; issuer = Some (string_of_int (i mod 5))
       ; batch = Some (string_of_int i)
       ; sector = Some (string_of_int i)
-      ; event = day "2024-01-01" + (70 * (i / 5))
+      ; event = Some (day "2024-01-01" + (70 * (i / 5)))
       })
   in
   let set = Fz_depend.create Fz_depend.planning Together in
@@ -196,7 +294,7 @@ let dependence () =
       { sample with
         issuer = Some (string_of_int (i mod 20))
       ; batch = Some (string_of_int i)
-      ; event = i * 7
+      ; event = Some (i * 7)
       ; sector = None
       })
   in
@@ -267,7 +365,7 @@ let wave24 () =
       { sample with
         id = string_of_int i
       ; issuer = Some (string_of_int i)
-      ; hold
+      ; hold = Some hold
       ; size = point q
       ; cost = point cost
       })
@@ -360,7 +458,9 @@ let verdicts () =
   check
     "nothing tradable is insufficient evidence, not impossibility"
     (has_reason "no event was both public in time and tradable" (judge untradable));
-  let late = List.map (fun (e : Fz_event.t) -> { e with known = Date e.entry }) events in
+  let late =
+    List.map (fun (e : Fz_event.t) -> { e with known = Date (e.entry + 1) }) events
+  in
   check
     "nor is a file where everything was published late"
     (has_reason "no event was both public in time" (judge late));
@@ -462,7 +562,7 @@ let by_hand () =
       size = { low = Some 0.04; high = Some 0.09 }
     ; fill = { low = Some 0.5; high = Some 0.8 }
     ; cost = { low = Some 20.; high = Some 30. }
-    ; hold = 4
+    ; hold = Some 4
     }
   in
   let run ?(events = [ e ]) case =
@@ -475,7 +575,7 @@ let by_hand () =
   let bad = run Fz_screen.worst in
   check "adverse: 0.5 x 0.5 x 100 x 0.2 - 30" (near bad.mean (-25.));
   check "adverse volatility is the low one here" (bad.sigma_used = 100.);
-  let fixed = { e with ceiling = { low = Some 50.; high = Some 100. }; hold = 1 } in
+  let fixed = { e with ceiling = { low = Some 50.; high = Some 100. }; hold = Some 1 } in
   let good = run ~events:[ fixed ] Fz_screen.best in
   check "a stated ceiling wins over size" (near good.mean 60.);
   check "a fixed payoff prefers low volatility" (good.sigma_used = 100.);
@@ -483,7 +583,9 @@ let by_hand () =
   let daily = run ~events:same_day Fz_screen.by_day in
   check "nine events of one day are one observation" (near daily.n_eff 1.);
   let nine_days =
-    List.mapi (fun i (e : Fz_event.t) -> { e with event = e.event + i }) same_day
+    List.mapi
+      (fun i (e : Fz_event.t) -> { e with event = Option.map (( + ) i) e.event })
+      same_day
   in
   check "nine days are nine" (near (run ~events:nine_days Fz_screen.by_day).n_eff 9.);
   let huge = { e with size = { low = Some 0.5; high = Some 1.5 } } in
@@ -495,11 +597,11 @@ let by_hand () =
   check
     "nor is one with its own ceiling"
     (not (has_reason "could trade more" (judged { huge with ceiling = point 5. })));
-  let late = { e with id = "late"; known = Date e.entry } in
+  let late = { e with id = "late"; known = Date (e.entry + 1) } in
   let maybe = { e with id = "maybe"; executable = Unknown } in
   check
     "usable events leave out the late one and keep the unknown"
-    (Fz_screen.usable [ e; late; maybe ] = [ e; maybe ]);
+    (Fz_screen.usable p [ e; late; maybe ] = [ e; maybe ]);
   let hidden = { fixed with cost = { low = None; high = None } } in
   check
     "an unknown cost is free at best"
@@ -607,7 +709,7 @@ let paired_tender () =
 let trade_outside_hold () =
   let monday = day "2025-07-14" in
   let row (e : Fz_event.t) entry event hold =
-    { e with entry; event; hold; known = Date (entry - 3) }
+    { e with entry; event = Some event; hold = Some hold; known = Date (entry - 3) }
   in
   let plan = List.nth (Fz_fixture.get "24D-unknown-share-source") 1 in
   let flagged h e =
@@ -633,6 +735,180 @@ let trade_outside_hold () =
   check
     "a reversal is held after its flow by design"
     (not (flagged H24F (row flow monday (monday - 1) 3)))
+;;
+
+(* Two payments of one plan, from the desktop's second review of December 26. *)
+let decision_clock () =
+  let payment id date known size cost =
+    String.concat
+      "\t"
+      ([ id; "24D"; "fund"; "sponsor"; "?"; id; known; date; date; "1" ]
+       @ size
+       @ [ "?"; "?"; "1"; "1" ]
+       @ cost
+       @ [ "yes"; "yes" ])
+  in
+  let june =
+    payment
+      "june"
+      "2025-06-27"
+      "2025-06-26T23:00:00Z"
+      [ "0.000123077"; "0.16" ]
+      [ "70"; "76" ]
+  and july known =
+    payment "july" "2025-07-29" known [ "0.000288963"; "0.528" ] [ "36"; "76" ]
+  in
+  let judged known =
+    Fz_report.judge (Fz_profile.get H24D) (parse [ june; july known ]) []
+  in
+  let best known = (judged known).favourable.top in
+  List.iter
+    (fun known ->
+       check ("not impossible when known at " ^ known) (not (impossible (judged known)));
+       check
+         ("the July payment still nets 73 bp: " ^ known)
+         (Float.abs (best known -. 73.) < 0.1))
+    [ "2025-07-28T23:00:00Z"
+    ; "2025-07-29T15:00:00Z"
+    ; "2025-07-29T19:39:59Z"
+    ; "2025-07-29"
+    ; "?"
+    ];
+  check
+    "a bare date on the entry day is reported as unclear"
+    (has_reason "may or may not be before the entry" (judged "2025-07-29"));
+  let late = judged "2025-07-29T19:40:00Z" in
+  check "known at 15:40 is too late, and only June is left" (impossible late);
+  check "June nets -10 bp" (Float.abs (late.favourable.top +. 10.) < 0.1);
+  check
+    "and the verdict says what was left out"
+    (match late.verdict with
+     | Impossible_if_favorable why ->
+       String.ends_with ~suffix:"with 1 left out as public too late or not tradable" why
+     | _ -> false)
+;;
+
+(* [mmtender_no_expiry.tsv] is what mmtender wrote for an invented world of 12 issuers
+   after the expiry sentence was cut from one of five listed offers. mmtender labels
+   whatever it reads as real. *)
+let missing_dates () =
+  let text = In_channel.with_open_bin "mmtender_no_expiry.tsv" In_channel.input_all in
+  let offers = Fz_event.parse ~file:"mmtender_no_expiry.tsv" text in
+  let p = Fz_profile.get H24C in
+  check "the whole file is read" (List.length offers = 5);
+  check
+    "one offer has neither date nor hold"
+    (List.length (List.filter (fun e -> not (Fz_event.dated e)) offers) = 1);
+  check "every offer stays in the count" (p.gate_check offers = "5 offers");
+  check
+    "the missing date is written back as unknown"
+    (List.map Fz_event.to_line (parse (List.map Fz_event.to_line offers))
+     = List.map Fz_event.to_line offers);
+  let judge = Fz_report.judge p in
+  let s = judge offers [] in
+  check "missing dates are a reason" (has_reason "1 events have no event date or hold" s);
+  check "all five are usable" (s.favourable.offered = 5 && s.favourable.undated = 1);
+  let text = Fz_report.render [ s ] in
+  check "the report renders" (String.length text > 1000);
+  (* Rows that cannot pay, and one that could if its date were known. *)
+  let poor =
+    List.map
+      (fun (e : Fz_event.t) ->
+         { e with
+           ceiling = point 100.
+         ; cost = point 600.
+         ; event = Some (e.entry + 28)
+         ; hold = Some 20
+         })
+      offers
+  in
+  check "offers that cannot pay are impossible" (impossible (judge poor []));
+  let strip change = List.mapi (fun i e -> if i = 0 then change e else e) poor in
+  List.iter
+    (fun (name, change) ->
+       check
+         (name ^ " unknown on one row blocks it")
+         (not (impossible (judge (strip change) []))))
+    [ ("event date", fun (e : Fz_event.t) -> { e with event = None })
+    ; ("hold", fun e -> { e with hold = None })
+    ];
+  check
+    "unless that row could not be traded at all"
+    (impossible (judge (strip (fun e -> { e with event = None; executable = No })) []));
+  let rich =
+    List.map
+      (fun (e : Fz_event.t) -> { e with ceiling = point 3000.; cost = point 50. })
+      poor
+  in
+  let undated =
+    List.map (fun (e : Fz_event.t) -> { e with id = e.id ^ "?"; event = None })
+  in
+  let powers (s : Fz_report.section) =
+    List.map
+      (fun (o : Fz_screen.outcome) -> o.used, o.power, o.mean, o.n_eff)
+      [ s.favourable; s.planning; s.daily; s.adverse ]
+  in
+  check
+    "rows without a date add no power, however good they look"
+    (powers (judge (rich @ undated rich) []) = powers (judge rich []));
+  check
+    "and none by themselves"
+    (List.for_all
+       (fun (n, power, _, _) -> n = 0 && power = 0.)
+       (powers (judge (undated rich) [])));
+  let rebalances = Fz_fixture.get "24H-ten-dates" in
+  let worth events =
+    let text = (Fz_profile.get H24H).gate_check events in
+    List.nth (String.split_on_char ' ' text) 7
+  in
+  check
+    "nor effective observations to a gate"
+    (worth (rebalances @ undated rebalances) = worth rebalances);
+  check
+    "the calibration accepts them"
+    (Fz_calibrate.table ~seed:1 ~draws:50 (rich @ undated rich) <> [])
+;;
+
+(* Whatever is replaced by an unknown, a file that was not impossible stays so. *)
+let unknown_never_proves () =
+  let blank : (string * (Fz_event.t -> Fz_event.t)) list =
+    [ ("publication time", fun e -> { e with known = Unknown_time })
+    ; ("hour", fun e -> { e with known = Date e.entry })
+    ; ("event date", fun e -> { e with event = None })
+    ; ("hold", fun e -> { e with hold = None })
+    ; ("route", fun e -> { e with executable = Unknown })
+    ; ("size", fun e -> { e with size = Fz_fixture.unknown })
+    ; ("largest size", fun e -> { e with size = { e.size with high = None } })
+    ; ("ceiling", fun e -> { e with ceiling = { e.ceiling with high = None } })
+    ; ("fill", fun e -> { e with fill = Fz_fixture.unknown })
+    ; ("cost", fun e -> { e with cost = Fz_fixture.unknown })
+    ]
+  in
+  let files =
+    ("two good rows", List.filteri (fun i _ -> i < 2) (Fz_fixture.get "24H-ten-dates"))
+    :: Fz_fixture.all
+  in
+  List.iter
+    (fun (name, events) ->
+       let p = Fz_profile.get (List.hd events).Fz_event.hypothesis in
+       let judge events = Fz_report.judge p events [] in
+       if not (impossible (judge events))
+       then
+         List.iter
+           (fun (what, change) ->
+              check
+                (Printf.sprintf "%s: an unknown %s proves nothing" name what)
+                (List.for_all
+                   (fun every ->
+                      not
+                        (impossible
+                           (judge
+                              (List.mapi
+                                 (fun i e -> if i mod every = 0 then change e else e)
+                                 events))))
+                   [ 1; 2; 7 ]))
+           blank)
+    files
 ;;
 
 let evidence () =
@@ -772,6 +1048,7 @@ let report () =
 
 let () =
   format ();
+  numbers ();
   timing ();
   dependence ();
   calibration ();
@@ -781,6 +1058,9 @@ let () =
   by_hand ();
   paired_tender ();
   trade_outside_hold ();
+  decision_clock ();
+  missing_dates ();
+  unknown_never_proves ();
   evidence ();
   report ();
   finish ()

@@ -29,8 +29,8 @@ type t =
   ; batch : string option
   ; known : known
   ; entry : int
-  ; event : int
-  ; hold : int
+  ; event : int option
+  ; hold : int option
   ; size : range
   ; ceiling : range
   ; fill : range
@@ -141,12 +141,29 @@ let instant_of_string s =
 let protected day = day >= days_of_civil 2026 11 1 && day < days_of_civil 2027 1 31
 let refuse fmt = Printf.ksprintf (fun s -> raise (Refused s)) fmt
 
-(* Plain decimals only: [float_of_string] also reads hexadecimal, "nan" and
-   "1_000". *)
+(* Decimals with an optional exponent, as [%g] prints them. [float_of_string] also
+   reads hexadecimal, "nan", signs and "1_000". A value too small for a float would
+   turn into zero, so it is refused. *)
 let decimal s =
-  if s <> "" && String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') s
-  then float_of_string_opt s
-  else None
+  let plain s =
+    match String.split_on_char '.' s with
+    | [ a ] -> digits a
+    | [ a; b ] -> digits a && digits b
+    | _ -> false
+  in
+  let exponent e =
+    let n = String.length e in
+    digits e || (n > 1 && (e.[0] = '-' || e.[0] = '+') && digits (String.sub e 1 (n - 1)))
+  in
+  let number =
+    match String.split_on_char 'e' s with
+    | [ m ] when plain m -> Some m
+    | [ m; e ] when plain m && exponent e -> Some m
+    | _ -> None
+  in
+  match number, float_of_string_opt s with
+  | Some m, Some x when x > 0. || String.for_all (fun c -> c = '0' || c = '.') m -> Some x
+  | _ -> None
 ;;
 
 let parse_line ~at line =
@@ -177,13 +194,14 @@ let parse_line ~at line =
     | Some day -> guard c day
     | None -> refuse "%s: %s is not YYYY-MM-DD" at c
   in
+  let or_unknown read c = if String.equal (cell c) "?" then None else Some (read c) in
   let number c =
     match cell c with
     | "?" -> None
     | v ->
       (match decimal v with
        | Some x when Float.is_finite x -> Some x
-       | Some _ | None -> refuse "%s: %s is not a plain non-negative decimal" at c)
+       | Some _ | None -> refuse "%s: %s is not a non-negative decimal" at c)
   in
   let range ?(most = Float.infinity) c =
     let low = number (c ^ "_low")
@@ -225,12 +243,15 @@ let parse_line ~at line =
             Instant i
           | None, None -> refuse "%s: known_at is not a date or a UTC time" at))
   ; entry = date "entry_date"
-  ; event = date "event_date"
+  ; event = or_unknown date "event_date"
   ; hold =
-      (match cell "hold_sessions" with
-       | v when digits v && String.length v <= 4 && int_of_string ("0u" ^ v) >= 1 ->
-         int_of_string ("0u" ^ v)
-       | _ -> refuse "%s: hold_sessions is not a whole number from 1 to 9999" at)
+      or_unknown
+        (fun c ->
+           match cell c with
+           | v when digits v && String.length v <= 4 && int_of_string ("0u" ^ v) >= 1 ->
+             int_of_string ("0u" ^ v)
+           | _ -> refuse "%s: %s is not a whole number from 1 to 9999" at c)
+        "hold_sessions"
   ; size = range "size_over_volume"
   ; ceiling = range "ceiling_bp"
   ; fill = range ~most:1. "fill"
@@ -276,11 +297,21 @@ let parse ~file text =
   | _ -> refuse "%s: the header row is not the agreed one" file
 ;;
 
+(* The fewest places that read back as the same number, so a small one never prints
+   as zero. *)
+let show_decimal x =
+  let rec go places =
+    let s = Printf.sprintf "%.*f" places x in
+    if places > 1100 || Float.equal (float_of_string s) x then s else go (places + 1)
+  in
+  go 0
+;;
+
 let to_line e =
   let key = Option.value ~default:"?" in
   let num = function
     | None -> "?"
-    | Some x -> Printf.sprintf "%.6f" x
+    | Some x -> show_decimal x
   in
   let tri = function
     | Yes -> "yes"
@@ -310,8 +341,8 @@ let to_line e =
     ; key e.batch
     ; known
     ; string_of_day e.entry
-    ; string_of_day e.event
-    ; string_of_int e.hold
+    ; key (Option.map string_of_day e.event)
+    ; key (Option.map string_of_int e.hold)
     ; num e.size.low
     ; num e.size.high
     ; num e.ceiling.low
@@ -325,23 +356,52 @@ let to_line e =
     ]
 ;;
 
-let known_in_time e =
-  match e.known with
-  | Unknown_time -> Unknown
-  | Date d -> if d < e.entry then Yes else No
-  | Instant s -> if s < (e.entry * 86400) + (13 * 3600) + (30 * 60) then Yes else No
+type clock =
+  { earliest : int
+  ; latest : int
+  }
+
+(* Hours to add to New York time in the middle of [day], as the least and the most they
+   can be. The rule of 2007 starts daylight time on the second Sunday of March and ends it
+   on the first of November. Earlier years are left open. *)
+let hours_to_utc day =
+  let year = int_of_string (String.sub (string_of_day day) 0 4) in
+  if year < 2007
+  then 4, 5
+  else (
+    let sunday_from d = d + ((10 - (d mod 7)) mod 7) in
+    let summer =
+      day >= sunday_from (days_of_civil year 3 8)
+      && day < sunday_from (days_of_civil year 11 1)
+    in
+    if summer then 4, 4 else 5, 5)
 ;;
 
+let known_in_time clock e =
+  let least, most = hours_to_utc e.entry in
+  let at minutes hours = (e.entry * 86400) + (minutes * 60) + (hours * 3600) in
+  match e.known with
+  | Unknown_time -> Unknown
+  | Date d when d < e.entry -> Yes
+  | Date d when d > e.entry -> No
+  | Date _ -> Unknown
+  | Instant s when s < at clock.earliest least -> Yes
+  | Instant s when s >= at clock.latest most -> No
+  | Instant _ -> Unknown
+;;
+
+let dated e = e.event <> None && e.hold <> None
+
 let outside_hold e =
-  (* Day 0 was a Thursday. *)
-  let weekday d = (d + 3) mod 7 < 5 in
-  let passed =
-    List.length
-      (List.filter
-         weekday
-         (List.init (max 0 (e.event - e.entry)) (fun i -> e.entry + 1 + i)))
-  in
-  (* A payment dated on a weekend trades in the next session. *)
-  let missed = List.init (max 0 (e.entry - e.event)) (fun i -> e.event + i) in
-  List.exists weekday missed || passed > e.hold
+  match e.event, e.hold with
+  | Some event, Some hold ->
+    (* Day 0 was a Thursday. *)
+    let weekday d = (d + 3) mod 7 < 5 in
+    let from day n = List.init (max 0 n) (fun i -> day + i) in
+    let passed =
+      List.length (List.filter weekday (from (e.entry + 1) (event - e.entry)))
+    in
+    (* A payment dated on a weekend trades in the next session. *)
+    List.exists weekday (from event (e.entry - event)) || passed > hold
+  | _ -> false
 ;;

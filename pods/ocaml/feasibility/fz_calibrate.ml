@@ -28,12 +28,16 @@ let means ~seed ~draws (w : Fz_depend.weights) (events : Fz_event.t list) =
     sqrt weight, Array.of_list (List.sort Float.compare shares)
   in
   let known = Option.value ~default:"?" in
+  let day (e : Fz_event.t) = known (Option.map string_of_int e.event)
+  and week (e : Fz_event.t) =
+    known (Option.map (fun d -> string_of_int ((d + 3) / 7)) e.event)
+  in
   let layers =
     [ layer w.issuer (fun (e : Fz_event.t) -> known e.issuer)
     ; layer w.batch (fun e -> known e.batch)
-    ; layer w.day (fun e -> string_of_int e.event)
-    ; layer w.sector_day (fun e -> Printf.sprintf "%d\t%s" e.event (known e.sector))
-    ; layer w.week (fun e -> string_of_int ((e.event + 3) / 7))
+    ; layer w.day day
+    ; layer w.sector_day (fun e -> day e ^ "\t" ^ known e.sector)
+    ; layer w.week week
     ; layer w.family (fun e -> known e.family)
     ]
   in

@@ -24,4 +24,5 @@
 (test
  (name feasibility_test)
  (modules feasibility_check feasibility_test)
+ (deps mmtender_no_expiry.tsv mmplans_small_sizes.tsv)
  (libraries feasibility yojson))

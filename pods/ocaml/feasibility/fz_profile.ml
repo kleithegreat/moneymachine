@@ -8,6 +8,8 @@ type t =
   { hypothesis : Fz_event.hypothesis
   ; title : string
   ; payer : string
+  ; clock : Fz_event.clock
+  ; clock_why : string
   ; sigma : span
   ; capture : span
   ; impact : span
@@ -33,6 +35,12 @@ let discount_moves =
      endings of the desktop review, not a measured range"
 ;;
 
+let at h m : Fz_event.clock = { earliest = (h * 60) + m; latest = (h * 60) + m }
+
+(* The regular session. On a short day the true close is earlier, so this can call a late
+   event uncertain and never an early one late. *)
+let any_time : Fz_event.clock = { earliest = (9 * 60) + 30; latest = 16 * 60 }
+let no_time = "its memo sets no time"
 let half_to_all = span 0.5 1. "Wave 24: base case half, kill case all"
 let issuers events = (Fz_depend.concentration Issuer events).groups
 
@@ -51,6 +59,8 @@ let get (h : Fz_event.hypothesis) =
     { hypothesis = h
     ; title = "Preferred siblings of one issuer"
     ; payer = "holders who trade one series without looking at its sibling"
+    ; clock = any_time
+    ; clock_why = no_time
     ; sigma = span 30. 60. "24B assumes 70 bp over three days, about 40 a day"
     ; capture = no_impact
     ; impact = no_impact
@@ -71,6 +81,8 @@ let get (h : Fz_event.hypothesis) =
     { hypothesis = h
     ; title = "Closed-end fund tender offers"
     ; payer = "the fund's remaining holders, through its board's decision"
+    ; clock = any_time
+    ; clock_why = no_time
     ; sigma = span 45. 90. "24C assumes 300 bp over 22 sessions, about 64 a day"
     ; capture = no_impact
     ; impact = no_impact
@@ -85,6 +97,8 @@ let get (h : Fz_event.hypothesis) =
     { hypothesis = h
     ; title = "Dividend plans that buy in the open market"
     ; payer = "plan participants, whose agent buys whatever the price"
+    ; clock = at 15 40
+    ; clock_why = "24D, from Run 3"
     ; sigma = span 100. 150. "24D and Run 3 assume 100 to 150"
     ; capture = half_to_all
     ; impact = unit_impact
@@ -104,6 +118,8 @@ let get (h : Fz_event.hypothesis) =
     { hypothesis = h
     ; title = "ETF creation and redemption pressure"
     ; payer = "ETF investors who move money in a hurry"
+    ; clock = any_time
+    ; clock_why = no_time
     ; sigma = span 150. 250. "24F assumes 200"
     ; capture = half_to_all
     ; impact = unit_impact
@@ -122,6 +138,8 @@ let get (h : Fz_event.hypothesis) =
     { hypothesis = h
     ; title = "Forced rebalancing by rules-based ETFs"
     ; payer = "holders of funds that must trade on a fixed date"
+    ; clock = any_time
+    ; clock_why = no_time
     ; sigma = span 150. 250. "24H assumes 200"
     ; capture = half_to_all
     ; impact = unit_impact
@@ -132,7 +150,9 @@ let get (h : Fz_event.hypothesis) =
         (fun e ->
           let large = at_least 0.22 e in
           let set = Fz_depend.create Fz_depend.planning Together in
-          List.iter (fun e -> Fz_depend.add set e ~s:1.) large;
+          List.iter
+            (fun e -> Fz_depend.add set e ~s:1.)
+            (List.filter Fz_event.dated large);
           Printf.sprintf
             "%d events could reach 22%%, worth %.0f effective observations at planning \
              weights"

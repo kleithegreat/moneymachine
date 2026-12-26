@@ -11,6 +11,8 @@ type t =
   { hypothesis : Fz_event.hypothesis
   ; title : string
   ; payer : string (** who would be paying for the edge *)
+  ; clock : Fz_event.clock (** when it enters on the entry date *)
+  ; clock_why : string
   ; sigma : span (** bp per day of the hedged position *)
   ; capture : span (** share of the price impact earned; 1 if not a flow design *)
   ; impact : span (** Y in [Y s sqrt (Q / V)] *)

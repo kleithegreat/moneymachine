@@ -65,8 +65,8 @@ let value key (e : Fz_event.t) =
   | Family -> e.family
   | Sector -> e.sector
   | Batch -> e.batch
-  | Day -> Some (string_of_int e.event)
-  | Week -> Some (string_of_int (week e.event))
+  | Day -> Option.map string_of_int e.event
+  | Week -> Option.map (fun d -> string_of_int (week d)) e.event
 ;;
 
 type term =
@@ -87,10 +87,10 @@ let create w unknowns =
   let term weight label = { weight; label; sums = Hashtbl.create 64; squares = 0. } in
   (* An unknown sector can only match events of its own day. *)
   let sector_day (e : Fz_event.t) =
-    match e.sector, unknowns with
-    | Some s, _ -> Some (Printf.sprintf "%d\t=%s" e.event s)
-    | None, Together -> Some (Printf.sprintf "%d\t?" e.event)
-    | None, Apart -> None
+    match e.event, e.sector, unknowns with
+    | Some day, Some s, _ -> Some (Printf.sprintf "%d\t=%s" day s)
+    | Some day, None, Together -> Some (Printf.sprintf "%d\t?" day)
+    | Some _, None, Apart | None, _, _ -> None
   in
   { terms =
       List.filter

@@ -20,7 +20,7 @@ type tri =
   | No
   | Unknown
 
-(** Days count from 1970-01-01. A bare date is usable from the next day. *)
+(** Days count from 1970-01-01. *)
 type known =
   | Date of int
   | Instant of int (** seconds from 1970-01-01T00:00:00Z *)
@@ -35,8 +35,8 @@ type t =
   ; batch : string option
   ; known : known
   ; entry : int
-  ; event : int
-  ; hold : int
+  ; event : int option (** [None] when the source does not say *)
+  ; hold : int option
   ; size : range (** forced trade over one normal day's volume, a fraction *)
   ; ceiling : range (** bp, for payoffs that are not price impact *)
   ; fill : range
@@ -66,10 +66,26 @@ val day_of_string : string -> int option
 val string_of_day : int -> string
 val protected : int -> bool
 
-(** Was it public before the entry session? A time must fall before 13:30 UTC on
-    the entry date, the earlier of the two UTC openings of the US session. *)
-val known_in_time : t -> tri
+(** The shortest plain decimal that reads back as the same number. *)
+val show_decimal : float -> string
 
-(** Is [event] on a weekday before [entry], or more weekdays after it than [hold]? Exchange
-    holidays are not known here, so one inside a hold can raise a false flag. *)
+(** When a design enters on its entry date, in minutes of New York time. The two
+    differ when its memo sets no time. *)
+type clock =
+  { earliest : int
+  ; latest : int
+  }
+
+(** Was it public before the entry? [Yes] and [No] only when they hold for every
+    entry time the clock allows. A bare date equal to the entry date is
+    [Unknown]: nobody knows at what hour. *)
+val known_in_time : clock -> t -> tri
+
+(** Both the event date and the hold are known. Without them a row has no day to
+    share a shock with and no noise, so it is counted and never priced. *)
+val dated : t -> bool
+
+(** Is [event] on a weekday before [entry], or more weekdays after it than [hold]?
+    False when either is unknown. Exchange holidays are not known here, so one
+    inside a hold can raise a false flag. *)
 val outside_hold : t -> bool

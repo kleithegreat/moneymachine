@@ -1,6 +1,6 @@
 # Waves 26 and 27 handoff
 
-What the December 26 batch built, what the desktop review broke, how each defect was fixed, and what waits for Kevin. Every measurement made here used invented data. **None of it is evidence about a market.**
+What the December 26 batch built, what two desktop reviews broke, how each defect was fixed, and what waits for Kevin. Every measurement made here used invented data. **None of it is evidence about a market.**
 
 **H-1 is stopped at a [verified source HOLD](../../audit/context/2026-12-26-h1-source-hold.md).** 318 trades carry one order ID on both sides, and 58 of 240 events have a replenished control where 120 are needed. No replay, target request or release follows from anything on this page.
 
@@ -15,7 +15,7 @@ Five draft pull requests against main at `2b7fea41`. None is merged. #56 branche
 | #54 | `duet/w26-13f-bterml` | `b94b2294` | 13F: the summer gap, an independent rebuild, clocks, effective sample size (26A–D) |
 | #55 | `duet/w26-h1-f3-mbh1xa` | `22bf835b` | H-1 matching bias and sensitivity, quote clocks, the F3 flow proxy (26E–H) |
 | #56 | `duet/w27-nport-etf-yx3n9o` | `69a87497` | N-PORT ledger, forced ETF trades, shared ownership (27A–C) |
-| #57 | `duet/w27-tender-pref-div-ls9iep` | `04b198f1` | Tenders, preferred stock, dividend plans (27D–G) |
+| #57 | `duet/w27-tender-pref-div-ls9iep` | `4056cf62` | Tenders, preferred stock, dividend plans (27D–G) |
 | Fifth | `duet/w27-power-handoff-8z0l6g` | in its description | Feasibility and power (27H), this page |
 
 They merge in any order. The only conflicts are rows added to `wiki/systems/index.md`, where every row stays. The combined branch and its checks are named in the fifth pull request's description.
@@ -51,11 +51,24 @@ Findings: [Wave 26](../../audit/context/2026-12-26-wave26-desktop.md) · [Wave 2
 | #57 | Exceptions and unstated equality became "market", and buying after the exit made a row | The reader abstains. Only buying inside the hold makes a row | `plan_extract_test`, `plan_ledger_test` |
 | Fifth | 27H gave returned tender shares exactly zero, so it could wrongly say "impossible", and never compared a trade's date with its hold | An assumed range with its ends paired, and a warning | [`feasibility_test`](feasibility.md#after-the-desktop-review) |
 
+### The second review
+
+The desktop then reviewed the combined branch at `4fc482d3`. The first repairs held, and four issues were left. The cases fail on `04b198f1` and `f0b800e9`.
+
+| PR | Defect | Now | Test |
+|---|---|---|---|
+| Fifth | 27H cut every family off at 13:30 UTC, so a payment known before its 15:40 New York entry was dropped and the rest read as "impossible" | Each family has its own entry time. Only an event that was surely late is left out | `feasibility_test`, `decision_clock` |
+| #57, fifth | One tender with no expiry made 27H refuse the whole file | The offer is counted with `?`. 27H never prices it, and it blocks "impossible" | `tender_review_test` and `tender_payoff_test`, `missing_expiry`. `feasibility_test`, `missing_dates` |
+| #57, fifth | A small size printed as `3.07692e-06` was refused | The writers use plain decimals and never print a small number as 0. 27H reads both | `plan_ledger_test`, `tender_review_test`. `feasibility_test`, `numbers` |
+| #57 | Hindsight kept the side of NAV that was settled against an older line | A side counts only for a line that implies it. Otherwise the answer is an abstention, or `issue` when the price itself is given | `plan_ledger_test` |
+
+No verdict and no figure on Wave 27's twelve event files moved.
+
 ## Conclusions that were withdrawn or narrowed
 
 - **"I would stop F3" after a bad daily proxy.** Withdrawn, and with it the request for a real daily proxy test. That test informs F3 only if the proxy errs at least as much late in the day as over the whole day.
 - **"A perfect proration forecast adds only 3 to 12 bp."** Withdrawn. It holds only if the later discount does not depend on how many holders joined. In an invented world where it does, the gain reaches 58 to 131 bp.
-- **The dividend plan reader's 23 of 26** belongs to version 2. Version 3 has no score on unseen plans.
+- **The dividend plan reader's 23 of 26** belongs to version 2. The reader is now version 4, with no score on unseen plans.
 - **S against its nearest matched control** is weak evidence. The size of the bias on real data is unknown.
 
 ## Desktop commands
@@ -87,6 +100,7 @@ Nothing was settled silently, and each has a default in code.
 7. **Dividend plan sample.** Drawn by issuer type, 35 closed-end funds, 15 BDCs and 50 others, as the desktop's cases assumed?
 8. **N-PORT amendments.** Which one prevails when release order and filing order disagree? Both are kept until the SEC's rule is known.
 9. **Matched means in any later study.** Suggested: weak evidence unless the per-block comparison passes too.
+10. **Tenders launched in October 2026.** They expire inside the protected window, and 27H refuses a whole file that holds one such date. Leave those rows out and show their number, or stop the export earlier? The refusal stays until then.
 
 The IBIT label clock and halt records can wait while H-1 is on HOLD.
 
@@ -96,7 +110,8 @@ The IBIT label clock and halt records can wait while H-1 is on HOLD.
 - **The lost Wave 18 program.** Positive rows explain all 40 recorded counts, and so do six other single changes added to them.
 - **Tenders.** How many shares priority holders take, whether crowded offers are followed by wider discounts, and how far discounts move at all. 27H's range for that is assumed.
 - **Independence.** 27H's dependence weights are unverified. If they are half the truth, false alarms rise about fivefold.
-- **Exchange holidays** are in none of the new calendars.
+- **Exchange holidays** and short days are in none of the new calendars.
+- **Entry times.** The memos of 24B, 24C, 24F and 24H set none, so 27H calls anything published during the entry session uncertain.
 - **A test that failed once.** `repair_files_test` found litter after a kill, once under load, and passed in every run since. On main, a source run killed between making its private directory and writing its owner line leaves an empty directory or an empty lock that later runs refuse to delete. Both cases were reproduced directly. That this was the failure is inferred. It blocks no run and loses nothing.
 - **Receipts** that only one reading of an SEC time contradicts are still exported, marked as unsettled.
 
