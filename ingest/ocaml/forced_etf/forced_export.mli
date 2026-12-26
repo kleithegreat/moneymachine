@@ -10,6 +10,7 @@ type context =
   { funds : Nport_refs.funds
   ; securities : Nport_refs.securities
   ; shares_out : Nport_refs.shares_out
+  ; actions : Nport_refs.actions
   ; synthetic : bool
   ; lead : int
   }

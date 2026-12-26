@@ -79,7 +79,16 @@ let group key l =
   List.sort compare (Hashtbl.fold (fun k v acc -> (k, List.rev v) :: acc) tbl [])
 ;;
 
-let events a ~securities ~shares_out ~at differences =
+let outstanding shares_out ~actions ~at ~on ~units_on security =
+  match R.shares_out shares_out ~at ~on security with
+  | None -> None
+  | Some (n, dated) ->
+    (match R.carry actions ~at ~from:dated ~until:units_on security n with
+     | Carried { security = s; shares; _ } when s = security && shares > 0 -> Some shares
+     | Carried _ | Gone | Unclear _ -> None)
+;;
+
+let events a ~securities ~shares_out ~actions ~at differences =
   let unknown_issuer = ref 0
   and unknown_size = Hashtbl.create 16 in
   let classes =
@@ -92,22 +101,33 @@ let events a ~securities ~shares_out ~at differences =
            | Some i -> i.issuer
            | None -> "security:" ^ security
          in
-         match R.shares_out shares_out ~at ~on:trade_date security with
-         | None ->
+         let parts =
+           List.map
+             (fun (d : M.difference) ->
+                Option.map
+                  (fun n -> d, float d.traded /. float n)
+                  (outstanding
+                     shares_out
+                     ~actions
+                     ~at
+                     ~on:trade_date
+                     ~units_on:d.units_on
+                     security))
+             l
+         in
+         match parts with
+         | _ when List.mem None parts ->
            Hashtbl.replace unknown_size (trade_date, issuer) ();
            None
-         | Some (outstanding, _) ->
-           let part x = Float.abs (float x) /. float outstanding in
-           let net = part (List.fold_left (fun s (d : M.difference) -> s + d.traded) 0 l)
-           and gross =
-             List.fold_left (fun s (d : M.difference) -> s +. part d.traded) 0. l
-           in
-           let lead =
+         | _ ->
+           let parts = List.filter_map Fun.id parts in
+           let net = Float.abs (List.fold_left (fun s (_, x) -> s +. x) 0. parts)
+           and gross = List.fold_left (fun s (_, x) -> s +. Float.abs x) 0. parts in
+           let (lead : M.difference), _ =
              List.fold_left
-               (fun (m : M.difference) (d : M.difference) ->
-                  if abs d.traded > abs m.traded then d else m)
-               (List.hd l)
-               l
+               (fun m d -> if Float.abs (snd d) > Float.abs (snd m) then d else m)
+               (List.hd parts)
+               parts
            in
            let sessions =
              List.fold_left (fun m (d : M.difference) -> max m d.sessions) 1 l
@@ -292,7 +312,7 @@ type year =
   ; hidden : int
   }
 
-let by_year a ~securities ~shares_out ~rules ~at (r : M.report) =
+let by_year a ~securities ~shares_out ~actions ~rules ~at (r : M.report) =
   let y d = String.sub d 0 4 in
   let notices =
     List.filter
@@ -309,7 +329,7 @@ let by_year a ~securities ~shares_out ~rules ~at (r : M.report) =
        let mine =
          List.filter (fun (d : M.difference) -> y d.trade_date = year) r.differences
        in
-       let tally = events a ~securities ~shares_out ~at mine in
+       let tally = events a ~securities ~shares_out ~actions ~at mine in
        let scheduled =
          List.filter (fun (n : Forced_rules.notice) -> y n.trade_date = year) notices
        in

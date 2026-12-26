@@ -35,6 +35,8 @@ type difference = private
   ; flow : float (** the ratio taken as money coming in or out *)
   ; flow_from : flow_source
   ; both_public : int (** the first second at which both reports were public *)
+  ; units_on : string
+    (** the later report's date: shares are counted in that day's units *)
   ; as_of : int
   }
 

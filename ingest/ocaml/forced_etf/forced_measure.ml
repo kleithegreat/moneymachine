@@ -26,6 +26,7 @@ type difference =
   ; flow : float
   ; flow_from : flow_source
   ; both_public : int
+  ; units_on : string
   ; as_of : int
   }
 
@@ -350,6 +351,7 @@ let measure
            ; flow
            ; flow_from
            ; both_public = max n.known_at (max m.a.filing.known_at m.b.filing.known_at)
+           ; units_on = m.until
            ; as_of = at
            }
            :: !found

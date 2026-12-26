@@ -207,17 +207,18 @@ let run () =
     | Some n when n >= 1 && n <= 60 -> n
     | _ -> refuse "--lead must be 1 to 60"
   in
+  let actions () = Option.fold ~none:R.no_actions ~some:R.load_actions (get "--actions")
+  and fund_events () =
+    Option.fold ~none:R.no_fund_events ~some:R.load_fund_events (get "--fund-events")
+  in
   let context () : Forced_export.context =
     { funds = R.load_funds (need "--funds")
     ; securities = R.load_securities (need "--securities")
     ; shares_out = R.load_shares_out (need "--shares-out")
+    ; actions = actions ()
     ; synthetic = !synthetic
     ; lead = lead ()
     }
-  in
-  let actions () = Option.fold ~none:R.no_actions ~some:R.load_actions (get "--actions")
-  and fund_events () =
-    Option.fold ~none:R.no_fund_events ~some:R.load_fund_events (get "--fund-events")
   in
   match free with
   | [ "stress" ] ->
@@ -250,13 +251,20 @@ let run () =
         (Nport_ledger.open_dir (need "--ledger"))
         ~flows:(Option.fold ~none:M.no_flows ~some:M.load_flows (get "--flows"))
         ~rules
-        ~actions:(actions ())
+        ~actions:c.actions
         ~fund_events:(fund_events ())
         ~at
     in
     let a = P.wave24 in
     let years =
-      P.by_year a ~securities:c.securities ~shares_out:c.shares_out ~rules ~at r
+      P.by_year
+        a
+        ~securities:c.securities
+        ~shares_out:c.shares_out
+        ~actions:c.actions
+        ~rules
+        ~at
+        r
     in
     Sys.mkdir out 0o755;
     let p = Filename.concat out in
@@ -296,7 +304,7 @@ let run () =
       Forced_decision.candidates
         (Nport_ledger.open_dir (need "--ledger"))
         ~rules:(Forced_rules.load (need "--rules"))
-        ~actions:(actions ())
+        ~actions:c.actions
         ~fund_events:(fund_events ())
         ~lead:(lead ())
         ~from:(need "--from")

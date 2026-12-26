@@ -34,6 +34,7 @@ type context =
   { funds : R.funds
   ; securities : R.securities
   ; shares_out : R.shares_out
+  ; actions : R.actions
   ; synthetic : bool
   ; lead : int
   }
@@ -103,12 +104,18 @@ let prospects c (a : P.assumptions) candidates =
        in
        let size =
          Option.map
-           (fun (out, _) ->
+           (fun out ->
               let add f = List.fold_left (fun s x -> s +. f x) 0. l in
               let part (x : D.candidate) = float x.held /. float out in
               ( add (fun x -> part x *. x.share_low /. float x.sessions) /. a.turnover_high
               , add (fun x -> part x *. x.share_high) /. a.turnover_low ))
-           (R.shares_out c.shares_out ~at ~on:date security)
+           (P.outstanding
+              c.shares_out
+              ~actions:c.actions
+              ~at
+              ~on:date
+              ~units_on:date
+              security)
        in
        let row =
          line
@@ -146,7 +153,13 @@ let measured c a ~at (r : Forced_measure.report) =
          (max d.both_public (Option.value ~default:0 (Hashtbl.find_opt public k))))
     r.differences;
   let t =
-    P.events a ~securities:c.securities ~shares_out:c.shares_out ~at r.differences
+    P.events
+      a
+      ~securities:c.securities
+      ~shares_out:c.shares_out
+      ~actions:c.actions
+      ~at
+      r.differences
   in
   List.map
     (fun (e : P.event) ->

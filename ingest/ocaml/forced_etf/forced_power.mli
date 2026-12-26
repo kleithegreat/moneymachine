@@ -29,6 +29,17 @@ val required : assumptions -> capture:float -> n_eff:float -> float
 
 (** {1 Events} *)
 
+(** Shares outstanding of a security in the units of [units_on], from the newest count dated by [on] and public at
+    [at]. *)
+val outstanding
+  :  Nport_refs.shares_out
+  -> actions:Nport_refs.actions
+  -> at:int
+  -> on:string
+  -> units_on:string
+  -> string
+  -> int option
+
 (** One issuer on one trade date, with every fund's trade added. *)
 type event =
   { trade_date : string
@@ -52,11 +63,13 @@ type tally =
     (** traded securities with no dated issuer; each counted under its own name *)
   }
 
-(** Adds differences by security and date, so opposite trades of two funds cancel in [net]. *)
+(** Adds differences by security and date, so opposite trades of two funds cancel in [net]. Each share count is carried
+    through splits to the units of the trade it divides; if it cannot be, the size is unknown. *)
 val events
   :  assumptions
   -> securities:Nport_refs.securities
   -> shares_out:Nport_refs.shares_out
+  -> actions:Nport_refs.actions
   -> at:int
   -> Forced_measure.difference list
   -> tally
@@ -111,6 +124,7 @@ val by_year
   :  assumptions
   -> securities:Nport_refs.securities
   -> shares_out:Nport_refs.shares_out
+  -> actions:Nport_refs.actions
   -> rules:Forced_rules.t
   -> at:int
   -> Forced_measure.report

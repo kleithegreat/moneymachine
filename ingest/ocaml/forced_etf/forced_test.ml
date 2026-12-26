@@ -710,6 +710,7 @@ let () =
       a
       ~securities:(securities sec_rows)
       ~shares_out:(shares rows)
+      ~actions:R.no_actions
       ~at
       r.differences
   in
@@ -735,7 +736,42 @@ let () =
     "a name without a share count is unknown, not small"
     (t.unknown_size = 10 && t.unknown_issuer = 10);
   let t = count after [ [ sec 0; "2024-01-31"; "30000000"; "2024-12-15"; "x" ] ] in
-  expect "a count published later is not used" (t.events = [] && t.unknown_size = 11)
+  expect "a count published later is not used" (t.events = [] && t.unknown_size = 11);
+  (* A 2-for-1 split after the share count: trades are in new shares, so the count must be too. *)
+  let split =
+    R.load_actions
+      (file
+         [ "security"
+         ; "kind"
+         ; "new_security"
+         ; "ratio"
+         ; "effective"
+         ; "known_at"
+         ; "source"
+         ]
+         [ [ sec 0; "split"; ""; "2:1"; "2024-05-10"; "2024-05-01"; "x" ] ])
+  in
+  let double = List.map (fun (s, n) -> s, if s = sec 0 then 2. *. n else n) in
+  let r =
+    measure
+      ~actions:split
+      (ledger [ report capped q1 before; report capped q2 (double (cut 1.)) ])
+      fixture_rules
+  in
+  let t =
+    P.events
+      a
+      ~securities:(securities sec_rows)
+      ~shares_out:(shares [ [ sec 0; "2024-01-31"; "15000000"; "2024-02-15"; "x" ] ])
+      ~actions:split
+      ~at:after
+      r.differences
+  in
+  expect
+    "a share count from before a split is carried through it"
+    (match t.events with
+     | [ e ] -> close e.net 0.008
+     | _ -> false)
 ;;
 
 (* --- Whole synthetic markets ------------------------------------------------------------------------------ *)
@@ -759,6 +795,7 @@ let judge
       P.wave24
       ~securities:l.securities
       ~shares_out:(shares_out l)
+      ~actions:R.no_actions
       ~rules:l.rules
       ~at
       r
@@ -842,6 +879,7 @@ let () =
     { Forced_export.funds = l.funds
     ; securities = l.securities
     ; shares_out = l.shares_out
+    ; actions = R.no_actions
     ; synthetic = true
     ; lead = 1
     }
