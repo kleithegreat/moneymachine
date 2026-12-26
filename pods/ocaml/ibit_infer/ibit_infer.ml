@@ -870,7 +870,8 @@ let sign ?(seed = parent_seed) ~placebo ~rep cluster =
 ;;
 
 let plus_one_p ?(tol = 0.) ~actual draws =
-  let ge = Array.fold_left (fun c x -> if x >= actual -. tol then c + 1 else c) 0 draws in
+  (* Counted by what is not below, so a NaN on either side can only raise p. *)
+  let ge = Array.fold_left (fun c x -> if x < actual -. tol then c else c + 1) 0 draws in
   float (1 + ge) /. float (Array.length draws + 1)
 ;;
 

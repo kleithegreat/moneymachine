@@ -188,10 +188,10 @@ The HOLD kinds are:
 - **events:** every signal with its trace, and every admission.
 - **policies:** per-session grid tallies and policy admissions.
 - **matches:** the shadow cohort, and each S event's B0, B1 and R pairing with its funnel.
-- **exclusions:** dropped candidates, rejected lines, witness discrepancies, replay issues, refusals, shadow drops.
+- **exclusions:** dropped candidates, rejected lines, the witness's counts, verdict and discrepancies, whether the replay was valid and its issues, refusals, shadow drops.
 - **design:** per-event support flags, the slow-era measurement, endpoint support, and the frozen join design: control vectors, pools, sell admissions, rank and the source stage's HOLD reasons.
 
-**`source.json`** (schema `mm-ibit-source/1`) says where the lines came from: each part's name, size and hash; each hour's logical hash, bytes and lines, and for a compressed object its member name, codec, frame count and compressed hash; the witness's match digest with up to five examples of each discrepancy; and the manifest's digest. It is a separate file so that the other two stay identical for every storage form. **The manifest doesn't bind it.** Freeze it alongside.
+**`source.json`** (schema `mm-ibit-source/1`) says where the lines came from: each part's name, size and hash; each hour's logical hash, bytes and lines, and for a compressed object its member name, codec, frame count and compressed hash; the witness's match digest with up to five examples of each discrepancy; and the manifest's digest. It is a separate file so that the other two stay identical for every storage form. The manifest doesn't bind it; the [pre-target record](ibit-target-join.md#one-identity-before-any-quote) does.
 
 Freeze this manifest before any target join. The join must call `Ibit_manifest.verify` against it, which names any section that changed.
 
@@ -257,7 +257,7 @@ Without `--work`, an interrupted run leaves no output and starts again from the 
 
 ## Known limitations
 
-- **Hashes:** the manifest hashes the decompressed bytes. The compressed objects' hashes are in `source.json`, which the manifest doesn't bind. Whether the freeze should bind them is open.
+- **Hashes:** the manifest hashes the decompressed bytes. The compressed objects' hashes are in `source.json`, which is bound later, when `ibit_freeze_report` seals the run.
 - **Complete days:** "complete" means all 24 hour files are present. Gaps inside a file are not detected. Compare `inventory.fill_days` and `inventory.book_days` with the desktop's 212 and 200.
 - **Tape scope:** a session's taker tape reads that UTC date's fill files and the day before's. If the tape still differs from what the detector used, the session is a HOLD (`tape_differs_from_replay`).
 - **Coin filter:** the witness keeps only legs of `--coin`. Other coins' times are still checked against the protected window. Whether H-1 wants all coins witnessed is open.

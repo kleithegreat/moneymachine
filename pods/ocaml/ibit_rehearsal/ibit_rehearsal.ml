@@ -57,6 +57,20 @@ type scenario =
   ; mutate_after_freeze : bool
   }
 
+(* ---- Policy comparison --- *)
+
+let policy_difference days =
+  let value = Option.value ~default:(Some 0.) in
+  let ds = List.map (fun (s, c) -> value s, value c) days in
+  if ds = [] || List.exists (fun (s, c) -> s = None || c = None) ds
+  then None
+  else (
+    let total =
+      List.fold_left (fun t (s, c) -> t +. Option.get s -. Option.get c) 0. ds
+    in
+    Some (total /. float_of_int (2 * List.length ds)))
+;;
+
 (* ---- Calendar ------------------------------------------------------------- *)
 
 let day_ms = 86_400_000
@@ -793,23 +807,14 @@ let run ?(reps = I.replications) sc =
          | Error _ -> None
        in
        let policy c =
-         let ds =
-           List.filter_map
-             (fun s ->
-                match on_day S s, on_day c s with
-                | Some a, Some b -> Some (opp a, opp b)
-                | _ -> None)
-             ses
-         in
-         if List.exists (fun (a, b) -> a = None || b = None) ds
-         then None
-         else mean (List.map (fun (a, b) -> Option.get a -. Option.get b) ds)
+         let cell a s = Option.map opp (on_day a s) in
+         policy_difference (List.map (fun s -> cell S s, cell c s) ses)
        in
        let opps = List.map opp (arm S) in
        [ positive e "gross_mid" "mean gross midpoint S" gross
        ; positive e "net_s" "mean net S" (mean (zs y_s))
-       ; positive e "policy_vs_b0" "S minus B0 per common cell" (policy B0)
-       ; positive e "policy_vs_b1" "S minus B1 per common cell" (policy B1)
+       ; positive e "policy_vs_b0" "S minus B0 per cell" (policy B0)
+       ; positive e "policy_vs_b1" "S minus B1 per cell" (policy B1)
        ; positive e "s_minus_b0" "mean S-B0" (mean (zs d0))
        ; positive e "s_minus_b1" "mean S-B1" (mean (zs d1))
        ; positive e "s_minus_r" "mean S-R" (mean (zs dr))

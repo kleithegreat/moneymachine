@@ -1,0 +1,82 @@
+; The one pre-target identity, the person's approval of it and the blind audit's
+; signature; see ibit_pretarget.mli and wiki/systems/ibit-target-join.md.
+
+(library
+ (name ibit_pretarget)
+ (wrapped false)
+ (modules ibit_pretarget ibit_signed_record ibit_blind_audit)
+ (libraries
+  yojson
+  zarith
+  ibit_cost
+  ibit_quotes
+  ibit_quote_file
+  ibit_manifest
+  ibit_design
+  ibit_freeze_report
+  ibit_judge
+  ibit_outputs
+  ibit_verdict
+  ibit_sip))
+
+(library
+ (name ibit_freeze_cli)
+ (modules ibit_freeze_cli)
+ (libraries
+  yojson
+  zarith
+  ibit_cost
+  ibit_manifest
+  ibit_freeze_report
+  ibit_outputs
+  ibit_pretarget))
+
+(executable
+ (name ibit_freeze_report_main)
+ (public_name ibit_freeze_report)
+ (modules ibit_freeze_report_main)
+ (libraries ibit_freeze_cli))
+
+; Test-only: invented quote worlds, responses and signatures over ibit_design_fixture.
+
+(library
+ (name ibit_pretarget_fixture)
+ (modules ibit_pretarget_fixture)
+ (libraries
+  yojson
+  ibit_cost
+  ibit_quotes
+  ibit_manifest
+  ibit_design_fixture
+  ibit_outputs
+  ibit_pretarget
+  ibit_sip))
+
+(test
+ (name ibit_pretarget_test)
+ (modules ibit_pretarget_test)
+ (deps ../ibit_sip/ibit_sip_main.exe)
+ (libraries
+  unix
+  yojson
+  zarith
+  ibit_cost
+  ibit_quotes
+  ibit_quote_file
+  ibit_manifest
+  ibit_design_fixture
+  ibit_pretarget
+  ibit_pretarget_fixture
+  ibit_freeze_cli
+  ibit_handoff_fs
+  ibit_outputs
+  ibit_sip
+  ibit_sip_cli
+  ibit_judge_cli))
+
+; What the commands after the handoff may write, shared by all of them.
+
+(library
+ (name ibit_outputs)
+ (modules ibit_outputs)
+ (libraries digestif unix yojson))

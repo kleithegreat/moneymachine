@@ -779,7 +779,7 @@ let ingest_parsed t ~dedup parsed =
              | Book _ -> None)
            rs)
     in
-    t.conflicts <- t.conflicts @ a.conflicts;
+    t.conflicts <- List.rev_append a.conflicts t.conflicts;
     t.dup_tid <- t.dup_tid + a.repeats;
     let keep =
       take_in_order
@@ -1357,7 +1357,7 @@ let order_trades ts =
    Returns the admitted trades and whether a conflict was seen. *)
 let admit d ts =
   let a = admit_trades d.dedup ts in
-  d.t.conflicts <- d.t.conflicts @ a.conflicts;
+  d.t.conflicts <- List.rev_append a.conflicts d.t.conflicts;
   (* Groups arrive in known order, so an [earlier] copy is just another repeat here. *)
   d.t.dup_tid <- d.t.dup_tid + a.repeats + List.length a.earlier;
   d.t.dup_conflict <- d.t.dup_conflict + List.length a.conflicted;
@@ -1525,7 +1525,7 @@ let finish d =
 let identities d = dedup_size d.dedup
 
 let replay_check (it : tally) (dt : dtally) =
-  match it.conflicts @ dt.conflicts with
+  match List.rev_append it.conflicts (List.rev dt.conflicts) with
   | [] -> Ok ()
   | cs -> Error cs
 ;;

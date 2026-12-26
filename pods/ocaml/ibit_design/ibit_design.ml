@@ -199,6 +199,38 @@ let runs step ts =
 
 let diff a b = Array.map2 ( -. ) a b
 
+(* The factorization as frozen: each pair's leverage and intercept weight, then the whole
+   design's. [pairs] are (S, R, date) in the design's row order. A pure function of the
+   frozen X, so the reader rebuilds these rows and compares them whole. *)
+let design_rows (design : (I.design, I.failure) result) pairs =
+  let floats a = List.map fc (Array.to_list a) in
+  List.mapi
+    (fun i (s, r, date) ->
+       let lev, w =
+         match design with
+         | Ok d -> fc d.leverage.(i), fc d.intercept_weights.(i)
+         | Error _ -> "none", "none"
+       in
+       [ "pair"; ic s; ic r; iso_date date; lev; w ])
+    pairs
+  @
+  match design with
+  | Error e -> [ [ "design_rank"; "none"; I.failure_to_string e ] ]
+  | Ok d ->
+    [ [ "design_rank"
+      ; ic d.rows
+      ; ic d.cols
+      ; ic d.rank
+      ; fc d.condition
+      ; fc d.max_leverage
+      ; fc d.max_abs_weight
+      ; fc d.negative_weight_sum
+      ]
+    ; "design_scales" :: floats d.scales
+    ; "design_singular_values" :: floats d.singular_values
+    ]
+;;
+
 let rows o ~holds ~(sells : A.report option) parts =
   check_options o;
   let all = List.concat parts in
@@ -231,30 +263,7 @@ let rows o ~holds ~(sells : A.report option) parts =
          @ [ "pool" :: ic b.sid :: ic (List.length b.members) :: runs o.step_ms b.members
            ])
       all
-  @ List.mapi
-      (fun i (b, r, _) ->
-         let lev, w =
-           match design with
-           | Ok d -> fc d.leverage.(i), fc d.intercept_weights.(i)
-           | Error _ -> "none", "none"
-         in
-         [ "pair"; ic b.sid; ic r; iso_date b.date; lev; w ])
-      pairs
-  @ (match design with
-     | Error e -> [ [ "design_rank"; "none"; I.failure_to_string e ] ]
-     | Ok d ->
-       [ [ "design_rank"
-         ; ic d.rows
-         ; ic d.cols
-         ; ic d.rank
-         ; fc d.condition
-         ; fc d.max_leverage
-         ; fc d.max_abs_weight
-         ; fc d.negative_weight_sum
-         ]
-       ; "design_scales" :: floats d.scales
-       ; "design_singular_values" :: floats d.singular_values
-       ])
+  @ design_rows design (List.map (fun ((b : built), r, _) -> b.sid, r, b.date) pairs)
   @
   match sells with
   | None -> []
@@ -426,12 +435,7 @@ let of_manifest m =
     let inv = A.intersect ~fill_days:sessions ~book_days:sessions ~candidates:sessions in
     match A.registered_inventory inv with
     | Ok _ -> Ok ()
-    | Error (`Inventory l) ->
-      Error
-        (List.map
-           (fun (A.Inventory_mismatch { field; expected; got }) ->
-              Printf.sprintf "%s expected %d got %d" field expected got)
-           l)
+    | Error (`Inventory l) -> Error (List.map A.inventory_error_name l)
     | Error (`Universe l) -> Error (List.map A.universe_error_name l)
   in
   (* Source stage. *)
@@ -795,19 +799,27 @@ let of_manifest m =
             S.endpoint_name e.endpoint, e.n, e.dates, e.weeks, e.slow_dates)
          support.endpoints
   then err "stored endpoint counts differ from recomputed ones";
-  let design =
-    Result.map_error I.failure_to_string (I.design_of (List.filter_map (fun e -> e.dx) s))
+  let factored = I.design_of (List.filter_map (fun e -> e.dx) s) in
+  let stored_design =
+    List.filter
+      (function
+        | ("pair" | "design_rank" | "design_scales" | "design_singular_values") :: _ ->
+          true
+        | _ -> false)
+      (Mf.rows m Mf.Design)
   in
-  (match
-     ( design
-     , tagged Mf.Design "design_rank" (function
-         | "none" :: _ -> None
-         | [ rows; cols; rank; _; _; _; _ ] -> Some (int_of rows, int_of cols, int_of rank)
-         | _ -> shape "design_rank") )
-   with
-   | Ok d, [ Some r ] when r = (d.rows, d.cols, d.rank) -> ()
-   | Error _, [ None ] -> ()
-   | _ -> err "stored design rank differs from the recomputed one");
+  if
+    stored_design
+    <> design_rows
+         factored
+         (List.filter_map
+            (fun e ->
+               match e.r, e.dx with
+               | Some (c : control), Some _ -> Some (e.sid, c.cid, e.session)
+               | _ -> None)
+            s)
+  then err "stored design rows are not the ones the frozen control vectors give";
+  let design = Result.map_error I.failure_to_string factored in
   match List.rev !errors with
   | _ :: _ as l -> Error l
   | [] ->

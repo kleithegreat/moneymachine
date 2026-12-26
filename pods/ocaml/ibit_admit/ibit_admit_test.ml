@@ -264,7 +264,26 @@ let test_inventory () =
   check
     "pre-interval candidates reported"
     (List.assoc_opt (day 2026 4 1) inv.dropped = Some "outside_archival_interval");
-  check "registered inventory accepted" (Result.is_ok (registered_inventory inv));
+  (* The same counts on other dates are not the registered sessions. *)
+  check
+    "137/50/87/29 on other dates refused"
+    (match registered_inventory inv with
+     | Error (`Inventory [ Session_identity { missing; extra } ]) ->
+       List.mem (day 2026 8 25) missing && List.mem (day 2026 7 13) extra
+     | _ -> false);
+  let no_books =
+    [ 7, 8; 7, 12; 7, 13; 7, 14; 7, 15; 7, 16; 7, 17; 7, 11; 8, 24; 9, 4; 9, 13; 9, 17 ]
+    |> List.map (fun (m, d) -> day 2026 m d)
+  in
+  let real =
+    intersect
+      ~fill_days:all
+      ~book_days:(List.filter (fun d -> not (List.mem d no_books)) all)
+      ~candidates
+  in
+  check
+    "registered session identities accepted"
+    (real.dates = registered_dates && Result.is_ok (registered_inventory real));
   let fill_days = List.filter (fun d -> d <> day 2026 6 1) all in
   let short = intersect ~fill_days ~book_days ~candidates in
   check

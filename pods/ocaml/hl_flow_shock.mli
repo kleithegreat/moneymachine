@@ -204,7 +204,7 @@ type tally =
   ; mutable ignored : int
   ; mutable dup_tid : int (** copies matching a fill already passed on, dropped *)
   ; mutable conflicts : conflict list
-    (** recorded before passing on: any entry invalidates the replay ({!replay_check}) *)
+    (** newest first, recorded before passing on: any entry invalidates the replay ({!replay_check}) *)
   }
 
 val new_tally : unit -> tally
@@ -295,7 +295,7 @@ type dtally =
     (** flow passed [min_usd] while a conflicting duplicate was inside the window, or a
         conflict dropped a pending trigger *)
   ; mutable conflicts : conflict list
-    (** recorded before dropping: any entry invalidates the replay ({!replay_check}) *)
+    (** newest first, recorded before dropping: any entry invalidates the replay ({!replay_check}) *)
   }
 
 (** A streaming detector. Records are evaluated per {e known-time group}: all records with

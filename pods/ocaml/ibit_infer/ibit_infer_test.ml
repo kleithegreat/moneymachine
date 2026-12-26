@@ -575,7 +575,12 @@ let () =
     "rank key depends on seed"
     (rank_key ~seed:"other" ~placebo:"clock" ~rep:1 ~session:monday 5
      <> rank_key ~placebo:"clock" ~rep:1 ~session:monday 5);
-  close "plus-one p" (plus_one_p ~actual:0. [| -1.; 0.; 1. |]) 0.75
+  close "plus-one p" (plus_one_p ~actual:0. [| -1.; 0.; 1. |]) 0.75;
+  close
+    "plus-one p: NaN draws count against"
+    (plus_one_p ~actual:0. [| nan; nan; -1. |])
+    0.75;
+  close "plus-one p: NaN statistic" (plus_one_p ~actual:nan [| -1.; 0.; 1. |]) 1.
 ;;
 
 (* --- Structural placebos: exact enumeration ---------------------------------- *)
