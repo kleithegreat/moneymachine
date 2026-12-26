@@ -8,7 +8,7 @@ What the December 26 batch built, what the desktop review broke, how each defect
 
 ## Revisions
 
-Five draft pull requests against main at `2b7fea41`. None is merged. #56 branched from `dd39fef4` and lacks main's seven newer commits of audit records, so the guard passes on it only once main is merged in.
+Five draft pull requests against main at `2b7fea41`. None is merged. #56 branched from `dd39fef4` and lacks main's seven newer commits, so the guard passes on it only once main is merged in.
 
 | Pull request | Branch | Head | Scope |
 |---|---|---|---|
@@ -97,6 +97,7 @@ The IBIT label clock and halt records can wait while H-1 is on HOLD.
 - **Tenders.** How many shares priority holders take, whether crowded offers are followed by wider discounts, and how far discounts move at all. 27H's range for that is assumed.
 - **Independence.** 27H's dependence weights are unverified. If they are half the truth, false alarms rise about fivefold.
 - **Exchange holidays** are in none of the new calendars.
+- **A test that failed once.** `repair_files_test` found litter after a kill, once under load, and passed in every run since. On main, a source run killed between making its private directory and writing its owner line leaves an empty directory or an empty lock that later runs refuse to delete. Both cases were reproduced directly. That this was the failure is inferred. It blocks no run and loses nothing.
 - **Receipts** that only one reading of an SEC time contradicts are still exported, marked as unsettled.
 
 ## NOT RUN
