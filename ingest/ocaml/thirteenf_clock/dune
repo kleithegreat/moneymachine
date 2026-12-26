@@ -17,8 +17,8 @@
   thirteenf
   thirteenf_clock
   thirteenf_clock_sources
+  thirteenf_publish
   digestif.c
-  unix
   yojson))
 
 (executable

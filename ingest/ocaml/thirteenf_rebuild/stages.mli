@@ -8,7 +8,8 @@ exception Refused of string
 
 type column =
   | Text of string
-  | Real of string (** equal within one part in 1e9 *)
+  | Ratio of string
+  (** a fraction [n/d], compared exactly: a tolerance would pass a change on to the votes *)
 
 (** Which key column names the manager or CUSIP a row belongs to, to trace a difference back. *)
 type owner =
@@ -41,6 +42,7 @@ val sha256_file : string -> string
 (** The [inputs] value for an extract directory. *)
 val inputs_hash : string -> string
 
+(** Written last: a directory without it is incomplete and is not compared. *)
 val write_about : string -> about -> unit
 
 (** [write_stage dir stage fill] writes the header and the rows [fill] passes to its argument. *)
@@ -68,6 +70,8 @@ type report =
   ; right : about
   ; compared : stage_report list
   ; first : string option
+  ; unseen : string list
+    (** stages before [first] that a side leaves out in whole or part, where the difference may have begun *)
   }
 
 (** Refuses two directories for different periods, conventions or inputs. [detail] receives every difference with

@@ -15,7 +15,7 @@ type filing =
 
 (** What a holdings row satisfies, one bit each, so that every textual option is decided from one read. *)
 module Flag : sig
-  (** the row has every column and a whole or decimal number of shares *)
+  (** the row has every column and a decimal share count *)
   val readable : int
 
   val positive : int
@@ -42,20 +42,22 @@ val name : names -> int -> string
 type 'k column = (int, 'k, Bigarray.c_layout) Bigarray.Array1.t
 
 type rows =
-  { mutable shares : Bigarray.int_elt column (** in units of 1/[scale] share *)
+  { mutable shares : Bigarray.int_elt column (** read through {!shares} *)
+  ; exact : (int, Exact.quantity) Hashtbl.t
+    (** counts that are no plain integer of 18 digits or fewer *)
   ; mutable cusips : Bigarray.int_elt column (** as written, interned in [cusip_names] *)
   ; mutable titles : Bigarray.int_elt column
   ; mutable flags : Bigarray.int16_unsigned_elt column
   ; mutable used : int
   }
 
+val shares : rows -> int -> Exact.quantity
+
 type t =
   { period : Day.t
   ; prior : Day.t
   ; filings : filing list
   ; rows : rows
-  ; scale : int
-    (** the least power of ten that makes every share count whole: 1 unless one has decimals *)
   ; spans : (string, int * int) Hashtbl.t
     (** accession to its first row and the row after its last *)
   ; cusip_names : names
@@ -67,6 +69,5 @@ type t =
   }
 
 (** Raises {!Refused} for a period from 2025-12-31 on (reserved for the 2026 validation), any date from 2026-11-01
-    on, a [VALUE] column, unsorted holdings, a quarter with no report, or a share count that has too many digits to be
-    held exactly beside the others. *)
+    on, a [VALUE] column, unsorted holdings, or a quarter with no report. *)
 val load : data:string -> period:Day.t -> t

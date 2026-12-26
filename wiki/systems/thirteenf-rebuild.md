@@ -7,15 +7,15 @@
 | `mm13frebuild` | The recipe, its options, the comparison, the synthetic cases | [`thirteenf_rebuild`](../../ingest/ocaml/thirteenf_rebuild/core.mli) |
 | `mm13fstages` | The merged program's stages in the same files | [`thirteenf_rebuild_export`](../../ingest/ocaml/thirteenf_rebuild_export/reconcile_stages.mli) |
 
-The reconstruction links no other 13F library. Commit `776b3c07` is the version pushed before the merged program was opened. Every option it had still gives the same counts: 224 of 224 sweep rows on a random market of 1,200 managers, two periods.
+The reconstruction links no other 13F library. Commit `776b3c07` is the version pushed before the merged program was opened. Every option it had still gives the same counts: 224 of 224 sweep rows on a random market of 1,200 managers, two periods. It now pads short CIKs to ten digits and reads decimal share counts, which that commit did not.
 
 ## What the desktop reported
 
-Kevin reported on 2026-12-26 that `776b3c07` gave all 40 recorded figures on the real extracts with `cusip=upper`, `title=fold_case`, `words=fold_case` and `original_form=and_cover`. That run is the desktop's, not reproduced here. These options are not the default. How many other sets were tried, and which others match as well, is not known here. The sweep below answers the second question for every single change.
+Kevin reported on 2026-12-26 that `776b3c07` gave all 40 recorded figures on the real extracts with `cusip=upper`, `title=fold_case`, `words=fold_case` and `original_form=and_cover`. That run is the desktop's, not reproduced here. These options are not the default. How many other sets were tried, and which others match as well, is not known here. The desktop review below found some that do, and the sweep lists every single change.
 
 That set keeps the recipe's plain reading where the merged program departs from it, in [four ways](thirteenf-summer-gap.md#the-four-differences): rows of zero shares, reports dated by their own quarter end, CUSIPs that are not nine valid characters, and the report type on the cover page. That page lists them with the option that adds each one here. The stage comparison found the first, and reading the code the others. With all four and folded letter case, the two programs agree at every stage the merged one exposes, for all four conventions, on a random market of 10.85 million rows and on the four small ones in the tests.
 
-Which of the four moved the real summer counts is for the desktop to say. **Run [`mm13fforensic`](thirteenf-summer-gap.md#desktop-commands) first:** one command, counts only. The commands below then name the filers and the first stage where they part.
+The [desktop review](../../audit/context/2026-12-26-wave26-desktop.md) then settled which of the four moved the real summer counts: rows of zero shares, alone. Other single changes also keep all 40, so the counts do not identify the whole lost program ([details](thirteenf-summer-gap.md#what-the-desktop-found)).
 
 ## The recipe and its open points
 
@@ -50,21 +50,29 @@ Each value has [a market of three or four managers](../../ingest/ocaml/thirteenf
 
 ## Stage files
 
-One directory per period and convention. `0-about.tsv` holds the format, producer, options and a hash of the inputs. Every other file has a header, then rows with ascending keys.
+One directory per period and convention. `0-about.tsv` holds the format (`13f-stages/2`), producer, options and a hash of the inputs. It is written last, so a directory without it is unfinished, and `compare` refuses it. Every other file has a header, then rows with ascending keys.
 
 | File | Key | Values | From `mm13freconcile` |
 |---|---|---|---|
 | `1-managers` | CIK | status, both accessions and dates, row counts | status; accession and date of eligible managers |
 | `2-holdings` | CIK, side, CUSIP | shares | not exposed |
 | `3-positions` | CIK | continuing, entries, exits | eligible managers |
-| `4-medians` | CIK | median | not exposed |
+| `4-medians` | CIK | median, as an exact fraction `n/d` | not exposed |
 | `5-votes` | CUSIP, date, CIK | kind, adjusted, raw | yes |
 | `6-breadth` | CUSIP, date | cumulative adjusted, raw | not exposed |
 | `7-crossings` | CUSIP | date, day, adjusted, raw | not the raw breadth |
 | `8-outcomes` | CUSIP | imbalance, right or wrong, tie | yes |
 | `9-totals` | name | counts, managers by reason, rows by reason | the five counts |
 
-`-`, or a missing file, means the producer does not expose it, and `compare` counts it apart from agreement. For each stage the report gives rows on one side, changed values by column and `rows_not_traced_to_an_earlier_stage`: differences whose manager or CUSIP agreed until then. A nonzero value after the first disagreement is a second, separate cause.
+Every value is compared exactly. Format 1 wrote the median as a rounded decimal and allowed one part in 10⁹, so a smaller change passed the median stage and was blamed on the votes, which are exact. Directories in format 1 are refused and have to be written again.
+
+`-`, or a missing file, means the producer does not expose it, and `compare` counts it apart from agreement. For each stage the report gives rows on one side, changed values by column and `rows_not_traced_to_an_earlier_stage`: differences whose manager or CUSIP agreed until then. A nonzero value after the first disagreement is a second, separate cause. `earlier_stages_not_fully_exposed` names the stages before the first disagreement that one side leaves out, where it may really have begun. Against the merged program that always includes the medians.
+
+## Share counts and outputs
+
+A share count is digits with an optional point and more digits, of any length. It is read whole: `12.34567` is 1234567/100000, a positive row that counts toward the limits, and sums and ratios stay exact. `12.000` equals `12`, and `0.000` is a zero row. Anything else, a sign or `.5` included, is unreadable, holds nothing and counts nowhere. The merged program reads counts the same way, and the agreement test covers it.
+
+No command replaces a file. Before any work it refuses an output that exists in any form, two outputs with one path (however spelled, links included), and an output inside an input folder. It neither reads nor writes `.partial` files. The sweep table and the detail file end with `# complete`, and one without that line was cut short.
 
 ## Desktop commands
 
@@ -91,7 +99,7 @@ Measured on 10.85 million synthetic rows on a 4-core cloud machine:
 
 | Command, one period | Time | Peak memory |
 |---|---:|---:|
-| `stages` | 20 s | 0.5 GB, 0.2 GB of files |
+| `stages` | 28 s | 0.6 GB, 0.2 GB of files |
 | `sweep` | under 3 min | 0.7 GB |
 | `mm13fstages` | under 3 min | 3.0 GB |
 | `compare`, one convention | about 1 s | under 0.1 GB |
@@ -102,6 +110,5 @@ Measured on 10.85 million synthetic rows on a 4-core cloud machine:
 
 - The Wave 18 driver itself is known only by its hash, `bb1632bc…973f`. If the file is still in desktop scratch, reading it settles every open point.
 - `mm13fextract` trims each field, so a driver that compared untrimmed text cannot be told from these extracts.
-- Shares must be whole numbers here. Others are counted as `unreadable` in `9-totals.tsv`.
 - Options are tried one at a time around a base. Two that cancel would not show.
 - Agreement between the programs is tested on random markets. It does not cover whatever real filings do that the generator does not.

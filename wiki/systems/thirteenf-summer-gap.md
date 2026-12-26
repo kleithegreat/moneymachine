@@ -1,10 +1,17 @@
 # The summer 2025 13F gap
 
-The merged program gives all twenty of the desktop's recorded spring counts and ten of twenty in summer ([December 26 record](../../audit/context/2026-12-26-13f-reconciliation.md)). The program behind the [recorded counts](../../audit/context/2026-12-15-wave18-local.md) is lost. Only its SHA-256, a paragraph describing it and the counts remain.
+**Rows of zero shares explain the gap.** The merged program counts them toward its limits on a filer's rows, and the desktop's recorded recipe asks for positive shares first. On the real filings, counting only positive rows gives all forty recorded figures. Without that change ten of them are wrong, all in summer ([desktop review, December 26](../../audit/context/2026-12-26-wave26-desktop.md)).
 
-On December 26 Kevin reported that the [independent rebuild](thirteenf-rebuild.md), `mm13frebuild` at `776b3c07`, gave all forty counts on the real filings with `cusip=upper`, `title=fold_case`, `words=fold_case` and `original_form=and_cover`. That run was on the desktop and was not repeated here. It narrows the question to **what the merged program does differently from that rebuild**.
+The program behind the [recorded counts](../../audit/context/2026-12-15-wave18-local.md) is still lost. Only its SHA-256, a paragraph describing it and the counts remain, and the match does not recover the rest of it.
 
-**Zero-share rows do count toward manager eligibility in the merged program.** The record asks for positive shares first. That is one of four differences, and the filings needed to say which of them summer turns on are on the desktop. [One command](#desktop-commands) decides it.
+## What the desktop found
+
+These runs were on the desktop's 2025 extracts and were not repeated here.
+
+- **The cause:** `mm13fforensic` removed the [four differences](#the-four-differences) in all sixteen combinations. The eight that count only positive rows give 40 of 40, and the eight that do not give 30.
+- **The filers:** counting changes the result of two filer screens in summer and none in spring. Two filers cross the 300-row limit, one with 300 positive rows and 2 of zero shares, the other with 281 and 23 ([record](../../audit/context/2026-12-26-13f-positive-rows.md)).
+- **The merged program itself:** `mm13freconcile` with the four [`_positive_rows` conventions](#the-separate-convention) gives the same events, byte for byte, as the desktop's own one-line change.
+- **What stays unknown:** six more single changes, `float_product` and `form_type_only` among them, also keep all forty. The counts cannot say which of those the lost program made.
 
 ## The four differences
 
@@ -43,13 +50,13 @@ So the direction depends on which limit the filer is near, and a mix of small ga
 
 ## Every candidate from the December 26 list
 
-The rebuild makes the merged program's choice on each row marked **not the cause**, and still gave all forty.
+A row is **not the cause** when the rebuild makes the merged program's choice there and still gave all forty, or when the desktop's sixteen combinations show that removing the difference never changes how many figures match.
 
 | Candidate | Finding |
 |---|---|
-| Manager eligibility | **Open.** Zero-share rows, and covers that say notice |
-| Universe construction | **Open** for malformed CUSIPs. Small letters are **not the cause** |
-| Date boundaries | **Open** for reports dated before their period ends. The 42-day and seven-day windows are **not the cause** |
+| Manager eligibility | **The cause:** zero-share rows. Covers that say notice are **not the cause** |
+| Universe construction | **Not the cause,** malformed CUSIPs and small letters included |
+| Date boundaries | **Not the cause:** reports dated before their period ends, and the 42-day and seven-day windows |
 | Same-day ordering | **Not the cause** |
 | Prior filings | **Not the cause.** Both take only the quarter just before, from an earlier day |
 | Omitted against zero votes | **Cannot matter** while each filer is its own family and files once. Tested: identical counts |
@@ -60,7 +67,7 @@ The rebuild makes the merged program's choice on each row marked **not the cause
 
 ## Desktop commands
 
-**Run this first.** It says which of the four are needed and what else would have matched, on the extract already made ([how](thirteenf-harness.md#desktop-commands-for-2025)):
+Already run on the 2025 extracts, with the results above. To repeat it on the extract ([how](thirteenf-harness.md#desktop-commands-for-2025)):
 
 ```bash
 nix build .#mmingest
@@ -69,14 +76,18 @@ nix build .#mmingest
 
 Expect about 5 minutes, two cores and 3.5 GB: measured on 9.7 million synthetic rows with about 12,000 passing filers. It writes counts only, with no filer, accession or security. It skips periods after 2025-06-30, refuses protected dates, and opens no network connection.
 
+**Existing files:** it refuses before reading anything if either report or its `.partial` is already there, or if the two names lead to one file. Reports are published by hard link, so a file that appears during the run is kept too.
+
+**Share counts with decimals** are read exactly, as `mm13freconcile` and `mm13frebuild` read them: 12.34567 shares is a positive row. Those two hold any number of digits. The probe holds eighteen, at the finest precision in the file, and refuses the whole run at a count that needs more. It never drops the row.
+
 1. The first two lines must say 40/40 of the merged program's reported counts and 40/40 of the recorded ones with all four differences removed. Otherwise stop: the probe does not describe these filings.
 2. The first table removes the four in all sixteen combinations. The smallest set marked `all 40` is what summer turns on.
 3. The second table changes each of 33 other choices in the rebuild. Every row marked `all 40` is a reading the counts cannot tell apart from the one that matched.
 
-**Then, only if needed:**
+**Further detail:**
 
 - **Which filers, and where they first part:** the [stage comparison](thirteenf-rebuild.md#desktop-commands). Its detail files name filers, so they stay local. Its sweep has a few options the probe lacks, such as `title_step` and `float_shares`.
-- **The merged program itself on positive rows,** if the probe points to `positive_rows_only`. The four `desktop_*` lines under "Recorded figures" say yes when they match. The `run3` lines will not.
+- **The merged program itself on positive rows.** The four `desktop_*` lines under "Recorded figures" say yes when they match. The `run3` lines will not.
 
 ```bash
 WALK=desktop_all_positive_rows,desktop_com_positive_rows,desktop_continuing_positive_rows,desktop_both_positive_rows
@@ -99,6 +110,8 @@ Forty equal counts are strong evidence that the rebuild makes the same decisions
 `dune build @thirteenf_forensic/runtest @thirteenf_develop/runtest` in `ingest/ocaml`, part of the `ingest-ocaml` check:
 
 - the probe against the merged program on three synthetic markets, and against both the merged program and the rebuild on every small case
+- the desktop's row of 12.34567 shares, and other spellings, through the probe, the merged program and the rebuild
+- the probe's refusal to replace or share an output file
 - 39 smallest cases, at least one for each reading: one odd filer, with both sets of counts written out
 - the positive-row conventions against an independent reading of the record
 - omitted against zero votes, and entries and exits alone

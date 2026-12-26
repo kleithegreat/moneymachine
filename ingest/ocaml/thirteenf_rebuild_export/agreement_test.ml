@@ -31,11 +31,11 @@ let () =
   let decided = ref 0
   and parted = ref [] in
   List.iter
-    (fun (seed, period) ->
+    (fun (seed, period, decimals) ->
        let dir name = Filename.concat root (Printf.sprintf "%d-%s" seed name) in
        let data = dir "data" in
        Sys.mkdir data 0o755;
-       Market.write ~seed ~dir:data { managers = 200; rows = 110; cusips = 900 };
+       Market.write ~seed ~dir:data { managers = 200; rows = 110; cusips = 900; decimals };
        let theirs = Reconcile_stages.load ~data ~period in
        let input = Input.load ~data ~period:(Option.get (Day.of_string period)) in
        List.iter
@@ -71,7 +71,13 @@ let () =
             let plain = against "plain-" Recipe.reference in
             if plain.first <> None then parted := c.name :: !parted)
          Recipe.conventions)
-    [ 1, "2025-06-30"; 2, "2025-06-30"; 3, "2025-06-30"; 4, "2025-03-31" ];
+    [ 1, "2025-06-30", false
+    ; 2, "2025-06-30", false
+    ; 3, "2025-06-30", false
+    ; 4, "2025-03-31", false
+    ; 5, "2025-06-30", true
+    ; 6, "2025-03-31", true
+    ];
   List.iter
     (fun (c : Recipe.convention) ->
        check

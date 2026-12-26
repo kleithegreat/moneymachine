@@ -746,21 +746,23 @@ let test_decimals () =
     (let above = near "220.00001"
      and at = near "220" in
      agree above && agree at && figures above = (1, 1) && figures at = (1, 0));
-  let refused name f =
-    expect
-      name
-      (match f () with
-       | _ -> false
-       | exception (F.Refused _ | Thirteenf_rebuild.Input.Refused _) -> true)
-  in
-  let huge = with_count 300 "9999999999999999999" in
-  let deep = with_count 300 "0.1234567890123456789" in
+  (* The other two hold any number of digits; the probe holds eighteen, and says so rather than drop the row. *)
   List.iter
-    (fun (name, dir) ->
-       refused ("the probe refuses " ^ name) (fun () -> ignore (F.load dir));
-       refused ("the rebuild refuses " ^ name) (fun () ->
-         ignore (rebuild_program dir Summer)))
-    [ "a count too large to hold", huge; "more decimals than fit", deep ]
+    (fun (name, text) ->
+       let dir = with_count 300 text in
+       expect
+         ("the probe refuses " ^ name)
+         (match F.load dir with
+          | _ -> false
+          | exception F.Refused m -> contains m "too many digits");
+       let reconcile = (merged_program ~suffix:"_positive_rows" dir Summer).(0)
+       and rebuild = (rebuild_program dir Summer).(0) in
+       expect
+         ("the other two programs count " ^ name ^ " alike")
+         (reconcile = rebuild && (rebuild.events, rebuild.decided) = (1, 0)))
+    [ "a count too large to hold", "9999999999999999999"
+    ; "more decimals than fit", "0.1234567890123456789"
+    ]
 ;;
 
 (* The desktop's three output findings, on the program itself. *)

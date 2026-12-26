@@ -1,12 +1,12 @@
 exception Refused of string
 
 let refuse fmt = Printf.ksprintf (fun m -> raise (Refused m)) fmt
-let format = "13f-stages/1"
+let format = "13f-stages/2"
 let hidden = "-"
 
 type column =
   | Text of string
-  | Real of string
+  | Ratio of string
 
 type owner =
   | Manager of int
@@ -41,7 +41,7 @@ let stages =
       [ "cik" ]
       [ Text "continuing"; Text "entries"; Text "exits" ]
       (Manager 0)
-  ; stage "4-medians" [ "cik" ] [ Real "median" ] (Manager 0)
+  ; stage "4-medians" [ "cik" ] [ Ratio "median" ] (Manager 0)
   ; stage
       "5-votes"
       [ "cusip"; "date"; "cik" ]
@@ -63,7 +63,7 @@ let stages =
 ;;
 
 let column_name = function
-  | Text n | Real n -> n
+  | Text n | Ratio n -> n
 ;;
 
 let header s = s.key @ List.map column_name s.values
@@ -128,19 +128,6 @@ let rows (r : Core.result) name emit =
   let p = r.prepared in
   let cusip = Core.cusip_name p in
   let int = string_of_int in
-  let shares n =
-    let scale = p.input.scale in
-    if n mod scale = 0
-    then int (n / scale)
-    else (
-      let places = String.length (int scale) - 1 in
-      let text = Printf.sprintf "%d.%0*d" (n / scale) places (n mod scale) in
-      let last = ref (String.length text) in
-      while text.[!last - 1] = '0' do
-        decr last
-      done;
-      String.sub text 0 !last)
-  in
   let by_name name_of l =
     List.stable_sort
       (fun (a, _) (b, _) -> String.compare a b)
@@ -170,7 +157,8 @@ let rows (r : Core.result) name emit =
       List.iter
         (fun (side, a) ->
            List.iter
-             (fun (c, (x : Core.position)) -> emit [ m.cik; side; c; shares x.shares ])
+             (fun (c, (x : Core.position)) ->
+                emit [ m.cik; side; c; Exact.quantity_to_string x.shares ])
              (by_name (fun (x : Core.position) -> cusip x.cusip) (Array.to_list a)))
         [ "current", m.now; "prior", m.earlier ])
   | "3-positions" ->
@@ -181,9 +169,7 @@ let rows (r : Core.result) name emit =
       | _ -> ())
   | "4-medians" ->
     managers (fun m ->
-      Option.iter
-        (fun x -> emit [ m.cik; Printf.sprintf "%.17g" (Core.median_float x) ])
-        m.median)
+      Option.iter (fun x -> emit [ m.cik; Exact.ratio_to_string x.Core.value ]) m.median)
   | "5-votes" ->
     let a =
       Array.map
@@ -267,6 +253,18 @@ let write_stage dir s fill =
 let write ~dir ~inputs (r : Core.result) =
   (try Sys.mkdir dir 0o755 with
    | Sys_error m -> refuse "%s: the output directory must not exist yet" m);
+  let files =
+    List.map
+      (fun s ->
+         let n = ref 0 in
+         write_stage dir s (fun line ->
+           rows r s.file (fun l ->
+             incr n;
+             line l));
+         s.file, !n, sha256_file (path dir s))
+      stages
+  in
+  (* last: its presence says the directory is complete *)
   write_about
     dir
     { producer = "mm13frebuild"
@@ -275,15 +273,7 @@ let write ~dir ~inputs (r : Core.result) =
     ; options = Recipe.to_string r.prepared.options
     ; inputs
     };
-  List.map
-    (fun s ->
-       let n = ref 0 in
-       write_stage dir s (fun line ->
-         rows r s.file (fun l ->
-           incr n;
-           line l));
-       s.file, !n, sha256_file (path dir s))
-    stages
+  files
 ;;
 
 (* --- Comparing ----------------------------------------------------------------------------------------- *)
@@ -304,7 +294,13 @@ let read_about dir =
     | Some v -> v
     | None -> refuse "%s: 0-about.tsv has no %s" dir k
   in
-  if get "format" <> format then refuse "%s: not a %s directory" dir format;
+  if get "format" <> format
+  then
+    refuse
+      "%s: format %s, and this program compares %s: write it again"
+      dir
+      (get "format")
+      format;
   { producer = get "producer"
   ; period = get "period"
   ; convention = get "convention"
@@ -330,6 +326,7 @@ type report =
   ; right : about
   ; compared : stage_report list
   ; first : string option
+  ; unseen : string list
   }
 
 (* A reader of (key, values), refusing rows out of order: a merge over them would misreport. *)
@@ -356,16 +353,16 @@ let reader dir s ic =
       Some (key, List.filteri (fun i _ -> i >= keys) f)
 ;;
 
-let same_value column a b =
+let same_value file column a b =
   match column with
   | Text _ -> a = b
-  | Real _ ->
-    a = b
-    ||
-      (match float_of_string_opt a, float_of_string_opt b with
-      | Some x, Some y ->
-        Float.abs (x -. y) <= 1e-9 *. Float.max (Float.abs x) (Float.abs y)
-      | _ -> false)
+  | Ratio n ->
+    let read x =
+      match Exact.ratio_of_string x with
+      | Some r -> r
+      | None -> refuse "%s: %s %S is not a fraction n/d" file n x
+    in
+    Exact.equal_ratio (read a) (read b)
 ;;
 
 let compare_dirs ?detail left right =
@@ -437,7 +434,7 @@ let compare_dirs ?detail left right =
                  and y = List.nth r i in
                  if x = hidden || y = hidden
                  then incr hidden_values
-                 else if not (same_value column x y)
+                 else if not (same_value s.file column x y)
                  then (
                    any := true;
                    changed.(i) <- changed.(i) + 1;
@@ -492,14 +489,18 @@ let compare_dirs ?detail left right =
           }))
   in
   let compared = List.map one stages in
+  Option.iter (fun oc -> output_string oc "# complete\n") detail;
   let differs r =
     r.only_left + r.only_right > 0 || List.exists (fun (_, n) -> n > 0) r.changed
   in
-  { left = a
-  ; right = b
-  ; compared
-  ; first = Option.map (fun r -> r.stage) (List.find_opt differs compared)
-  }
+  let rec before acc = function
+    | [] -> None, []
+    | r :: _ when differs r -> Some r.stage, List.rev acc
+    | r :: rest ->
+      before (if r.exposed && r.hidden_values = 0 then acc else r.stage :: acc) rest
+  in
+  let first, unseen = before [] compared in
+  { left = a; right = b; compared; first; unseen }
 ;;
 
 let report_to_json r =
@@ -507,7 +508,7 @@ let report_to_json r =
     `Assoc [ "producer", `String a.producer; "options", `String a.options ]
   in
   `Assoc
-    [ "format", `String "13f-stage-comparison/1"
+    [ "format", `String "13f-stage-comparison/2"
     ; "period", `String r.left.period
     ; "convention", `String r.left.convention
     ; "inputs", `String r.left.inputs
@@ -517,6 +518,7 @@ let report_to_json r =
       , match r.first with
         | Some s -> `String s
         | None -> `Null )
+    ; "earlier_stages_not_fully_exposed", `List (List.map (fun s -> `String s) r.unseen)
     ; ( "stages"
       , `List
           (List.map

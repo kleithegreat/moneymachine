@@ -2,6 +2,7 @@ type size =
   { managers : int
   ; rows : int
   ; cusips : int
+  ; decimals : bool
   }
 
 (* The columns mm13fextract writes, so that other readers of the extract accept the files too. *)
@@ -91,7 +92,11 @@ let write ~seed ~dir size =
                  ; "ISSUER " ^ string_of_int security
                  ; titles.(security)
                  ; code
-                 ; string_of_int shares
+                 ; (string_of_int shares
+                    ^
+                    if size.decimals && one_in 20
+                    then pick [| ".34567"; ".5"; ".000"; ".00000000000000000001" |]
+                    else "")
                  ; (if one_in 200 then "PRN" else "SH")
                  ; (if one_in 100 then pick [| "Put"; "Call" |] else "")
                  ; (if shared && one_in 2 then "DFND" else "SOLE")
