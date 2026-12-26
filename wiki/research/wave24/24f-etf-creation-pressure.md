@@ -1,6 +1,6 @@
 # 24F · ETF creation and redemption pressure
 
-**Reject as a standalone study.** Creations are recorded after the pressure they describe, and the required ownership is rare. The test comes almost free from the [24H ledger](24h-forced-rebalancing.md), so read it there. [Wave 24 index](index.md)
+**Reject as a standalone study.** Creations are recorded after the pressure they describe, and the required ownership is rare. The test comes almost free from the [24H ledger](24h-forced-rebalancing.md), so read it there. [Wave 24 index](index.md) · [Tool and answer, December 26](../shared-ownership.md)
 
 **Earlier record.** Not previously proposed as a stock-level study. It overlaps [F3](../../../audit/context/2026-12-15-astra-run1-phase2-f3.md), where unobserved creations are a **nuisance**: a 1% redemption can cancel a leveraged fund's reset. [Hours 0–6](../../../audit/context/2026-12-15-f3-hours0-6-reconciliation.md) found that daily share changes are published only after the close.
 
