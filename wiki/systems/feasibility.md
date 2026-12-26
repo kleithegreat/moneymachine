@@ -14,6 +14,8 @@ Synthetic input cannot give the third. `Fz_evidence.admit` is the only way to bu
 
 **A gap in a row never proves anything.** An event is left out of the favourable case only when it was surely public too late, or surely not tradable. An unknown hour, cost, size or route is read in the idea's favour there. A row with no event date or no hold stays in every count, adds nothing to any power, and blocks "impossible" as long as it could be traded.
 
+**Nor does an event that was left out.** A writer may drop events whose holding period touches the protected window, and then says how many and why. The report shows the counts by reason, adds them to no figure, and never calls that family impossible.
+
 Too few events is never "impossible". A file is a sample, and more events may exist, so that result needs a `max_events` row in the assumptions file.
 
 ## What is kept separate
@@ -123,6 +125,14 @@ Tab-separated with a fixed header, one **economic** event per line after dedupli
 | `executable` | Whether a US retail account could trade it: yes, no or ? |
 | `synthetic` | yes or no. One family cannot mix them |
 
+**Events left out.** Between the header and the first row a writer may put one line for each family and reason, with a count above zero:
+
+```
+#excluded	24C	settlement_protected	3
+```
+
+A repeated reason, any other `#` line, and such a line further down are refused. Counts from several files are added up. Which events to leave out is the writer's job: `mmtender` checks every day from entry through expiry to the last settlement day, on the terms known at entry.
+
 Dates from 2026-11-01 to 2027-01-30 are refused, as are repeated ids and reversed ranges.
 
 ## After the desktop review
@@ -147,10 +157,18 @@ A second review, of `4fc482d3`, found three more. Its cases fail on `f0b800e9`.
 
 `unknown_never_proves` replaces each field of each invented file by an unknown: no file becomes impossible that was not. All twelve of Wave 27's files give the same verdicts and the same figures as before.
 
+A third round followed on Kevin's word. October 2026 tenders whose holding period touches the protected window stay in `mmtender`'s count and are left out of the event file, with their number shown.
+
+| Rule | Test |
+|---|---|
+| A file that reads as impossible does not once an event was left out of it | `left_out` |
+| The counts are shown by reason, survive joining files, and change no figure | `left_out` |
+| The refusal of protected dates is unchanged, with or without such a line | `left_out`, `format` |
+
 ## Limits
 
 - **24C can hardly be called impossible with the default range,** since a narrower discount alone pays its cost. An assumptions file with `returned_bp` from −870 to 0 asks the narrower question.
-- **October 2026 tenders can't be read yet.** An offer launched then expires in November, inside the protected window, and one such date refuses the whole file. Whether to leave those rows out and show their number, or to end the export earlier, is [Kevin's decision](w27-handoff.md#decisions-that-wait-for-kevin).
+- **An event left out is only a number here.** This tool can't check that the writer left out the right ones.
 - On a short trading day the real close comes before 15:40, so a 24D payment published in between counts as in time.
 - Before 2007 daylight saving is left open, which can only turn a yes or a no into an unknown.
 - Weekday counts know no exchange holiday, so the warning about trades outside the hold can be false.

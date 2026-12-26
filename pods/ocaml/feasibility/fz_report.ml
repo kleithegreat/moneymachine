@@ -6,6 +6,7 @@ type verdict =
 type section =
   { profile : Fz_profile.t
   ; events : Fz_event.t list
+  ; excluded : (string * int) list
   ; synthetic : bool
   ; verdict : verdict
   ; favourable : Fz_screen.outcome
@@ -24,8 +25,15 @@ let verdict_name = function
 
 let sprintf = Printf.sprintf
 let power_wanted = 0.9
+let total excluded = List.fold_left (fun n (_, k) -> n + k) 0 excluded
 
-let judge (profile : Fz_profile.t) events evidence =
+let judge ?(excluded = []) (profile : Fz_profile.t) events evidence =
+  let excluded =
+    List.filter_map
+      (fun (x : Fz_event.exclusion) ->
+         if x.family = profile.hypothesis then Some (x.reason, x.count) else None)
+      excluded
+  in
   let run case = Fz_screen.run profile case events in
   let favourable = run Fz_screen.best
   and planning = run Fz_screen.likely_best
@@ -39,7 +47,13 @@ let judge (profile : Fz_profile.t) events evidence =
          if e.hypothesis <> profile.hypothesis
          then found, refused
          else (
-           match Fz_evidence.admit ~events e, found with
+           let admitted =
+             (* Exclusions alone do not say whether the file was invented. *)
+             if events = [] && excluded <> []
+             then Error "the event file has no row that says whether it is synthetic"
+             else Fz_evidence.admit ~events e
+           in
+           match admitted, found with
            | Ok r, None -> Some r, refused
            | Ok _, Some _ -> found, refused
            | Error why, _ -> found, (e, why) :: refused))
@@ -47,8 +61,8 @@ let judge (profile : Fz_profile.t) events evidence =
       evidence
   in
   let impossible =
-    (* An undated row might be the one that pays. *)
-    if favourable.offered = 0 || favourable.undated > 0
+    (* An undated row, or one left out of the file, might be the one that pays. *)
+    if favourable.offered = 0 || favourable.undated > 0 || excluded <> []
     then None
     else (
       let left_out = List.length events - favourable.offered in
@@ -107,6 +121,12 @@ let judge (profile : Fz_profile.t) events evidence =
         (List.filter (fun (e : Fz_event.t) -> e.executable = Fz_event.Unknown) events)
     in
     [ "no outcome has been measured" ]
+    @ some
+        (excluded <> [])
+        (sprintf
+           "%d events were left out of the file, so it cannot show that something is \
+            impossible"
+           (total excluded))
     @ some synthetic "the events are synthetic, so nothing here is about a market"
     @ some (favourable.offered = 0) "no event was both public in time and tradable"
     @ some
@@ -166,6 +186,7 @@ let judge (profile : Fz_profile.t) events evidence =
   in
   { profile
   ; events
+  ; excluded
   ; synthetic
   ; verdict
   ; favourable
@@ -177,15 +198,17 @@ let judge (profile : Fz_profile.t) events evidence =
   }
 ;;
 
-let sections profile events evidence =
+let sections ?(excluded = []) profile events evidence =
   List.filter_map
     (fun h ->
        match List.filter (fun (e : Fz_event.t) -> e.hypothesis = h) events with
        | [] ->
-         if List.exists (fun (e : Fz_evidence.t) -> e.hypothesis = h) evidence
-         then Some (judge (profile h) [] evidence)
+         if
+           List.exists (fun (e : Fz_evidence.t) -> e.hypothesis = h) evidence
+           || List.exists (fun (x : Fz_event.exclusion) -> x.family = h) excluded
+         then Some (judge ~excluded (profile h) [] evidence)
          else None
-       | mine -> Some (judge (profile h) mine evidence))
+       | mine -> Some (judge ~excluded (profile h) mine evidence))
     Fz_event.all
 ;;
 
@@ -327,6 +350,13 @@ let render_one (s : section) =
          (fun ((e : Fz_evidence.t), why) ->
             sprintf "  evidence not admitted (%s): %s" e.claim why)
          s.not_admitted
+     @ (if s.excluded = []
+        then []
+        else
+          sprintf
+            "Left out of the file by its writer: %d events, in no figure below"
+            (total s.excluded)
+          :: List.map (fun (why, k) -> sprintf "  %-28s %d" why k) s.excluded)
      @
      if n = 0
      then []
@@ -457,6 +487,7 @@ let to_json sections =
                             | Empirically_rejected r -> [ (r :> Fz_evidence.t).claim ])) )
                   ; "synthetic", `Bool s.synthetic
                   ; "events", `Int (List.length s.events)
+                  ; "excluded", `Assoc (List.map (fun (why, k) -> why, `Int k) s.excluded)
                   ; ( "assumptions"
                     , `Assoc
                         [ "sigma_bp_day", span p.sigma

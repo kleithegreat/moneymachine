@@ -11,6 +11,7 @@ type verdict =
 type section =
   { profile : Fz_profile.t
   ; events : Fz_event.t list
+  ; excluded : (string * int) list (** left out of the file, by reason *)
   ; synthetic : bool
   ; verdict : verdict
   ; favourable : Fz_screen.outcome
@@ -21,11 +22,19 @@ type section =
   ; not_admitted : (Fz_evidence.t * string) list
   }
 
-val judge : Fz_profile.t -> Fz_event.t list -> Fz_evidence.t list -> section
+(** With any exclusion the file covers too little to show that something is
+    impossible. *)
+val judge
+  :  ?excluded:Fz_event.exclusion list
+  -> Fz_profile.t
+  -> Fz_event.t list
+  -> Fz_evidence.t list
+  -> section
 
 (** One section for every hypothesis present, in name order. *)
 val sections
-  :  (Fz_event.hypothesis -> Fz_profile.t)
+  :  ?excluded:Fz_event.exclusion list
+  -> (Fz_event.hypothesis -> Fz_profile.t)
   -> Fz_event.t list
   -> Fz_evidence.t list
   -> section list

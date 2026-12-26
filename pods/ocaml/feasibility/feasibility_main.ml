@@ -40,11 +40,11 @@ let rec options o = function
 let load args =
   let o = options { events = []; assume = None; evidence = None; json = None } args in
   if o.events = [] then usage ();
-  o, Fz_event.combine (List.map (fun f -> Fz_event.parse ~file:f (read f)) o.events)
+  o, Fz_event.join (List.map (fun f -> Fz_event.read ~file:f (read f)) o.events)
 ;;
 
 let report args =
-  let o, events = load args in
+  let o, { Fz_event.events; excluded } = load args in
   let profile =
     match o.assume with
     | None -> Fz_profile.get
@@ -55,7 +55,7 @@ let report args =
     | None -> []
     | Some f -> Fz_evidence.parse ~file:f (read f)
   in
-  let sections = Fz_report.sections profile events evidence in
+  let sections = Fz_report.sections ~excluded profile events evidence in
   print_string (Fz_report.render sections);
   Option.iter
     (fun f -> write f (Yojson.Safe.pretty_to_string (Fz_report.to_json sections) ^ "\n"))
@@ -63,7 +63,7 @@ let report args =
 ;;
 
 let calibrate args =
-  let _, events = load args in
+  let _, { Fz_event.events; excluded = _ } = load args in
   List.iter
     (fun h ->
        match List.filter (fun (e : Fz_event.t) -> e.hypothesis = h) events with

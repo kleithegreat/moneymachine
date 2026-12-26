@@ -281,20 +281,77 @@ let combine files =
   rows
 ;;
 
-let parse ~file text =
+type exclusion =
+  { family : hypothesis
+  ; reason : string
+  ; count : int
+  }
+
+type file =
+  { events : t list
+  ; excluded : exclusion list
+  }
+
+(* "#excluded", family, reason, count, between the header and the first row. *)
+let exclusion ~at line =
+  match String.split_on_char '\t' line with
+  | [ "#excluded"; family; reason; count ] ->
+    let family =
+      match hypothesis_of_name family with
+      | Some h -> h
+      | None -> refuse "%s: unknown hypothesis" at
+    in
+    if
+      reason = ""
+      || not (String.for_all (fun c -> (c >= 'a' && c <= 'z') || c = '_') reason)
+    then refuse "%s: the reason is not lowercase letters and underscores" at;
+    if not (digits count && count.[0] <> '0' && String.length count <= 9)
+    then refuse "%s: the count is not a whole number above zero" at;
+    { family; reason; count = int_of_string count }
+  | _ -> refuse "%s: not an #excluded line with a family, a reason and a count" at
+;;
+
+let read ~file text =
+  let at i = Printf.sprintf "%s line %d" file (i + 2) in
   match String.split_on_char '\n' text with
   | first :: rest when String.equal first header ->
     let n = List.length rest in
-    combine
-      [ List.concat
-          (List.mapi
-             (fun i line ->
-                if String.equal line "" && i = n - 1
-                then []
-                else [ parse_line ~at:(Printf.sprintf "%s line %d" file (i + 2)) line ])
-             rest)
-      ]
+    let rec go i excluded events = function
+      | [] -> { events = combine [ List.rev events ]; excluded = List.rev excluded }
+      | [ "" ] when i = n - 1 -> go (i + 1) excluded events []
+      | line :: rest when String.starts_with ~prefix:"#" line ->
+        if events <> [] then refuse "%s: an #excluded line after the first row" (at i);
+        let x = exclusion ~at:(at i) line in
+        if List.exists (fun y -> y.family = x.family && y.reason = x.reason) excluded
+        then refuse "%s: %s is given twice for %s" (at i) x.reason (name x.family);
+        go (i + 1) (x :: excluded) events rest
+      | line :: rest -> go (i + 1) excluded (parse_line ~at:(at i) line :: events) rest
+    in
+    go 0 [] [] rest
   | _ -> refuse "%s: the header row is not the agreed one" file
+;;
+
+let join files =
+  let add sum x =
+    match List.partition (fun y -> y.family = x.family && y.reason = x.reason) sum with
+    | [ y ], others -> { y with count = y.count + x.count } :: others
+    | _ -> x :: sum
+  in
+  { events = combine (List.map (fun f -> f.events) files)
+  ; excluded =
+      List.sort
+        compare
+        (List.fold_left add [] (List.concat_map (fun f -> f.excluded) files))
+  }
+;;
+
+let parse ~file text =
+  match read ~file text with
+  | { events; excluded = [] } -> events
+  | _ ->
+    refuse
+      "%s: events were left out of this file, and only a full read keeps their counts"
+      file
 ;;
 
 (* The fewest places that read back as the same number, so a small one never prints
