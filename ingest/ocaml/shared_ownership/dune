@@ -1,0 +1,27 @@
+; Concentrated ETF ownership and creation pressure (27C); see
+; wiki/research/shared-ownership.md.
+
+(library
+ (name shared_ownership)
+ (wrapped false)
+ (modules shared_ownership ownership_view so_world)
+ (libraries nport))
+
+(executable
+ (name mmsharedetf)
+ (public_name mmsharedetf)
+ (package mmingest)
+ (modules mmsharedetf)
+ (libraries nport shared_ownership))
+
+(test
+ (name shared_ownership_test)
+ (package mmingest)
+ (modules shared_ownership_test)
+ (libraries shared_ownership))
+
+(test
+ (name ownership_view_test)
+ (package mmingest)
+ (modules ownership_view_test)
+ (libraries nport shared_ownership support yojson))
