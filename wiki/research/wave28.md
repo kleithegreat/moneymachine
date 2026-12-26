@@ -1,8 +1,8 @@
 # Wave 28 · Which data can support a decision?
 
-Kevin approved planning on December 26. [Waves 26–27](../../audit/context/2026-12-26-duet-w27-closeout.md) supplied the readers and synthetic checks. After the [design review](../../audit/context/2026-12-26-wave28-design.md), I recommend **28B indexes first**, followed by a decision on historical ETF rules. Park the 13F trade and defer the header pilot. These are proposals for Kevin.
+Kevin approved **28B indexes only** on December 26 after the [design review](../../audit/context/2026-12-26-wave28-design.md). [Waves 26–27](../../audit/context/2026-12-26-duet-w27-closeout.md) supplied the readers and synthetic checks. Plan around $5,000 starting capital. Kevin has Schwab and Robinhood; use Schwab as a working assumption and verify the account's actual election process before relying on it.
 
-No real-data run, contact, new account, spending, registration, graph scoring, target access or trading is authorized. H-1 stays at its [unsealed HOLD](../../audit/context/2026-12-26-h1-source-hold.md). F3 still needs issuer clarification and a measure of late-window flow.
+No other real-data run, contact, new account, financial data spending, registration, graph scoring, target access or trading is authorized. H-1 stays at its [unsealed HOLD](../../audit/context/2026-12-26-h1-source-hold.md). F3 still needs issuer clarification and a measure of late-window flow.
 
 ## 28A · Can we order 13F disclosures?
 
@@ -18,7 +18,7 @@ No real-data run, contact, new account, spending, registration, graph scoring, t
 
 ## 28B · Are there enough listed closed-end fund tenders?
 
-**First approval to request:** index files only, $0. The [counter](../systems/tender-feasibility.md) needs 48 quarters, 2014 Q4 through 2026 Q3, plus at most 22 October 2026 weekday indexes. The early history supplies issuer evidence. Count launches from January 2016. Exclude the entire 2026 Q4 quarterly archive at the source.
+**Approved:** index files only, $0. The [counter](../systems/tender-feasibility.md) needs 48 quarters, 2014 Q4 through 2026 Q3, plus 21 October 2026 weekday indexes excluding October 12. The early history supplies issuer evidence. The intended launch interval starts January 2016. Exclude the entire 2026 Q4 quarterly archive at the source.
 
 - Cap the first stage at 70 requests including retries. Use an identified SEC client, dated paths only, no redirects to broader archives, at most two requests per second, and stop on a block or unexpected format. Run `mmtender plan` only. Return gaps, candidate counts, a deduplicated filing manifest and proposed document budget. A filing count includes amendments and cannot establish the number of offers.
 - **Block the document stage:** the existing reader copies market prices into free-text citations. Require a synthetic demonstration that only permitted fields and source references reach reviewers, logs and diagnostics, plus separate approval for handling raw filings. Join by issuer, class and offer; separate extensions, cancellations, later results and withdrawals. Treat `announced_et` as a candidate notice requiring linkage to the offer.
