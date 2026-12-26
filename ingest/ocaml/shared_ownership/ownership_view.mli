@@ -10,8 +10,8 @@ type refs
     and [actions.tsv] and [fund_events.tsv] when present. *)
 val load_refs : string -> refs
 
-(** Share counts older than this are treated as unknown: 400 days, a reporting
-    choice. *)
+(** Share counts older than this are treated as unknown unless {!build} is told
+    otherwise: 400 days, a reporting choice. *)
 val count_age_limit : int
 
 type tally =
@@ -37,7 +37,7 @@ type t =
   ; tally : tally
   }
 
-val build : Nport_ledger.t -> refs -> at:int -> t
+val build : ?count_age:int -> Nport_ledger.t -> refs -> at:int -> t
 
 (** {!Shared_ownership.gate}, never [Fails] while a fund is incomplete. *)
 val gate : t -> Shared_ownership.gate
