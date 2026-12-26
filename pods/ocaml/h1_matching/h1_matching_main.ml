@@ -97,9 +97,9 @@ let () =
                 pr (name ^ " earlier only") (paired side (fun x -> x.earlier)) a;
                 pr (name ^ " later only") (paired side (fun x -> x.later)) a;
                 pr (name ^ " later, look-back clear") (paired side (fun x -> x.washed)) a;
-                if name = "R"
-                then pr "R first later" (paired side (fun x -> x.first_later)) a
-                else (
+                pr (name ^ " first later") (paired side (fun x -> x.first_later)) a;
+                if name <> "R"
+                then (
                   pr (name ^ " no volatility bin") (paired side (fun x -> x.no_bin)) a;
                   pr (name ^ " recentred") (paired side (fun x -> x.recentred)) a);
                 pr (name ^ " pooled") (S.Pooled side) a;

@@ -30,7 +30,8 @@ type point =
   }
 
 type leg =
-  { s : float
+  { at : int
+  ; s : float
   ; c : float
   ; gap_ms : int
   }
@@ -80,24 +81,35 @@ type priced =
   ; cum : float array (* log price in bp at each step *)
   }
 
-let priced st p =
+(* [future = (t, seed)] redraws every step after [t] and leaves the rest of the session's
+   random numbers as they were. *)
+let priced ?future st p =
   let lo, hi = M.required_span day in
   let hi = hi + M.holding_ms + 60_000 in
   let n = ((hi - lo) / step_ms) + 1 in
   let half steps = exp (-.log 2. /. steps) in
   let fd = half 150.
   and fv = half 1800. in
-  let next f x = (f *. x) +. (sqrt (1. -. (f *. f)) *. gauss st) in
+  let other =
+    Option.map (fun (t, seed) -> t, Random.State.make [| seed; 2631 |]) future
+  in
+  let gauss_at i =
+    let z = gauss st in
+    match other with
+    | Some (t, st) when lo + (i * step_ms) > t -> gauss st
+    | _ -> z
+  in
+  let next i f x = (f *. x) +. (sqrt (1. -. (f *. f)) *. gauss_at i) in
   let mu = ref (gauss st)
   and lv = ref (gauss st)
   and z = ref 0. in
   let cum = Array.make n 0. in
   let ticks =
     List.init n (fun i ->
-      if p.drift > 0. then mu := next fd !mu;
-      if p.vol_sd > 0. then lv := next fv !lv;
+      if p.drift > 0. then mu := next i fd !mu;
+      if p.vol_sd > 0. then lv := next i fv !lv;
       let sigma = exp ((p.vol_sd *. !lv) -. (p.vol_sd *. p.vol_sd)) in
-      let dz = sigma *. (gauss st +. (p.drift *. !mu)) in
+      let dz = sigma *. (gauss_at i +. (p.drift *. !mu)) in
       z := !z +. (dz *. step_bp);
       cum.(i) <- !z;
       { M.tk = lo + (i * step_ms)
@@ -253,11 +265,11 @@ type offered =
   | Grid of M.comparator * M.point list
   | Checks of M.structural list
 
-let session w ~seed i =
+let session ?(full = true) ?future w ~seed i =
   let st = Random.State.make [| seed; i; 2626 |] in
-  let own = priced st w.path in
+  let own = priced ?future st w.path in
   (* An unrelated price: pays the placebo outcome, and signals when the world says so. *)
-  let other = priced st (Option.value ~default:martingale w.signal) in
+  let other = priced ?future st (Option.value ~default:martingale w.signal) in
   let own_b0 = grid M.B0 own in
   let read = if w.signal = None then own else other in
   let b0 = if w.signal = None then own_b0 else grid M.B0 other
@@ -291,7 +303,7 @@ let session w ~seed i =
       rep.results
   in
   let legs path =
-    List.map (fun (d, c) -> { s = pay path d; c = pay path c; gap_ms = c - d })
+    List.map (fun (d, c) -> { at = d; s = pay path d; c = pay path c; gap_ms = c - d })
   in
   let keep f = function
     | Grid (k, l) -> Grid (k, List.filter (fun (p : M.point) -> f p.t) l)
@@ -304,7 +316,6 @@ let session w ~seed i =
   in
   let side offered =
     let m = matches s offered in
-    let later = keep (against (fun g -> g > 0)) offered in
     (* S's exit is [holding_ms] after its decision; a check's shock reads a minute that ends
        11 s before its decision. *)
     let lead =
@@ -313,32 +324,39 @@ let session w ~seed i =
       | Checks _ -> 11_000
     in
     let clear = M.holding_ms + M.window_ms + lead in
+    let only f = if full then legs own (matches s (keep (against f) offered)) else [] in
     let first_later =
+      let first time eligible candidates =
+        H1_causal.first_after
+          ~holding:M.holding_ms
+          ~events:(List.map (fun (x : M.structural) -> x.d) s)
+          ~candidates
+          ~time
+          ~eligible:(fun d c -> is_am d = is_am (time c) && eligible d c)
+        |> List.map (fun (d, c) -> d, time c)
+      in
+      legs own
+      @@
       match offered with
-      | Grid _ -> []
+      | Grid (_, l) ->
+        first
+          (fun (p : M.point) -> p.t)
+          (fun d p -> p.sign = A.Up && p.bin = vbin own.tape d)
+          l
       | Checks l ->
-        let free (r : M.structural) =
-          List.for_all (fun (x : M.structural) -> abs (r.d - x.d) > M.holding_ms) s
-        in
         let feat = M.structural_features own.tape in
-        List.filter_map
-          (fun (x : M.structural) ->
-             List.find_opt
-               (fun (r : M.structural) ->
-                  r.d > x.d
-                  && is_am r.d = is_am x.d
-                  && free r
-                  &&
-                  match feat x, feat r with
-                  | Some a, Some b -> a.dbin = b.dbin && M.within_calipers a b
-                  | _ -> false)
-               l
-             |> Option.map (fun (r : M.structural) -> x.d, r.d))
-          s
-        |> legs own
+        first
+          (fun (r : M.structural) -> r.d)
+          (fun d r ->
+             let x = List.find (fun (x : M.structural) -> x.d = d) s in
+             match feat x, feat r with
+             | Some a, Some b -> a.dbin = b.dbin && M.within_calipers a b
+             | _ -> false)
+          l
     in
     let no_bin =
       match offered with
+      | _ when not full -> []
       | Checks _ -> []
       | Grid (k, l) ->
         let as_s (p : M.point) =
@@ -350,6 +368,7 @@ let session w ~seed i =
     in
     let recentred =
       match offered with
+      | _ when not full -> []
       | Checks _ -> []
       | Grid _ ->
         let holdings = List.map (fun (x : M.structural) -> x.d) s in
@@ -372,13 +391,14 @@ let session w ~seed i =
                | [] -> None
                | l ->
                  let c0 = List.fold_left ( +. ) 0. l /. float (List.length l) in
-                 Some { s = pay own d -. pay own c; c = c0; gap_ms = c - d }))
+                 Some { at = d; s = pay own d -. pay own c; c = c0; gap_ms = c - d }))
           m
     in
     let candidates =
       List.map point
       @@
       match offered with
+      | _ when not full -> []
       | Grid (_, l) ->
         List.filter_map
           (fun (p : M.point) ->
@@ -398,9 +418,9 @@ let session w ~seed i =
       candidates;
     { registered = legs own m
     ; foreign_pay = legs other m
-    ; earlier = legs own (matches s (keep (against (fun g -> g < 0)) offered))
-    ; later = legs own (matches s later)
-    ; washed = legs own (matches s (keep (against (fun g -> g >= clear)) offered))
+    ; earlier = only (fun g -> g < 0)
+    ; later = only (fun g -> g > 0)
+    ; washed = only (fun g -> g >= clear)
     ; first_later
     ; no_bin
     ; recentred
@@ -427,7 +447,7 @@ let session w ~seed i =
   }
 ;;
 
-let sessions ?domains w ~seed ~n =
+let sessions ?domains ?full w ~seed ~n =
   let domains =
     match domains with
     | Some d -> max 1 d
@@ -438,7 +458,7 @@ let sessions ?domains w ~seed ~n =
     Array.init
       ((n - k + domains - 1) / domains)
       (fun j ->
-         let s = session w ~seed ((j * domains) + k) in
+         let s = session ?full w ~seed ((j * domains) + k) in
          { s with b0 = light s.b0; b1 = light s.b1; r = light s.r })
   in
   let others = List.init (domains - 1) (fun k -> Domain.spawn (fun () -> work (k + 1))) in

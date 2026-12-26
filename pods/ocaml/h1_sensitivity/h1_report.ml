@@ -104,6 +104,29 @@ let legs_json (l : F.leg list) =
        ])
 ;;
 
+(* The judge's own per-block comparisons, which no later price can choose, beside the caution
+   on the three matched means. *)
+let matching_json judge =
+  let policy name =
+    let found =
+      match J.member "judged" judge with
+      | `List l -> List.find_opt (fun f -> J.member "name" f = `String name) l
+      | _ -> None
+    in
+    name, Option.fold ~none:`Null ~some:(J.member "detail") found
+  in
+  `Assoc
+    [ ( "caution"
+      , jstr
+          "delta_b0, delta_b1 and delta_refilled use the nearest control, which later \
+           prices help choose. With invented prices that go nowhere they still favoured \
+           S. The size on real data is unknown. A bound above zero there is weak \
+           evidence without the per-block comparisons." )
+    ; policy "policy_vs_b0"
+    ; policy "policy_vs_b1"
+    ]
+;;
+
 let fields ~judge ~judge_sha256 study =
   let copy k = k, J.member k judge in
   [ "schema", jstr "mm-h1-sensitivity/1"
@@ -129,6 +152,7 @@ let fields ~judge ~judge_sha256 study =
           ; "delta_b1", endpoint t.s_b1
           ; "delta_refilled", endpoint t.s_r
           ] )
+    ; "matching", matching_json judge
     ; "structural_beta", or_error leverage_json (S.leverage t.r_pairs)
     ; ( "matched_legs"
       , `Assoc
@@ -175,6 +199,7 @@ let markdown l =
        | _ -> ())
     [ "withheld", "Withheld"
     ; "endpoints", "Endpoints"
+    ; "matching", "How the controls were chosen"
     ; "structural_beta", "Adjusted regression"
     ; "matched_legs", "Matched legs"
     ];

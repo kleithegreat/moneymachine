@@ -43,7 +43,8 @@ type point =
   }
 
 type leg =
-  { s : float
+  { at : int (** S's decision *)
+  ; s : float
   ; c : float
   ; gap_ms : int (** control decision minus S decision *)
   }
@@ -66,8 +67,8 @@ and side =
   ; later : leg list (** only controls decided after S offered *)
   ; washed : leg list (** later controls whose own look-back starts after S's exit *)
   ; first_later : leg list
-    (** R only: the first later check that passes every registered filter, rather than the
-        closest in features *)
+    (** {!H1_causal.first_after}: the first later control that passes the registered block,
+        bin and caliper filters. Chosen without looking ahead *)
   ; no_bin : leg list (** volatility bins ignored *)
   ; recentred : leg list
     (** [s] is S minus control, [c] the same for a random instant of S's placebo pool *)
@@ -83,8 +84,11 @@ val stratum : point -> int
     {!Ibit_match.grid}. For the test that they agree. *)
 val grids : path -> seed:int -> (Ibit_match.point list * Ibit_match.point list) list
 
-val session : world -> seed:int -> int -> session
+(** Session [i] of a seed. [full = false] leaves everything but [registered],
+    [foreign_pay] and [first_later] empty and takes a third of the time. [future = (t, seed)]
+    redraws every price after [t], and only those. *)
+val session : ?full:bool -> ?future:int * int -> world -> seed:int -> int -> session
 
 (** [n] sessions, in parallel, without their candidate lists, which would fill memory. The
     result does not depend on [domains]. *)
-val sessions : ?domains:int -> world -> seed:int -> n:int -> session array
+val sessions : ?domains:int -> ?full:bool -> world -> seed:int -> n:int -> session array

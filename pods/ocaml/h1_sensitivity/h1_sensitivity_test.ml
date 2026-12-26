@@ -192,7 +192,30 @@ let test_frozen () =
           (fun k ->
              Yojson.Safe.Util.member k registered = Yojson.Safe.Util.member k r.report)
           [ "verdict"; "decided_by"; "judged"; "not_judged" ]);
-     check "the text says the verdict" (String.length (H1_report.markdown fields) > 500));
+     let text = H1_report.markdown fields in
+     let says part =
+       let n = String.length part in
+       List.exists
+         (fun i -> String.sub text i n = part)
+         (List.init (max 0 (String.length text - n + 1)) Fun.id)
+     in
+     check "the text says the verdict" (says "**Registered verdict: ");
+     check "it warns that the nearest control favours S" (says "later prices help choose");
+     let judged = Yojson.Safe.Util.(to_list (member "judged" r.report)) in
+     check
+       "and copies the judge's per-block comparisons"
+       (List.for_all
+          (fun k ->
+             match
+               List.find_opt
+                 (fun f -> Yojson.Safe.Util.member "name" f = `String k)
+                 judged
+             with
+             | None -> false
+             | Some f ->
+               Yojson.Safe.Util.(
+                 member k (List.assoc "matching" fields) = member "detail" f))
+          [ "policy_vs_b0"; "policy_vs_b1" ]));
   let edited (j : Yojson.Safe.t) =
     let rec go = function
       | `Assoc l ->

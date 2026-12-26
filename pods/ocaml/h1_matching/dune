@@ -2,9 +2,13 @@
 ; wiki/systems/h1-diagnostics.md. Reads the registered matcher and changes nothing.
 
 (library
+ (name h1_causal)
+ (modules h1_causal))
+
+(library
  (name h1_worlds)
  (modules h1_worlds)
- (libraries ibit_match ibit_admit ibit_design hl_flow_shock))
+ (libraries h1_causal ibit_match ibit_admit ibit_design hl_flow_shock))
 
 (library
  (name h1_study)
@@ -19,4 +23,9 @@
 (test
  (name h1_matching_test)
  (modules h1_matching_test)
- (libraries h1_worlds h1_study ibit_infer ibit_match hl_flow_shock))
+ (libraries h1_causal h1_worlds h1_study ibit_infer ibit_match hl_flow_shock))
+
+(test
+ (name h1_witness_test)
+ (modules h1_witness_test)
+ (libraries h1_worlds h1_study))

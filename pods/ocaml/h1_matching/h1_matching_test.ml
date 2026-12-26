@@ -63,6 +63,98 @@ let () =
     (!bad = 0 && !ok_earlier > 30 && !ok_later > 30)
 ;;
 
+(* Eight steps of +1 or -1, S at 4, a trade at t pays step t + 1. A candidate follows a rise
+   and must not overlap S: 1, 2, 6 or 7. Nearest first, the earlier on a tie, as the
+   registered matching: 2, 6, 1, 7. Then 1 is taken only if step 2 fell, and step 2 is its
+   pay. All 256 paths. From the desktop review of December 26. *)
+let () =
+  let pay x t = if x land (1 lsl t) <> 0 then 1 else -1 in
+  let rose x t = pay x (t - 1) = 1 in
+  let total pick =
+    List.fold_left
+      (fun (sum, n) x ->
+         match pick x with
+         | None -> sum, n
+         | Some c -> sum + pay x 4 - pay x c, n + 1)
+      (0, 0)
+      (List.init 256 Fun.id)
+  in
+  let nearest x = List.find_opt (rose x) [ 2; 6; 1; 7 ] in
+  let first x =
+    H1_causal.first_after
+      ~holding:1
+      ~events:[ 4 ]
+      ~candidates:(List.filter (rose x) [ 1; 2; 3; 4; 5; 6; 7 ])
+      ~time:Fun.id
+      ~eligible:(fun _ _ -> true)
+    |> function
+    | [ (4, c) ] -> Some c
+    | _ -> None
+  in
+  check
+    "256 paths: S minus nearest sums to 32 over 240 matches"
+    (total nearest = (32, 240));
+  let sum, n = total first in
+  check "256 paths: S minus first later sums to zero" (sum = 0 && n = 192)
+;;
+
+let () =
+  let first ?(eligible = fun _ _ -> true) events candidates =
+    H1_causal.first_after ~holding:10 ~events ~candidates ~time:Fun.id ~eligible
+  in
+  check "S's own holding is closed" (first [ 0 ] [ 10; 11 ] = [ 0, 11 ]);
+  check "nothing before S" (first [ 20 ] [ 1; 5 ] = []);
+  check "controls do not overlap" (first [ 0; 12 ] [ 23; 33; 34 ] = [ 0, 23; 12, 34 ]);
+  check
+    "a later S excludes nothing before it is decided"
+    (first [ 0; 15 ] [ 12; 26 ] = [ 0, 12; 15, 26 ]);
+  check "but its holding does once it is" (first [ 0; 15 ] [ 20; 26 ] = [ 0, 26 ]);
+  check
+    "an ineligible candidate is left for the next event"
+    (first ~eligible:(fun d c -> d <> 0 || c > 30) [ 0; 5 ] [ 16; 31 ] = [ 0, 31; 5, 16 ])
+;;
+
+(* The difference between the two matchings, on the registered code: redraw every price
+   after a control's decision. The first later control stands, whatever comes. The nearest
+   one often does not, so the future had a say in choosing it. *)
+let () =
+  let w = { own with s_rule = Coin_label } in
+  let tried = ref 0
+  and moved = ref 0
+  and near_tried = ref 0
+  and near_moved = ref 0 in
+  for i = 0 to 5 do
+    let s = session ~full:false w ~seed:731 i in
+    List.iter
+      (fun (side : session -> side) ->
+         let stands pick (l : leg) =
+           let future = l.at + l.gap_ms, 1000 + i in
+           let s' = session ~full:false ~future w ~seed:731 i in
+           List.exists
+             (fun (l' : leg) -> l'.at = l.at && l'.gap_ms = l.gap_ms)
+             (pick (side s'))
+         in
+         let count tried moved pick =
+           List.iter
+             (fun l ->
+                incr tried;
+                if not (stands pick l) then incr moved)
+             (pick (side s))
+         in
+         count tried moved (fun x -> x.first_later);
+         count near_tried near_moved (fun x -> x.registered))
+      [ (fun s -> s.b0); (fun s -> s.b1); (fun s -> s.r) ]
+  done;
+  Printf.printf
+    "     redrawn futures: first later moved %d of %d, nearest %d of %d\n"
+    !moved
+    !tried
+    !near_moved
+    !near_tried;
+  check "no first later control depends on what follows it" (!moved = 0 && !tried > 25);
+  check "some registered controls do" (!near_moved > 0)
+;;
+
 let pool = sessions { own with s_rule = Coin_label } ~seed:5 ~n:120
 
 let () =
