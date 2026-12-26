@@ -2,7 +2,7 @@
 
 **Design, narrowed.** Rules-based thematic and small-cap ETFs must trade announced amounts on announced dates in names where they are a large part of daily volume. This is the best new candidate, and its first test needs only SEC filings. [Wave 24 index](index.md)
 
-**Earlier record.** No prior test. The [data survey](../../../audit/stage8/sources-survey/opus-equities-indices.md) found that broad index membership is licensed, so the design avoids it. [F3](../../../audit/context/2026-12-15-astra-run1-phase2-f3.md) is the daily leveraged version of this mechanism and stays separate.
+**Earlier record.** No prior test. The [data survey](../../../audit/stage8/sources-survey/opus-equities-indices.md) found that broad index membership is licensed, so the design avoids it. [F3](../../../audit/context/2026-12-15-astra-run1-phase2-f3.md) is the daily leveraged version of this mechanism and stays separate. **Machinery:** the [feasibility harness](../forced-etf-feasibility.md) runs the falsifier below and corrects its use of the median.
 
 ## Which versions survive
 
