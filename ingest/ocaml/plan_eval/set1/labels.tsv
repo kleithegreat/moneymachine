@@ -1,0 +1,284 @@
+doc_id	field	value	quote
+d001	doc_class	plan	all dividends declared on common shares of the Trust will be automatically reinvested by the Plan Agent
+d001	source	switch	depending upon the circumstances described below, either (i) through receipt of additional unissued but authorized common shares from the Trust ("newly issued shares") or (ii) by purchase of outstanding common shares on the open market
+d001	below_nav	market	the net asset value per share is greater than the closing market price per share plus estimated per share brokerage fees, the Plan Agent will invest the dividend amount in shares acquired in open-market purchases
+d001	at_nav	issue	greater than or equal to the net asset value per share, the Plan Agent will invest the dividend amount in newly issued shares
+d001	above_nav	issue	greater than or equal to the net asset value per share, the Plan Agent will invest the dividend amount in newly issued shares
+d001	remainder	issue	the Plan Agent will invest the uninvested portion in newly issued shares
+d001	discount_pct	0-5	the greater of net asset value per share or 95% of the closing market price per share
+d001	window_days	?..30	The Plan Agent will have until 30 days after the payment date
+d001	enrollment	automatic	Unless the registered owner of common shares elects to receive cash
+d002	doc_class	plan	The terms set out below took effect on October 1, 2018
+d002	source	switch	The source of the shares credited to participants is set by the closing market price on the payment date
+d002	below_nav	market	Below 98% of net asset value Bought by the Plan Administrator on the exchange or elsewhere in the open market
+d002	at_nav	issue	98% of net asset value, or higher Issued by the Fund
+d002	above_nav	issue	98% of net asset value, or higher Issued by the Fund
+d002	switch_line_pct	98	Below 98% of net asset value
+d002	remainder	cash	Cash that remains unspent when the buying period closes is mailed to participants by check
+d002	effective_date	2018-10-01	took effect on October 1, 2018
+d002	window_days	-3b..20	may begin up to three business days before the payment date and must end no later than 20 days after it
+d002	agent_discretion	no	has no say in the timing or price of its market orders
+d002	enrollment	automatic	takes part in the Plan unless the shareholder instructs Coldbrook Fiduciary Company (the "Plan Administrator") to pay dividends in cash
+d002	notice_days	60	on 60 days' written notice to participants
+d003	doc_class	plan	Where do my Plan shares come from?
+d003	source	switch	That turns on whether the Fund's shares are trading at a premium or at a discount to net asset value when the dividend is paid
+d003	below_nav	market	At a discount, the Agent goes into the market and buys shares there
+d003	at_nav	open	?
+d003	above_nav	issue	At a premium, the Fund issues new shares to the Agent for your account
+d003	discount_pct	0-5	New shares are issued at the higher of net asset value and 95% of that day's closing price
+d003	agent_discretion	yes	It picks the days and the prices at which it buys
+d003	enrollment	automatic	you are in the Plan from the day you buy them, and you stay in until you tell us that you would rather have cash
+d004	doc_class	plan	The terms below govern dividends paid on or after January 2, 2020
+d004	source	switch	On each payment date the Agent compares the closing price of the shares with their net asset value
+d004	below_nav	issue	If the closing price is lower than net asset value, the Trust will deliver to the Agent shares held in its treasury
+d004	at_nav	market	If the closing price is the same as or higher than net asset value, the Trust delivers no shares and the Agent buys them on the exchange
+d004	above_nav	market	If the closing price is the same as or higher than net asset value, the Trust delivers no shares and the Agent buys them on the exchange
+d004	remainder	carry	stays in the participant's account and is applied to the next dividend purchase
+d004	effective_date	2020-01-02	dividends paid on or after January 2, 2020
+d004	applies_to	payment	dividends paid on or after January 2, 2020
+d004	window_days	0..15b	within 15 business days after the payment date
+d004	enrollment	opt_in	must return a signed enrollment card
+d005	doc_class	plan	This summary describes the Plan as it now stands
+d005	source	switch	The Plan Agent determines the net asset value per share and the market price per share at the close of trading on the payment date
+d005	below_nav	market	If net asset value per share is higher than the market price, the Plan Agent will use the dividend to purchase the Fund's shares on the open market
+d005	at_nav	issue	If net asset value per share is the same as or lower than the market price, the Fund will issue shares
+d005	above_nav	issue	If net asset value per share is the same as or lower than the market price, the Fund will issue shares
+d005	remainder	issue	the Fund will issue shares for the balance
+d005	effective_date	2021-03-01	terms effective March 1, 2021
+d005	discount_pct	0-5	at net asset value or, if greater, 95% of the market price
+d005	window_days	0..25	Market purchases start on the payment date and may continue for up to 25 days after it
+d005	enrollment	automatic	A stockholder is a participant without taking any action
+d005	notice_days	30	at least 30 days' notice in writing before it amends or terminates the Plan
+d006	doc_class	plan	The Plan, in effect in this form since September 15, 2022, works as follows
+d006	source	switch	Tarn Valley Trust Company ("Tarn Valley") looks at the last sale price of the Common Stock on the payment date
+d006	below_nav	market	Otherwise, Tarn Valley will buy the shares for participants' accounts on the Exchange or in private transactions with other holders
+d006	at_nav	issue	trading at a premium of 2% or more over net asset value per share, participants will be issued new shares
+d006	above_nav	issue	trading at a premium of 2% or more over net asset value per share, participants will be issued new shares
+d006	switch_line_pct	102	a premium of 2% or more over net asset value per share
+d006	effective_date	2022-09-15	in effect in this form since September 15, 2022
+d006	discount_pct	2	valued at the last sale price less a discount of 2%
+d006	window_days	0..10b	within ten trading days after the payment date
+d006	agent_discretion	yes	It may choose the times at which it trades and may accept any price it considers reasonable
+d007	doc_class	plan	the Board of Trustees approved the Plan terms described here
+d007	source	switch	Where the market price of a share on the payment date is less than its net asset value, the Agent buys the shares needed for the Plan in the secondary market
+d007	below_nav	market	Where the market price of a share on the payment date is less than its net asset value, the Agent buys the shares needed for the Plan in the secondary market
+d007	at_nav	open	Where the market price is equal to or more than net asset value, the Board may elect, dividend by dividend
+d007	above_nav	open	Where the market price is equal to or more than net asset value, the Board may elect, dividend by dividend
+d007	effective_date	2023-05-01	every dividend with a record date on or after May 1, 2023
+d007	applies_to	record	every dividend with a record date on or after May 1, 2023
+d007	agent_discretion	yes	The Agent's trading desk alone determines how and when each market order is worked
+d007	enrollment	automatic	Reinvestment is automatic for registered shareholders who have not asked for cash
+d008	doc_class	plan	Dividends will be reinvested as follows
+d008	source	switch	If the Common Shares are trading below net asset value at the time of valuation, the Plan Agent will purchase Common Shares in the open market
+d008	below_nav	market	If the Common Shares are trading below net asset value at the time of valuation, the Plan Agent will purchase Common Shares in the open market
+d008	at_nav	open	The Fund may, however, instruct the Plan Agent to buy in the open market for any dividend that paragraph (1) would otherwise cover
+d008	above_nav	open	The Fund may, however, instruct the Plan Agent to buy in the open market for any dividend that paragraph (1) would otherwise cover
+d008	remainder	cash	Any part of a dividend that it has not used by then will be paid out in cash
+d008	discount_pct	0-5	the greater of (i) net asset value per Common Share on that date or (ii) 95% of the market price on that date
+d008	window_days	?..30	not later than 30 days after the payment date
+d008	enrollment	automatic	Holders of Common Shares are enrolled in the Fund's Plan unless they opt out
+d009	doc_class	plan	We have adopted a dividend reinvestment plan that provides for reinvestment of our distributions on behalf of our stockholders
+d009	source	issue_for_now	At present we use primarily newly issued shares to implement the plan
+d009	enrollment	automatic	unless a stockholder elects to receive cash
+d009	participation_pct	38 shares	approximately 38% of our outstanding shares were participating in the plan
+d009	notice_days	30	upon notice in writing mailed to each participant at least 30 days before any record date
+d010	doc_class	plan	We have an "opt out" dividend reinvestment plan for our common stockholders
+d010	source	abstain_choice	We may satisfy the share requirements of the plan with new shares, or we may direct the plan administrator to purchase shares in the open market
+d010	enrollment	automatic	stockholders who have not opted out will have the dividend reinvested
+d011	doc_class	plan	What is the source of the shares purchased under the Plan?
+d011	source	market_for_now	As of the date of this prospectus, reinvested dividends are being used to buy shares in the open market
+d011	discount_pct	0	Shares acquired with reinvested dividends are not sold at a discount from the market price
+d011	window_days	-5b..30	may begin five business days before the dividend payment date and will finish no later than 30 days after that date
+d011	agent_discretion	yes	The independent agent has sole control over the times and prices of its purchases
+d011	enrollment	opt_in	Complete an enrollment form, or enroll online
+d012	doc_class	plan	Shares needed for the reinvestment of dividends will be
+d012	source	abstain_choice	Shares needed for the reinvestment of dividends will be, as the Company determines, authorized but unissued shares, shares held in the Company's treasury, shares purchased by the Plan Administrator in the open market
+d012	discount_pct	0-3	The Company may set a discount of from 0% to 3% on shares it issues for reinvested dividends
+d012	enrollment	opt_in	Any shareholder of record may join by filling out an authorization form
+d013	doc_class	plan	Shares for the Plan can come from Marrowick or from the market, whichever Marrowick selects
+d013	source	issue_for_now	Since August 2019 shares for reinvested dividends have come directly from Marrowick out of its authorized but unissued stock, and that remains the case today
+d013	discount_pct	3	Reinvested dividends buy stock at 97% of the average closing price
+d013	enrollment	opt_in	A shareholder must complete and return an Authorization Card to take part
+d014	doc_class	plan	The Bank purchases the shares in the open market
+d014	source	market	Reinvested dividends The Bank purchases the shares in the open market
+d014	remainder	carry	the balance is held without interest and added to the money available for the next dividend purchase
+d014	window_days	0..5b	starts purchases for reinvested dividends on the dividend payment date and completes them within five business days
+d014	enrollment	opt_in	A shareholder of record enrolls by signing an authorization form
+d014	notice_days	90	by giving 90 days' written notice
+d015	doc_class	plan	How does the Plan obtain shares?
+d015	source	issue	the Company itself supplies the shares for reinvested dividends, either from its authorized but unissued common stock or from shares it holds in treasury
+d015	discount_pct	0	We offer no discount on reinvested dividends
+d015	enrollment	opt_in	Every holder of record of at least one share may enroll by completing an enrollment form
+d016	doc_class	plan	Shareholders who join the Plan have the cash dividends on all of their registered shares applied to whole and fractional shares of common stock
+d016	source	abstain_silent	?
+d016	enrollment	opt_in	A shareholder joins by returning the card enclosed with this booklet
+d016	notice_days	30	The Corporation may change the Plan after giving participants 30 days' notice
+d017	doc_class	plan	Holders of record may choose to have their dividends reinvested in our common stock by signing up with our transfer agent
+d017	source	abstain_silent	?
+d017	enrollment	opt_in	Holders of record may choose to have their dividends reinvested in our common stock by signing up with our transfer agent
+d017	participation_pct	41 holders	About 41% of our holders of record have done so
+d018	doc_class	plan	Units for Participants
+d018	source	abstain_unclear	If that price is $14.00 or more, the Trust will issue new units to the Plan Agent
+d018	agent_discretion	no	The Plan Agent has no discretion over the timing or the price of its purchases
+d018	enrollment	opt_in	No unitholder is enrolled without asking to be
+d019	doc_class	plan	Shareholders receive their dividends in additional shares unless they have elected cash
+d019	source	abstain_unclear	Depending on market conditions at the time, the shares that a participant receives will either be newly issued by the Fund or have been purchased on the exchange
+d019	enrollment	automatic	Shareholders receive their dividends in additional shares unless they have elected cash
+d019	notice_days	45	at least 45 days before the Plan is changed or ended
+d020	doc_class	plan	When a dividend is reinvested, the Fund issues new shares to you
+d020	source	abstain_conflict	All Plan shares are newly issued shares; none are purchased from other shareholders
+d020	enrollment	automatic	Dividends are reinvested for you unless you have asked for cash
+d021	doc_class	plan	Your dividends buy additional shares of our common stock directly from us
+d021	source	abstain_conflict	No shares are bought in the market for reinvested dividends
+d021	discount_pct	unclear	Reinvested dividends receive a 2% discount from the market price
+d021	agent_discretion	yes	The broker alone decides when to buy and at what price
+d021	enrollment	opt_in	You will not be enrolled until we receive it
+d022	doc_class	plan	We sponsor a plan under which shareholders of record may reinvest their dividends in common shares
+d022	source	market	Shares for reinvested dividends are now generally purchased in the open market
+d022	remainder	cash	participants receive the unused part in cash
+d022	discount_pct	0	The discount ended when the source changed
+d022	agent_discretion	yes	Osterley & Vane has discretion over the price and timing of its purchases
+d023	doc_class	other	?
+d024	doc_class	other	?
+d025	doc_class	plan	The Plan has been in force in its present form since July 1, 2020
+d025	source	issue	Quenby sells the shares for reinvested dividends to the Plan out of its authorized and unissued common stock
+d025	effective_date	2020-07-01	in force in its present form since July 1, 2020
+d025	discount_pct	1.5	the closing price of the common stock on the dividend payment date less 1.5%
+d025	enrollment	opt_in	A stockholder who wants to reinvest must submit an enrollment form
+d026	doc_class	plan	The amended terms, which are described here
+d026	source	switch	The Trust will not issue new shares for a dividend unless the market price per share on the payment date is above net asset value per share
+d026	below_nav	market	case, including where the two are equal, the Agent purchases the shares on the open market
+d026	at_nav	market	case, including where the two are equal, the Agent purchases the shares on the open market
+d026	above_nav	issue	When it is, the Trust issues the shares at net asset value or at 95% of the market price, whichever is greater
+d026	remainder	carry	is held for participants and used in the next purchase
+d026	effective_date	2024-02-28	first applied to the dividend paid on February 28, 2024
+d026	applies_to	payment	first applied to the dividend paid on February 28, 2024
+d026	discount_pct	0-5	at net asset value or at 95% of the market price, whichever is greater
+d026	window_days	1b..30	begins to buy on the first business day after the payment date and stops not later than 30 days after the payment date
+d026	agent_discretion	no	has no authority to vary the timing or the price limits that the Plan sets
+d026	enrollment	automatic	All shareholders of record take part in the Plan except those who have notified Penhallow Transfer Services (the "Agent") that they want cash
+d026	notice_days	90	on not less than 90 days' written notice to shareholders
+d027	doc_class	plan	TERMS AND CONDITIONS OF THE DIVIDEND REINVESTMENT PLAN
+d027	source	switch	When the market price of the common shares on the payment date equals or exceeds their net asset value, the Fund shall issue common shares to participants
+d027	below_nav	market	When the net asset value of the common shares on the payment date exceeds their market price, the Agent shall apply the dividend to the purchase of common shares in the open market
+d027	at_nav	issue	When the market price of the common shares on the payment date equals or exceeds their net asset value, the Fund shall issue common shares to participants
+d027	above_nav	issue	When the market price of the common shares on the payment date equals or exceeds their net asset value, the Fund shall issue common shares to participants
+d027	remainder	issue	the Fund shall issue common shares for the remainder
+d027	effective_date	2017-01-01	effective for dividends payable on and after January 1, 2017
+d027	applies_to	payment	effective for dividends payable on and after January 1, 2017
+d027	discount_pct	0-5	the greater of net asset value and 95% of the market price
+d027	window_days	0..30	within 30 days after the payment date
+d027	enrollment	automatic	will be a participant in the Plan, unless the holder has elected in writing to receive dividends in cash
+d027	notice_days	30	by notice mailed to participants not less than 30 days before the amendment takes effect
+d028	doc_class	amendment	AMENDMENT NO. 1 TO THE DIVIDEND REINVESTMENT PLAN
+d028	source	market	The Agent shall apply every dividend to the purchase of common shares in the open market
+d028	effective_date	2019-04-01	each dividend having a payment date on or after April 1, 2019
+d028	applies_to	payment	each dividend having a payment date on or after April 1, 2019
+d028	window_days	0..30	within 30 days after the payment date
+d028	other_terms	unchanged	Except as stated above, the Plan is not changed and remains in full force
+d029	doc_class	amendment	AMENDMENT NO. 2 TO THE DIVIDEND REINVESTMENT PLAN
+d029	source	abstain_silent	?
+d029	effective_date	2021-07-01	effective on the first day of July 2021
+d029	notice_days	60	participants will have at least 60 days' notice of any amendment
+d029	other_terms	unchanged	All terms of the Plan not expressly amended by this instrument continue in full force and effect
+d030	doc_class	plan	your dividends are reinvested through the Fund's Dividend Reinvestment Plan
+d030	source	issue	The Fund issues new common shares for all reinvested dividends
+d030	enrollment	automatic	Unless you have chosen cash, your dividends are reinvested
+d031	doc_class	plan	The Company has established the Plan to give shareholders a simple way to invest their cash dividends in additional common shares
+d031	source	issue	The Company will sell to the Plan, from its authorized but unissued common shares, all of the shares required for reinvested dividends
+d031	effective_date	2016-06-01	Effective June 1, 2016
+d031	discount_pct	2	98% of the closing price on the dividend payment date
+d031	enrollment	opt_in	A shareholder of record becomes a participant by delivering an enrollment form
+d032	doc_class	amendment	amended the Company's Dividend Reinvestment Plan
+d032	source	market	shares for reinvested dividends will be bought in the open market by an independent broker
+d032	effective_date	2018-10-01	The amendment takes effect at the opening of business on October 1, 2018
+d032	discount_pct	0	reinvested dividends will be invested without any discount
+d032	other_terms	unchanged	The amendment leaves the other terms of the Plan as they were
+d033	doc_class	amendment	This supplement describes an amendment to our Dividend Reinvestment Plan
+d033	source	issue	all shares credited to participants for reinvested dividends are supplied by the Company from the common shares that it holds in treasury
+d033	effective_date	2018-10-01	With effect from October 1, 2018
+d034	doc_class	plan	The Company now amends and restates the Plan in its entirety
+d034	source	market	will place an order with an independent broker to purchase in the open market the shares required for each reinvested dividend
+d034	effective_date	2020-01-15	This restatement is effective as of January 15, 2020
+d034	window_days	-2b..10b	may start up to two business days before the payment date and will finish by the tenth business day after it
+d034	agent_discretion	yes	Within those limits the broker may choose when to buy
+d034	enrollment	opt_in	A holder of record may enter the Plan by filing an enrollment form with the Administrator
+d034	notice_days	45	The Company will give participants 45 days' notice before it amends or ends the Plan
+d035	doc_class	plan	The new Plan becomes effective as of the opening of business on March 1, 2017
+d035	source	market	The agent uses reinvested dividends to purchase the Fund's common shares on the exchange
+d035	remainder	issue	The Fund issues new shares only if the agent has been unable to invest a dividend in full by the 30th day after the payment date, and then only for the amount left over
+d035	effective_date	2017-03-01	The new Plan becomes effective as of the opening of business on March 1, 2017
+d035	window_days	?..30	by the 30th day after the payment date
+d035	enrollment	automatic	are reinvested automatically, unless the shareholder notifies the Plan's agent
+d036	doc_class	amendment	the Board of Trustees amended the Fund's Dividend Reinvestment Plan
+d036	source	issue	the shares that participants receive for reinvested dividends are newly issued by the Fund
+d036	effective_date	2019-01-01	effective January 1, 2019
+d036	other_terms	unchanged	The rest of the Plan is unaffected by the amendment
+d037	doc_class	amendment	SECOND AMENDMENT TO DIVIDEND REINVESTMENT PLAN
+d037	source	abstain_silent	?
+d037	effective_date	2022-03-01	This amendment is effective March 1, 2022
+d037	other_terms	unchanged	stay in force without change
+d038	doc_class	plan	The terms of the Plan that are described in this prospectus became effective on May 1, 2018
+d038	source	market_for_now	The Company has elected open market purchases, and that election is in effect on the date of this prospectus
+d038	effective_date	2018-05-01	became effective on May 1, 2018
+d038	discount_pct	0	In neither case is there a discount
+d038	enrollment	opt_in	Any customer or shareholder may enroll by filing an application
+d039	doc_class	amendment	The section headed "Source of Plan shares" is amended by adding the following paragraph
+d039	source	issue_for_now	the Company has elected to use original issue shares for reinvested dividends, and it is using them at present
+d039	effective_date	2019-09-01	Beginning with dividends whose record date falls on or after September 1, 2019
+d039	applies_to	record	Beginning with dividends whose record date falls on or after September 1, 2019
+d039	other_terms	unchanged	Except for this change, the prospectus and the Plan continue as before
+d040	doc_class	amendment	announced changes to its Shareholder Reinvestment Plan
+d040	source	abstain_silent	?
+d040	effective_date	2021-02-01	They will be effective February 1, 2021
+d041	doc_class	plan	This version of the Plan has applied since the date shown above
+d041	source	switch	the Plan Agent calculates the percentage by which the closing price of the shares is above or below net asset value
+d041	below_nav	market	If the shares are trading at a discount to net asset value of more than 5%, the Plan Agent purchases shares in the open market
+d041	at_nav	issue	In every other case the Fund issues new shares to the Plan Agent
+d041	above_nav	issue	In every other case the Fund issues new shares to the Plan Agent
+d041	switch_line_pct	95	a discount to net asset value of more than 5%
+d041	remainder	issue	the Fund will issue new shares for any part of the dividend not yet invested
+d041	effective_date	2016-11-01	as amended November 1, 2016
+d041	window_days	?..20	must finish its purchases by the 20th day after the payment date
+d041	agent_discretion	no	It must buy equal amounts on each trading day and may not depart from that schedule
+d041	enrollment	automatic	All registered shareholders participate, except any who have sent the Plan Agent a written election to take cash
+d042	doc_class	termination	its Board of Trustees has suspended the Fund's Dividend Reinvestment Plan
+d042	source	abstain_silent	?
+d042	effective_date	2020-04-01	any dividend declared after March 31, 2020
+d042	applies_to	declared	any dividend declared after March 31, 2020
+d043	doc_class	plan	The Plan will begin on February 15, 2018, which is its effective date
+d043	source	market	The administrator will use participants' dividends to buy Elverstone common stock on the open market
+d043	effective_date	2018-02-15	The Plan will begin on February 15, 2018, which is its effective date
+d043	window_days	-3b..15	may start buying three business days before a dividend is paid, and must be done no later than 15 days after it is paid
+d043	agent_discretion	yes	Those decisions belong to the administrator
+d043	enrollment	opt_in	To join, complete the enrollment form that accompanies this prospectus
+d043	notice_days	30	Elverstone may discontinue the Plan on 30 days' notice to participants
+d044	doc_class	plan	We offer a plan through which stockholders may reinvest their dividends
+d044	source	market	The plan's administrator buys the stock for reinvested dividends on the open market and not from us
+d044	enrollment	opt_in	To participate, a stockholder must enroll with the administrator
+d044	participation_pct	6.2 shares	Stockholders who hold about 6.2% of our outstanding shares reinvest their dividends through the plan
+d045	doc_class	plan	The Trust will reinvest the cash dividends of each participating shareholder in additional common shares
+d045	source	issue	The shares will be issued by the Trust from its authorized but unissued common shares
+d045	effective_date	2019-06-03	effective as of 6/3/2019
+d045	discount_pct	4	the average closing price for the ten trading days before the dividend payment date, less 4%
+d045	enrollment	opt_in	A shareholder participates by sending a completed election form to the Plan Agent
+d045	notice_days	10	They may amend, suspend or terminate it at any time after giving 10 days' notice to participants
+d046	doc_class	termination	voted to terminate the Trust's Dividend Reinvestment Plan
+d046	source	abstain_silent	?
+d046	effective_date	2024-01-02	The termination is effective for all dividends with a payment date on or after January 2, 2024
+d046	applies_to	payment	The termination is effective for all dividends with a payment date on or after January 2, 2024
+d047	doc_class	plan	The amended Plan, which is summarized below, covers all dividends with record dates on and after January 1, 2022
+d047	source	switch	The Plan Agent compares net asset value with the market price at the close of business on the payment date
+d047	below_nav	market	Market price less than net asset value. The Plan Agent buys shares for you on the open market
+d047	at_nav	issue	Market price not less than net asset value. The Fund issues new shares to you
+d047	above_nav	issue	Market price not less than net asset value. The Fund issues new shares to you
+d047	remainder	issue	the Fund issues new shares for the rest of the dividend
+d047	effective_date	2022-01-01	covers all dividends with record dates on and after January 1, 2022
+d047	applies_to	record	covers all dividends with record dates on and after January 1, 2022
+d047	discount_pct	0-5	at net asset value, but never at less than 95% of the market price
+d047	enrollment	automatic	Shares registered in your name are enrolled in the Plan when you acquire them
+d047	notice_days	30	You will be told at least 30 days before the Plan is amended or terminated
+d048	doc_class	amendment	the Board on July 11, 2024 approved the following amendment to the Plan
+d048	source	market	The Plan Agent will invest all dividends by purchasing shares on the open market
+d048	effective_date	unclear	This amendment will become effective upon the closing of the reorganization
+d048	other_terms	unchanged	The Plan is otherwise unchanged

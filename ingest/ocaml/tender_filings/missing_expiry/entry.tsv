@@ -1,0 +1,4 @@
+event_id	group	counted	launched	entry_date	decided_et	terms_known_et	expiry	price	nav_reference	size_percent	size_shares	size_usd	minimum	adviser	cancelled	priority	floor_if_completed_and_equal_priority	proration_rule	in_events_27h
+0000770000-16-900001:0007000001	listed_closed_end_fund	certain	2016-01-15	2016-01-18	2016-01-18T09:29:59	2016-01-15T10:15:00	2016-02-19T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes
+0000770000-16-900002:0007000002	listed_closed_end_fund	certain	2016-01-15	2016-01-18	2016-01-18T09:29:59	2016-01-15T10:15:00	?	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes
+0000770000-16-900003:0007000003	listed_closed_end_fund	certain	2016-01-15	2016-01-18	2016-01-18T09:29:59	2016-01-15T10:15:00	?	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes

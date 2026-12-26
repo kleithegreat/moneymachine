@@ -1,0 +1,9 @@
+event_id	family_key	sector	yield_low	yield_high	cost_bp_low	cost_bp_high	executable
+yield-1bp	sponsor	muni	0.0001	0.0001	36	76	yes
+yield-tiny	sponsor	muni	0.000000001	0.000000002	0.00001	76	yes
+yield-zero	sponsor	muni	0	0.02	0	76.5	no
+yield-unknown	sponsor	muni	?	0.02	?	?	?
+yield-huge	sponsor	muni	20000	1000000	36	1234567	yes
+window-unknown	?	muni	0.0001	0.0001	36	76	yes
+line-moved-price	sponsor	muni	0.01	0.02	36	76	yes
+line-moved-side	sponsor	muni	0.01	0.02	36	76	yes

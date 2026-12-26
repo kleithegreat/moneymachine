@@ -1,0 +1,65 @@
+36 documents
+
+field               right  wrong  invented  missed  quiet
+doc_class              34      2         0       0      0
+source                 23      2         1       1      9
+below_nav               9      0         0       2     25
+at_nav                  8      0         1       1     26
+above_nav               9      0         1       2     24
+switch_line_pct         1      0         0       0     35
+remainder               7      0         0       3     26
+effective_date          6      0         0       0     30
+applies_to              5      0         0       0     31
+discount_pct            9      2         0       2     23
+window_days            11      1         0       0     24
+agent_discretion        6      0         0       3     27
+enrollment             23      0         0       8      5
+participation_pct       2      0         0       0     34
+notice_days             7      0         1       4     24
+other_terms             3      0         0       0     33
+
+Differences (a quiet one is two kinds of abstention)
+wrong    s09        doc_class          label amendment        got plan
+wrong    s20        doc_class          label termination      got plan
+quiet    s08        source             label abstain_silent   got abstain_unclear
+quiet    s11        source             label abstain_unclear  got abstain_conflict
+missed   s18        source             label issue            got abstain_silent
+invented s20        source             label abstain_silent   got market
+wrong    s27        source             label market           got switch
+wrong    s32        source             label switch           got market
+missed   s04        below_nav          label market           got open
+quiet    s27        below_nav          label ?                got open
+missed   s32        below_nav          label market           got ?
+missed   s21        at_nav             label issue            got open
+quiet    s27        at_nav             label ?                got open
+invented s28        at_nav             label open             got market
+quiet    s32        at_nav             label open             got ?
+missed   s21        above_nav          label issue            got open
+missed   s25        above_nav          label issue            got open
+invented s27        above_nav          label ?                got issue
+quiet    s32        above_nav          label open             got ?
+missed   s21        remainder          label cash             got not_stated
+missed   s25        remainder          label carry            got not_stated
+missed   s27        remainder          label cash             got not_stated
+quiet    s23        effective_date     label unclear          got not_stated
+wrong    s09        discount_pct       label 0                got 3
+missed   s19        discount_pct       label 0-5              got not_stated
+wrong    s21        discount_pct       label 0-5              got 5
+missed   s25        discount_pct       label 0-5              got not_stated
+wrong    s21        window_days        label 0..25            got ?..25
+missed   s01        agent_discretion   label yes              got not_stated
+missed   s11        agent_discretion   label yes              got not_stated
+missed   s32        agent_discretion   label yes              got not_stated
+missed   s11        enrollment         label opt_in           got not_stated
+missed   s13        enrollment         label opt_in           got not_stated
+missed   s14        enrollment         label automatic        got not_stated
+missed   s18        enrollment         label opt_in           got not_stated
+missed   s21        enrollment         label automatic        got not_stated
+missed   s24        enrollment         label opt_in           got not_stated
+missed   s27        enrollment         label automatic        got not_stated
+missed   s32        enrollment         label automatic        got not_stated
+missed   s16        notice_days        label 30               got not_stated
+missed   s21        notice_days        label 45               got not_stated
+missed   s23        notice_days        label 30               got not_stated
+missed   s27        notice_days        label 60               got not_stated
+invented s29        notice_days        label unclear          got 60

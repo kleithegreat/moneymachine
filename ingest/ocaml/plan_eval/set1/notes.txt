@@ -1,0 +1,82 @@
+# Notes on the synthetic plan documents
+
+All issuers, agents and people are invented. In .txt files wrapped lines count as single spaces. Table rows are quoted with one space between cells.
+
+## What makes each document hard
+
+- d001: standard switching wording with "plus estimated brokerage fees" on the price side; "whichever comes first" on the window; remainder goes to new shares.
+- d002: rule in a table; line at 98%; discretion denied; prospectus and adoption dates mislead.
+- d003: question and answer; premium/discount only, so equality is not covered; optional cash always bought in the market.
+- d004: inverted rule (new or treasury shares below NAV, market at or above); page number and running head inside the key sentence; adviser discretion.
+- d005: comparison written NAV first; adoption date, a buyback program.
+- d006: "premium of 2% or more ... Otherwise" gives a 102% line; optional cash sourced differently.
+- d007: at and above NAV left to the Board, not announced; terms tied to the record date.
+- d008: clear rule plus a right to depart from one side only; the offering's own new shares.
+- d009: long 10-K; "primarily newly issued" with a reserved right; buybacks; director discretion.
+- d010: BDC that chooses for each dividend; past issues of shares; NAV is mentioned but tests nothing.
+- d011: three sources at the issuer's option, use stated as of the prospectus date.
+- d012: three sources at the issuer's option, only past use stated; price table names both sources.
+- d013: past market use, then issuer shares "and that remains the case today"; discount written as 97%.
+- d014: text table; dividends from the market, optional cash from the company.
+- d015: "not reinvested through purchases in the open market"; optional cash is the reverse, with its own discretion, window and credit.
+- d016: open market appears only in fees, sales of plan shares and a buyback; discretion is about sales.
+- d017: open market appears only in sales of plan shares and a buyback; participation counts holders.
+- d018: a price test against a fixed $14.00, not NAV.
+- d019: "depending on market conditions", with no chooser and no test named.
+- d020: long report; shareholder page says all new shares, note 3 says all market.
+- d021: highlights and answers 9 and 10 contradict each other on source and on discount.
+- d022: past new shares and past discount; "now generally purchased"; regulators' discretion.
+- d023: press release that only mentions a plan and a buyback.
+- d024: 10-Q equity note that counts shares issued under a plan.
+- d025: "Rather than have the Administrator go into the market"; a hidden block contradicts the text.
+- d026: long report; "will not issue ... unless"; page break inside the sentence; two other tests against NAV or discount; earlier terms; adviser discretion.
+- d027: numbered terms; adoption date; two different 30-day notices.
+- d028: amendment to market "whether ... above, equal to or below"; Board date differs from the start.
+- d029: silent on source, keeps other terms; open market only for sales of plan shares; date in words.
+- d030: undated later description that disagrees with the governing version.
+- d031: full plan on new shares; 98% price; director discretion about dividends.
+- d032: change to market, discount withdrawn; dates of one dividend mislead.
+- d033: same effective date as d032, opposite source, accepted later; keeps no other terms; buyback explains the treasury shares.
+- d034: restated plan that recites the 2016 effective date.
+- d035: market whatever the premium; new shares only for the remainder.
+- d036: accepted ten months after its effective date.
+- d037: amendment about optional cash only, bought in the market with agent discretion; dividend source not stated.
+- d038: option, with the election in effect on the prospectus date; accepted after its effective date.
+- d039: new election tied to record dates; right to elect again.
+- d040: silent on source, no clause keeping other terms; open market only for sales.
+- d041: "discount of more than 5%" gives a 95% line with equality on the issue side.
+- d042: suspension by declaration date; "after March 31"; one declared dividend is excepted.
+- d043: prospectus date and effective date three days apart; "Neither ... can tell the administrator when to buy".
+- d044: long 10-K; undated description that agrees; buyback and equity plan name other sources.
+- d045: numeric date; "Under no circumstances ... open market"; accepted after the effective date.
+- d046: termination by payment date; open market only for fractional shares.
+- d047: "not less than net asset value"; tied to record dates.
+- d048: effective on an uncertain closing; the meeting date misleads.
+
+## Where the guide left me unsure
+
+- d001 `switch_line_pct`: the test is price plus fees against NAV, so the true line is slightly under 100% by an amount the text doesn't give. Labeled as the default, 100.
+- d003 `at_nav`: `open` because the text doesn't say; the quote is `?` because silence can't be quoted.
+- d009 `source`: `issue_for_now` because "At present we use primarily". Someone could read "primarily" next to a named alternative as `abstain_choice`.
+- d010, d012: both name a choice and no present use. d010 says that the choice is made for each dividend, which I still read as `abstain_choice`.
+- d018 `source`: a fixed-dollar test decides, so the source is known once the price is. No value fits, so `abstain_unclear`. `switch` would be wrong because NAV isn't the test.
+- d019 `source`: `abstain_unclear`, because nobody is said to choose. `abstain_choice` is the alternative.
+- d020, d021 `source` quote: one quote can't show a conflict. I quote the first of the two statements. The same goes for `discount_pct` in d021.
+- d021 `agent_discretion`: `yes`, although it only matters if the market half of the conflict is the true one.
+- d022 `discount_pct`: `0` from "The discount ended". `not_stated` is the alternative.
+- d024 `doc_class`: `other`, although "issued ... under its dividend reinvestment plan" bears on the source. The guide says that a mention is `other`.
+- d026 `window_days`: `1b..30`. The guide shows `b` on either end but gives no example of a positive first day.
+- d029, d037, d040, d042, d046 `source`: always recorded, so `abstain_silent`, also for the two terminations.
+- d033 `source`: treasury shares count as `issue`.
+- d042: labeled `termination` with 2020-04-01 and `declared`. The guide gives no rule for a later resumption; none occurs here.
+
+## Conventions in expected.tsv that the guide doesn't settle
+
+- `governing_doc` is the version picked by rule 2, even when a later rule turns the answer into `abstain` (e04, e16 to e19, e27, e28, e30). It is `?` when no single version is picked (e07, e08, e09, e22, e24). For a silent amendment it is the amendment, not the document that supplies the source (e03, e13).
+- Rule 3 in hindsight: I count an undated document accepted at any later time, so d030 and d048 turn the hindsight answers of e01, e02, e03 and e26 into `abstain`, although those dividends came years earlier. A reading that limits rule 3 to documents accepted by the dividend would give issue, market, market and market.
+- Rule 3 with an inherited source: for e04 I compare d030 with market, the source that d029 keeps from d028, not with d029's own `abstain_silent`.
+- Rule 3 with a `switch` version: d048 says market and d047 is a switch whose side was also market on e27. I treat the two sources as different, so `abstain`.
+- Rule 6 "paid up to the day the document was accepted": I include that day (e14, e15) and use the UTC date. Both were accepted before the decision.
+- Rule 2 with mixed `applies_to`: each document is tested on its own date, and documents without one on both record and payment date.
+- e22: no version on the record date and d043 on the payment date count as different versions, so `abstain`.
+- Rule 4 gives a plain answer only before the second document is accepted (e06); no two documents here share a date and agree.

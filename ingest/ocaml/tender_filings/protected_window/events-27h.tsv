@@ -1,0 +1,8 @@
+event_id	hypothesis	issuer_key	family_key	sector	batch_key	known_at	entry_date	event_date	hold_sessions	size_over_volume_low	size_over_volume_high	ceiling_bp_low	ceiling_bp_high	fill_low	fill_high	cost_bp_low	cost_bp_high	executable	synthetic
+#excluded	24C	entry_protected	1
+#excluded	24C	expiry_protected	3
+#excluded	24C	settlement_protected	2
+0000770000-16-910012:0007000010	24C	0007000010	?	?	?	2016-01-15T15:15:00Z	2016-01-18	?	?	?	?	?	?	0	1	96	136	yes	yes
+0000770000-26-910009:0007000008	24C	0007000008	?	?	?	2026-09-14T14:15:00Z	2026-09-15	2026-10-15	28	?	?	?	?	0	1	96	136	yes	yes
+0000770000-26-910001:0007000001	24C	0007000001	?	?	?	2026-09-21T14:15:00Z	2026-09-22	2026-10-23	29	?	?	?	?	0	1	96	136	yes	yes
+0000770000-26-910011:0007000009	24C	0007000009	?	?	?	2026-10-05T14:15:00Z	2026-10-06	?	?	?	?	?	?	0	1	96	136	yes	yes

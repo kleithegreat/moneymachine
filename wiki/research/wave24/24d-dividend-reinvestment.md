@@ -43,6 +43,8 @@ Run 3 projects 1,050 payer events, 528 effective. Payment dates cluster at month
 
 ## Cheapest falsifier · NOT RUN
 
+Machinery and protocol: [plan reader](../../systems/dividend-plans.md) · [100-document audit](../dividend-plan-audit.md).
+
 Take 100 payers from EDGAR, stratified by yield, with half of them listed funds and BDCs. Read each plan and record purchase source, switching rule, window and any disclosed count of shares bought. **Kill the general version** if fewer than half of the documents identify the source. **Kill the switching version** if fewer than a third of the sampled funds and BDCs disclose market purchases worth at least 32% of a day's volume, using an assumed turnover band of 0.3–1.0% where volume is not approved. That size, `(74 ÷ 130)²`, is what 100 effective observations require with all impact captured. For ordinary payers the matching floor is 4%.
 
 ## What is known
