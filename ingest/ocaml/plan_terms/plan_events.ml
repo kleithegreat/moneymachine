@@ -1,0 +1,428 @@
+module T = Plan_text
+module L = Plan_ledger
+
+type entry =
+  { doc_id : string
+  ; issuer : string
+  ; form : string
+  ; accepted : int
+  ; sha256 : string option
+  ; file : string
+  }
+
+let refuse = Plan_tsv.refuse
+let manifest_header = [ "doc_id"; "issuer_key"; "form"; "accepted_at"; "sha256"; "file" ]
+
+let fields_header =
+  [ "doc_id"
+  ; "sha256"
+  ; "field"
+  ; "value"
+  ; "why"
+  ; "start"
+  ; "stop"
+  ; "clause_sha256"
+  ; "quote"
+  ]
+;;
+
+let dividends_header =
+  [ "event_id"
+  ; "issuer_key"
+  ; "declared"
+  ; "record"
+  ; "payment"
+  ; "known_at"
+  ; "decision_at"
+  ; "nav_side"
+  ; "nav_known_at"
+  ]
+;;
+
+let economics_header =
+  [ "event_id"
+  ; "family_key"
+  ; "sector"
+  ; "yield_low"
+  ; "yield_high"
+  ; "cost_bp_low"
+  ; "cost_bp_high"
+  ; "executable"
+  ]
+;;
+
+let label_header = [ "doc_id"; "field"; "value"; "quote" ]
+
+let answers_header =
+  [ "event_id"
+  ; "answer"
+  ; "reason"
+  ; "governing_doc"
+  ; "source_doc"
+  ; "hindsight_answer"
+  ; "hindsight_doc"
+  ; "bracketed"
+  ]
+;;
+
+let sha s = Digestif.SHA256.(to_hex (digest_string s))
+
+let manifest text =
+  let rows = Plan_tsv.parse ~what:"manifest" ~header:manifest_header ~key:[ 0 ] text in
+  List.mapi
+    (fun i c ->
+       let what = Printf.sprintf "manifest line %d" (i + 2) in
+       let file = c.(5) in
+       if
+         (not (Filename.is_relative file))
+         || List.mem ".." (String.split_on_char '/' file)
+       then refuse "%s: the file must be a path inside the directory" what;
+       { doc_id = c.(0)
+       ; issuer = c.(1)
+       ; form = c.(2)
+       ; accepted = Plan_tsv.instant ~what c.(3)
+       ; sha256 = (if c.(4) = "?" then None else Some c.(4))
+       ; file
+       })
+    rows
+;;
+
+let protected_path p =
+  let parts = String.split_on_char '/' p in
+  let rec go = function
+    | "data" :: "holdout" :: _ -> true
+    | "embargo" :: _ -> true
+    | _ :: r -> go r
+    | [] -> false
+  in
+  go parts
+;;
+
+let safe_dir d =
+  let real =
+    match Unix.realpath d with
+    | r -> r
+    | exception Unix.Unix_error _ -> refuse "no such directory: %s" d
+  in
+  if protected_path real then refuse "the directory is in a protected tree";
+  real
+;;
+
+let load ~dir e =
+  let path = Filename.concat dir e.file in
+  let real =
+    match Unix.realpath path with
+    | r -> r
+    | exception Unix.Unix_error _ -> refuse "%s: file missing" e.doc_id
+  in
+  if protected_path real then refuse "%s: the file is in a protected tree" e.doc_id;
+  if (Unix.stat real).st_size > T.max_bytes
+  then refuse "%s: over %d bytes" e.doc_id T.max_bytes;
+  let raw = In_channel.with_open_bin real In_channel.input_all in
+  let h = sha raw in
+  (match e.sha256 with
+   | Some x when x <> h -> refuse "%s: the file does not match its SHA-256" e.doc_id
+   | _ -> ());
+  raw, h
+;;
+
+let extract ~dir entries =
+  let dir = safe_dir dir in
+  let b = Buffer.create 65536 in
+  Buffer.add_string b (Plan_tsv.row fields_header);
+  List.iter
+    (fun e ->
+       let raw, h = load ~dir e in
+       let t = T.of_string raw in
+       List.iter
+         (fun (f : Plan_extract.field) ->
+            let base = [ e.doc_id; h; f.name; f.value; f.why ] in
+            match f.evidence with
+            | [] -> Buffer.add_string b (Plan_tsv.row (base @ [ "?"; "?"; "?"; "?" ]))
+            | l ->
+              List.iter
+                (fun at ->
+                   let r = T.raw_span t at in
+                   let clause = String.sub raw r.start (r.stop - r.start) in
+                   Buffer.add_string
+                     b
+                     (Plan_tsv.row
+                        (base
+                         @ [ string_of_int r.start
+                           ; string_of_int r.stop
+                           ; sha clause
+                           ; T.squeeze (T.sub t at)
+                           ])))
+                l)
+         (Plan_extract.run t))
+    entries;
+  Buffer.contents b
+;;
+
+let field_rows text =
+  Plan_tsv.parse ~what:"fields" ~header:fields_header ~key:[ 0; 2; 5; 6 ] text
+;;
+
+let verify ~dir entries text =
+  let dir = safe_dir dir in
+  let rows = field_rows text in
+  let n = ref 0 in
+  List.iter
+    (fun e ->
+       let raw, h = load ~dir e in
+       let html = T.((of_string raw).html) in
+       List.iter
+         (fun c ->
+            if c.(0) = e.doc_id
+            then (
+              if c.(1) <> h then refuse "%s: the file changed after extraction" e.doc_id;
+              if c.(5) <> "?"
+              then (
+                let a = int_of_string c.(5)
+                and z = int_of_string c.(6) in
+                if a < 0 || z > String.length raw || a >= z
+                then refuse "%s %s: clause out of range" e.doc_id c.(2);
+                let clause = String.sub raw a (z - a) in
+                if sha clause <> c.(7) || T.fold ~html clause <> c.(8)
+                then refuse "%s %s: the clause is not in the file" e.doc_id c.(2);
+                incr n)))
+         rows)
+    entries;
+  !n
+;;
+
+let values text =
+  let h = Hashtbl.create 256 in
+  List.iter
+    (fun c ->
+       match Hashtbl.find_opt h (c.(0), c.(2)) with
+       | Some v when v <> c.(3) -> refuse "fields: two values for %s %s" c.(0) c.(2)
+       | _ -> Hashtbl.replace h (c.(0), c.(2)) c.(3))
+    (field_rows text);
+  h
+;;
+
+let labels text =
+  let h = Hashtbl.create 256 in
+  List.iteri
+    (fun i c ->
+       if not (List.mem c.(1) Plan_extract.names)
+       then refuse "labels line %d: no such field" (i + 2);
+       Hashtbl.replace h (c.(0), c.(1)) c.(2))
+    (Plan_tsv.parse ~what:"labels" ~header:label_header ~key:[ 0; 1 ] text);
+  h
+;;
+
+let docs entries text =
+  let h = values text in
+  List.map
+    (fun e ->
+       { L.doc_id = e.doc_id
+       ; issuer = e.issuer
+       ; accepted = e.accepted
+       ; fields =
+           List.filter_map
+             (fun n -> Option.map (fun v -> n, v) (Hashtbl.find_opt h (e.doc_id, n)))
+             Plan_extract.names
+       })
+    entries
+;;
+
+let dividends text =
+  List.mapi
+    (fun i c ->
+       let what = Printf.sprintf "dividends line %d" (i + 2) in
+       let nav =
+         match c.(7), c.(8) with
+         | "?", "?" -> None
+         | s, at ->
+           let side =
+             match s with
+             | "below" -> L.Below
+             | "at" -> L.At
+             | "above" -> L.Above
+             | _ -> refuse "%s: nav_side is below, at, above or ?" what
+           in
+           Some (side, Plan_tsv.instant ~what at)
+       in
+       let v =
+         { L.event_id = c.(0)
+         ; issuer = c.(1)
+         ; declared = (if c.(2) = "?" then None else Some (Plan_tsv.date ~what c.(2)))
+         ; record = Plan_tsv.date ~what c.(3)
+         ; payment = Plan_tsv.date ~what c.(4)
+         ; known_at = Plan_tsv.instant ~what c.(5)
+         ; decision = Plan_tsv.instant ~what c.(6)
+         ; nav
+         }
+       in
+       if v.record > v.payment then refuse "%s: paid before its record date" what;
+       v)
+    (Plan_tsv.parse ~what:"dividends" ~header:dividends_header ~key:[ 0 ] text)
+;;
+
+let id = function
+  | None -> "?"
+  | Some (d : L.doc) -> d.doc_id
+;;
+
+let answers docs events =
+  let b = Buffer.create 4096 in
+  Buffer.add_string b (Plan_tsv.row answers_header);
+  List.iter
+    (fun (v : L.dividend) ->
+       let r = L.at_decision docs v
+       and h = L.in_hindsight docs v in
+       Buffer.add_string
+         b
+         (Plan_tsv.row
+            [ v.event_id
+            ; L.answer_name r.answer
+            ; (match r.answer with
+               | L.Abstain why -> why
+               | _ -> "?")
+            ; id r.governing
+            ; id r.from_
+            ; L.answer_name h.answer
+            ; id h.governing
+            ; Option.value (L.bracketed docs v) ~default:"?"
+            ]))
+    events;
+  Buffer.contents b
+;;
+
+type band =
+  { low : float
+  ; high : float
+  }
+
+let event_header =
+  [ "event_id"
+  ; "hypothesis"
+  ; "issuer_key"
+  ; "family_key"
+  ; "sector"
+  ; "batch_key"
+  ; "known_at"
+  ; "entry_date"
+  ; "event_date"
+  ; "hold_sessions"
+  ; "size_over_volume_low"
+  ; "size_over_volume_high"
+  ; "ceiling_bp_low"
+  ; "ceiling_bp_high"
+  ; "fill_low"
+  ; "fill_high"
+  ; "cost_bp_low"
+  ; "cost_bp_high"
+  ; "executable"
+  ; "synthetic"
+  ]
+;;
+
+(* Buying days a window can hold. Calendar days count five sevenths. *)
+let window_sessions w =
+  let side s =
+    let n = String.length s in
+    let business = n > 1 && s.[n - 1] = 'b' in
+    Option.map
+      (fun d ->
+         if business then float_of_int (abs d) else float_of_int (abs d) *. 5. /. 7.)
+      (int_of_string_opt (if business then String.sub s 0 (n - 1) else s))
+  in
+  match Re.split_delim (Re.compile (Re.str "..")) w with
+  | [ a; b ] ->
+    (match side a, side b with
+     | Some x, Some y ->
+       let before = String.length a > 0 && a.[0] = '-' in
+       (* A window from day 0 or earlier holds the payment date too. *)
+       let days = if before then x +. y +. 1. else y -. x +. 1. in
+       if days >= 1. then Some (int_of_float (Float.ceil (days -. 1e-9))) else None
+     | _ -> None)
+  | _ -> None
+;;
+
+let number what s =
+  if s = "?"
+  then None
+  else (
+    match float_of_string_opt s with
+    | Some x when Float.is_finite x && x >= 0. -> Some x
+    | _ -> refuse "%s: not a number of 0 or more" what)
+;;
+
+let events ~docs ~economics ~participation ~turnover ~synthetic events =
+  let table = Hashtbl.create 64 in
+  List.iter
+    (fun c -> Hashtbl.replace table c.(0) c)
+    (Plan_tsv.parse ~what:"economics" ~header:economics_header ~key:[ 0 ] economics);
+  let b = Buffer.create 4096 in
+  Buffer.add_string b (Plan_tsv.row event_header);
+  List.iter
+    (fun (v : L.dividend) ->
+       let r = L.at_decision docs v in
+       match r.answer, r.governing, r.from_ with
+       | L.Market, Some g, Some src ->
+         let c =
+           match Hashtbl.find_opt table v.event_id with
+           | Some c -> c
+           | None -> refuse "economics: no row for an event"
+         in
+         let num i = number "economics" c.(i) in
+         let stated =
+           (* Only a share of the shares outstanding measures buying. A share of holders does not. *)
+           match String.split_on_char ' ' (L.get g "participation_pct") with
+           | [ p; "shares" ] ->
+             Option.map
+               (fun p -> { low = p /. 100.; high = p /. 100. })
+               (float_of_string_opt p)
+           | _ -> None
+         in
+         let part = Option.value stated ~default:participation in
+         let window =
+           match L.get g "window_days" with
+           | "not_stated" -> L.get src "window_days"
+           | w -> w
+         in
+         let show = function
+           | None -> "?"
+           | Some x -> Printf.sprintf "%.6g" x
+         in
+         (* High: all of it on one day. Low: spread evenly over the stated window, and unknown
+            without one. *)
+         let high = Option.map (fun y -> y *. part.high /. turnover.low) (num 4) in
+         let low =
+           match num 3, window_sessions window with
+           | Some y, Some days ->
+             Some (y *. part.low /. turnover.high /. float_of_int days)
+           | _ -> None
+         in
+         let day = Plan_date.to_string v.payment in
+         Buffer.add_string
+           b
+           (Plan_tsv.row
+              [ v.event_id
+              ; "24D"
+              ; v.issuer
+              ; c.(1)
+              ; c.(2)
+              ; (if c.(1) = "?" then "?" else c.(1) ^ "@" ^ day)
+              ; Plan_date.to_string (Plan_date.day_of_instant v.known_at)
+              ; day
+              ; day
+              ; "1"
+              ; show low
+              ; show high
+              ; "?"
+              ; "?"
+              ; "1"
+              ; "1"
+              ; show (num 5)
+              ; show (num 6)
+              ; c.(7)
+              ; (if synthetic then "yes" else "no")
+              ])
+       | _ -> ())
+    events;
+  Buffer.contents b
+;;
