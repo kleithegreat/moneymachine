@@ -1,0 +1,27 @@
+; Event independence, cost and power per hypothesis (27H); see
+; wiki/systems/feasibility.md.
+
+(library
+ (name feasibility)
+ (wrapped false)
+ (modules
+  fz_event
+  fz_depend
+  fz_profile
+  fz_screen
+  fz_evidence
+  fz_report
+  fz_fixture
+  fz_calibrate)
+ (libraries yojson))
+
+(executable
+ (name feasibility_main)
+ (public_name feasibility)
+ (modules feasibility_main)
+ (libraries feasibility yojson))
+
+(test
+ (name feasibility_test)
+ (modules feasibility_check feasibility_test)
+ (libraries feasibility yojson))

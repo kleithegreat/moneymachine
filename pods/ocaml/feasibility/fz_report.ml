@@ -1,0 +1,393 @@
+type verdict =
+  | Impossible_if_favorable of string
+  | Insufficient_evidence of string list
+  | Empirically_rejected of Fz_evidence.rejection
+
+type section =
+  { profile : Fz_profile.t
+  ; events : Fz_event.t list
+  ; synthetic : bool
+  ; verdict : verdict
+  ; favourable : Fz_screen.outcome
+  ; planning : Fz_screen.outcome
+  ; adverse : Fz_screen.outcome
+  ; needed : float option
+  ; not_admitted : (Fz_evidence.t * string) list
+  }
+
+let verdict_name = function
+  | Impossible_if_favorable _ -> "impossible under favorable assumptions"
+  | Insufficient_evidence _ -> "insufficient evidence"
+  | Empirically_rejected _ -> "empirically rejected"
+;;
+
+let sprintf = Printf.sprintf
+let power_wanted = 0.9
+
+let judge (profile : Fz_profile.t) events evidence =
+  let run case = Fz_screen.run profile case events in
+  let favourable = run Fz_screen.best
+  and planning = run Fz_screen.likely_best
+  and adverse = run Fz_screen.worst in
+  let needed = Fz_screen.least_needed profile events in
+  let synthetic = List.exists (fun (e : Fz_event.t) -> e.synthetic) events in
+  let rejection, not_admitted =
+    List.fold_left
+      (fun (found, refused) (e : Fz_evidence.t) ->
+         if e.hypothesis <> profile.hypothesis
+         then found, refused
+         else (
+           match Fz_evidence.admit ~events e, found with
+           | Ok r, None -> Some r, refused
+           | Ok _, Some _ -> found, refused
+           | Error why, _ -> found, (e, why) :: refused))
+      (None, [])
+      evidence
+  in
+  let impossible =
+    if favourable.offered = 0
+    then None
+    else (
+      match needed, profile.max_events with
+      | None, _ ->
+        Some
+          (sprintf
+             "no event in this file can pay its own cost: the best one nets %.0f bp"
+             (Float.max
+                (Fz_screen.run profile { Fz_screen.best with sigma = Bad } events).top
+                favourable.top))
+      | Some n, Some most when n > most ->
+        Some
+          (sprintf
+             "if every event paid like the best one, a study would need %.0f independent \
+              events, and at most %.0f can exist"
+             n
+             most)
+      | Some _, _ -> None)
+  in
+  let reasons () =
+    let open Fz_screen in
+    let some ok text = if ok then [ text ] else [] in
+    let unknown_time =
+      List.length (List.filter (fun e -> Fz_event.known_in_time e = Unknown) events)
+    and unknown_route =
+      List.length
+        (List.filter (fun (e : Fz_event.t) -> e.executable = Fz_event.Unknown) events)
+    in
+    [ "no outcome has been measured" ]
+    @ some synthetic "the events are synthetic, so nothing here is about a market"
+    @ some (favourable.offered = 0) "no event was both public in time and tradable"
+    @ some
+        (favourable.unbounded > 0)
+        (sprintf
+           "%d events have no upper limit on what they could pay"
+           favourable.unbounded)
+    @ some (unknown_time > 0) (sprintf "%d events have no publication time" unknown_time)
+    @ some (unknown_route > 0) (sprintf "%d events may not be tradable" unknown_route)
+    @ some
+        (planning.used > 0 && planning.power < power_wanted)
+        (sprintf
+           "with every other assumption favourable, dependence alone leaves power at \
+            %.0f%%"
+           (100. *. planning.power))
+    @ some
+        (planning.power >= power_wanted && adverse.power < power_wanted)
+        (sprintf
+           "the answer depends on the assumptions: power runs from %.0f%% to %.0f%%"
+           (100. *. adverse.power)
+           (100. *. planning.power))
+    @ some
+        (planning.used > 0 && planning.n_eff < 30.)
+        (sprintf
+           "only %.0f effective observations, too few for the normal approximation used \
+            here"
+           planning.n_eff)
+  in
+  let verdict =
+    match rejection, impossible with
+    | Some r, _ -> Empirically_rejected r
+    | None, Some why -> Impossible_if_favorable why
+    | None, None -> Insufficient_evidence (reasons ())
+  in
+  { profile
+  ; events
+  ; synthetic
+  ; verdict
+  ; favourable
+  ; planning
+  ; adverse
+  ; needed
+  ; not_admitted = List.rev not_admitted
+  }
+;;
+
+let sections profile events evidence =
+  List.filter_map
+    (fun h ->
+       match List.filter (fun (e : Fz_event.t) -> e.hypothesis = h) events with
+       | [] ->
+         if List.exists (fun (e : Fz_evidence.t) -> e.hypothesis = h) evidence
+         then Some (judge (profile h) [] evidence)
+         else None
+       | mine -> Some (judge (profile h) mine evidence))
+    Fz_event.all
+;;
+
+let count p l = List.length (List.filter p l)
+
+let bp x =
+  if Float.is_finite x then sprintf "%.0f" x else if x > 0. then "no limit" else "none"
+;;
+
+let access (s : section) =
+  let tri f v = count (fun e -> f e = v) s.events in
+  let line name f =
+    sprintf
+      "  %-28s yes %d, no %d, unknown %d"
+      name
+      (tri f Fz_event.Yes)
+      (tri f Fz_event.No)
+      (tri f Fz_event.Unknown)
+  in
+  let mean pick default =
+    let v =
+      List.map (fun (e : Fz_event.t) -> Option.value (pick e.fill) ~default) s.events
+    in
+    if v = [] then 0. else List.fold_left ( +. ) 0. v /. float_of_int (List.length v)
+  in
+  [ line "public before entry" Fz_event.known_in_time
+  ; line "tradable by a US account" (fun e -> e.executable)
+  ; sprintf
+      "  %-28s %.0f%% to %.0f%% of the position on average"
+      "filled or accepted"
+      (100. *. mean (fun r -> r.low) 0.)
+      (100. *. mean (fun r -> r.high) 1.)
+  ]
+;;
+
+let floors (s : section) =
+  let costs pick =
+    List.sort
+      Float.compare
+      (List.filter_map (fun (e : Fz_event.t) -> pick e.cost) s.events)
+  in
+  let median = function
+    | [] -> "unknown"
+    | l -> bp (List.nth l (List.length l / 2)) ^ " bp"
+  in
+  [ sprintf
+      "  median cost, low and high    %s, %s (unknown on %d events)"
+      (median (costs (fun r -> r.low)))
+      (median (costs (fun r -> r.high)))
+      (count (fun (e : Fz_event.t) -> e.cost.high = None) s.events)
+  ; sprintf "  best single event, net       %s bp" (bp s.favourable.top)
+  ; (match s.needed with
+     | None -> "  events needed at that payoff  no number is enough"
+     | Some n -> sprintf "  events needed at that payoff  %.0f independent" n)
+  ]
+;;
+
+let case name (o : Fz_screen.outcome) =
+  sprintf
+    "  %-34s %6d %7.0f %9s %9s %7.0f%%"
+    name
+    o.used
+    o.n_eff
+    (bp o.mean)
+    (if o.used = 0 then "-" else bp o.mde)
+    (100. *. o.power)
+;;
+
+let span name unit_ (x : Fz_profile.span) =
+  if x.least = x.most
+  then sprintf "  %-10s %g%s. %s" name x.most unit_ x.why
+  else sprintf "  %-10s %g to %g%s. %s" name x.least x.most unit_ x.why
+;;
+
+let render_one (s : section) =
+  let p = s.profile in
+  let n = List.length s.events in
+  let concentration =
+    List.map
+      (fun key ->
+         let c = Fz_depend.concentration key s.events in
+         sprintf
+           "  %-14s %6d %8d %8.0f%% %7.0f%% %10.1f"
+           (Fz_depend.key_name key)
+           c.groups
+           c.unknown
+           (100. *. c.largest)
+           (100. *. c.top5)
+           c.effective)
+      Fz_depend.keys
+  in
+  let pieces, biggest = Fz_depend.components s.events in
+  let issuers = (Fz_depend.concentration Issuer s.events).groups in
+  let verdict =
+    match s.verdict with
+    | Impossible_if_favorable why -> [ "  " ^ why ]
+    | Insufficient_evidence why -> List.map (fun w -> "  - " ^ w) why
+    | Empirically_rejected r ->
+      let r = (r :> Fz_evidence.t) in
+      [ sprintf
+          "  %s: measured %g against a gate of %g frozen in %s"
+          r.claim
+          r.value
+          r.gate
+          r.registration
+      ]
+  in
+  String.concat
+    "\n"
+    ([ sprintf
+         "== %s: %s (%s events)"
+         (Fz_event.name p.hypothesis)
+         p.title
+         (if n = 0 then "no" else if s.synthetic then "synthetic" else "real")
+     ; sprintf "Verdict: %s" (verdict_name s.verdict)
+     ]
+     @ verdict
+     @ List.map
+         (fun ((e : Fz_evidence.t), why) ->
+            sprintf "  evidence not admitted (%s): %s" e.claim why)
+         s.not_admitted
+     @
+     if n = 0
+     then []
+     else
+       [ sprintf "Who pays: %s" p.payer
+       ; sprintf "Baseline to beat: %s" p.baseline
+       ; sprintf "Its own provisional gate: %s. Here: %s" p.gate (p.gate_check s.events)
+       ; ""
+       ; "Assumptions of this hypothesis only"
+       ; span "volatility" " bp a day" p.sigma
+       ; span "capture" "" p.capture
+       ; span "impact Y" "" p.impact
+       ; (match p.max_events with
+          | None -> "  most events that can exist: not stated"
+          | Some m -> sprintf "  most events that can exist: %.0f" m)
+       ; ""
+       ; sprintf "Independence of %d events" n
+       ; "  shared key     groups  unknown  largest    top 5  worth at most*"
+       ]
+       @ concentration
+       @ [ "  * if events that share the key were a single observation"
+         ; sprintf
+             "  chained by issuer or shock: separate pieces %d, the largest holds %.0f%%"
+             pieces
+             (100. *. biggest)
+         ; sprintf
+             "  %d issuers cap effective observations at %.0f with Run 3's unverified \
+              0.18"
+             issuers
+             (float_of_int issuers /. 0.18)
+         ; ""
+         ; "Can it be traded"
+         ]
+       @ access s
+       @ [ ""; "Cost floor and payoff ceiling" ]
+       @ floors s
+       @ [ ""
+         ; "Power to confirm (3.41 standard errors)"
+         ; "  case                                 used   n_eff  net mean  smallest    \
+            power"
+         ; case "everything favourable, independent" s.favourable
+         ; case "favourable, planning dependence" s.planning
+         ; case "everything adverse" s.adverse
+         ; "  payoffs are ceilings: high power says a study could be run, not that it \
+            would find anything"
+         ]
+       @
+       if s.planning.power <= 0.
+       then []
+       else
+         [ ""; "Power when one assumption alone turns bad" ]
+         @ List.map
+             (fun (name, (o : Fz_screen.outcome)) ->
+                sprintf "  %-40s %4.0f%%" name (100. *. o.power))
+             (Fz_screen.one_at_a_time p s.events))
+;;
+
+let render sections =
+  String.concat
+    "\n\n"
+    ([ "Feasibility and power, one section per hypothesis. Sections are not comparable: \
+        each has its own assumptions and gate, all provisional. Nothing here is a \
+        return."
+     ]
+     @ List.map render_one sections)
+  ^ "\n"
+;;
+
+let to_json sections =
+  let num x = if Float.is_finite x then `Float x else `Null in
+  let outcome (o : Fz_screen.outcome) =
+    `Assoc
+      [ "offered", `Int o.offered
+      ; "unbounded", `Int o.unbounded
+      ; "used", `Int o.used
+      ; "n_eff", num o.n_eff
+      ; "net_mean_bp", num o.mean
+      ; "smallest_detectable_bp", num o.mde
+      ; "power", num o.power
+      ; "sigma_bp_day", num o.sigma_used
+      ]
+  in
+  let span (x : Fz_profile.span) =
+    `Assoc [ "low", num x.least; "high", num x.most; "source", `String x.why ]
+  in
+  `Assoc
+    [ "schema", `String "feasibility-v1"
+    ; ( "sections"
+      , `List
+          (List.map
+             (fun s ->
+                let p = s.profile in
+                `Assoc
+                  [ "hypothesis", `String (Fz_event.name p.hypothesis)
+                  ; "verdict", `String (verdict_name s.verdict)
+                  ; ( "reasons"
+                    , `List
+                        (List.map
+                           (fun r -> `String r)
+                           (match s.verdict with
+                            | Impossible_if_favorable why -> [ why ]
+                            | Insufficient_evidence why -> why
+                            | Empirically_rejected r -> [ (r :> Fz_evidence.t).claim ])) )
+                  ; "synthetic", `Bool s.synthetic
+                  ; "events", `Int (List.length s.events)
+                  ; ( "assumptions"
+                    , `Assoc
+                        [ "sigma_bp_day", span p.sigma
+                        ; "capture", span p.capture
+                        ; "impact_y", span p.impact
+                        ; ( "max_events"
+                          , match p.max_events with
+                            | None -> `Null
+                            | Some m -> num m )
+                        ] )
+                  ; ( "independence"
+                    , `Assoc
+                        (List.map
+                           (fun key ->
+                              let c = Fz_depend.concentration key s.events in
+                              ( Fz_depend.key_name key
+                              , `Assoc
+                                  [ "groups", `Int c.groups
+                                  ; "unknown", `Int c.unknown
+                                  ; "largest_share", num c.largest
+                                  ; "top5_share", num c.top5
+                                  ; "effective", num c.effective
+                                  ] ))
+                           Fz_depend.keys) )
+                  ; ( "events_needed"
+                    , match s.needed with
+                      | None -> `Null
+                      | Some n -> num n )
+                  ; "favourable", outcome s.favourable
+                  ; "planning", outcome s.planning
+                  ; "adverse", outcome s.adverse
+                  ])
+             sections) )
+    ]
+;;

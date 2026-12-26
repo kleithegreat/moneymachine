@@ -1,0 +1,630 @@
+(* Independent arithmetic, planted cases and refusals for 27H. *)
+
+open Feasibility_check
+
+let near ?(tol = 1e-9) a b = Float.abs (a -. b) <= tol *. Float.max 1. (Float.abs b)
+let day s = Option.get (Fz_event.day_of_string s)
+let point x : Fz_event.range = { low = Some x; high = Some x }
+
+let refused f =
+  match f () with
+  | _ -> false
+  | exception Fz_event.Refused _ -> true
+;;
+
+let file rows = String.concat "\n" (Fz_event.header :: rows) ^ "\n"
+let parse rows = Fz_event.parse ~file:"t" (file rows)
+let sample = List.hd (Fz_fixture.get "24H-ten-dates")
+
+(* Replaces one named column of a written row. *)
+let with_cell column value =
+  let columns = String.split_on_char '\t' Fz_event.header in
+  String.concat
+    "\t"
+    (List.map2
+       (fun c v -> if String.equal c column then value else v)
+       columns
+       (String.split_on_char '\t' (Fz_event.to_line sample)))
+;;
+
+let format () =
+  List.iter
+    (fun (name, events) ->
+       let lines = List.map Fz_event.to_line events in
+       check
+         (name ^ " survives a round trip")
+         (List.map Fz_event.to_line (parse lines) = lines))
+    Fz_fixture.all;
+  check "a leap day is a date" (Fz_event.day_of_string "2024-02-29" <> None);
+  check "February 30 is not" (Fz_event.day_of_string "2024-02-30" = None);
+  check
+    "dates invert over two centuries"
+    (List.for_all
+       (fun i -> Fz_event.day_of_string (Fz_event.string_of_day (i * 7)) = Some (i * 7))
+       (List.init 10_000 Fun.id));
+  List.iter
+    (fun (column, value) ->
+       check
+         (Printf.sprintf "%s=%S is refused" column value)
+         (refused (fun () -> parse [ with_cell column value ])))
+    [ "event_id", "?"
+    ; "event_id", ""
+    ; "hypothesis", "24A"
+    ; "issuer_key", " x"
+    ; "sector", ""
+    ; "known_at", "2023-03-03T21:05:00"
+    ; "known_at", "2023-02-29"
+    ; "known_at", "2026-11-01"
+    ; "known_at", "2026-11-01T00:00:00Z"
+    ; "known_at", "2027-01-30"
+    ; "entry_date", "2026-12-26"
+    ; "event_date", "2026-11-15"
+    ; "event_date", "?"
+    ; "hold_sessions", "0"
+    ; "hold_sessions", "1.5"
+    ; "hold_sessions", "?"
+    ; "size_over_volume_low", "9"
+    ; "size_over_volume_high", "-1"
+    ; "size_over_volume_high", "nan"
+    ; "size_over_volume_high", "0x1p3"
+    ; "ceiling_bp_high", "1e3"
+    ; "fill_high", "1.5"
+    ; "cost_bp_low", "36"
+    ; "executable", "maybe"
+    ; "synthetic", "?"
+    ];
+  check
+    "the day before the window is allowed"
+    (parse [ with_cell "event_date" "2026-10-31" ] <> []);
+  check
+    "the day after the window is allowed"
+    (parse [ with_cell "event_date" "2027-01-31" ] <> []);
+  let row = Fz_event.to_line sample in
+  check "a repeated id is refused" (refused (fun () -> parse [ row; row ]));
+  check
+    "a repeated id is refused across files"
+    (refused (fun () -> Fz_event.combine [ [ sample ]; [ sample ] ]));
+  check
+    "real and synthetic rows do not mix"
+    (refused (fun () ->
+       Fz_event.combine [ [ sample ]; [ { sample with id = "x"; synthetic = false } ] ]));
+  check "a blank line inside is refused" (refused (fun () -> parse [ row; ""; row ]));
+  check "a short row is refused" (refused (fun () -> parse [ "a\tb" ]));
+  check
+    "another header is refused"
+    (refused (fun () -> Fz_event.parse ~file:"t" ("event_id\n" ^ row)))
+;;
+
+let timing () =
+  let entry = day "2024-06-03" in
+  let known k = Fz_event.known_in_time { sample with known = k; entry } in
+  check "a bare date is usable the next day" (known (Date (entry - 1)) = Yes);
+  check "a bare date is not usable that day" (known (Date entry) = No);
+  let at h m = Fz_event.Instant ((entry * 86400) + (h * 3600) + (m * 60)) in
+  check "a time before the open is in time" (known (at 13 29) = Yes);
+  check "a time at the open is too late" (known (at 13 30) = No);
+  check "no time is unknown" (known Unknown_time = Unknown)
+;;
+
+(* The same variance from the full correlation matrix, pair by pair. *)
+let brute (w : Fz_depend.weights) unknowns (events : (Fz_event.t * float) list) =
+  let same a b =
+    match a, b with
+    | Some a, Some b -> String.equal a b
+    | None, None -> unknowns = Fz_depend.Together
+    | _ -> false
+  in
+  let total =
+    List.fold_left
+      (fun acc ((a : Fz_event.t), sa) ->
+         List.fold_left
+           (fun acc ((b : Fz_event.t), sb) ->
+              let rho =
+                if a.id = b.id
+                then 1.
+                else (
+                  let on w ok = if ok then w else 0. in
+                  let monday d = (d + 3) / 7 in
+                  on w.issuer (same a.issuer b.issuer)
+                  +. on w.batch (same a.batch b.batch)
+                  +. on w.day (a.event = b.event)
+                  +. on
+                       w.sector_day
+                       ((a.event = b.event || (a.sector = None && b.sector = None))
+                        && same a.sector b.sector)
+                  +. on w.week (monday a.event = monday b.event)
+                  +. on w.family (same a.family b.family))
+              in
+              acc +. (rho *. sa *. sb))
+           acc
+           events)
+      0.
+      events
+  in
+  sqrt total /. float_of_int (List.length events)
+;;
+
+let dependence () =
+  List.iter
+    (fun (name, events) ->
+       let events =
+         List.filteri (fun i _ -> i < 150) events
+         |> List.mapi (fun i (e : Fz_event.t) ->
+           ( (if i mod 9 = 0 then { e with issuer = None; sector = None } else e)
+           , 50. +. float_of_int (i mod 7) ))
+       in
+       List.iter
+         (fun (label, w, u) ->
+            let set = Fz_depend.create w u in
+            List.iter (fun (e, s) -> Fz_depend.add set e ~s) events;
+            check
+              (Printf.sprintf "%s: %s matches the pairwise matrix" name label)
+              (near (Fz_depend.sd_mean set) (brute w u events)))
+         [ "independent", Fz_depend.independent, Fz_depend.Apart
+         ; "planning", Fz_depend.planning, Together
+         ; "planning, unknowns apart", Fz_depend.planning, Apart
+         ; "adverse", Fz_depend.adverse, Together
+         ])
+    Fz_fixture.all;
+  (* Run 3's own formula on a balanced layout: 5 issuers, 4 dates. *)
+  let balanced =
+    List.init 20 (fun i ->
+      { sample with
+        id = string_of_int i
+      ; issuer = Some (string_of_int (i mod 5))
+      ; batch = Some (string_of_int i)
+      ; sector = Some (string_of_int i)
+      ; event = day "2024-01-01" + (70 * (i / 5))
+      })
+  in
+  let set = Fz_depend.create Fz_depend.planning Together in
+  List.iter (fun e -> Fz_depend.add set e ~s:3.) balanced;
+  check
+    "Run 3's formula"
+    (near
+       (Fz_depend.n_eff set)
+       (20. /. (1. +. (0.18 *. 3.) +. (0.01 *. 4.) +. (0.003 *. 4.))));
+  let many =
+    List.init 5000 (fun i ->
+      { sample with
+        issuer = Some (string_of_int (i mod 20))
+      ; batch = Some (string_of_int i)
+      ; event = i * 7
+      ; sector = None
+      })
+  in
+  let w = { Fz_depend.independent with issuer = 0.18 } in
+  let set = Fz_depend.create w Together in
+  List.iter (fun e -> Fz_depend.add set e ~s:1.) many;
+  check "issuers cap the count at G / 0.18" (Fz_depend.n_eff set < 20. /. 0.18);
+  check "and it gets close" (Fz_depend.n_eff set > 0.95 *. 20. /. 0.18);
+  let c = Fz_depend.concentration Issuer many in
+  check "equal groups count in full" (near c.effective 20.);
+  check
+    "a chain of shared keys is one piece"
+    (Fz_depend.components (Fz_fixture.get "24F-flow-too-small") = (1, 1.));
+  let ratio w =
+    Fz_calibrate.variance_ratio ~seed:3 ~draws:20_000 w (Fz_fixture.get "24H-ten-dates")
+  in
+  (* The sampling error of a variance from 20,000 draws is 1%. *)
+  check
+    "simulated variance, planning weights"
+    (Float.abs (ratio Fz_depend.planning -. 1.) < 0.04);
+  check
+    "simulated variance, adverse weights"
+    (Float.abs (ratio Fz_depend.adverse -. 1.) < 0.04)
+;;
+
+let calibration () =
+  let cells = Fz_calibrate.table ~seed:5 ~draws:20_000 (Fz_fixture.get "24H-ten-dates") in
+  let cell truth belief =
+    List.find (fun (c : Fz_calibrate.cell) -> c.truth = truth && c.belief = belief) cells
+  in
+  List.iter
+    (fun w ->
+       let c = cell w w in
+       check
+         (w ^ ": right belief keeps 1.67%")
+         (Float.abs (c.false_positive -. 0.0167) < 0.004);
+       check (w ^ ": right belief gives 90% power") (Float.abs (c.power -. 0.9) < 0.01))
+    [ "independent"; "planning"; "adverse" ];
+  (* A test that believes [b] when [t] is true passes with probability
+     Phi (-2.128 sd_b / sd_t). *)
+  let sd w =
+    let set = Fz_depend.create w Together in
+    List.iter (fun e -> Fz_depend.add set e ~s:1.) (Fz_fixture.get "24H-ten-dates");
+    Fz_depend.sd_mean set
+  in
+  let expected =
+    Fz_screen.normal_cdf
+      (-2.1280452341849 *. sd Fz_depend.independent /. sd Fz_depend.planning)
+  in
+  let raw = (cell "planning" "independent").false_positive in
+  check "raw counts raise false alarms as predicted" (Float.abs (raw -. expected) < 0.008);
+  check "and that is over four times the intended rate" (raw > 4. *. 0.0167);
+  check
+    "even planning weights are not safe if dependence is worse"
+    ((cell "adverse" "planning").false_positive > 0.03)
+;;
+
+(* Wave 24's own table: size needed at sigma 200, one day, cost 25, all captured. *)
+let wave24 () =
+  let profile size_only =
+    { (Fz_profile.get H24H) with
+      sigma = { least = 200.; most = 200.; why = "test" }
+    ; capture = { least = size_only; most = size_only; why = "test" }
+    }
+  in
+  let events n q hold cost =
+    List.init n (fun i ->
+      { sample with
+        id = string_of_int i
+      ; issuer = Some (string_of_int i)
+      ; hold
+      ; size = point q
+      ; cost = point cost
+      })
+  in
+  let power capture n q hold cost =
+    (Fz_screen.run
+       (profile capture)
+       { Fz_screen.best with cut = Bad }
+       (events n q hold cost))
+      .power
+  in
+  let needed capture n hold cost =
+    ((cost +. (3.41 *. 200. *. sqrt (float_of_int hold) /. sqrt (float_of_int n)))
+     /. (capture *. 200.))
+    ** 2.
+  in
+  List.iter
+    (fun (capture, n, hold, cost, table) ->
+       let q = needed capture n hold cost in
+       check
+         (Printf.sprintf "Wave 24 size at %d observations" n)
+         (Float.abs ((100. *. q) -. table) < 0.6);
+       check "power there is 90%" (Float.abs (power capture n q hold cost -. 0.9) < 0.001);
+       check "power is lower just below" (power capture n (0.8 *. q) hold cost < 0.9))
+    [ 1., 50, 1, 25., 37.
+    ; 1., 100, 1, 25., 22.
+    ; 1., 400, 1, 25., 9.
+    ; 0.5, 200, 1, 25., 54.
+    ; 1., 100, 3, 30., 55.
+    ; 0.5, 400, 3, 30., 79.
+    ]
+;;
+
+let section name =
+  let events = Fz_fixture.get name in
+  match Fz_report.sections Fz_profile.get events [] with
+  | [ s ] -> s
+  | _ -> assert false
+;;
+
+let has_reason part (s : Fz_report.section) =
+  match s.verdict with
+  | Insufficient_evidence why ->
+    List.exists
+      (fun w ->
+         let n = String.length part in
+         let rec go i =
+           i + n <= String.length w && (String.sub w i n = part || go (i + 1))
+         in
+         go 0)
+      why
+  | _ -> false
+;;
+
+let impossible (s : Fz_report.section) =
+  match s.verdict with
+  | Impossible_if_favorable _ -> true
+  | _ -> false
+;;
+
+let verdicts () =
+  check
+    "24B: enough issuers, no payoff"
+    (impossible (section "24B-count-passes-cost-fails"));
+  check
+    "24B: the issuer screen itself passes"
+    ((Fz_profile.get H24B).gate_check (Fz_fixture.get "24B-count-passes-cost-fails")
+     = "120 issuers, 120 with an executable row");
+  check "24F: small flows cannot pay" (impossible (section "24F-flow-too-small"));
+  check
+    "24D: unknown sizes block an impossible verdict"
+    (has_reason "40 events have no upper limit" (section "24D-unknown-share-source"));
+  check
+    "24H: rests on assumptions"
+    (has_reason "the answer depends on the assumptions" (section "24H-ten-dates"));
+  check
+    "a design that looks fine is still insufficient evidence"
+    (has_reason "no outcome has been measured" (section "24C-proration"));
+  (* One event with no limit among many that cannot pay. *)
+  let events = Fz_fixture.get "24F-flow-too-small" in
+  let one_open =
+    List.mapi
+      (fun i (e : Fz_event.t) ->
+         if i = 7 then { e with size = { e.size with high = None } } else e)
+      events
+  in
+  let judge events = Fz_report.judge (Fz_profile.get H24F) events [] in
+  check "one open-ended event is enough to block it" (not (impossible (judge one_open)));
+  let untradable = List.map (fun (e : Fz_event.t) -> { e with executable = No }) events in
+  check
+    "nothing tradable is insufficient evidence, not impossibility"
+    (has_reason "no event was both public in time and tradable" (judge untradable));
+  let late = List.map (fun (e : Fz_event.t) -> { e with known = Date e.entry }) events in
+  check
+    "nor is a file where everything was published late"
+    (has_reason "no event was both public in time" (judge late));
+  let capped =
+    Fz_profile.override
+      ~file:"t"
+      (Fz_profile.header ^ "\n24H\tmax_events\t20\t20\ttest\n")
+      Fz_profile.get
+  in
+  check
+    "a stated cap on events can make confirmation impossible"
+    (impossible (Fz_report.judge (capped H24H) (Fz_fixture.get "24H-ten-dates") []));
+  check "the cap touches no other hypothesis" ((capped H24F).max_events = None);
+  List.iter
+    (fun row ->
+       check
+         ("assumption refused: " ^ row)
+         (refused (fun () ->
+            (Fz_profile.override
+               ~file:"t"
+               (Fz_profile.header ^ "\n" ^ row ^ "\n")
+               Fz_profile.get)
+              H24H)))
+    [ "24H\tcapture\t0.5\t1.5\tx"
+    ; "24H\tsigma_bp_day\t200\t100\tx"
+    ; "24H\tsigma_bp_day\t100\t200\t "
+    ; "24H\tgate\t1\t1\tx"
+    ; "24H\tmax_events\t1\t2\tx"
+    ; "24Z\tcapture\t0.5\t1\tx"
+    ]
+;;
+
+(* The good case must bound every other case, or "impossible" means nothing. *)
+let ordering () =
+  let all_ends =
+    let e = Fz_screen.[ Good; Bad ] in
+    List.concat_map
+      (fun payoff ->
+         List.concat_map
+           (fun capture ->
+              List.concat_map
+                (fun sigma ->
+                   List.concat_map
+                     (fun fill ->
+                        List.concat_map
+                          (fun cost ->
+                             List.map
+                               (fun cut ->
+                                  { Fz_screen.best with
+                                    payoff
+                                  ; capture
+                                  ; sigma
+                                  ; fill
+                                  ; cost
+                                  ; cut
+                                  })
+                               e)
+                          e)
+                     e)
+                e)
+           e)
+      e
+  in
+  List.iter
+    (fun (name, events) ->
+       let p = Fz_profile.get (List.hd events).Fz_event.hypothesis in
+       let top = (Fz_screen.run p Fz_screen.best events).power in
+       check
+         (name ^ ": no combination beats the favourable case")
+         (List.for_all
+            (fun case ->
+               List.for_all
+                 (fun dependence ->
+                    (Fz_screen.run p { case with dependence } events).power <= top +. 1e-9)
+                 Fz_screen.[ Independent; Planning; Adverse ])
+            all_ends))
+    Fz_fixture.all
+;;
+
+(* Single events small enough to work out by hand. *)
+let by_hand () =
+  let p =
+    { (Fz_profile.get H24H) with
+      sigma = { least = 100.; most = 200.; why = "test" }
+    ; capture = { least = 0.5; most = 1.; why = "test" }
+    }
+  in
+  let e =
+    { sample with
+      size = { low = Some 0.04; high = Some 0.09 }
+    ; fill = { low = Some 0.5; high = Some 0.8 }
+    ; cost = { low = Some 20.; high = Some 30. }
+    ; hold = 4
+    }
+  in
+  let run ?(events = [ e ]) case =
+    Fz_screen.run p { case with Fz_screen.cut = Bad } events
+  in
+  let good = run Fz_screen.best in
+  check "favourable: 0.8 x 200 x 0.3 - 20" (near good.mean 28.);
+  check "favourable volatility is the high one here" (good.sigma_used = 200.);
+  check "noise over four sessions" (near good.mde (Fz_screen.multiplier *. 400.));
+  let bad = run Fz_screen.worst in
+  check "adverse: 0.5 x 0.5 x 100 x 0.2 - 30" (near bad.mean (-25.));
+  check "adverse volatility is the low one here" (bad.sigma_used = 100.);
+  let fixed = { e with ceiling = { low = Some 50.; high = Some 100. }; hold = 1 } in
+  let good = run ~events:[ fixed ] Fz_screen.best in
+  check "a stated ceiling wins over size" (near good.mean 60.);
+  check "a fixed payoff prefers low volatility" (good.sigma_used = 100.);
+  let hidden = { fixed with cost = { low = None; high = None } } in
+  check
+    "an unknown cost is free at best"
+    (near (run ~events:[ hidden ] Fz_screen.best).mean 80.);
+  check
+    "and unbounded at worst"
+    ((run ~events:[ hidden ] Fz_screen.worst).mean = Float.neg_infinity);
+  List.iter
+    (fun (name, events) ->
+       let p = Fz_profile.get (List.hd events).Fz_event.hypothesis in
+       match Fz_screen.one_at_a_time p events with
+       | (_, base) :: rest ->
+         check
+           (name ^ ": a bad end never helps")
+           (List.for_all
+              (fun (_, (o : Fz_screen.outcome)) -> o.power <= base.power +. 1e-9)
+              rest)
+       | [] -> assert false)
+    Fz_fixture.all
+;;
+
+let evidence () =
+  let sha = String.make 64 'a' in
+  let good : Fz_evidence.t =
+    { hypothesis = H24F
+    ; claim = "issuer count"
+    ; kind = Count
+    ; registration = "commit abc"
+    ; registered = Some (day "2026-01-05")
+    ; measured = Some (day "2026-02-05")
+    ; data_through = Some (day "2025-12-31")
+    ; source_sha256 = Some sha
+    ; value = 40.
+    ; error = 0.
+    ; unresolved = 10.
+    ; gate = 100.
+    ; synthetic = false
+    }
+  in
+  let real =
+    List.map
+      (fun (e : Fz_event.t) -> { e with synthetic = false })
+      (Fz_fixture.get "24F-flow-too-small")
+  in
+  let made_up = Fz_fixture.get "24F-flow-too-small" in
+  let rejects events e =
+    match (Fz_report.judge (Fz_profile.get H24F) events [ e ]).verdict with
+    | Empirically_rejected _ -> true
+    | _ -> false
+  in
+  check "real, frozen, hashed evidence below its gate rejects" (rejects real good);
+  check "it also rejects with no event file" (rejects [] good);
+  check "synthetic events never allow it" (not (rejects made_up good));
+  check
+    "nor does one synthetic event among real ones"
+    (not (rejects (List.hd made_up :: List.tl real) good));
+  check "nor does synthetic evidence" (not (rejects real { good with synthetic = true }));
+  check
+    "no synthetic input of any shape ever rejects"
+    (List.for_all
+       (fun (name, events) ->
+          let h = (List.hd events).Fz_event.hypothesis in
+          ignore name;
+          List.for_all
+            (fun (kind, value, error, synthetic) ->
+               match
+                 (Fz_report.judge
+                    (Fz_profile.get h)
+                    events
+                    [ { good with hypothesis = h; kind; value; error; synthetic } ])
+                   .verdict
+               with
+               | Empirically_rejected _ -> false
+               | _ -> true)
+            Fz_evidence.
+              [ Count, 0., 0., true
+              ; Count, 0., 0., false
+              ; Mean, -1e6, 1e-3, true
+              ; Mean, -1e6, 1e-3, false
+              ])
+       Fz_fixture.all);
+  List.iter
+    (fun (why, e) -> check ("not admitted: " ^ why) (not (rejects real e)))
+    [ "unresolved units could reach the gate", { good with unresolved = 60. }
+    ; "no registration", { good with registration = "?" }
+    ; "gate frozen the same day", { good with registered = good.measured }
+    ; "gate frozen later", { good with registered = Some (day "2026-03-01") }
+    ; "no source hash", { good with source_sha256 = None }
+    ; "no data date", { good with data_through = None }
+    ; "data after the measurement", { good with data_through = Some (day "2026-03-01") }
+    ; "a mean with no error", { good with kind = Mean; value = -5.; gate = 10. }
+    ; "a wide interval", { good with kind = Mean; value = -5.; error = 8.; gate = 10. }
+    ];
+  check
+    "a tight mean below the worthwhile effect rejects"
+    (rejects real { good with kind = Mean; value = -5.; error = 5.; gate = 10. });
+  let row synthetic through =
+    String.concat
+      "\t"
+      [ "24F"
+      ; "c"
+      ; "mean"
+      ; "r"
+      ; "2026-01-05"
+      ; "2026-02-05"
+      ; through
+      ; sha
+      ; "-5"
+      ; "5"
+      ; "0"
+      ; "10"
+      ; synthetic
+      ]
+  in
+  let read r = Fz_evidence.parse ~file:"t" (Fz_evidence.header ^ "\n" ^ r ^ "\n") in
+  check "an evidence row parses" (List.length (read (row "no" "2025-12-31")) = 1);
+  check
+    "evidence from the protected window is refused"
+    (refused (fun () -> read (row "no" "2026-11-02")));
+  check "an unlabeled row is refused" (refused (fun () -> read (row "?" "2025-12-31")))
+;;
+
+let report () =
+  let events = List.concat_map snd Fz_fixture.all in
+  let sections = Fz_report.sections Fz_profile.get events [] in
+  let text = Fz_report.render sections in
+  check "every hypothesis has its own section" (List.length sections = 5);
+  check
+    "the order of rows does not matter"
+    (List.for_all2
+       (fun (a : Fz_report.section) (b : Fz_report.section) ->
+          Fz_report.verdict_name a.verdict = Fz_report.verdict_name b.verdict
+          && near ~tol:1e-6 a.planning.power b.planning.power
+          && near ~tol:1e-6 a.adverse.n_eff b.adverse.n_eff)
+       sections
+       (Fz_report.sections Fz_profile.get (List.rev events) []));
+  check
+    "the report prints no NaN"
+    (not
+       (List.exists
+          (fun w -> w = "nan" || w = "nan%" || w = "-nan")
+          (String.split_on_char
+             ' '
+             (String.map
+                (function
+                  | '\n' -> ' '
+                  | c -> c)
+                text))));
+  let json = Yojson.Safe.to_string (Fz_report.to_json sections) in
+  check "the JSON reads back" (Yojson.Safe.from_string json = Yojson.Safe.from_string json)
+;;
+
+let () =
+  format ();
+  timing ();
+  dependence ();
+  calibration ();
+  wave24 ();
+  verdicts ();
+  ordering ();
+  by_hand ();
+  evidence ();
+  report ();
+  finish ()
+;;
