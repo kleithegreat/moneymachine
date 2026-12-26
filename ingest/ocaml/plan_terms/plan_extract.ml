@@ -1873,7 +1873,7 @@ let run (t : T.t) =
       @ notice segs
       @ other_terms segs
   in
-  cls
+  { cls with evidence = List.sort_uniq compare cls.evidence }
   :: List.filter_map
        (fun name ->
           match List.find_opt (fun f -> f.name = name) found with
