@@ -304,8 +304,11 @@ type problem =
   | Form_mismatch
   | Period_mismatch
   | Filing_date_mismatch
+  | Api_time_disagrees
   | Received_before_acceptance
+  | Received_before_filing_window
   | Listed_before_acceptance
+  | Listed_before_filing_window
   | Listing_behind_receipt
   | Bytes_differ
   | Assumption_contradicted
@@ -321,8 +324,11 @@ let problem_code = function
   | Form_mismatch -> "form_mismatch"
   | Period_mismatch -> "period_mismatch"
   | Filing_date_mismatch -> "filing_date_mismatch"
+  | Api_time_disagrees -> "api_time_disagrees"
   | Received_before_acceptance -> "received_before_acceptance"
+  | Received_before_filing_window -> "received_before_filing_window"
   | Listed_before_acceptance -> "listed_before_acceptance"
+  | Listed_before_filing_window -> "listed_before_filing_window"
   | Listing_behind_receipt -> "listing_behind_receipt"
   | Bytes_differ -> "bytes_differ"
   | Assumption_contradicted -> "assumption_contradicted"
@@ -341,8 +347,11 @@ let disqualifies = function
   | Form_mismatch
   | Period_mismatch
   | Filing_date_mismatch
+  | Api_time_disagrees
   | Received_before_acceptance
+  | Received_before_filing_window
   | Listed_before_acceptance
+  | Listed_before_filing_window
   | Bytes_differ -> true
 ;;
 
@@ -402,11 +411,14 @@ let disagrees value field evidence =
     evidence
 ;;
 
-(* The filing date less seven days, as a UTC second to compare acceptance with. *)
-let long_before filing_date a =
-  match T.utc_of_eastern filing_date 0 0 0 with
-  | Ok midnight -> Acceptance.utc a < midnight - (7 * 86400)
-  | Error _ -> true
+(* Eastern midnight seven dates before the filing date, where Thirteenf's window opens. Counted in
+   dates: across a clock change, seven times 86,400 seconds is an hour off. *)
+let window_opens filing_date =
+  match T.utc_of_eastern filing_date 12 0 0 with
+  | Error _ -> None
+  | Ok noon ->
+    let day = String.sub (T.iso_of_utc (noon - (7 * 86400))) 0 10 in
+    Result.to_option (T.utc_of_eastern day 0 0 0)
 ;;
 
 let settle ?policy filing evidence =
@@ -485,11 +497,51 @@ let settle ?policy filing evidence =
       listing
       [ live_receipt; backfill ]
   in
+  (* What each statement about acceptance allows: the settled time, or both readings of an unsettled one. A
+     contradiction is one that no reading escapes. *)
+  let unsettled =
+    List.filter_map
+      (fun e ->
+         match e.claim with
+         | Some (Accepted_undecided { as_utc; as_eastern }) ->
+           Some (List.filter_map Fun.id [ as_utc; as_eastern ])
+         | _ -> None)
+      evidence
+  in
+  let whatever_the_zone f readings = readings <> [] && List.for_all f readings in
+  let statements =
+    match acceptance with
+    | Known (a, _) ->
+      add
+        (List.exists (whatever_the_zone (fun r -> not (Acceptance.equal r a))) unsettled)
+        Api_time_disagrees;
+      [ [ a ] ]
+    | Missing -> unsettled
+    | Conflicting _ -> []
+  in
+  let contradicts f = List.exists (whatever_the_zone f) statements in
+  add
+    (contradicts (fun a -> earliest_receipt < Acceptance.utc a))
+    Received_before_acceptance;
+  add (contradicts (fun a -> first_present < Acceptance.utc a)) Listed_before_acceptance;
+  add
+    (contradicts (fun a -> fst (Acceptance.eastern a) > filing.f_filing_date))
+    Acceptance_after_filing_date;
+  let before_window t =
+    match window_opens filing.f_filing_date with
+    | Some opens -> t < opens
+    | None -> true
+  in
+  add
+    (contradicts (fun a -> before_window (Acceptance.utc a)))
+    Acceptance_long_before_filing_date;
+  add
+    (earliest_receipt < max_int && before_window earliest_receipt)
+    Received_before_filing_window;
+  add (first_present < max_int && before_window first_present) Listed_before_filing_window;
   let dissemination =
     match acceptance with
     | Known (a, _) ->
-      add (earliest_receipt < Acceptance.utc a) Received_before_acceptance;
-      add (first_present < Acceptance.utc a) Listed_before_acceptance;
       Result.value
         (Dissemination.narrow observed (Convert.acceptance_bounds_dissemination_below a))
         ~default:observed
@@ -523,8 +575,6 @@ let settle ?policy filing evidence =
      add true (if undecided then Acceptance_zone_undecided else Acceptance_missing)
    | Known (a, _) ->
      let day, _ = Acceptance.eastern a in
-     add (day > filing.f_filing_date) Acceptance_after_filing_date;
-     add (long_before filing.f_filing_date a) Acceptance_long_before_filing_date;
      add (day < filing.f_filing_date) Dated_later);
   add
     (List.exists (fun e -> e.ciks <> [] && not (List.mem filing.f_cik e.ciks)) evidence)

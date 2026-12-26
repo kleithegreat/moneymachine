@@ -26,7 +26,9 @@ Every question names its clock: `On_live_receipt`, `On_observed_dissemination`, 
 |---|---|
 | Two sources give different acceptance times | `acceptance_conflict`. Neither is preferred, and no clock answers for that filing |
 | No acceptance time | Missing. It is never filled from the filing date or from another filing |
-| API time, zone not settled | Supports nothing alone. Where a header exists, the report counts which reading of `Z` matches it |
+| API time, zone not settled | Supports nothing alone. Where a header exists, the report counts which reading of `Z` matches it, and a header that neither matches is `api_time_disagrees` |
+| Receipt or listing before an unsettled API time | A contradiction only if it holds in **both** readings. A 20:00 UTC receipt can't belong to a 21:30 API time in either zone. One reading alone proves nothing, so that receipt stays |
+| Anything more than seven dates before the filing date | Refused as a clock for acceptance, receipts, backfills and listings alike. The window opens at the same Eastern midnight as in `mm13fextract`'s reader |
 | Amendment | Its own clocks only. One accepted before the original, or with a repeated number, is marked |
 | Two originals | The first on the chosen clock, or *unordered*. Two Friday evening filings are ordered by acceptance and not by a Monday release |
 | Published late | A filing dated after its acceptance waits for the release time on its filing date, under a policy |
@@ -57,7 +59,9 @@ To feed the [point-in-time harness](thirteenf-harness.md#desktop-commands-for-20
 | `live-receipts` | Filings we received live, and no others. For 2025 that is none |
 | `acceptance-as-if-public` | Every settled acceptance. Early by however long release took |
 
-`mm13fextract` falls back from a receipt to an acceptance on its own. So each export leaves out every filing it cannot serve, and an assumed release cannot be exported: writing it as a receipt would be false.
+`mm13fextract` falls back from a receipt to an acceptance on its own. So each export leaves out every filing it cannot serve, and an assumed release cannot be exported: writing it as a receipt would be false. An acceptance in the hour that daylight time repeats has no unambiguous Eastern text, so it isn't exported either.
+
+**Existing files:** `mm13fclock` refuses before it reads anything if `clocks.tsv`, `histories.tsv`, `receipts.tsv`, `report.json` or the `.partial` of one is already in `--out`, a dangling link included. Files are published by hard link, so one that appears during the run is kept too. A refused run leaves nothing behind.
 
 **Resources:** 11,165 synthetic headers joined in 0.4 s. The three real archives hold far fewer rows here than in the holdings table, so expect seconds. Getting the headers is the cost: about one small request per filing unless the SEC has a bulk route.
 
@@ -80,5 +84,6 @@ The rest cover the API columns, the index layout and header labels.
 - **Submissions JSON downloaded now is refused.** One company file holds its filings of November 2026 beside those of 2025, and the reader refuses any protected date. Headers fetched by 2025 accession avoid this. Kevin decides whether a separate step may strip protected rows.
 - The existing harness has no field for an assumed release time. Adding one changes `Thirteenf.basis`, which is another worker's code, so it was left alone.
 - An absence in a listing counts only if that listing would have shown the filing. The log is trusted on this.
+- When only one reading of an unsettled API time contradicts a receipt, the receipt is exported with `acceptance_zone_undecided` beside it. Whether it is wrong depends on the zone question above.
 - A first receipt of different bytes under one accession is flagged and not resolved.
 - Real headers, API files and indexes: **NOT RUN**.
