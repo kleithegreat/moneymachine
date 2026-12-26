@@ -21,13 +21,17 @@ The last column asks whether a $5,000 leg is at most 5% of a day's volume. The g
 
 **It doesn't secure the sample size either.** 105 is where the issuer limit reaches 582 effective observations with *endless* events from each issuer. Under the same [planning formula](../research/wave24/index.md#shared-arithmetic), with 20 entry dates:
 
-| Events per issuer in 90 days | Issuers needed, issuer term only | All terms |
-|---:|---:|---:|
-| 5.2 (one pair, the memo's 26% rate) | 197 | 407 |
-| 10.4 (the memo's design at 105 issuers) | 151 | 315 |
-| 20 (an event on every entry date) | 129 | 272 |
+| Events per issuer in 90 days | How they fall | Issuers needed, issuer term only | All terms |
+|---:|---|---:|---:|
+| 5.2 (one pair, the memo's 26% rate) | evenly | 197 | 407 |
+| | at random | 212 | 448 |
+| 10.4 (the memo's design at 105 issuers) | evenly | 151 | 315 |
+| | at random | 159 | 336 |
+| 20 | on every entry date | 129 | 272 |
 
-If each entry date counts as one shared rate or credit shock, the total can't pass 293 with any number of issuers. The control's 282 trades are worth 189 effective observations, or 131 on that reading. The formula's weights are unverified assumptions.
+"Evenly" gives every issuer and date the same number of events, the best case and the memo's assumption. At random, some issuers and dates get more than others, and an event sees more company than the average group size suggests.
+
+If each entry date counts as one shared rate or credit shock, the total can't pass 293 with any number of issuers. The control's 282 trades are worth 173 effective observations, or 119 on that reading. Both come from its actual events, and the wave's separate power diagnostic gets the same. The formula's weights are unverified assumptions.
 
 ## Commands
 
@@ -113,7 +117,7 @@ For one field, the latest effective date in force wins, and for that date the la
 
 ## Checks
 
-The [test files](../../pods/ocaml/preferred/dune) run the 19 cases, 1,500 random ledgers and the built program. On the random ledgers, later facts never change an earlier count, row order doesn't matter, and making any one fact unreadable never narrows the ranges for series, issuers or issuers with a pair. Seventeen deliberate faults, such as ignoring publication dates or counting overlapping pairs as independent, were each caught.
+The [test files](../../pods/ocaml/preferred/dune) run the 19 cases, 1,500 random ledgers and the built program. On the random ledgers, later facts never change an earlier count, row order doesn't matter, and making any one fact unreadable never narrows the ranges for series, issuers or issuers with a pair. The effective sample size of actual events matches a pair-by-pair sum on 200 lopsided sets. Eighteen deliberate faults, such as ignoring publication dates or counting overlapping pairs as independent, were each caught.
 
 `nix build .#checks.x86_64-linux.pod-experiments` runs them with the module's other tests.
 
@@ -132,6 +136,6 @@ Primary sources only, with dates. No prices or returns.
 ## Decisions for Kevin
 
 - **What should the screen count?** I suggest issuers with a comparable pair, since the memo's trade needs one. No version is registered.
-- **Which issuer target?** 105 assumes endless events. 129 to 197 follow from the issuer term alone.
+- **Which issuer target?** 105 assumes endless events. 129 to 212 follow from the issuer term alone.
 - **Any par or $25?** The memo's test says any, and its instrument says $25. The tool prints both.
 - **Does a symbol directory saved after October 31 count as protected?** It holds no prices, but it is dated in the window. The tool doesn't use one.

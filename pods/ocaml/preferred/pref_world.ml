@@ -205,6 +205,13 @@ let run u =
     } )
 ;;
 
+let sector i = sectors.(i mod Array.length sectors)
+
+let exit_day =
+  let index = Array.of_list sessions in
+  fun e -> index.((e.block * hold) + hold)
+;;
+
 let recovery m e = e.gap *. E.recovered ~half_life:m.half_life ~hold:(float_of_int hold)
 
 type study =
@@ -233,17 +240,17 @@ let study u =
     match tradable with
     | [] -> None
     | _ ->
-      let families =
-        List.length (List.sort_uniq compare (List.map (fun e -> e.i) tradable))
-      in
-      let families = float_of_int families in
       Some
-        (E.n_eff
-           { (E.memo ~issuers:families) with
-             per_issuer = float_of_int (List.length tradable) /. families
-           ; sectors = float_of_int (Array.length sectors)
-           ; shared_shock
-           })
+        (E.n_eff_of_events
+           ~shared_shock
+           (List.map
+              (fun e ->
+                 { E.issuer = issuer e.i
+                 ; sector = sector e.i
+                 ; entry = e.on
+                 ; exit = exit_day e
+                 })
+              tradable))
   in
   { universe = u
   ; blocks = List.length blocks
@@ -266,10 +273,8 @@ let events_header =
 
 let events u =
   let table, r = run u in
-  let index = Array.of_list sessions in
   let row e =
     let m = table.(e.i) in
-    let exit = index.((e.block * hold) + hold) in
     let best = recovery m e in
     let fill = Float.min 1. (participation *. m.dollars /. order) in
     let on = show_day e.on in
@@ -279,11 +284,11 @@ let events u =
       ; "24B"
       ; issuer e.i
       ; issuer e.i
-      ; sectors.(e.i mod Array.length sectors)
+      ; sector e.i
       ; "block-" ^ on
       ; on ^ "T13:00:00Z"
       ; on
-      ; show_day exit
+      ; show_day (exit_day e)
       ; string_of_int hold
       ; "?"
       ; "?" (* The low end credits the cheap leg with half of the closing move. *)
