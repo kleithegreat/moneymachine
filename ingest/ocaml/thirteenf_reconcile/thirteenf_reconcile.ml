@@ -8,11 +8,12 @@ module SS = Set.Make (String)
 (* --- Exact naturals ------------------------------------------------------------------------------------ *)
 
 (* Share counts are exact decimals and ratios of them are compared with products that overflow 63-bit
-   integers, so a small natural-number type: little-endian base-10,000 digits, no high zeros, [] is zero. *)
+   integers, so a small natural-number type: little-endian base-10^9 digits, no high zeros, [] is zero.
+   A digit product plus carry stays below 2 x 10^18, inside 63 bits, and most share counts are one digit. *)
 module N = struct
   type t = int list
 
-  let base = 10_000
+  let base = 1_000_000_000
 
   let rec of_int n =
     if n < 0
@@ -76,12 +77,20 @@ module N = struct
     List.fold_left (fun acc _ -> mul_small acc 10) (of_int 1) (List.init k Fun.id)
   ;;
 
-  (* Decimal digits, most significant first. *)
+  (* Decimal digits, most significant first: nine at a time from the right. *)
   let of_digits s =
-    String.fold_left
-      (fun acc c -> add (mul_small acc 10) (of_int (Char.code c - Char.code '0')))
-      []
-      s
+    let rec go hi =
+      if hi <= 0
+      then []
+      else (
+        let lo = max 0 (hi - 9) in
+        let d = ref 0 in
+        for i = lo to hi - 1 do
+          d := (10 * !d) + Char.code s.[i] - Char.code '0'
+        done;
+        !d :: go lo)
+    in
+    norm (go (String.length s))
   ;;
 end
 
@@ -101,7 +110,7 @@ let qty_of_shares s =
   | _ -> invalid_arg ("Thirteenf_reconcile: shares " ^ s)
 ;;
 
-let rescale q s = N.mul q.mant (N.pow10 (s - q.scale))
+let rescale q s = if s = q.scale then q.mant else N.mul q.mant (N.pow10 (s - q.scale))
 
 let add_qty a b =
   let s = max a.scale b.scale in
@@ -126,6 +135,7 @@ let compare_ratio a b = N.compare (N.mul a.n b.d) (N.mul b.n a.d)
 type share_class =
   | Sh_no_option
   | Sh_no_option_titles of string list
+  | Sh_no_option_title_contains of string list
 
 type row_filter =
   | Sole_blank_other
@@ -143,7 +153,25 @@ type prior_baseline =
 
 type entries_exits =
   | Continuing_only
+  | Entries_only
+  | Exits_only
   | Entries_exits
+
+type original_choice =
+  | Certain_order
+  | Filing_date_then_accession
+
+type prior_rows =
+  | Any_prior_rows
+  | Prior_rows_at_most of int
+
+type duplicate_rows =
+  | Sum_as_filed
+  | Count_once
+
+type outcome_window =
+  | Elapsed_seconds
+  | Eastern_days
 
 type even_median =
   | Mean_of_middle
@@ -175,13 +203,17 @@ type convention =
   { share_class : share_class
   ; row_filter : row_filter
   ; row_count_basis : row_count_basis
+  ; duplicate_rows : duplicate_rows
+  ; original_choice : original_choice
   ; prior_baseline : prior_baseline
+  ; prior_rows : prior_rows
   ; entries_exits : entries_exits
   ; even_median : even_median
   ; change_rule : change_rule
   ; boundary : boundary
   ; below_threshold : below_threshold
   ; clock : P.clock
+  ; outcome_window : outcome_window
   ; families : families
   ; tie_credit : tie_credit
   }
@@ -222,19 +254,22 @@ let fields
       list
   =
   [ ( "share_class"
-    , [ "sh_no_option"; "sh_no_option_titles" ]
+    , [ "sh_no_option"; "sh_no_option_titles"; "sh_no_option_title_contains" ]
     , Step_required
     , screen_text
     , src 158
     , "Common-share rows are required; how a row is classified as common is not stated. \
        sh_no_option keeps every SH row without an option whatever its title (preferred \
        shares and funds included), so it is the weakest classifier, not a common-share \
-       test."
+       test. sh_no_option_title_contains is a substring test, as the 2025 desktop runs \
+       used for COM."
     , fun c ->
         match c.share_class with
         | Sh_no_option -> "sh_no_option"
         | Sh_no_option_titles l ->
-          "sh_no_option_titles[" ^ String.concat "|" (norm_titles l) ^ "]" )
+          "sh_no_option_titles[" ^ String.concat "|" (norm_titles l) ^ "]"
+        | Sh_no_option_title_contains l ->
+          "sh_no_option_title_contains[" ^ String.concat "|" (norm_titles l) ^ "]" )
   ; ( "row_filter"
     , [ "sole_blank_other"; "sole_any_other"; "any_discretion" ]
     , Fixed "sole_blank_other"
@@ -259,6 +294,30 @@ let fields
         | Qualifying_cusips -> "qualifying_cusips"
         | Qualifying_rows -> "qualifying_rows"
         | All_filed_rows -> "all_filed_rows" )
+  ; ( "duplicate_rows"
+    , [ "sum_as_filed"; "count_once" ]
+    , Open
+    , screen_text
+    , src 158
+    , "Whether rows of one filing that repeat every reported field are separate lots or \
+       one lot reported twice is not stated. count_once keeps the first of each."
+    , fun c ->
+        match c.duplicate_rows with
+        | Sum_as_filed -> "sum_as_filed"
+        | Count_once -> "count_once" )
+  ; ( "original_choice"
+    , [ "certain_order"; "filing_date_then_accession" ]
+    , Open
+    , screen_text
+    , src 158
+    , "Which original is screened when a filer has two for one period is not stated. \
+       certain_order needs the first to be certainly first and excludes the filer \
+       otherwise; filing_date_then_accession is what the 2025 desktop runs used, and \
+       orders the prior report by filing date too."
+    , fun c ->
+        match c.original_choice with
+        | Certain_order -> "certain_order"
+        | Filing_date_then_accession -> "filing_date_then_accession" )
   ; ( "prior_baseline"
     , [ "prior_original"; "prior_as_known" ]
     , Open
@@ -271,8 +330,19 @@ let fields
         match c.prior_baseline with
         | Prior_original -> "prior_original"
         | Prior_as_known -> "prior_as_known" )
+  ; ( "prior_rows"
+    , [ "any"; "at_most" ]
+    , Open
+    , screen_text
+    , src 158
+    , "The bounds are stated for the qualifying rows of the screened report only. The \
+       2025 desktop runs also bounded the prior report at 1,000 qualifying rows."
+    , fun c ->
+        match c.prior_rows with
+        | Any_prior_rows -> "any"
+        | Prior_rows_at_most n -> Printf.sprintf "at_most[%d]" n )
   ; ( "entries_exits"
-    , [ "continuing_only"; "entries_exits" ]
+    , [ "continuing_only"; "entries_only"; "exits_only"; "entries_exits" ]
     , Open
     , screen_text
     , src 158
@@ -281,6 +351,8 @@ let fields
     , fun c ->
         match c.entries_exits with
         | Continuing_only -> "continuing_only"
+        | Entries_only -> "entries_only"
+        | Exits_only -> "exits_only"
         | Entries_exits -> "entries_exits" )
   ; ( "even_median"
     , [ "mean_of_middle"; "lower_middle"; "upper_middle" ]
@@ -338,6 +410,20 @@ let fields
         match c.clock with
         | P.Known_at -> "known_at"
         | P.Filing_day -> "filing_day" )
+  ; ( "outcome_window"
+    , [ "elapsed_seconds"; "eastern_days" ]
+    , Open
+    , "Predict the net direction of independent managers still undisclosed over the \
+       subsequent seven calendar days."
+    , src 177
+    , "On the filing_day clock both are the seven Eastern filing dates after the \
+       decision's (settled 2026-12-22). On known_at, elapsed_seconds ends 7 x 86,400 s \
+       after the decision and eastern_days at the end of the seventh Eastern date after \
+       it; which one is meant is not stated."
+    , fun c ->
+        match c.outcome_window with
+        | Elapsed_seconds -> "elapsed_seconds"
+        | Eastern_days -> "eastern_days" )
   ; ( "families"
     , [ "cik_is_family"; "supplied_families" ]
     , Step_required
@@ -403,7 +489,6 @@ let held_open =
     , "outcomes use the adjusted direction rule, as Thirteenf_pairs builds them" )
   ; ( "current_amendments"
     , "current-period amendments are not screened and not passed to Thirteenf_pairs" )
-  ; "duplicate_rows", "rows Thirteenf flags as duplicates are summed as filed"
   ; "zero_share_rows", "a CUSIP whose summed shares are zero is not a position"
   ; ( "continuing_definition"
     , "positive summed shares in both quarters after the same filters" )
@@ -448,6 +533,7 @@ type manager_reason =
   | No_prior
   | Prior_not_yet_known
   | Prior_ambiguous
+  | Prior_rows_out_of_bounds
   | Too_few_rows
   | Too_many_rows
   | Too_few_continuing
@@ -458,6 +544,7 @@ let all_reasons =
   ; No_prior
   ; Prior_not_yet_known
   ; Prior_ambiguous
+  ; Prior_rows_out_of_bounds
   ; Too_few_rows
   ; Too_many_rows
   ; Too_few_continuing
@@ -470,6 +557,7 @@ let manager_reason_code = function
   | No_prior -> "no_prior"
   | Prior_not_yet_known -> "prior_not_yet_known"
   | Prior_ambiguous -> "prior_ambiguous"
+  | Prior_rows_out_of_bounds -> "prior_rows_out_of_bounds"
   | Too_few_rows -> "too_few_rows"
   | Too_many_rows -> "too_many_rows"
   | Too_few_continuing -> "too_few_continuing"
@@ -500,8 +588,14 @@ type stratum_score =
   ; raw : score
   }
 
+type issuer_mapping =
+  | Undated_issuers
+  | Dated_issuers
+
 type step =
   { convention : convention
+  ; screened : string list
+  ; issuer_mapping : issuer_mapping
   ; changed : (string * string * string) option
   ; departs : string list
   ; screen : screen
@@ -511,32 +605,69 @@ type step =
   ; raw_unreadable_dates : int
   ; report : P.report
   ; events : P.event list
+  ; arms : (string * (string * P.prediction) list) list
   ; scores : stratum_score list
   }
 
-let keeps_row c (h : T.holding) =
-  let class_ok =
+let contains s sub =
+  let n = String.length s
+  and m = String.length sub in
+  let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
+  go 0
+;;
+
+let keeps_row c =
+  let title (h : T.holding) = String.uppercase_ascii (String.trim h.class_title) in
+  let title_ok =
+    match c.share_class with
+    | Sh_no_option -> fun _ -> true
+    | Sh_no_option_titles l ->
+      let l = norm_titles l in
+      fun h -> List.mem (title h) l
+    | Sh_no_option_title_contains l ->
+      let l = List.filter (( <> ) "") (norm_titles l) in
+      fun h ->
+        let t = title h in
+        List.exists (contains t) l
+  in
+  fun (h : T.holding) ->
     (not h.principal)
     && h.put_call = T.No_option
+    && title_ok h
     &&
-    match c.share_class with
-    | Sh_no_option -> true
-    | Sh_no_option_titles titles ->
-      List.mem (String.uppercase_ascii (String.trim h.class_title)) (norm_titles titles)
-  in
-  class_ok
-  &&
-  match c.row_filter with
-  | Sole_blank_other -> h.discretion = T.Sole && String.trim h.other_managers_raw = ""
-  | Sole_any_other -> h.discretion = T.Sole
-  | Any_discretion -> true
+    match c.row_filter with
+    | Sole_blank_other -> h.discretion = T.Sole && String.trim h.other_managers_raw = ""
+    | Sole_any_other -> h.discretion = T.Sole
+    | Any_discretion -> true
+;;
+
+(* The rows a filing contributes: with [Count_once], the first of each set of rows equal in every reported field
+   (INFOTABLE_SK, a row number, aside). *)
+let filed_rows c rows =
+  match c.duplicate_rows with
+  | Sum_as_filed -> rows
+  | Count_once ->
+    let seen = Hashtbl.create 64 in
+    List.filter
+      (fun (h : T.holding) ->
+         let k =
+           ( (h.issuer, h.class_title, h.cusip, h.figi)
+           , (h.shares, h.principal, h.put_call, h.discretion, h.other_managers_raw) )
+         in
+         if Hashtbl.mem seen k
+         then false
+         else (
+           Hashtbl.replace seen k ();
+           true))
+      rows
 ;;
 
 (* Positive positions by CUSIP: shares of the kept rows, summed exactly. *)
 let positions c rows =
+  let keeps = keeps_row c in
   List.fold_left
     (fun m (h : T.holding) ->
-       if keeps_row c h
+       if keeps h
        then (
          let q = qty_of_shares h.shares in
          SM.update
@@ -550,6 +681,8 @@ let positions c rows =
     rows
   |> SM.filter (fun _ q -> not (N.is_zero q.mant))
 ;;
+
+let held_cusips c rows = List.map fst (SM.bindings (positions c (filed_rows c rows)))
 
 let median c ratios =
   let a = Array.of_list (List.sort compare_ratio ratios) in
@@ -603,54 +736,80 @@ type manager_result =
   | Excluded of manager_reason
   | Screened of screened
 
-let is_original ((s : T.submission), _) = s.amendment = T.Original
+(* A holdings (or combination) report that amends nothing. A notice carries no holdings, so it is never the
+   original report, whatever its form type says. *)
+let is_original ((s : T.submission), _) =
+  s.amendment = T.Original && s.report_type <> T.Notice
+;;
 
 (* The current original: the earliest, which must be certainly before every other original of the period. A
    later original is not screened and never removes the manager after the fact; it is counted in
-   [later_originals]. *)
-let first_original filings =
+   [later_originals]. With [Filing_date_then_accession] the least filing date, then accession, is first. On the
+   [Known_at] clock it is first among the reports in hand when the filer's first one is: a report dated earlier
+   but received later neither replaces that one nor removes the filer, since either would revise a decision. *)
+let first_original c filings =
+  let key ((s : T.submission), _) =
+    match c.original_choice, c.clock with
+    | Certain_order, _ -> s.availability.lo, "", s.accession
+    | Filing_date_then_accession, P.Known_at ->
+      s.availability.hi, s.filing_date, s.accession
+    | Filing_date_then_accession, P.Filing_day -> 0, s.filing_date, s.accession
+  in
   match
-    List.sort
-      (fun ((a : T.submission), _) ((b : T.submission), _) ->
-         compare (a.availability.lo, a.accession) (b.availability.lo, b.accession))
-      (List.filter is_original filings)
+    List.sort (fun a b -> compare (key a) (key b)) (List.filter is_original filings)
   with
   | [] -> Error No_current_original
   | ((first : T.submission), _) :: rest as all ->
     if
-      List.exists
-        (fun ((s : T.submission), _) -> s.availability.lo <= first.availability.hi)
-        rest
+      c.original_choice = Certain_order
+      && List.exists
+           (fun ((s : T.submission), _) -> s.availability.lo <= first.availability.hi)
+           rest
     then Error Multiple_current_originals
     else Ok (List.hd all, List.length rest)
 ;;
 
+let prior_original c (cur : T.submission) prior =
+  let originals = List.filter is_original prior in
+  let none_yet = if originals = [] then Error No_prior else Error Prior_not_yet_known in
+  match c.original_choice with
+  | Certain_order ->
+    let t = cur.availability.lo in
+    (* Only prior originals that may have been known by [t] bear on the baseline. *)
+    (match
+       List.filter (fun ((s : T.submission), _) -> s.availability.lo <= t) originals
+     with
+     | [] -> none_yet
+     | _ :: _ :: _ -> Error Prior_ambiguous
+     | [ (s, rows) ] ->
+       if s.availability.hi <= t then Ok rows else Error Prior_not_yet_known)
+  | Filing_date_then_accession ->
+    (match
+       List.sort
+         (fun ((a : T.submission), _) ((b : T.submission), _) ->
+            compare (a.filing_date, a.accession) (b.filing_date, b.accession))
+         (List.filter
+            (fun ((s : T.submission), _) ->
+               s.filing_date < cur.filing_date
+               && (c.clock = P.Filing_day || s.availability.hi <= cur.availability.lo))
+            originals)
+     with
+     | [] -> none_yet
+     | (_, rows) :: _ -> Ok rows)
+;;
+
 let screen_manager c (m : manager) =
-  match first_original m.current with
+  match first_original c m.current with
   | Error r -> Excluded r
   | Ok ((cur, cur_rows), later) ->
-    let t = cur.availability.lo in
     let prior =
       match c.prior_baseline with
-      | Prior_original ->
-        (* Only prior originals that may have been known by [t] bear on the baseline. *)
-        (match
-           List.filter
-             (fun ((s : T.submission), _) -> s.availability.lo <= t)
-             (List.filter is_original m.prior)
-         with
-         | [] ->
-           if List.exists is_original m.prior
-           then Error Prior_not_yet_known
-           else Error No_prior
-         | _ :: _ :: _ -> Error Prior_ambiguous
-         | [ (s, rows) ] ->
-           if s.availability.hi <= t then Ok rows else Error Prior_not_yet_known)
+      | Prior_original -> prior_original c cur m.prior
       | Prior_as_known ->
         if m.prior = []
         then Error No_prior
         else (
-          match T.view_at t m.prior with
+          match T.view_at cur.availability.lo m.prior with
           | T.Known { rows; _ } -> Ok rows
           | T.Nothing_known _ -> Error Prior_not_yet_known
           | T.Ambiguous _ -> Error Prior_ambiguous)
@@ -658,13 +817,23 @@ let screen_manager c (m : manager) =
     (match prior with
      | Error r -> Excluded r
      | Ok prior_rows ->
+       let cur_rows = filed_rows c cur_rows
+       and prior_rows = filed_rows c prior_rows in
        let now = positions c cur_rows
        and before = positions c prior_rows in
-       let count =
+       let count rows positive =
          match c.row_count_basis with
-         | Qualifying_cusips -> SM.cardinal now
-         | Qualifying_rows -> List.length (List.filter (keeps_row c) cur_rows)
-         | All_filed_rows -> List.length cur_rows
+         | Qualifying_cusips -> SM.cardinal positive
+         | Qualifying_rows -> List.length (List.filter (keeps_row c) rows)
+         | All_filed_rows -> List.length rows
+       in
+       let n_rows = count cur_rows now in
+       let prior_ok =
+         match c.prior_rows with
+         | Any_prior_rows -> true
+         | Prior_rows_at_most k ->
+           let n = count prior_rows before in
+           n >= 1 && n <= k
        in
        let continuing =
          SM.fold
@@ -677,9 +846,11 @@ let screen_manager c (m : manager) =
        in
        let entries = SM.filter (fun k _ -> not (SM.mem k before)) now in
        let exits = SM.filter (fun k _ -> not (SM.mem k now)) before in
-       if count < min_rows
+       if not prior_ok
+       then Excluded Prior_rows_out_of_bounds
+       else if n_rows < min_rows
        then Excluded Too_few_rows
-       else if count > max_rows
+       else if n_rows > max_rows
        then Excluded Too_many_rows
        else if List.length continuing < min_continuing
        then Excluded Too_few_continuing
@@ -690,12 +861,17 @@ let screen_manager c (m : manager) =
              (fun (cusip, rho) -> cusip, direction c m rho, direction c one rho)
              continuing
          in
+         let ins =
+           List.map (fun (k, _) -> k, P.Increase, P.Increase) (SM.bindings entries)
+         and outs =
+           List.map (fun (k, _) -> k, P.Decrease, P.Decrease) (SM.bindings exits)
+         in
          let moves =
            match c.entries_exits with
            | Continuing_only -> []
-           | Entries_exits ->
-             List.map (fun (k, _) -> k, P.Increase, P.Increase) (SM.bindings entries)
-             @ List.map (fun (k, _) -> k, P.Decrease, P.Decrease) (SM.bindings exits)
+           | Entries_only -> ins
+           | Exits_only -> outs
+           | Entries_exits -> ins @ outs
          in
          Screened
            { cur
@@ -845,6 +1021,34 @@ let raw_prediction c ~(families : P.families) (raw : P.disclosure list) t =
 
 (* --- Run ----------------------------------------------------------------------------------------------- *)
 
+type position_change =
+  { p_cusip : string
+  ; p_adjusted : P.direction
+  ; p_raw : P.direction
+  }
+
+type screened_manager =
+  { s_cik : string
+  ; result : (T.submission * position_change list, manager_reason) result
+  }
+
+let screen_managers c managers =
+  List.map
+    (fun (m : manager) ->
+       { s_cik = m.cik
+       ; result =
+           (match screen_manager c m with
+            | Excluded r -> Error r
+            | Screened s ->
+              Ok
+                ( s.cur
+                , List.map
+                    (fun (p_cusip, p_adjusted, p_raw) -> { p_cusip; p_adjusted; p_raw })
+                    s.dirs ))
+       })
+    managers
+;;
+
 let validate (input : input) pe =
   let ciks = List.map (fun (m : manager) -> m.cik) input.managers in
   if List.length (List.sort_uniq compare ciks) <> List.length ciks
@@ -895,16 +1099,78 @@ let score_of_tally tc (t : P.tally) =
   { num2; den2; percent = (if den2 = 0 then None else Some (P.percent num2 den2)) }
 ;;
 
-let run (input : input) c =
+type dated_issuer =
+  { d_cusip : string
+  ; d_issuer : string
+  ; d_known_at : int
+  }
+
+let issuer_mapping_code = function
+  | Undated_issuers -> "undated"
+  | Dated_issuers -> "dated"
+;;
+
+(* One lookup for both forms. Two issuers for one CUSIP (at one time) are refused: any choice between them would
+   be a guess, and picking by list order made the result depend on it. *)
+let issuer_of ?dated_issuers (input : input) =
+  match dated_issuers with
+  | None ->
+    let m =
+      List.fold_left
+        (fun m (cusip, issuer) ->
+           match SM.find_opt cusip m with
+           | Some i when i <> issuer ->
+             invalid_arg
+               (Printf.sprintf
+                  "Thirteenf_reconcile.run: CUSIP %s is mapped to two issuers"
+                  cusip)
+           | _ -> SM.add cusip issuer m)
+        SM.empty
+        input.issuers
+    in
+    fun cusip _ -> SM.find_opt cusip m
+  | Some dated ->
+    if input.issuers <> []
+    then invalid_arg "Thirteenf_reconcile.run: both dated and undated issuers";
+    let m =
+      List.fold_left
+        (fun m d ->
+           SM.update d.d_cusip (fun l -> Some (d :: Option.value l ~default:[])) m)
+        SM.empty
+        dated
+      |> SM.map (fun l ->
+        let l = List.sort (fun a b -> compare b.d_known_at a.d_known_at) l in
+        ignore
+          (List.fold_left
+             (fun prev d ->
+                (match prev with
+                 | Some p when p.d_known_at = d.d_known_at && p.d_issuer <> d.d_issuer ->
+                   invalid_arg
+                     (Printf.sprintf
+                        "Thirteenf_reconcile.run: CUSIP %s is mapped to two issuers at \
+                         one time"
+                        d.d_cusip)
+                 | _ -> ());
+                Some d)
+             None
+             l);
+        l)
+    in
+    fun cusip (s : T.submission) ->
+      Option.bind (SM.find_opt cusip m) (fun l ->
+        Option.map
+          (fun d -> d.d_issuer)
+          (List.find_opt (fun d -> d.d_known_at <= s.availability.lo) l))
+;;
+
+let run ?dated_issuers (input : input) c =
   let pe =
     match day_number input.period_end with
     | Some d -> d
     | None -> invalid_arg ("Thirteenf_reconcile.run: period end " ^ input.period_end)
   in
   validate input pe;
-  let issuer_of =
-    List.fold_left (fun m (cusip, issuer) -> SM.add cusip issuer m) SM.empty input.issuers
-  in
+  let issuer_of = issuer_of ?dated_issuers input in
   let results = List.map (fun (m : manager) -> screen_manager c m) input.managers in
   let excluded =
     List.map
@@ -931,7 +1197,7 @@ let run (input : input) c =
   let used = List.concat_map (fun s -> List.map (fun x -> s.cur, x) s.dirs) screened in
   let keep dir = not (dir = P.Unchanged && c.below_threshold = Omitted) in
   let disclosure cur cusip direction =
-    { P.sub = cur; cusip; issuer = SM.find_opt cusip issuer_of; direction }
+    { P.sub = cur; cusip; issuer = issuer_of cusip cur; direction }
   in
   let adjusted_ds =
     List.filter_map
@@ -951,7 +1217,14 @@ let run (input : input) c =
     | Supplied_families, None ->
       invalid_arg "Thirteenf_reconcile.run: supplied_families needs input.family_at"
   in
-  let built = P.build ?family_changes (pairs_config c pe) ~families adjusted_ds in
+  let outcome_end =
+    match c.outcome_window, c.clock with
+    | Eastern_days, P.Known_at -> Some (P.eastern_days_after outcome_days)
+    | Eastern_days, P.Filing_day | Elapsed_seconds, _ -> None
+  in
+  let built =
+    P.build ?family_changes ?outcome_end (pairs_config c pe) ~families adjusted_ds
+  in
   (* Raw disclosures with a mapped CUSIP; their families are asked at each decision, as the adjusted side's. *)
   let raw_by_issuer =
     List.fold_left
@@ -997,6 +1270,8 @@ let run (input : input) c =
     }
   in
   { convention = c
+  ; screened = List.map (fun s -> s.cur.T.cik) screened
+  ; issuer_mapping = (if dated_issuers = None then Undated_issuers else Dated_issuers)
   ; changed = None
   ; departs = departures c
   ; screen
@@ -1011,6 +1286,7 @@ let run (input : input) c =
            raw_ds)
   ; report
   ; events = built.events
+  ; arms = [ "adjusted_breadth", preds_a; "raw_breadth", preds_b ]
   ; scores =
       List.map
         (fun (s : P.stratum) ->
@@ -1030,7 +1306,11 @@ let set key c target =
   | "share_class" -> { c with share_class = target.share_class }
   | "row_filter" -> { c with row_filter = target.row_filter }
   | "row_count_basis" -> { c with row_count_basis = target.row_count_basis }
+  | "duplicate_rows" -> { c with duplicate_rows = target.duplicate_rows }
+  | "original_choice" -> { c with original_choice = target.original_choice }
   | "prior_baseline" -> { c with prior_baseline = target.prior_baseline }
+  | "prior_rows" -> { c with prior_rows = target.prior_rows }
+  | "outcome_window" -> { c with outcome_window = target.outcome_window }
   | "entries_exits" -> { c with entries_exits = target.entries_exits }
   | "even_median" -> { c with even_median = target.even_median }
   | "change_rule" -> { c with change_rule = target.change_rule }
@@ -1049,6 +1329,148 @@ let differing a b =
     fields
 ;;
 
+let convention_of_codes l =
+  let ( let* ) = Result.bind in
+  let keys = List.map (fun (k, _, _, _, _, _, _) -> k) fields in
+  let get key =
+    match List.filter (fun (k, _) -> k = key) l with
+    | [ (_, v) ] -> Ok v
+    | [] -> Error ("no value for " ^ key)
+    | _ -> Error (key ^ " is given twice")
+  in
+  let* () =
+    match List.find_opt (fun (k, _) -> not (List.mem k keys)) l with
+    | Some (k, _) -> Error ("unknown dimension " ^ k)
+    | None -> Ok ()
+  in
+  let pick key choices =
+    let* v = get key in
+    match List.assoc_opt v choices with
+    | Some x -> Ok x
+    | None -> Error (Printf.sprintf "%s: unknown variant %s" key v)
+  in
+  let bracketed v name =
+    let p = name ^ "[" in
+    if String.starts_with ~prefix:p v && String.ends_with ~suffix:"]" v
+    then (
+      let k = String.length p in
+      Some (String.sub v k (String.length v - k - 1)))
+    else None
+  in
+  let titles v name =
+    Option.map
+      (fun inner ->
+         List.filter (( <> ) "") (norm_titles (String.split_on_char '|' inner)))
+      (bracketed v name)
+  in
+  let* share_class =
+    let* v = get "share_class" in
+    match v, titles v "sh_no_option_titles", titles v "sh_no_option_title_contains" with
+    | "sh_no_option", _, _ -> Ok Sh_no_option
+    | _, Some (_ :: _ as l), _ -> Ok (Sh_no_option_titles l)
+    | _, _, Some (_ :: _ as l) -> Ok (Sh_no_option_title_contains l)
+    | _ -> Error ("share_class: unknown variant " ^ v)
+  in
+  let* prior_rows =
+    let* v = get "prior_rows" in
+    match v, Option.bind (bracketed v "at_most") int_of_string_opt with
+    | "any", _ -> Ok Any_prior_rows
+    | _, Some n when n >= 1 -> Ok (Prior_rows_at_most n)
+    | _ -> Error ("prior_rows: unknown variant " ^ v)
+  in
+  let* row_filter =
+    pick
+      "row_filter"
+      [ "sole_blank_other", Sole_blank_other
+      ; "sole_any_other", Sole_any_other
+      ; "any_discretion", Any_discretion
+      ]
+  in
+  let* row_count_basis =
+    pick
+      "row_count_basis"
+      [ "qualifying_cusips", Qualifying_cusips
+      ; "qualifying_rows", Qualifying_rows
+      ; "all_filed_rows", All_filed_rows
+      ]
+  in
+  let* duplicate_rows =
+    pick "duplicate_rows" [ "sum_as_filed", Sum_as_filed; "count_once", Count_once ]
+  in
+  let* original_choice =
+    pick
+      "original_choice"
+      [ "certain_order", Certain_order
+      ; "filing_date_then_accession", Filing_date_then_accession
+      ]
+  in
+  let* prior_baseline =
+    pick
+      "prior_baseline"
+      [ "prior_original", Prior_original; "prior_as_known", Prior_as_known ]
+  in
+  let* entries_exits =
+    pick
+      "entries_exits"
+      [ "continuing_only", Continuing_only
+      ; "entries_only", Entries_only
+      ; "exits_only", Exits_only
+      ; "entries_exits", Entries_exits
+      ]
+  in
+  let* even_median =
+    pick
+      "even_median"
+      [ "mean_of_middle", Mean_of_middle
+      ; "lower_middle", Lower_middle
+      ; "upper_middle", Upper_middle
+      ]
+  in
+  let* change_rule =
+    pick
+      "change_rule"
+      [ "excess_over_median", Excess_over_median; "ratio_to_median", Ratio_to_median ]
+  in
+  let* boundary = pick "boundary" [ "strict", Strict; "inclusive", Inclusive ] in
+  let* below_threshold =
+    pick "below_threshold" [ "zero_vote", Zero_vote; "omitted", Omitted ]
+  in
+  let* clock = pick "clock" [ "known_at", P.Known_at; "filing_day", P.Filing_day ] in
+  let* outcome_window =
+    pick
+      "outcome_window"
+      [ "elapsed_seconds", Elapsed_seconds; "eastern_days", Eastern_days ]
+  in
+  let* families =
+    pick
+      "families"
+      [ "cik_is_family", Cik_is_family; "supplied_families", Supplied_families ]
+  in
+  let* tie_credit =
+    pick
+      "tie_credit"
+      [ "tie_wrong", Tie_wrong; "tie_half", Tie_half; "tie_dropped", Tie_dropped ]
+  in
+  Ok
+    { share_class
+    ; row_filter
+    ; row_count_basis
+    ; duplicate_rows
+    ; original_choice
+    ; prior_baseline
+    ; prior_rows
+    ; entries_exits
+    ; even_median
+    ; change_rule
+    ; boundary
+    ; below_threshold
+    ; clock
+    ; outcome_window
+    ; families
+    ; tie_credit
+    }
+;;
+
 let path base target =
   let rec go c acc = function
     | [] -> List.rev acc
@@ -1061,16 +1483,16 @@ let path base target =
 
 let code_of key c = List.assoc key (codes c)
 
-let waterfall input = function
+let waterfall ?dated_issuers input = function
   | [] -> invalid_arg "Thirteenf_reconcile.waterfall: no conventions"
   | first :: rest ->
-    let s0 = run input first in
+    let s0 = run ?dated_issuers input first in
     let _, steps =
       List.fold_left
         (fun (prev, acc) c ->
            match differing prev c with
            | [ key ] ->
-             let s = run input c in
+             let s = run ?dated_issuers input c in
              c, { s with changed = Some (key, code_of key prev, code_of key c) } :: acc
            | _ ->
              invalid_arg
@@ -1149,6 +1571,8 @@ let convention_json c =
      match c.share_class with
      | Sh_no_option_titles l ->
        [ "share_class_titles", `List (List.map (fun t -> `String t) l) ]
+     | Sh_no_option_title_contains l ->
+       [ "share_class_title_contains", `List (List.map (fun t -> `String t) l) ]
      | Sh_no_option -> [])
 ;;
 
@@ -1188,6 +1612,7 @@ let step_to_json ?published s =
   let sc = s.screen in
   `Assoc
     ([ "convention", convention_json s.convention
+     ; "issuer_mapping", `String (issuer_mapping_code s.issuer_mapping)
      ; ( "changed"
        , match s.changed with
          | None -> `Null

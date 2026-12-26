@@ -1,0 +1,60 @@
+; The 13F disclosure-cascade predictor and its harness, from extracts to gates (thirteenf_harness.mli).
+
+(library
+ (name thirteenf_predict)
+ (modules thirteenf_predict)
+ (libraries thirteenf thirteenf_pairs digestif.c))
+
+(library
+ (name thirteenf_harness)
+ (modules thirteenf_harness)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_gates
+  thirteenf_identity
+  thirteenf_pairs
+  thirteenf_predict
+  thirteenf_reconcile
+  thirteenf_relations
+  digestif.c
+  yojson))
+
+(executable
+ (name mm13fharness)
+ (public_name mm13fharness)
+ (package mmingest)
+ (modules mm13fharness)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_family
+  thirteenf_harness
+  unix
+  yojson))
+
+(test
+ (name thirteenf_harness_test)
+ (modules thirteenf_harness_test)
+ (deps
+  mm13fharness.exe
+  summer-2025.settings.json
+  summer-2025-filing-day.settings.json)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_extract
+  thirteenf_gates
+  thirteenf_harness
+  thirteenf_pairs
+  thirteenf_predict
+  thirteenf_reconcile
+  thirteenf_relations
+  thirteenf_world
+  support
+  unix
+  yojson))

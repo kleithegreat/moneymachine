@@ -204,7 +204,17 @@ type built =
   ; exclusions : exclusion list (** sorted, so independent of input order *)
   }
 
-(** [build ?family_changes config ~families disclosures].
+(** [eastern_days_after n t]: the last second of the [n]th US Eastern calendar date after [t]'s own Eastern date, in
+    UTC seconds. For [~outcome_end]: [(t, eastern_days_after 7 t]] holds the rest of [t]'s date and the seven
+    calendar dates after it, so it is up to a day longer than seven elapsed days. Raises [Invalid_argument] for a
+    negative [n] or a date before 2007. *)
+val eastern_days_after : int -> int -> int
+
+(** [build ?family_changes ?outcome_end config ~families disclosures].
+
+    [outcome_end t] is the inclusive end of the outcome window of a decision at [t], in place of
+    [t + config.outcome_span]; it must be nondecreasing. [Known_at] only ([Invalid_argument] on [Filing_day], whose
+    labels already count whole calendar dates).
 
     [family_changes] lists the instants (on the configured clock) at which the lookup's answers may change. With
     it, {!build} asks each filer's family once per stretch between listed instants and keeps a running breadth,
@@ -222,6 +232,7 @@ type built =
     {!Thirteenf.embargo_start} in any time zone). *)
 val build
   :  ?family_changes:int list
+  -> ?outcome_end:(int -> int)
   -> config
   -> families:families
   -> disclosure list

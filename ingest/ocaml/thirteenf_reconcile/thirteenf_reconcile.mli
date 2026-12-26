@@ -33,6 +33,8 @@ type share_class =
   | Sh_no_option (** [SH] rows with no put or call, whatever the class title *)
   | Sh_no_option_titles of string list
   (** and a class title, trimmed and upper-cased, equal to one in the list *)
+  | Sh_no_option_title_contains of string list
+  (** and a class title containing one of the list, compared the same way: a substring, not a verified class *)
 
 type row_filter =
   | Sole_blank_other (** sole investment discretion and a blank other-manager field *)
@@ -53,8 +55,32 @@ type prior_baseline =
   (** the prior period as known at the earliest instant the current original may have been known
         ({!Thirteenf.view_at}): amendments certainly known by then are applied, later ones never *)
 
+(** Rows of one filing equal in every reported field but the row number. *)
+type duplicate_rows =
+  | Sum_as_filed (** separate lots: their shares add *)
+  | Count_once (** one lot reported twice *)
+
+(** Which original is screened when a filer has several for one period. *)
+type original_choice =
+  | Certain_order
+  (** the first, which must be certainly known before the others; the filer is excluded otherwise. The prior
+        original must be certainly known before the current one *)
+  | Filing_date_then_accession
+  (** the least (filing date, accession), and the same rule for the prior report among those filed on an earlier
+        date than the current one: the 2025 desktop runs' ordering. On the [Known_at] clock it orders
+        only what is in hand: the current original is among those certainly known first, the prior one among those
+        certainly known by then, and one received later neither replaces a report nor removes its filer.
+        [Filing_day] trusts the dates *)
+
+type prior_rows =
+  | Any_prior_rows
+  | Prior_rows_at_most of int
+  (** at least one and at most this many prior rows, counted on the {!row_count_basis} *)
+
 type entries_exits =
   | Continuing_only (** new and closed positions are not disclosures *)
+  | Entries_only (** a new position is an increase; closed ones are not disclosures *)
+  | Exits_only (** a closed position is a decrease; new ones are not disclosures *)
   | Entries_exits
   (** a new position is an increase and a closed one a decrease, both attributed to the current original *)
 
@@ -82,6 +108,13 @@ type families =
   (** the input's {!input.family_at}, asked at each decision instant; a filer without a family there does
       not vote at it *)
 
+(** Where the seven-day outcome window ends. On [Filing_day] both are the same: the seven Eastern filing dates after
+    the decision's date, whatever the daylight-saving changes between. *)
+type outcome_window =
+  | Elapsed_seconds (** 7 x 86,400 seconds after the decision *)
+  | Eastern_days
+  (** the last second of the seventh Eastern calendar date after the decision's ({!Thirteenf_pairs.eastern_days_after}) *)
+
 type tie_credit =
   | Tie_wrong (** an abstention on a decided outcome counts as wrong *)
   | Tie_half (** half credit *)
@@ -91,13 +124,17 @@ type convention =
   { share_class : share_class
   ; row_filter : row_filter
   ; row_count_basis : row_count_basis
+  ; duplicate_rows : duplicate_rows
+  ; original_choice : original_choice
   ; prior_baseline : prior_baseline
+  ; prior_rows : prior_rows
   ; entries_exits : entries_exits
   ; even_median : even_median
   ; change_rule : change_rule
   ; boundary : boundary
   ; below_threshold : below_threshold
   ; clock : Thirteenf_pairs.clock
+  ; outcome_window : outcome_window
   ; families : families
   ; tie_credit : tie_credit
   }
@@ -132,6 +169,9 @@ val held_open : (string * string) list
 (** [(key, variant code)] for each dimension, in {!dimensions} order. *)
 val codes : convention -> (string * string) list
 
+(** The inverse of {!codes}: every dimension exactly once, in any order, with a known variant code. *)
+val convention_of_codes : (string * string) list -> (convention, string) result
+
 (** Keys of {!dimensions} where [c] uses a variant other than a [Fixed] one, or one that [Rules_out] names. *)
 val departures : convention -> string list
 
@@ -151,7 +191,8 @@ type input =
   { period_end : string (** the current report period, [YYYY-MM-DD] *)
   ; managers : manager list
   ; issuers : (string * string) list
-    (** CUSIP to issuer, as the mapping was known; an unmapped CUSIP is excluded by {!Thirteenf_pairs} *)
+    (** CUSIP to issuer with no known time; an unmapped CUSIP is excluded by {!Thirteenf_pairs}. A CUSIP given two
+        issuers is refused. For a mapping that changed (a merger), leave this empty and pass [?dated_issuers] *)
   ; family_at : Thirteenf_pairs.families option
     (** filer families as known at each instant, for [Supplied_families] (required there, ignored otherwise).
         Both arms ask it at the decision instant, so a link first known later moves nothing. A time-free list
@@ -161,6 +202,15 @@ type input =
         [?family_changes] for speed ([Some []] for a {!Thirteenf_pairs.families_known_since} snapshot); [None] is
         correct for any lookup, only slower. The results are the same either way when the list is complete; an
         instant left out keeps an earlier answer in use, never a later one. *)
+  }
+
+(** One entry of a dated mapping: from [d_known_at] (UTC seconds) the CUSIP was known to be [d_issuer]'s. A filing
+    is mapped by the latest entry certainly known by its own availability ([lo]), so an entry learned later moves
+    no earlier filing's vote, and no decision made before it. *)
+type dated_issuer =
+  { d_cusip : string
+  ; d_issuer : string
+  ; d_known_at : int
   }
 
 (** {1 Running one convention} *)
@@ -174,11 +224,30 @@ type manager_reason =
   (** a prior report exists but was not certainly known before the current original may have been *)
   | Prior_ambiguous
   (** several prior originals, or {!Thirteenf.view_at} found them ambiguous *)
+  | Prior_rows_out_of_bounds (** {!prior_rows} *)
   | Too_few_rows
   | Too_many_rows
   | Too_few_continuing
 
 val manager_reason_code : manager_reason -> string
+
+(** One position of a screened report and its two directions. *)
+type position_change =
+  { p_cusip : string
+  ; p_adjusted : Thirteenf_pairs.direction
+  ; p_raw : Thirteenf_pairs.direction
+  }
+
+type screened_manager =
+  { s_cik : string
+  ; result : (Thirteenf.submission * position_change list, manager_reason) result
+    (** the screened original and its positions sorted by CUSIP (every direction, [Unchanged] included whatever
+      {!below_threshold} says), or why the manager left the screen *)
+  }
+
+(** The screen alone, one entry per manager in input order: what {!run} feeds to {!Thirteenf_pairs}. No check of
+    the input is made here; {!run} makes them. *)
+val screen_managers : convention -> manager list -> screened_manager list
 
 type screen =
   { managers : int
@@ -212,8 +281,17 @@ type stratum_score =
   ; raw : score
   }
 
+(** Whether the CUSIP to issuer mapping said when each entry was known ({!dated_issuer}). *)
+type issuer_mapping =
+  | Undated_issuers
+  (** {!input.issuers}: a merger entered there applies to every filing, those before it was known included. Safe
+        only for a mapping that is a function of the CUSIP itself *)
+  | Dated_issuers
+
 type step =
   { convention : convention
+  ; screened : string list (** CIKs of the eligible managers, in input order *)
+  ; issuer_mapping : issuer_mapping
   ; changed : (string * string * string) option
     (** [(key, from, to)] relative to the previous step; [None] for the first *)
   ; departs : string list (** {!departures} of [convention] *)
@@ -228,15 +306,31 @@ type step =
   ; report : Thirteenf_pairs.report (** arms ["adjusted_breadth"] and ["raw_breadth"] *)
   ; events : Thirteenf_pairs.event list
     (** the decisions behind [report], each with its families as known at the decision and its filing day *)
+  ; arms : (string * (string * Thirteenf_pairs.prediction) list) list
+    (** the two arms' predictions behind [report], keyed by issuer: ["adjusted_breadth"] and ["raw_breadth"] *)
   ; scores : stratum_score list (** one per stratum of [report] *)
   }
 
-(** [run input c]. Raises [Invalid_argument] for a malformed period end, a repeated CIK, a filing of another CIK,
+(** The mapping {!run} applies: a CUSIP's issuer as known at a filing. Raises as {!run} does for a mapping it
+    refuses. *)
+val issuer_of
+  :  ?dated_issuers:dated_issuer list
+  -> input
+  -> string
+  -> Thirteenf.submission
+  -> string option
+
+(** CUSIPs with positive shares in one filing's rows after the convention's share-class, row and duplicate rules:
+    the positions the screen sees, sorted. *)
+val held_cusips : convention -> Thirteenf.holding list -> string list
+
+(** [run ?dated_issuers input c]. Raises [Invalid_argument] for a malformed period end, a repeated CIK, a CUSIP
+    mapped to two issuers (at one time, for [dated_issuers]), both kinds of mapping at once, a filing of another CIK,
     a current filing of another period, or prior filings of more than one period or not before the current one;
     {!Thirteenf.Fatal} for anything reaching the protected window: any filing (used or not) whose availability or
     filing date reaches it, days compared as numbers. A filing date that names no real day (such as 2026-10-32)
     raises nothing: that filing's disclosures are set aside on both arms, as {!Thirteenf_pairs} excludes them. *)
-val run : input -> convention -> step
+val run : ?dated_issuers:dated_issuer list -> input -> convention -> step
 
 (** {1 Waterfall} *)
 
@@ -247,7 +341,7 @@ val path : convention -> convention -> convention list
 (** [waterfall input cs] runs each convention in turn, each step's [changed] naming the one dimension it moved.
     Raises [Invalid_argument] for an empty list or two consecutive conventions that do not differ in exactly one
     dimension. *)
-val waterfall : input -> convention list -> step list
+val waterfall : ?dated_issuers:dated_issuer list -> input -> convention list -> step list
 
 (** {1 Published figures} *)
 

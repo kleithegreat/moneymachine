@@ -113,13 +113,17 @@ let base =
   { R.share_class = R.Sh_no_option
   ; row_filter = R.Sole_blank_other
   ; row_count_basis = R.Qualifying_cusips
+  ; duplicate_rows = R.Sum_as_filed
+  ; original_choice = R.Certain_order
   ; prior_baseline = R.Prior_original
+  ; prior_rows = R.Any_prior_rows
   ; entries_exits = R.Continuing_only
   ; even_median = R.Mean_of_middle
   ; change_rule = R.Excess_over_median
   ; boundary = R.Strict
   ; below_threshold = R.Omitted
   ; clock = P.Known_at
+  ; outcome_window = R.Elapsed_seconds
   ; families = R.Cik_is_family
   ; tie_credit = R.Tie_wrong
   }

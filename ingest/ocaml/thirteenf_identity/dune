@@ -1,0 +1,19 @@
+; Manager-family identity across 13F decisions (thirteenf_identity.mli), for Thirteenf_gates' concentration gate.
+
+(library
+ (name thirteenf_identity)
+ (modules thirteenf_identity)
+ (libraries thirteenf thirteenf_pairs thirteenf_gates yojson))
+
+(test
+ (name thirteenf_identity_test)
+ (modules thirteenf_identity_test)
+ (libraries
+  thirteenf
+  thirteenf_family
+  thirteenf_family_pairs
+  thirteenf_pairs
+  thirteenf_gates
+  thirteenf_identity
+  thirteenf_relations
+  support))

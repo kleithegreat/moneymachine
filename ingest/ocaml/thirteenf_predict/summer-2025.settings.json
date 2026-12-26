@@ -1,0 +1,60 @@
+{
+  "schema": "thirteenf_harness/1",
+  "windows": [
+    {
+      "label": "summer_2025",
+      "period": "2025-06-30"
+    }
+  ],
+  "history_quarters": 1,
+  "convention": {
+    "share_class": "sh_no_option",
+    "row_filter": "sole_blank_other",
+    "row_count_basis": "qualifying_cusips",
+    "duplicate_rows": "sum_as_filed",
+    "original_choice": "certain_order",
+    "prior_baseline": "prior_as_known",
+    "prior_rows": "any",
+    "entries_exits": "entries_exits",
+    "even_median": "mean_of_middle",
+    "change_rule": "ratio_to_median",
+    "boundary": "strict",
+    "below_threshold": "zero_vote",
+    "clock": "known_at",
+    "outcome_window": "eastern_days",
+    "families": "supplied_families",
+    "tie_credit": "tie_wrong"
+  },
+  "issuers": "cusip6",
+  "family_policy": {
+    "shared_crd": "link",
+    "notice_manager": "any_listing",
+    "included_manager": "any_listing",
+    "shared_discretion": "mutual_listing"
+  },
+  "near_identical": {
+    "measure": "same_cusips",
+    "num": 9,
+    "den": 10,
+    "min_positions": 15
+  },
+  "ambiguous_families": "set_aside",
+  "graph": {
+    "min_shared": 3,
+    "shrink": 4,
+    "lag_slack": 2
+  },
+  "votes": "adjusted",
+  "when_silent": "abstain",
+  "identity": "lineage",
+  "timing": "acceptance_time",
+  "gates": {
+    "decision_count": null,
+    "tie_credit": null,
+    "family_rank": null,
+    "busiest_day": null,
+    "removal": null,
+    "survival": null
+  },
+  "n_eff": null
+}

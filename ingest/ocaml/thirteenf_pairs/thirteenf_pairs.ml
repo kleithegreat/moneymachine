@@ -177,6 +177,33 @@ let filing_day_label s =
   | _ -> None
 ;;
 
+(* The Eastern calendar date (as a day number) of an instant: the date whose midnights enclose it. Eastern time is
+   four or five hours behind UTC, so it is the UTC date of [t - 5 h] or the next one. *)
+let eastern_midnight dn =
+  let z = dn + 719468 in
+  let era = (if z >= 0 then z else z - 146096) / 146097 in
+  let doe = z - (era * 146097) in
+  let yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365 in
+  let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100)) in
+  let mp = ((5 * doy) + 2) / 153 in
+  let d = doy - (((153 * mp) + 2) / 5) + 1 in
+  let m = if mp < 10 then mp + 3 else mp - 9 in
+  let y = yoe + (era * 400) + if m <= 2 then 1 else 0 in
+  match T.utc_of_eastern (Printf.sprintf "%04d-%02d-%02d" y m d) 0 0 0 with
+  | Ok t -> t
+  | Error e -> invalid_arg ("Thirteenf_pairs: " ^ e)
+;;
+
+let eastern_day t =
+  let dn = (t - (5 * 3600)) / 86400 in
+  if t >= eastern_midnight (dn + 1) then dn + 1 else dn
+;;
+
+let eastern_days_after n t =
+  if n < 0 then invalid_arg "Thirteenf_pairs.eastern_days_after";
+  eastern_midnight (eastern_day t + n + 1) - 1
+;;
+
 let embargo_label = Option.get (filing_day_label T.embargo_start)
 
 (* The filing date is compared as a parsed day, in any spelling {!T.parse_date} reads, never as a string ("30-SEP-2025"
@@ -358,7 +385,7 @@ let sweep_add sw fam p =
 
 (* [label_at t p] is [p]'s family as known at [t], or [None] when the lookup gave none (recorded by the caller).
    Every family used for a decision at [t] is asked at [t]; labels are compared only within one instant. *)
-let decide config ~label_at ~segment issuer (ps : placed list) =
+let decide config ~outcome_end ~label_at ~segment issuer (ps : placed list) =
   let originals = List.filter is_original ps in
   let amendments = List.filter (fun p -> not (is_original p)) ps in
   let labelled t l =
@@ -433,7 +460,7 @@ let decide config ~label_at ~segment issuer (ps : placed list) =
         SS.empty
         (labelled t (List.filter (fun p -> p.lo <= t) ps))
     in
-    let w_end = t + config.outcome_span in
+    let w_end = outcome_end t in
     let later =
       List.filter
         (fun (f, _) -> not (SS.mem f touched_by_t))
@@ -520,7 +547,7 @@ let decide config ~label_at ~segment issuer (ps : placed list) =
       }
 ;;
 
-let build ?family_changes config ~(families : families) disclosures =
+let build ?family_changes ?outcome_end config ~(families : families) disclosures =
   if config.threshold < 1 then invalid_arg "Thirteenf_pairs.build: threshold below one";
   if config.decide_until < config.decide_from
   then invalid_arg "Thirteenf_pairs.build: inverted window";
@@ -530,6 +557,20 @@ let build ?family_changes config ~(families : families) disclosures =
     config.decide_until >= embargo_utc
     || config.outcome_span >= embargo_utc - config.decide_until
   then raise (T.Fatal "decision or outcome window reaches the protected window");
+  let outcome_end =
+    match outcome_end with
+    | None -> fun t -> t + config.outcome_span
+    | Some _ when config.clock = Filing_day ->
+      invalid_arg "Thirteenf_pairs.build: outcome_end on the filing-day clock"
+    | Some f ->
+      fun t ->
+        let e = f t in
+        if e < t
+        then invalid_arg "Thirteenf_pairs.build: outcome window ends before it starts";
+        if e >= embargo_utc
+        then raise (T.Fatal "decision or outcome window reaches the protected window");
+        e
+  in
   List.iter refuse_protected disclosures;
   (match List.sort_uniq compare (List.map (fun d -> d.sub.period) disclosures) with
    | [] | [ _ ] -> ()
@@ -618,7 +659,7 @@ let build ?family_changes config ~(families : families) disclosures =
   let events, before, none =
     SM.fold
       (fun issuer ps (ev, bw, nc) ->
-         match decide config ~label_at ~segment issuer (List.rev ps) with
+         match decide config ~outcome_end ~label_at ~segment issuer (List.rev ps) with
          | Decision e -> e :: ev, bw, nc
          | Before_window -> ev, issuer :: bw, nc
          | No_crossing -> ev, bw, issuer :: nc)
