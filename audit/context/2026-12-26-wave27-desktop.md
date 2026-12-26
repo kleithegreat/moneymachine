@@ -102,3 +102,31 @@ and retains another. The ledger reported 105 independent issuers without
 an updated parent fact, 104–105 with explicit unknown, 104 with B as A's
 parent. Earlier counts stayed at 105. A security exchange alone does not
 prove an issuer merger; the parent fact must be captured separately.
+
+## Addendum · #56 N-PORT and shared ownership
+
+2026-12-26 14:25 UTC (09:25 EST). Two isolated Opus 5.5 high reviews,
+checked on desktop by Astra at `d402377a`. Both targeted Dune suites
+passed via Nix. Synthetic counterexamples:
+
+- **Ownership upper bound.** One thematic fund files conflicting originals
+  for March 31, 2024 on May 20 and 29. Each of 100 issuers has one million
+  shares outstanding. The first filing reports 50,000 each and the second
+  100,000. On June 14 `Ownership_view.gate` returned `Fails` with zero
+  possible issuers at 8%. Reversing the filing dates gave `Open` with 100
+  possible. The second alone gave `Clears` with 100 certain. The ledger
+  flags conflict but discards one balance. This high count does not cover
+  both readings. Retain alternatives or leave the gate open.
+- **Publication versus precedence.** One series, March 31, 2025 report.
+  Amendments filed June 2 and 10 show 1,500 and 1,200 shares. Release
+  the first on June 20 and the second on June 10. `mmnport asof` correctly
+  kept June 15 at 1,200 even after ingesting the delayed filing. On June
+  21 it returned 1,500 versus 1,200 under ordinary receipt order, both
+  without a conflict. Same result when both were filed June 10 at distinct
+  times. Publication controls visibility; whether it should also decide
+  which amendment prevails needs evidence about SEC revisions.
+- **Contradictory metadata.** With a June 10 filing, June 20 acceptance
+  and no public timestamp, the fallback made the amendment visible June
+  11, before its supplied acceptance. With no acceptance, an April 4 public
+  timestamp was trusted for that June filing. Flag inconsistent clocks;
+  acceptance alone cannot establish publication.
