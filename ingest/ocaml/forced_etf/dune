@@ -1,0 +1,27 @@
+; 24H: scheduled ETF trades from announced rules and the N-PORT ledger, without prices (wiki/research/forced-etf-feasibility.md).
+
+(library
+ (name forced_etf)
+ (wrapped false)
+ (modules
+  forced_rules
+  forced_measure
+  forced_decision
+  forced_power
+  forced_sim
+  forced_stress
+  forced_export)
+ (libraries nport thirteenf yojson))
+
+(executable
+ (name mmforced)
+ (public_name mmforced)
+ (package mmingest)
+ (modules mmforced)
+ (libraries forced_etf nport thirteenf yojson))
+
+(test
+ (name forced_test)
+ (modules forced_test)
+ (deps mmforced.exe)
+ (libraries forced_etf nport thirteenf support yojson))
