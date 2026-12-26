@@ -911,6 +911,43 @@ let normalization () =
   equal "gzipped index" "2" (string_of_int (Edgar_index.scan path ignore).rows)
 ;;
 
+(* A damaged file must be refused or read, never stop a long run. *)
+let damage () =
+  let rng = Random.State.make [| 4 |] in
+  let w = world [ original () ] in
+  let texts =
+    List.map (fun style -> W.submission (original ~style ())) [ 0; 1; 2 ]
+    @ [ W.submission (amendment "2019-05-20" (refer ^ "The proration factor is 30%.")) ]
+  in
+  let read = ref 0 in
+  for i = 1 to 2000 do
+    let s = Bytes.of_string (List.nth texts (i mod 4)) in
+    for _ = 0 to Random.State.int rng 12 do
+      let at = Random.State.int rng (Bytes.length s) in
+      match Random.State.int rng 3 with
+      | 0 -> Bytes.set s at (Char.chr (Random.State.int rng 256))
+      | 1 -> Bytes.set s at "<>&;.%\n\"".[Random.State.int rng 8]
+      | _ ->
+        let n = min (Random.State.int rng 60) (Bytes.length s - at) in
+        Bytes.fill s at n ' '
+    done;
+    let s =
+      Bytes.sub_string
+        s
+        0
+        (max 0 (Bytes.length s - if i mod 5 = 0 then Random.State.int rng 2000 else 0))
+    in
+    match E.facts (Submission.read (save "damaged.txt" s)) with
+    | Some x ->
+      incr read;
+      ignore (E.build (issuers w) (fun _ -> Ok x))
+    | None -> ()
+    | exception Submission.Refused _ -> ()
+    | exception e -> check (Printf.sprintf "damage %d: %s" i (Printexc.to_string e)) false
+  done;
+  check "most damaged files are still read" (!read > 1000)
+;;
+
 let coverage () =
   let c = Edgar_index.Coverage.create () in
   let rec fill d =
@@ -1057,6 +1094,7 @@ let cases =
   ; "no_lookahead", no_lookahead
   ; "refusals", refusals
   ; "normalization", normalization
+  ; "damage", damage
   ; "coverage", coverage
   ; "verdicts", verdicts
   ; "command", command

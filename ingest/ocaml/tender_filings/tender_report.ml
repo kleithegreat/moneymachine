@@ -462,7 +462,8 @@ let count interval o l ~docs ~out =
             (match E.facts s with
              | Some x -> Ok x
              | None -> Error (E.Unreadable "form_differs_from_index"))
-          | exception Submission.Refused m -> Error (E.Unreadable m))
+          | exception Submission.Refused m -> Error (E.Unreadable m)
+          | exception (Gzip.Error _ | End_of_file) -> Error (E.Unreadable "damaged_gzip"))
       in
       Hashtbl.replace memo accession r;
       r
