@@ -271,22 +271,28 @@ let arithmetic () =
          (n_eff { m with shared_shock = true }))
     [ 60.; 80.; 105.; 130. ];
   print_endline "\nIssuers needed for 582 effective observations";
-  Printf.printf "%18s %18s %14s\n" "events per issuer" "issuer term only" "all terms";
+  Printf.printf
+    "%18s %10s %18s %14s\n"
+    "events per issuer"
+    "spread"
+    "issuer term only"
+    "all terms";
   List.iter
-    (fun per_issuer ->
-       let d = { (memo ~issuers:105.) with per_issuer } in
+    (fun (per_issuer, chance) ->
+       let d = { (memo ~issuers:105.) with per_issuer; chance } in
        let alone =
-         (* Only the issuer term: G e / (1 + .18 (e - 1)) >= 582. *)
-         ceil (582. *. (1. +. (0.18 *. (per_issuer -. 1.))) /. per_issuer)
+         (* Only the issuer term: G e / (1 + .18 (e - chance)) >= 582. *)
+         ceil (582. *. (1. +. (0.18 *. (per_issuer -. chance))) /. per_issuer)
        in
        Printf.printf
-         "%18.1f %18.0f %14s\n"
+         "%18.1f %10s %18.0f %14s\n"
          per_issuer
+         (if chance = 1. then "even" else Printf.sprintf "%.0f%% random" (100. *. chance))
          alone
          (match issuers_needed d ~target:582. with
           | None -> "none"
           | Some n -> string_of_int n))
-    [ 5.2; 10.4; 20. ];
+    [ 5.2, 1.; 5.2, 0.26; 10.4, 1.; 10.4, 0.26; 20., 1. ];
   let d = memo ~issuers:105. in
   Printf.printf
     "\nLimit with endless issuers: %.0f, or %.0f if each entry date is one shared shock\n"
