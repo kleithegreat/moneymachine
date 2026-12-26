@@ -1,0 +1,19 @@
+; An independent reconstruction of the Wave 18 13F recipe (wiki/systems/thirteenf-rebuild.md). It depends on no
+; other thirteenf library on purpose.
+
+(library
+ (name thirteenf_rebuild)
+ (modules day exact recipe input core stages examples market)
+ (libraries digestif.c yojson))
+
+(executable
+ (name mm13frebuild)
+ (public_name mm13frebuild)
+ (package mmingest)
+ (modules mm13frebuild)
+ (libraries thirteenf_rebuild digestif.c yojson))
+
+(test
+ (name rebuild_test)
+ (modules rebuild_test)
+ (libraries thirteenf_rebuild yojson))
