@@ -1,0 +1,38 @@
+closed_end_fund: 16 of 16
+bdc: 2 of 2
+other: 14 of 14
+32 documents read twice
+field                same  kappa
+doc_class            100%   1.00
+source                94%   0.92
+below_nav             97%   0.93
+at_nav                97%   0.94
+above_nav             97%   0.93
+switch_line_pct      100%   1.00
+remainder            100%   1.00
+effective_date       100%   1.00
+applies_to           100%   1.00
+discount_pct         100%   1.00
+window_days          100%   1.00
+agent_discretion     100%   1.00
+enrollment           100%   1.00
+participation_pct    100%   1.00
+notice_days          100%   1.00
+other_terms          100%   1.00
+
+For a third reading
+s22	source	switch	abstain_choice
+s22	below_nav	open	?
+s22	at_nav	open	?
+s22	above_nav	issue	?
+s11	source	abstain_unclear	abstain_choice
+32 documents, 30 state plan terms
+Source settled for later dividends: 20 of 30 (67%, 90% interval 50% to 81%)
+Source settled only when written:   3 of 30 (10%, 90% interval 3% to 24%)
+Dated:                              5 of 30 (17%, 90% interval 7% to 32%)
+General version (cut 50%, provisional): PASS
+
+Funds and BDCs with terms: 17, purchases disclosed for 8
+Worth 32% of a day at 0.3% turnover: 4 of 17 (24%, 90% interval 8% to 46%)
+Worth 32% of a day at 1.0% turnover: 0 of 17 (0%, 90% interval 0% to 16%)
+Switching version (cut 1 in 3, provisional): KILL

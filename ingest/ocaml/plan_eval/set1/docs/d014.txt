@@ -1,0 +1,26 @@
+HOBSONFIELD PAPER COMPANY
+Dividend Reinvestment and Optional Cash Purchase Plan
+
+    Feature                    How it works
+    -------------------------  ------------------------------------------
+    Reinvested dividends       The Bank purchases the shares in the open
+                               market.
+    Optional cash payments     The Company sells the shares to the Bank
+                               from its authorized but unissued stock.
+    Fees                       The Company pays them.
+
+Participation is voluntary. A shareholder of record enrolls by signing an
+authorization form and sending it to Coldbrook Fiduciary Company (the
+"Bank").
+
+The Bank starts purchases for reinvested dividends on the dividend payment
+date and completes them within five business days. If trading is halted or
+the Bank for any other reason cannot use all of the dividend money in that
+time, the balance is held without interest and added to the money available
+for the next dividend purchase.
+
+Optional cash payments of $25 to $2,500 may be made monthly. The Company
+issues shares for them on the 15th of each month at the average of that
+day's high and low prices.
+
+The Company may end the Plan by giving 90 days' written notice.

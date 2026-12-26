@@ -1,0 +1,16 @@
+at decision  right 6  wrong 0  invented 0  missed 11  both abstain 13  of 30
+hindsight    right 3  wrong 0  invented 0  missed 11  both abstain 16  of 30
+e05        expected issue/issue (d031), got abstain/abstain no_version from ?: rule 2: first plan; later amendments do not reach back
+e10        expected market/market (d034), got abstain/abstain undated_change from d032: rule 2: restated plan ends the earlier conflict
+e11        expected market/abstain (d035), got abstain/abstain source from d035: rule 1: d036 not yet accepted; in hindsight it starts between record and payment date (rule 2)
+e12        expected market/issue (d035), got abstain/issue source from d035: rule 1: d036 already in effect but accepted in November 2019
+e13        expected issue/issue (d037), got abstain/abstain amendment_silent from ?: rule 5: silent amendment keeps other terms, so issue from d036
+e15        expected issue/issue (d039), got abstain/abstain source from d039: rule 6: paid on the day d039 was accepted
+e19        expected abstain/issue (d041), got abstain/abstain no_version from ?: rule 7: comparison published after the decision
+e20        expected market/market (d041), got abstain/abstain no_version from ?: rules 2 and 7: declared before the suspension starts, price below the 95% line
+e21        expected cash/cash (d042), got abstain/abstain source from d042: rule 2: declared after the suspension starts
+e24        expected abstain/issue (?), got abstain/abstain no_version from ?: rule 8: d045 not yet accepted
+e25        expected cash/cash (d046), got abstain/abstain source from d045: rule 2: termination goes by payment date, record date is earlier
+e26        expected market/abstain (d047), got abstain/abstain source from d047: rule 7: price below; hindsight sees d048 without a clear date (rule 3)
+e29        expected market/market (d026), got abstain/abstain no_version from ?: rule 7: equal counts as a market side; decision after the comparison
+e30        expected abstain/issue (d006), got abstain/abstain no_version from ?: rule 7: comparison published after the decision

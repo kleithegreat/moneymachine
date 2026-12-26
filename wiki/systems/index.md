@@ -8,6 +8,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Historical data | [Book archive](archive.md) |
 | Research reserves | [Wikimedia attention density falsifier (22E)](wiki-attention.md) |
 | Closed-end fund tenders (24C) | [Offer counter, payoff model and desktop commands](tender-feasibility.md) |
+| Research reserves | [Dividend plan share sources (27G)](dividend-plans.md) |
 | Leveraged-ETF reset (F3) | [Selectors, synthetic market and feasibility](f3-selectors.md) |
 | Preferred stock (24B) | [Dated ledger and eligibility count](preferred-eligibility.md) |
 | Source contracts | [Source manifests](manifests.md) |

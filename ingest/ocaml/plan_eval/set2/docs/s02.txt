@@ -1,0 +1,29 @@
+QUILLMERE SELECT INCOME FUND
+
+DIVIDEND REINVESTMENT PLAN
+
+Unless a Common Shareholder elects to receive cash by contacting
+Pellworth Fund Services (the "Plan Agent"), all dividends and
+distributions (each, a "Dividend") declared on the Common Shares will
+be automatically reinvested in additional Common Shares.
+
+The Common Shares will be acquired by the Plan Agent, depending
+upon the circumstances described below, either (i) through receipt
+of additional authorized but unissued Common Shares from the Fund
+("newly issued shares") or (ii) by purchase of outstanding Common
+Shares on the open market ("open-market purchases"). If, on the
+payment date, the market price per share plus estimated brokerage
+commissions is equal to or greater than the net asset value per share
+(a "market premium"), the Plan Agent will invest the Dividend in
+newly issued shares, valued at the greater of net asset value or 95%
+of the market price. If net asset value exceeds the market price plus
+estimated brokerage commissions (a "market discount"), the Plan Agent
+will invest the Dividend in open-market purchases.
+
+In the event of a market discount, the Plan Agent will have until the
+last business day before the next ex-dividend date or 30 days after
+the payment date, whichever is sooner (the "last purchase date"),
+to invest the Dividend. If the Plan Agent cannot invest the full
+amount by then, or if the market discount shifts to a market premium,
+it will cease purchasing and will invest the uninvested portion in
+newly issued shares at net asset value.
