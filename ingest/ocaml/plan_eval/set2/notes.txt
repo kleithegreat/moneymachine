@@ -1,0 +1,40 @@
+# Notes on the second synthetic set
+
+All issuers, agents and figures are invented. "Conventional" marks ordinary legal wording.
+
+- s01: utility, conventional. Both sources allowed, market in use now ("presently").
+- s02: classic closed-end fund paragraph, hard-wrapped. UNSURE on `window_days`: the text gives only the end ("until ... 30 days after"), so `?..30`; `0..30` is the alternative.
+- s03: bank, treasury shares count as `issue`. The market appears only in the sale of plan shares.
+- s04: the two sides are in separate paragraphs, with accounts text between. Equality is covered only by "in every other case". Window runs from before to after the payment date in trading days.
+- s05: BDC, conventional. The issuer decides each time and the text doesn't say which source is in use.
+- s06: press release that only mentions a plan. The buyback names the open market.
+- s07: BDC with the line at 97% of NAV. Effective date is the new plan's, not the 2014 one.
+- s08: conventional. The market appears only in commissions, plan share sales and a buyback, so `abstain_silent` (a fee clause is not a term).
+- s09: notice of a change. The old source was issue at a 3% discount, the new one is market with none.
+- s10: classic paragraph in HTML, stated from the NAV side ("equal to or less than").
+- s11: fixed half-and-half split of every dividend. Neither a choice, a switch nor a conflict, so `abstain_unclear`.
+- s12: two sections of one report contradict each other in the present tense.
+- s13: non-traded REIT, conventional. The price is an estimated value, not a market price, so no discount is recorded.
+- s14: inverted switch: treasury shares below NAV, market at or above. The agent is expressly denied discretion.
+- s15: bank, conventional, market only.
+- s16: market whatever the price. A hasty reader sees premium, discount and new shares and picks `switch`; the new issue is only for the remainder.
+- s17: BDC, conventional option clause with new shares in use now.
+- s18: dividends from the company, optional cash from the market. Discretion and the 35 days belong to optional cash only.
+- s19: long. The two sides are in separate paragraphs, and a buyback section precedes them. The start is tied to the record date.
+- s20: termination. The only source statement is about the past, so `abstain_silent`. "After September 12" starts on September 13.
+- s21: switch in a table, with equality on its own row.
+- s22: BDC that leaves the side at or below NAV to its board.
+- s23: amendment of the notice period that doesn't mention the source. The start depends on an exchange's notice, so `unclear`.
+- s24: past market purchases against issue at present, in summary form.
+- s25: older wording in which equality goes to the market. The purchase period has no number of days, so no window is recorded.
+- s26: long. Dividends go to the market, optional cash to new shares, with use of proceeds and an optional-cash discount as distractors.
+- s27: unusual negation ("none other than"). NAV is mentioned only to say that it makes no difference.
+- s28: BDC, conventional, "premium" and "discount" only. UNSURE on `at_nav`: the text says nothing about equality, so `open` with no quote; `issue` is what a reader might assume.
+- s29: summary table against Section 5. The notice periods (30 and 60 days) also compete.
+- s30: interval fund that issues at NAV. The repurchase offers are not a source.
+- s31: past issue against present market purchases. UNSURE on `discount_pct`: a 0% to 4% discount exists only on issued shares, which aren't in use now; `0-4` by the rule that such a discount counts, `not_stated` is the alternative.
+- s32: question and answer. The Board's right to depart makes "equal or higher" `open`; the lower side has no exceptions.
+- s33: conventional choice clause. Two effective dates compete.
+- s34: test of price against a fixed $14.00, which the text says isn't a measure of asset value. Not a test against NAV, so `abstain_unclear`; a hasty reader picks `switch`.
+- s35: long. "Only newly issued shares" whether at a premium or a discount, while the buyback section uses switch-like words.
+- s36: amendment from market only to a switch. The start is tied to the declared date, and the other sections stay in force.

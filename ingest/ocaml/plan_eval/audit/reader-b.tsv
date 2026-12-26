@@ -1,0 +1,211 @@
+doc_id	field	value	quote
+s01	doc_class	plan	Dividend Reinvestment and Stock Purchase Plan
+s01	source	market_for_now	Shares needed for the Plan are presently being purchased in the open market.
+s01	agent_discretion	yes	Those matters are within the sole discretion of the independent agent.
+s01	enrollment	opt_in	A holder of record may join the Plan at any time by completing an enrollment form.
+s02	doc_class	plan	DIVIDEND REINVESTMENT PLAN
+s02	source	switch	The Common Shares will be acquired by the Plan Agent, depending upon the circumstances described below, either (i) through receipt of additional authorized but unissued Common Shares from the Fund
+s02	below_nav	market	the Plan Agent will invest the Dividend in open-market purchases
+s02	at_nav	issue	is equal to or greater than the net asset value per share
+s02	above_nav	issue	the Plan Agent will invest the Dividend in newly issued shares
+s02	remainder	issue	will invest the uninvested portion in newly issued shares
+s02	discount_pct	0-5	valued at the greater of net asset value or 95% of the market price
+s02	window_days	?..30	until the last business day before the next ex-dividend date or 30 days after the payment date, whichever is sooner
+s02	enrollment	automatic	will be automatically reinvested in additional Common Shares
+s03	doc_class	plan	DIVIDEND REINVESTMENT PLAN PROSPECTUS
+s03	source	issue	Common stock acquired with reinvested dividends will be delivered to the Plan by the Corporation out of shares held in its treasury.
+s03	discount_pct	3	less a discount of 3%
+s03	enrollment	opt_in	Only shareholders who sign and return an authorization card take part.
+s03	participation_pct	14.5 shares	holders of approximately 14.5% of our outstanding shares were enrolled
+s04	doc_class	plan	Dividend Reinvestment Plan (Unaudited)
+s04	source	switch	the plan agent compares the closing price on the exchange with that evening's net asset value per share
+s04	below_nav	market	If the closing price is the lower of the two, the plan agent uses the distribution to buy shares on the exchange.
+s04	at_nav	issue	In every other case no buying takes place, and the Trust itself issues whole and fractional shares
+s04	above_nav	issue	In every other case no buying takes place, and the Trust itself issues whole and fractional shares
+s04	remainder	carry	held in the participant's account and added to the next distribution
+s04	window_days	-3b..15b	Buying may start three trading days before the payment date and must finish by the fifteenth trading day after it.
+s04	enrollment	opt_in	Shareholders take part in the Plan only if they enroll
+s05	doc_class	plan	We have adopted an "opt out" dividend reinvestment plan.
+s05	source	abstain_choice	We will decide which method applies to each distribution
+s05	enrollment	automatic	stockholders who have not opted out will have the distribution automatically reinvested
+s05	notice_days	30	upon notice in writing mailed to each participant at least 30 days before any record date
+s06	doc_class	other	?
+s07	doc_class	plan	Distribution Reinvestment Plan
+s07	source	switch	compare the closing price of the common stock with our most recently reported net asset value per share
+s07	below_nav	market	If the closing price is less than 97% of net asset value, we will issue no shares, and the plan administrator will purchase shares in the open market.
+s07	at_nav	issue	If the closing price is 97% or more of net asset value, we will issue new shares
+s07	above_nav	issue	If the closing price is 97% or more of net asset value, we will issue new shares
+s07	switch_line_pct	97	97% or more of net asset value
+s07	effective_date	2019-07-01	This plan takes effect on July 1, 2019
+s07	discount_pct	0	Participants receive no discount.
+s07	window_days	0..10b	will begin on the payment date and end no later than 10 business days after the payment date
+s07	enrollment	opt_in	No stockholder is enrolled without one.
+s08	doc_class	plan	AUTOMATIC DIVIDEND REINVESTMENT PLAN
+s08	source	abstain_silent	?
+s08	enrollment	automatic	will be reinvested automatically in additional shares of the Trust under the Plan, unless the shareholder elects to receive cash
+s08	notice_days	90	at least 90 days' written notice
+s09	doc_class	amendment	We are writing to tell you about a change in the way the Plan obtains shares.
+s09	source	market	the Administrator will use your reinvested dividends to buy shares on the exchange where they are listed
+s09	effective_date	2020-01-01	beginning with dividends paid on or after January 1, 2020
+s09	applies_to	payment	beginning with dividends paid on or after January 1, 2020
+s09	discount_pct	0	without a discount of any kind
+s09	other_terms	unchanged	All other provisions of the prospectus continue to apply.
+s10	doc_class	plan	Automatic Dividend Reinvestment Plan
+s10	source	switch	If, on the dividend payment date, the net asset value per Common Share is equal to or less than the market price per Common Share plus estimated brokerage commissions
+s10	below_nav	market	the Plan Agent will invest the dividend in open-market purchases
+s10	at_nav	issue	the net asset value per Common Share is equal to or less than the market price per Common Share
+s10	above_nav	issue	the Plan Agent will invest the dividend in newly issued Common Shares
+s10	remainder	issue	the uninvested portion will be invested in newly issued Common Shares
+s10	window_days	0..30	Open-market purchases will commence on the payment date and end no more than 30 days after the payment date
+s10	enrollment	automatic	will have all distributions reinvested automatically
+s10	notice_days	60	upon notice to participants at least 60 days before the record date for the dividend affected
+s11	doc_class	plan	SHAREHOLDER REINVESTMENT PROGRAM
+s11	source	abstain_choice	Every dividend reinvested through the Program is handled in two equal parts.
+s11	agent_discretion	yes	The broker spends its half as it sees fit, choosing the days, the amounts and the prices.
+s11	enrollment	opt_in	You are not in the Program until the Administrator has your signed enrollment form.
+s12	doc_class	plan	ABOUT YOUR FUND'S REINVESTMENT PLAN
+s12	source	abstain_conflict	The Fund issues new shares to the Plan Agent for the full amount of each reinvested distribution
+s12	enrollment	automatic	Distributions are reinvested automatically for every registered stockholder who has not asked for cash.
+s13	doc_class	plan	DISTRIBUTION REINVESTMENT PLAN
+s13	source	issue	to the purchase of additional Shares for that Participant directly from the Company
+s13	enrollment	opt_in	A stockholder may elect to become a Participant by completing the subscription agreement or an enrollment form.
+s13	notice_days	10	upon 10 days' written notice to Participants
+s14	doc_class	plan	Dividend reinvestment: how the plan works
+s14	source	switch	While the market price on the valuation date is below net asset value, the Fund fills reinvested dividends by delivering shares from its treasury.
+s14	below_nav	issue	the Fund fills reinvested dividends by delivering shares from its treasury
+s14	at_nav	market	While the market price is at or above net asset value, the Fund delivers nothing. The plan's broker buys the shares on the exchange instead.
+s14	above_nav	market	While the market price is at or above net asset value, the Fund delivers nothing. The plan's broker buys the shares on the exchange instead.
+s14	agent_discretion	no	has no discretion over when to buy or what price to pay
+s14	enrollment	automatic	Every registered shareholder is in the plan from the start.
+s15	doc_class	plan	DIVIDEND REINVESTMENT PLAN
+s15	source	market	The Plan Administrator will apply those funds to the purchase of shares of common stock in the open market.
+s15	window_days	0..30	within 30 days after the dividend payment date
+s15	agent_discretion	yes	The Plan Administrator has sole discretion as to the timing and price of purchases
+s15	enrollment	opt_in	To participate, a shareholder must complete an Authorization Form
+s16	doc_class	plan	Reinvestment of Dividends
+s16	source	market	After each dividend the Plan Agent buys Fund shares on the exchange for participants.
+s16	remainder	issue	the Fund will issue new shares for the unspent balance
+s16	window_days	0..20b	The Plan Agent starts buying on the payment date and stops on the twentieth business day after the payment date at the latest.
+s16	enrollment	automatic	Shareholders of record participate in the Fund's dividend reinvestment plan automatically
+s16	notice_days	30	Participants will be sent at least 30 days' notice first.
+s17	doc_class	plan	Dividend Reinvestment Plan
+s17	source	issue_for_now	We are currently using newly issued shares to satisfy those requirements
+s17	enrollment	automatic	the dividend is automatically reinvested in additional shares of our common stock unless the stockholder specifically elects to receive cash
+s18	doc_class	plan	Direct Stock Purchase and Dividend Reinvestment Plan
+s18	source	issue	We sell the shares to you ourselves. They are original issue shares and have not been outstanding before.
+s18	enrollment	opt_in	Until you do, your dividends will be paid to you in cash.
+s19	doc_class	plan	Dividend Reinvestment Plan
+s19	source	switch	is equal to or greater than the net asset value per common share, the Plan Administrator will invest the dividend amount in newly issued common shares
+s19	below_nav	market	the net asset value per common share is greater than the closing market value plus estimated per share fees, the Plan Administrator will invest the dividend amount in common shares acquired on behalf of the participants in open-market purchases
+s19	at_nav	issue	is equal to or greater than the net asset value per common share, the Plan Administrator will invest the dividend amount in newly issued common shares
+s19	above_nav	issue	is equal to or greater than the net asset value per common share, the Plan Administrator will invest the dividend amount in newly issued common shares
+s19	remainder	issue	it will invest the uninvested portion in newly issued common shares
+s19	effective_date	2021-10-01	applies to dividends having a record date on or after October 1, 2021
+s19	applies_to	record	applies to dividends having a record date on or after October 1, 2021
+s19	discount_pct	0-5	if the net asset value is less than 95% of the closing market price on the payment date, the dollar amount of the dividend will be divided by 95% of the closing market price
+s19	window_days	0..30	beginning on the payment date and ending not later than 30 days after the payment date
+s19	agent_discretion	yes	in its sole discretion will determine the timing, price and manner of each purchase
+s19	enrollment	automatic	all dividends declared on common shares will be automatically reinvested
+s19	notice_days	90	on at least 90 days' prior written notice to participants
+s20	doc_class	termination	approved the termination of the Company's Dividend Reinvestment Plan
+s20	source	abstain_silent	?
+s20	effective_date	2025-09-13	No dividend paid after September 12, 2025 will be reinvested.
+s20	applies_to	payment	No dividend paid after September 12, 2025 will be reinvested.
+s21	doc_class	plan	Reinvesting your dividends
+s21	source	switch	What happens to a reinvested dividend turns on how the share price stands against net asset value (NAV)
+s21	below_nav	market	purchased on the stock exchange by our agent
+s21	at_nav	issue	created by the Fund for you when the price matches NAV
+s21	above_nav	issue	created by the Fund for you
+s21	remainder	cash	A dividend it has not been able to spend by then is sent to you by check.
+s21	discount_pct	0-5	NAV, or 95% of the share price if that is more
+s21	window_days	0..25	from the payment date through the 25th day after the payment date
+s21	enrollment	automatic	You are signed up for reinvestment when you become a registered shareholder.
+s21	notice_days	45	We will write to you at least 45 days before we alter or close the plan.
+s22	doc_class	plan	DIVIDEND REINVESTMENT PLAN
+s22	source	abstain_choice	If the market price per share of our common stock on the payment date exceeds the most recently computed net asset value per share, we will issue new shares
+s22	discount_pct	0-5	the greater of net asset value per share and 95% of the market price per share
+s22	enrollment	automatic	Stockholders who do not opt out will have their cash distributions automatically reinvested
+s23	doc_class	amendment	AMENDMENT NO. 2 TO THE DIVIDEND REINVESTMENT PLAN
+s23	source	abstain_silent	?
+s23	effective_date	unclear	This Amendment will take effect on the day on which the exchange notifies the Fund that it has no objection to it.
+s23	notice_days	30	by mailing written notice to each Participant not less than 30 days before the change takes effect
+s23	other_terms	unchanged	Except as expressly amended above, the Plan remains in full force and effect
+s24	doc_class	plan	Dividend Reinvestment and Employee Stock Purchase Plan
+s24	source	issue_for_now	orders for reinvested dividends are at this time filled with authorized but unissued shares
+s24	discount_pct	0	The Plan offers no discount from that price.
+s24	enrollment	opt_in	Shareholders join by election only.
+s24	notice_days	20	We will give participants 20 days' written notice of any suspension or termination of the Plan.
+s25	doc_class	plan	DIVIDEND REINVESTMENT PLAN
+s25	source	switch	participants will receive stock to be issued by the Fund if the market price per share on the valuation date exceeds the net asset value per share on that date
+s25	below_nav	market	If net asset value per share on the valuation date equals or exceeds the market price per share on that date, the Fund will not issue stock, and the Plan Agent will, as agent for the participants, buy Fund shares in the open market
+s25	at_nav	market	If net asset value per share on the valuation date equals or exceeds the market price per share on that date, the Fund will not issue stock, and the Plan Agent will, as agent for the participants, buy Fund shares in the open market
+s25	above_nav	issue	participants will receive stock to be issued by the Fund if the market price per share on the valuation date exceeds the net asset value per share
+s25	remainder	carry	will be retained and applied, with the next distribution, to further purchases
+s25	discount_pct	0-5	Such stock will be valued at net asset value or, if the net asset value is less than 95% of the market price, at 95% of the market price.
+s25	enrollment	automatic	each stockholder will be deemed to have elected to have all distributions reinvested
+s26	doc_class	plan	A holder of record who wishes to reinvest dividends must submit an enrollment form.
+s26	source	market	They are turned over to the independent purchasing agent, which purchases outstanding shares for participants on the open market.
+s26	discount_pct	0	No discount is available on reinvested dividends.
+s26	window_days	-5..30	Purchases will begin no earlier than 5 days before the dividend payment date and will be completed no later than 30 days after the dividend payment date.
+s26	agent_discretion	yes	The independent purchasing agent has full discretion as to all matters relating to those purchases
+s26	enrollment	opt_in	A holder of record who wishes to reinvest dividends must submit an enrollment form.
+s26	participation_pct	38 holders	approximately 38% of our holders of record had enrolled in the Plan
+s27	doc_class	plan	Terms and Conditions of Dividend Reinvestment
+s27	source	market	Shares credited to a participant in respect of a dividend shall be none other than shares that the Agent has bought on the exchange.
+s27	remainder	cash	shall be returned to the participants in cash
+s27	window_days	0..30	within 30 days after the payment date
+s27	agent_discretion	yes	The Agent shall choose the time of each purchase
+s27	enrollment	automatic	A shareholder who has not given notice to the contrary is a participant.
+s27	notice_days	60	except on 60 days' notice in writing
+s28	doc_class	plan	We have adopted a dividend reinvestment plan
+s28	source	switch	If our shares are trading at a premium to net asset value, we will use newly issued shares to implement the plan.
+s28	below_nav	market	If our shares are trading at a discount to net asset value, the plan administrator will purchase shares in the open market
+s28	at_nav	open	?
+s28	above_nav	issue	If our shares are trading at a premium to net asset value, we will use newly issued shares
+s28	discount_pct	0-5	the greater of (i) the net asset value per share and (ii) 95% of the market price per share
+s28	enrollment	automatic	stockholders who have not opted out will have their cash distributions automatically reinvested
+s28	notice_days	30	at least 30 days prior to any record date
+s29	doc_class	plan	DIVIDEND REINVESTMENT PLAN
+s29	source	abstain_conflict	The Company shall not issue or sell shares to the Plan.
+s29	enrollment	opt_in	Any holder of record, by enrollment form
+s29	notice_days	unclear	upon 60 days' written notice to Participants
+s30	doc_class	plan	Distributions are reinvested under the Fund's dividend reinvestment policy
+s30	source	issue	the Fund will issue additional full and fractional shares of the same class to participating shareholders
+s30	enrollment	automatic	a shareholder need take no step to have distributions reinvested
+s31	doc_class	plan	DIVIDEND REINVESTMENT AND SHARE PURCHASE PLAN
+s31	source	market_for_now	As of the date of this prospectus, the plan administrator buys all common shares for the plan in market transactions.
+s31	discount_pct	0-4	The discount may be from 0% to 4%.
+s31	agent_discretion	yes	The plan administrator decides on what days, and at what prices, it buys in the market.
+s31	enrollment	opt_in	Shareholders who want to participate must enroll.
+s32	doc_class	plan	Your questions about dividend reinvestment
+s32	source	switch	As a rule it does when the market price is equal to net asset value or higher.
+s32	below_nav	market	Then there are no new shares and no exceptions. The plan agent buys on the exchange
+s32	at_nav	open	The Board has kept the right, however, to have the plan agent buy shares on the exchange instead
+s32	above_nav	open	The Board has kept the right, however, to have the plan agent buy shares on the exchange instead
+s32	remainder	cash	The unspent part is paid to you in cash.
+s32	window_days	0..15b	starting on the payment date and ending 15 business days after the payment date
+s32	agent_discretion	yes	The plan agent. We do not direct it.
+s32	enrollment	automatic	Yes, if your shares are registered in your own name and you have not told the plan agent otherwise.
+s33	doc_class	plan	DIVIDEND REINVESTMENT PLAN
+s33	source	abstain_choice	as the Company may from time to time direct
+s33	effective_date	unclear	This Plan shall be effective as of June 1, 2018.
+s33	enrollment	opt_in	may become a Participant by delivering an Authorization Form to the Agent
+s34	doc_class	plan	SHAREHOLDERS' REINVESTMENT PLAN
+s34	source	abstain_unclear	If the closing price is under $14.00, the Plan's broker purchases shares in the market with the reinvested dividends.
+s34	enrollment	opt_in	Shareholders who would like their dividends reinvested should send the Plan a completed enrollment card.
+s35	doc_class	plan	We have adopted an "opt out" dividend reinvestment plan.
+s35	source	issue	We use only newly issued shares to implement the plan
+s35	effective_date	2024-04-15	This pricing applies to distributions paid on or after April 15, 2024, the date on which the amended plan described here took effect.
+s35	applies_to	payment	applies to distributions paid on or after April 15, 2024
+s35	discount_pct	5	95% of the closing price of our common stock on the payment date
+s35	enrollment	automatic	stockholders who have not opted out will have their cash distributions automatically reinvested
+s36	doc_class	amendment	AMENDMENT TO DIVIDEND REINVESTMENT PLAN
+s36	source	switch	Whenever the market price per share, plus estimated brokerage commissions, equals or exceeds net asset value per share on the payment date, the Trust shall issue shares to the Agent
+s36	below_nav	market	the Agent shall purchase shares in the open market for the accounts of participants
+s36	at_nav	issue	equals or exceeds net asset value per share on the payment date, the Trust shall issue shares to the Agent
+s36	above_nav	issue	equals or exceeds net asset value per share on the payment date, the Trust shall issue shares to the Agent
+s36	remainder	issue	the Trust shall issue shares at net asset value for the balance
+s36	effective_date	2023-03-01	applies to dividends declared on or after March 1, 2023
+s36	applies_to	declared	applies to dividends declared on or after March 1, 2023
+s36	window_days	0..30	within 30 days after the payment date
+s36	other_terms	unchanged	No other Section of the Plan is changed, and each remains in effect as written.

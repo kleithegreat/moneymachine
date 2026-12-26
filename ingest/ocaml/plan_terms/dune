@@ -1,0 +1,43 @@
+; Share sources of dividend reinvestment plans, clause by clause; see wiki/systems/dividend-plans.md.
+
+(library
+ (name plan_terms)
+ (modules
+  plan_date
+  plan_text
+  plan_extract
+  plan_tsv
+  plan_ledger
+  plan_score
+  plan_audit
+  plan_events)
+ (libraries re digestif.c unix))
+
+(executable
+ (name mmplans)
+ (public_name mmplans)
+ (package mmingest)
+ (modules mmplans)
+ (libraries plan_terms digestif.c))
+
+; Invented funds at any size, for the event file and the measurements. Never installed.
+
+(executable
+ (name genplans)
+ (modules genplans)
+ (libraries plan_terms unix))
+
+(tests
+ (names plan_extract_test plan_ledger_test)
+ (modules plan_extract_test plan_ledger_test)
+ (libraries plan_terms support))
+
+(executable
+ (name plan_verdict_test)
+ (modules plan_verdict_test)
+ (libraries support unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./plan_verdict_test.exe %{exe:mmplans.exe})))
