@@ -11,6 +11,8 @@ type t =
   ; sigma : span
   ; capture : span
   ; impact : span
+  ; returned : span
+  ; trade_in_hold : bool
   ; gate : string
   ; gate_check : Fz_event.t list -> string
   ; baseline : string
@@ -20,6 +22,17 @@ type t =
 let span least most why = { least; most; why }
 let unit_impact = span 1. 1. "square-root form, Wave 24's favourable value"
 let no_impact = span 1. 1. "not used: the payoff is not price impact"
+let nothing_back = span 0. 0. "nothing is held on the part that is not filled"
+
+(* Entry at 92% of NAV, shares sent back sold at 84% or at 96%. *)
+let discount_moves =
+  span
+    (-870.)
+    435.
+    "entry at 92% of NAV, shares sent back sold at a 16% or a 4% discount: the two \
+     endings of the desktop review, not a measured range"
+;;
+
 let half_to_all = span 0.5 1. "Wave 24: base case half, kill case all"
 let issuers events = (Fz_depend.concentration Issuer events).groups
 
@@ -41,6 +54,8 @@ let get (h : Fz_event.hypothesis) =
     ; sigma = span 30. 60. "24B assumes 70 bp over three days, about 40 a day"
     ; capture = no_impact
     ; impact = no_impact
+    ; returned = nothing_back
+    ; trade_in_hold = false
     ; gate = "at least 105 issuers with an executable listed series"
     ; gate_check =
         (fun e ->
@@ -59,6 +74,8 @@ let get (h : Fz_event.hypothesis) =
     ; sigma = span 45. 90. "24C assumes 300 bp over 22 sessions, about 64 a day"
     ; capture = no_impact
     ; impact = no_impact
+    ; returned = discount_moves
+    ; trade_in_hold = false
     ; gate = "at least 200 listed-fund tender offers, 2016 to October 2026"
     ; gate_check = (fun e -> Printf.sprintf "%d offers" (List.length e))
     ; baseline = "discount times the offer's own size limit, with no proration model"
@@ -71,6 +88,8 @@ let get (h : Fz_event.hypothesis) =
     ; sigma = span 100. 150. "24D and Run 3 assume 100 to 150"
     ; capture = half_to_all
     ; impact = unit_impact
+    ; returned = nothing_back
+    ; trade_in_hold = true
     ; gate = "documented purchases reach a third of a normal day's volume"
     ; gate_check =
         (fun e ->
@@ -88,6 +107,8 @@ let get (h : Fz_event.hypothesis) =
     ; sigma = span 150. 250. "24F assumes 200"
     ; capture = half_to_all
     ; impact = unit_impact
+    ; returned = nothing_back
+    ; trade_in_hold = false
     ; gate = "at least 100 issuers with 8% held by one family's narrow funds"
     ; gate_check =
         (fun e ->
@@ -104,6 +125,8 @@ let get (h : Fz_event.hypothesis) =
     ; sigma = span 150. 250. "24H assumes 200"
     ; capture = half_to_all
     ; impact = unit_impact
+    ; returned = nothing_back
+    ; trade_in_hold = true
     ; gate = "100 effective observations at 22% of a normal day's volume"
     ; gate_check =
         (fun e ->
@@ -132,6 +155,16 @@ let number ~at s =
   else refuse "%s: %s is not a positive decimal" at s
 ;;
 
+(* What returned shares earn can be a loss. *)
+let signed ~at s =
+  let n = String.length s in
+  if String.equal s "0"
+  then 0.
+  else if n > 1 && s.[0] = '-'
+  then -.number ~at (String.sub s 1 (n - 1))
+  else number ~at s
+;;
+
 let override ~file text base =
   match String.split_on_char '\n' text with
   | first :: rest when String.equal first header ->
@@ -143,6 +176,7 @@ let override ~file text base =
               match String.split_on_char '\t' line with
               | [ "" ] when i = List.length rest - 1 -> []
               | [ h; name; low; high; why ] when String.trim why <> "" ->
+                let number = if String.equal name "returned_bp" then signed else number in
                 let least = number ~at low
                 and most = number ~at high in
                 if least > most then refuse "%s: low is above high" at;
@@ -156,6 +190,7 @@ let override ~file text base =
                        | "sigma_bp_day" -> { p with sigma = s }
                        | "capture" when most <= 1. -> { p with capture = s }
                        | "impact_y" -> { p with impact = s }
+                       | "returned_bp" -> { p with returned = s }
                        | "max_events" when least = most ->
                          { p with max_events = Some most }
                        | _ -> refuse "%s: bad assumption %s" at name )

@@ -80,6 +80,11 @@ let judge (profile : Fz_profile.t) events evidence =
               && e.ceiling.high = None
               && Option.fold ~none:false ~some:(fun q -> q > 1.) e.size.high)
            events)
+    and outside_hold =
+      List.length
+        (List.filter
+           (fun (e : Fz_event.t) -> profile.trade_in_hold && Fz_event.outside_hold e)
+           events)
     and unknown_route =
       List.length
         (List.filter (fun (e : Fz_event.t) -> e.executable = Fz_event.Unknown) events)
@@ -94,6 +99,12 @@ let judge (profile : Fz_profile.t) events evidence =
            favourable.unbounded)
     @ some (unknown_time > 0) (sprintf "%d events have no publication time" unknown_time)
     @ some (unknown_route > 0) (sprintf "%d events may not be tradable" unknown_route)
+    @ some
+        (outside_hold > 0)
+        (sprintf
+           "%d events date the forced trade outside the hold, by weekdays: the payoff \
+            printed for them needs another argument"
+           outside_hold)
     @ some
         (oversized > 0)
         (sprintf
@@ -302,6 +313,7 @@ let render_one (s : section) =
        ; span "volatility" " bp a day" p.sigma
        ; span "capture" "" p.capture
        ; span "impact Y" "" p.impact
+       ; span "sent back" " bp" p.returned
        ; (match p.max_events with
           | None -> "  most events that can exist: not stated"
           | Some m -> sprintf "  most events that can exist: %.0f" m)
@@ -404,6 +416,7 @@ let to_json sections =
                         [ "sigma_bp_day", span p.sigma
                         ; "capture", span p.capture
                         ; "impact_y", span p.impact
+                        ; "returned_bp", span p.returned
                         ; ( "max_events"
                           , match p.max_events with
                             | None -> `Null

@@ -389,6 +389,10 @@ let verdicts () =
     ; "24H\tsigma_bp_day\t100\t200\t "
     ; "24H\tgate\t1\t1\tx"
     ; "24H\tmax_events\t1\t2\tx"
+    ; "24H\tcapture\t-0.5\t1\tx"
+    ; "24C\treturned_bp\t-\t0\tx"
+    ; "24C\treturned_bp\t--5\t0\tx"
+    ; "24C\treturned_bp\t5\t-5\tx"
     ; "24Z\tcapture\t0.5\t1\tx"
     ]
 ;;
@@ -407,16 +411,20 @@ let ordering () =
                      (fun fill ->
                         List.concat_map
                           (fun cost ->
-                             List.map
-                               (fun cut ->
-                                  { Fz_screen.best with
-                                    payoff
-                                  ; capture
-                                  ; sigma
-                                  ; fill
-                                  ; cost
-                                  ; cut
-                                  })
+                             List.concat_map
+                               (fun returned ->
+                                  List.map
+                                    (fun cut ->
+                                       { Fz_screen.best with
+                                         payoff
+                                       ; capture
+                                       ; sigma
+                                       ; fill
+                                       ; returned
+                                       ; cost
+                                       ; cut
+                                       })
+                                    e)
                                e)
                           e)
                      e)
@@ -512,6 +520,119 @@ let by_hand () =
               rest)
        | [] -> assert false)
     Fz_fixture.all
+;;
+
+let assume rows =
+  Fz_profile.override
+    ~file:"t"
+    (Fz_profile.header ^ "\n" ^ String.concat "\n" rows ^ "\n")
+    Fz_profile.get
+;;
+
+(* The desktop review of December 26: buy at 92% of NAV, tender at 98%, 116 bp of
+   cost, and two equally likely endings that tie acceptance to the later discount. *)
+let paired_tender () =
+  let bought = 0.92
+  and cost = 116. in
+  let earns price = 1e4 *. ((price /. bought) -. 1.) in
+  let gross = earns 0.98 in
+  let net accepted later =
+    (accepted *. gross) +. ((1. -. accepted) *. earns later) -. cost
+  in
+  let mean a b = (a +. b) /. 2. in
+  let one = mean (net 0.25 0.96) (net 0.75 0.84)
+  and other = mean (net 0.25 0.84) (net 0.75 0.96) in
+  check "the review's pairs: +264.4" (Float.abs (one -. 264.4) < 0.1);
+  check "the review's pairs swapped: -61.7" (Float.abs (other +. 61.7) < 0.1);
+  check
+    "separate averages hide the difference: +101.4 for both"
+    (Float.abs (net 0.5 0.9 -. 101.4) < 0.1);
+  let offer = List.hd (Fz_fixture.get "24C-proration") in
+  let offer =
+    { offer with
+      ceiling = point gross
+    ; fill = { low = Some 0.25; high = Some 0.75 }
+    ; cost = point cost
+    }
+  in
+  let p = Fz_profile.get H24C in
+  let run case = (Fz_screen.run p { case with Fz_screen.cut = Bad } [ offer ]).mean in
+  let best = run Fz_screen.best
+  and worst = run Fz_screen.worst in
+  List.iter
+    (fun (name, x) ->
+       check
+         (Printf.sprintf "the favourable and adverse cases enclose %s" name)
+         (worst <= x +. 1. && x <= best +. 1.))
+    [ "25% taken, 4% discount", net 0.25 0.96
+    ; "75% taken, 16% discount", net 0.75 0.84
+    ; "25% taken, 16% discount", net 0.25 0.84
+    ; "75% taken, 4% discount", net 0.75 0.96
+    ];
+  (* A quarter accepted pays less than the cost, yet shares sent back at a narrower
+     discount pay for the trade. *)
+  let small =
+    List.map
+      (fun (e : Fz_event.t) ->
+         { e with
+           ceiling = { low = Some 200.; high = Some 400. }
+         ; fill = { low = Some 0.; high = Some 0.25 }
+         ; cost = { low = Some 112.; high = Some 152. }
+         })
+      (Fz_fixture.get "24C-proration")
+  in
+  let judge get = Fz_report.judge (get Fz_event.H24C) small [] in
+  check
+    "a small offer is not impossible while the discount may narrow"
+    (not (impossible (judge Fz_profile.get)));
+  check
+    "it is once somebody assumes it cannot"
+    (impossible (judge (assume [ "24C\treturned_bp\t-870\t0\ttest" ])));
+  check
+    "an accepted share that pays less than a returned one is no favour"
+    (near
+       (Fz_screen.run p { Fz_screen.best with cut = Bad } [ List.hd small ]).mean
+       (435. -. 112.));
+  check
+    "nothing is sent back in the other families"
+    (List.for_all
+       (fun h ->
+          let r = (Fz_profile.get h).returned in
+          h = Fz_event.H24C || (r.least = 0. && r.most = 0.))
+       Fz_event.all)
+;;
+
+(* The review's plan: paid on Monday 2025-07-14, buying from Wednesday, sold on
+   Tuesday morning. *)
+let trade_outside_hold () =
+  let monday = day "2025-07-14" in
+  let row (e : Fz_event.t) entry event hold =
+    { e with entry; event; hold; known = Date (entry - 3) }
+  in
+  let plan = List.nth (Fz_fixture.get "24D-unknown-share-source") 1 in
+  let flagged h e =
+    has_reason
+      "date the forced trade outside the hold"
+      (Fz_report.judge (Fz_profile.get h) [ e ] [])
+  in
+  check "buying after the exit is flagged" (flagged H24D (row plan monday (monday + 2) 1));
+  check
+    "buying on the payment date is not"
+    (not (flagged H24D (row plan monday monday 1)));
+  check "nor is the next session" (not (flagged H24D (row plan monday (monday + 1) 1)));
+  check "a weekend does not count" (not (flagged H24D (row plan (monday - 3) monday 1)));
+  check
+    "a payment dated on Saturday trades on Monday"
+    (not (flagged H24D (row plan monday (monday - 2) 1)));
+  check "a trade before entry is flagged" (flagged H24D (row plan monday (monday - 3) 1));
+  check
+    "so is a rebalance after the exit"
+    (flagged H24H (row sample monday (monday + 2) 1));
+  let flow = List.hd (Fz_fixture.get "24F-flow-too-small") in
+  let flow = { flow with size = { flow.size with high = Some 0.5 } } in
+  check
+    "a reversal is held after its flow by design"
+    (not (flagged H24F (row flow monday (monday - 1) 3)))
 ;;
 
 let evidence () =
@@ -658,6 +779,8 @@ let () =
   verdicts ();
   ordering ();
   by_hand ();
+  paired_tender ();
+  trade_outside_hold ();
   evidence ();
   report ();
   finish ()

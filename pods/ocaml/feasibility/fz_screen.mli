@@ -1,6 +1,6 @@
 (** Payoff against cost and against noise, for one hypothesis at a time.
 
-    An event pays [fill x gross - cost] bp, where [gross] is the event's own
+    An event pays [fill x gross + (1 - fill) x returned - cost] bp, where [gross] is the event's own
     ceiling, or [capture x Y x s x sqrt (Q / V)] when it has none. The cost falls
     on the whole position: shares a tender returns were still bought and sold.
     Each event's noise is [s sqrt hold]. *)
@@ -23,6 +23,10 @@ type case =
   ; capture : ending (** capture and Y *)
   ; sigma : ending
   ; fill : ending
+    (** the better or the worse end of the fill range, given what the unfilled part
+        earns. A tender's acceptance and its later price are linked, and the event
+        file does not carry the link, so only the ends are safe. *)
+  ; returned : ending (** what the unfilled part earns *)
   ; cost : ending
   ; access : ending (** [Good] admits unknown executability and timing *)
   ; cut : ending
@@ -72,7 +76,8 @@ val run : Fz_profile.t -> case -> Fz_event.t list -> outcome
     [None] when no event pays. *)
 val least_needed : Fz_profile.t -> Fz_event.t list -> float option
 
-(** Power as each assumption alone moves to its bad end, from [likely_best]. *)
+(** Power as each assumption alone moves to its bad end, from [likely_best]. Fill and
+    what the unfilled part earns also move together: one can hide the other. *)
 val one_at_a_time : Fz_profile.t -> Fz_event.t list -> (string * outcome) list
 
 val normal_cdf : float -> float

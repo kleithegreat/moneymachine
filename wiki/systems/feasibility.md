@@ -28,7 +28,9 @@ Each family has its own section, assumptions, baseline and provisional gate in [
 
 The volatility ranges are mine, placed around each memo's single assumed number. Impact is `Y s √(Q/V)` with `Y = 1`, and between half and all of it is captured, as in Wave 24.
 
-An event earns `fill × gross − cost`. The cost falls on the whole position, because shares a tender returns were still bought and sold.
+An event earns `fill × gross + (1 − fill) × returned − cost`. `returned` is what the unfilled part earns. It is zero for every family but 24C, where the fund sends unaccepted shares back and they sell at whatever discount follows. The cost falls on the whole position, because those shares were still bought and sold.
+
+**Acceptance and the later discount belong together,** and an event row carries only a range for acceptance. So the tool uses corners alone: the favourable case takes the best pair of ends and the adverse case the worst, and every pairing lies between them. It never multiplies two averages. The assumed range for `returned`, −870 to +435 bp, is entry at 92% of NAV and sale at a 16% or a 4% discount, the two endings of the [desktop review](../../audit/context/2026-12-26-wave27-desktop.md). It is not a measurement. Change it with a `returned_bp` row.
 
 ## Dependence
 
@@ -54,20 +56,19 @@ Each worker planted its own numbers, so these rows check the machinery and show 
 |---|---:|---|---:|---:|---:|---:|
 | 24B control: wide, closing, liquid | 282 | Insufficient evidence | 117 of 271 used | 100% | 100% | 0% |
 | 24B ex-dates, permanent gaps, small gaps, illiquid | 120–348 each | **Impossible** four times | – | – | – | – |
-| 24C payoff model | 240 | Insufficient evidence | 77 of 91 used | 100% | 100% | 0% |
+| 24C payoff model | 240 | Insufficient evidence | 157 of 239 used | 100% | 100% | 0% |
 | 24C filing counter | 408 | Insufficient evidence: no payoff known | – | – | – | – |
 | 24D plan set | 785 | Insufficient evidence | 253 of 785 used | 100% | 98% | 0% |
 | 24F on 24H's market | 8,918 | Insufficient evidence | 303 of 2,153 used | 100% | **47%** | 0% |
 | 24H advance estimates | 13,479 | Insufficient evidence | 660 of 4,436 used | 100% | 100% | 0% |
 | 24H measured holdings | 8,898 | Insufficient evidence: **none public before the trade** | – | – | – | – |
 
-A high power here only means that the planted payoffs are large. Every family with a priced event runs from 100% to 0% between favourable and adverse assumptions, so **no family's feasibility is settled by its event count.** In 24D, 24F and 24H the size of the trade decides. In 24C it is the accepted share.
-
+A high power here only means that the planted payoffs are large. Every family with a priced event runs from 100% to 0% between favourable and adverse assumptions, so **no family's feasibility is settled by its event count.** In 24D, 24F and 24H the size of the trade decides. In 24C it is acceptance and the later discount together.
 
 - **24H.** Measured holdings were all published after the trade, so none of the 8,898 rows may be traded, and the tool leaves them all out. In the advance estimates the low end of every trade size is zero, because the direction is not known, and that alone takes power from 100% to 0%. Three quarters of those rows could exceed a full day's volume, where the square-root form is a guess.
-- **24D.** Trade sizes run from 0.2% to 75% of a day's volume for one and the same fund. That range alone takes power from 100% to 0%, so participation and turnover are what to measure, not more plans.
+- **24D.** Trade sizes run from 0.04% to 75% of a day's volume for one and the same fund. That range alone takes power from 100% to 0%, so participation and turnover are what to measure, not more plans.
 - **24F.** The rows assume 13 weekly flow days. With one shared shock a day, thirteen days give 47% power even with everything else favourable.
-- **24C.** The filing counter finds events but no payoff, so it cannot say more than how many there are. In the payoff model, the whole adverse case fails while each assumption alone leaves at least 90%. It takes several bad assumptions together, with the accepted share the worst of them.
+- **24C.** The filing counter finds events but no payoff, so it cannot say more than how many there are. In the payoff model no assumption alone lowers the favourable power, and two together take it to 0%: nothing accepted, because any offer can be cancelled after entry, and shares sent back at a wide discount. If the discount could never narrow, acceptance alone would do that. A favourable 24C case is partly a bet on the discount and not on the tender.
 - **24B.** Six universes of 120 issuers all pass the 105 screen. Four cannot pay their cost and one has no pair at all.
 
 ## Reading the power rows
@@ -102,19 +103,34 @@ Tab-separated with a fixed header, one **economic** event per line after dedupli
 | `issuer_key` | The company or fund traded, one key for all its securities |
 | `family_key` | Who decides or runs the event: sponsor, plan agent, index provider |
 | `sector`, `batch_key` | Sector. The one shock that several events share |
-| `known_at` | When the terms were public. A bare date is usable the next day; a UTC time must fall before 13:30 on the entry date |
-| `entry_date`, `event_date`, `hold_sessions` | First session held, day of the forced trade or payment, sessions held |
+| `known_at` | When the last change to any term in the row was public. The row holds the terms standing at entry, never a later extension or result. A bare date is usable the next day; a UTC time must fall before 13:30 on the entry date |
+| `entry_date`, `event_date`, `hold_sessions` | First session held, day of the forced trade, payment or expiry, sessions held |
 | `size_over_volume_low`, `_high` | Forced trade over one normal day's volume, as a fraction |
 | `ceiling_bp_low`, `_high` | Most the event could pay before costs, for payoffs that are not price impact. It wins over size when both are given |
-| `fill_low`, `_high` | Share of the position that executes or is accepted, 0 to 1 |
+| `fill_low`, `_high` | Share of the position that executes or is accepted, 0 to 1. The low end of a live tender is 0, since it can still be cancelled |
 | `cost_bp_low`, `_high` | Round trip, all legs, whole hold |
 | `executable` | Whether a US retail account could trade it: yes, no or ? |
 | `synthetic` | yes or no. One family cannot mix them |
 
 Dates from 2026-11-01 to 2027-01-30 are refused, as are repeated ids and reversed ranges.
 
+## After the desktop review
+
+The review of December 26 ran this tool at `f6e0a836`. Three findings touch it.
+
+| Finding | What was 27H's own | Now | Test |
+|---|---|---|---|
+| Acceptance and residual discount must stay paired | Shares sent back earned exactly zero. A file of small offers read as **impossible** at −12 bp when a narrower discount would have paid for them | They earn an assumed range, and the ends enclose the review's four endings | `paired_tender` |
+| 24D buying began after the exit, and the report still printed 119 bp net | Nothing compared the trade date with the hold | 24D and 24H rows whose `event_date` falls outside the hold, by weekdays, are counted among the reasons. A row that gives only the payment date can't be caught here. `mmplans events` no longer writes it | `trade_outside_hold` |
+| Later tender terms carried the launch's `known_at` | Nothing. The export was wrong, and no column could show it | `mmtender` exports the terms at entry. The format above says so | – |
+
+The small-offer file and the review's Wednesday purchase fail on `d2068ddd`. The verdicts on Wave 27's files did not change.
+
 ## Limits
 
+- **24C can hardly be called impossible with the default range,** since a narrower discount alone pays its cost. An assumptions file with `returned_bp` from −870 to 0 asks the narrower question.
+- Weekday counts know no exchange holiday, so the warning about trades outside the hold can be false.
+- The 22% line for 24H is counted at the memo's size only. `mmforced` tries every observed size.
 - Noise is Gaussian with an assumed volatility. Fat tails, and volatility that rises on event days, would lower power.
 - Correlation is constant within a key. A market-wide shock across weeks has no term.
 - The square-root impact form is recalled, not checked, and the report flags trades above a full day's volume. It says nothing about who trades early.

@@ -331,3 +331,17 @@ let known_in_time e =
   | Date d -> if d < e.entry then Yes else No
   | Instant s -> if s < (e.entry * 86400) + (13 * 3600) + (30 * 60) then Yes else No
 ;;
+
+let outside_hold e =
+  (* Day 0 was a Thursday. *)
+  let weekday d = (d + 3) mod 7 < 5 in
+  let passed =
+    List.length
+      (List.filter
+         weekday
+         (List.init (max 0 (e.event - e.entry)) (fun i -> e.entry + 1 + i)))
+  in
+  (* A payment dated on a weekend trades in the next session. *)
+  let missed = List.init (max 0 (e.entry - e.event)) (fun i -> e.event + i) in
+  List.exists weekday missed || passed > e.hold
+;;

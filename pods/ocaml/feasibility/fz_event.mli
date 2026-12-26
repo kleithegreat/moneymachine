@@ -69,3 +69,7 @@ val protected : int -> bool
 (** Was it public before the entry session? A time must fall before 13:30 UTC on
     the entry date, the earlier of the two UTC openings of the US session. *)
 val known_in_time : t -> tri
+
+(** Is [event] on a weekday before [entry], or more weekdays after it than [hold]? Exchange
+    holidays are not known here, so one inside a hold can raise a false flag. *)
+val outside_hold : t -> bool

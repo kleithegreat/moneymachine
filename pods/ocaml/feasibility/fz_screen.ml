@@ -13,6 +13,7 @@ type case =
   ; capture : ending
   ; sigma : ending
   ; fill : ending
+  ; returned : ending
   ; cost : ending
   ; access : ending
   ; cut : ending
@@ -24,6 +25,7 @@ let best =
   ; capture = Good
   ; sigma = Good
   ; fill = Good
+  ; returned = Good
   ; cost = Good
   ; access = Good
   ; cut = Good
@@ -39,6 +41,7 @@ let worst =
   ; capture = Bad
   ; sigma = Bad
   ; fill = Bad
+  ; returned = Bad
   ; cost = Bad
   ; access = Bad
   ; cut = Bad
@@ -102,9 +105,14 @@ let net (p : Fz_profile.t) case ~sigma (e : Fz_event.t) =
       in
       end_of p.capture *. end_of p.impact *. sigma *. sqrt q)
   in
-  let fill = pick case.fill e.fill ~unknown_good:1. ~unknown_bad:0. ~high_is_good:true in
   let cost = pick case.cost e.cost ~unknown_good:0. ~unknown_bad:up ~high_is_good:false in
-  let gross = if fill = 0. then 0. else fill *. gross in
+  let back = if case.returned = Good then p.returned.most else p.returned.least in
+  (* When shares sent back earn more than accepted ones, the best fill is the low
+     end. Taking corners keeps every pairing of fill and later price inside. *)
+  let at_fill f = (if f = 0. then 0. else f *. gross) +. ((1. -. f) *. back) in
+  let low = at_fill (Option.value e.fill.low ~default:0.)
+  and high = at_fill (Option.value e.fill.high ~default:1.) in
+  let gross = if case.fill = Good then Float.max low high else Float.min low high in
   if gross = up then None else Some (gross -. cost)
 ;;
 
@@ -200,6 +208,8 @@ let one_at_a_time p events =
     ; "share of the impact earned", { likely_best with capture = Bad }
     ; "volatility", { likely_best with sigma = Bad }
     ; "share of the position filled", { likely_best with fill = Bad }
+    ; "what the unfilled part earns", { likely_best with returned = Bad }
+    ; "the last two together", { likely_best with fill = Bad; returned = Bad }
     ; "cost", { likely_best with cost = Bad }
     ; "timing and tradability when unknown", { likely_best with access = Bad }
     ; "choosing events with hindsight", { likely_best with cut = Bad }
