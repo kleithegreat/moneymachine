@@ -143,7 +143,7 @@ A second review, of `4fc482d3`, found three more. Its cases fail on `f0b800e9`.
 |---|---|---|
 | Every family was cut off at 13:30 UTC. A 24D payment known at 15:00 UTC, before its 15:40 New York entry, was dropped, and the one left read as **impossible** at −10 bp | Each family has its own entry time. The payment counts, nets 73 bp, and the verdict stays insufficient evidence | `decision_clock`, `timing` |
 | One tender with no expiry made the whole file unreadable | `?` is read in `event_date` and `hold_sessions`. The offer is counted and never priced | `missing_dates`, on a file that `mmtender` wrote |
-| `3.07692e-06` was refused | Exponents are read, and this tool writes small numbers in full | `numbers` |
+| `3.07692e-06` was refused | Exponents are read, and this tool writes small numbers in full | `numbers`, on a file that `mmplans` wrote |
 
 `unknown_never_proves` replaces each field of each invented file by an unknown: no file becomes impossible that was not. All twelve of Wave 27's files give the same verdicts and the same figures as before.
 

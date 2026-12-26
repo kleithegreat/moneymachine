@@ -51,11 +51,24 @@ Findings: [Wave 26](../../audit/context/2026-12-26-wave26-desktop.md) · [Wave 2
 | #57 | Exceptions and unstated equality became "market", and buying after the exit made a row | The reader abstains. Only buying inside the hold makes a row | `plan_extract_test`, `plan_ledger_test` |
 | Fifth | 27H gave returned tender shares exactly zero, so it could wrongly say "impossible", and never compared a trade's date with its hold | An assumed range with its ends paired, and a warning | [`feasibility_test`](feasibility.md#after-the-desktop-review) |
 
+### The second review
+
+The desktop then reviewed the combined branch at `4fc482d3`. The first repairs held, and four issues were left. The cases fail on `04b198f1` and `f0b800e9`.
+
+| PR | Defect | Now | Test |
+|---|---|---|---|
+| Fifth | 27H cut every family off at 13:30 UTC, so a payment known before its 15:40 New York entry was dropped and the rest read as "impossible" | Each family has its own entry time. Only an event that was surely late is left out | `feasibility_test`, `decision_clock` |
+| #57, fifth | One tender with no expiry made 27H refuse the whole file | The offer is counted with `?`. 27H never prices it, and it blocks "impossible" | `tender_review_test` and `tender_payoff_test`, `missing_expiry`. `feasibility_test`, `missing_dates` |
+| #57, fifth | A small size printed as `3.07692e-06` was refused | The writers use plain decimals and never print a small number as 0. 27H reads both | `plan_ledger_test`, `tender_review_test`. `feasibility_test`, `numbers` |
+| #57 | Hindsight kept the side of NAV that was settled against an older line | A side counts only for a line that implies it. Otherwise the answer is an abstention, or `issue` when the price itself is given | `plan_ledger_test` |
+
+No verdict and no figure on Wave 27's twelve event files moved.
+
 ## Conclusions that were withdrawn or narrowed
 
 - **"I would stop F3" after a bad daily proxy.** Withdrawn, and with it the request for a real daily proxy test. That test informs F3 only if the proxy errs at least as much late in the day as over the whole day.
 - **"A perfect proration forecast adds only 3 to 12 bp."** Withdrawn. It holds only if the later discount does not depend on how many holders joined. In an invented world where it does, the gain reaches 58 to 131 bp.
-- **The dividend plan reader's 23 of 26** belongs to version 2. Version 3 has no score on unseen plans.
+- **The dividend plan reader's 23 of 26** belongs to version 2. The reader is now version 4, with no score on unseen plans.
 - **S against its nearest matched control** is weak evidence. The size of the bias on real data is unknown.
 
 ## Desktop commands

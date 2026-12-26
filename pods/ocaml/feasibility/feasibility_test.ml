@@ -150,7 +150,16 @@ let numbers () =
   List.iter
     (fun x ->
        check (Printf.sprintf "%%.6g of %g is read" x) (low (Printf.sprintf "%.6g" x) > 0.))
-    [ 3.07692e-06; 1e-5; 0.00012345678; 0.99 ]
+    [ 3.07692e-06; 1e-5; 0.00012345678; 0.99 ];
+  (* What mmplans wrote for invented payments with yields down to nearly nothing. *)
+  let name = "mmplans_small_sizes.tsv" in
+  let rows =
+    Fz_event.parse ~file:name (In_channel.with_open_bin name In_channel.input_all)
+  in
+  check "every row of the small plan file is read" (List.length rows = 8);
+  check
+    "with its smallest size"
+    (List.exists (fun (e : Fz_event.t) -> e.size.low = Some 0.0000000000307692) rows)
 ;;
 
 let clock h m : Fz_event.clock = { earliest = (h * 60) + m; latest = (h * 60) + m }
