@@ -53,7 +53,7 @@ Four of the conventions restate the desktop driver's recipe. The walk passes thr
 | 3 | `desktop_continuing` | 3,089 and 3,020 |
 | 4 | `desktop_both` | 1,870 and 1,853 |
 
-Step 2 and every other row marked `-` is on the way to the next convention and has no recorded count. If a step differs, the summary prints both numbers. The recipe does not say how the driver took the median of an even count. `mean_of_middle` is assumed, so check that first. Repeat with `--issuers cusip6` to see how much the issuer mapping moves.
+Step 2 and every other row marked `-` is on the way to the next convention and has no recorded count. If a step differs, the summary prints both numbers. The recipe does not say how the driver took the median of an even count. `mean_of_middle` is assumed, so check that first. On the real 2025 filings these rows match in spring and differ in summer. They also count zero-share rows toward the row limits, which the record does not: [the summer gap](thirteenf-summer-gap.md) has their positive-row twins and the commands. Repeat with `--issuers cusip6` to see how much the issuer mapping moves.
 
 To add families, pass a convention whose `families` is `supplied_families` and say which listings link:
 
@@ -77,7 +77,7 @@ S=ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json
   --out "$OUT/score.json" --summary "$OUT/score.md"
 ```
 
-The point-in-time run needs a file of acceptance times (`ACCESSION_NUMBER`, `ACCEPTANCE_DATETIME` in Eastern time, `RECEIVED_AT` in UTC, tab-separated). Extract again into a new directory with `--receipts FILE` and use `summer-2025.settings.json`. Without that file every decision has an unknown acceptance time and none is scored.
+The point-in-time run needs a file of acceptance times, which [`mm13fclock`](thirteenf-clocks.md) builds from offline SEC files (`ACCESSION_NUMBER`, `ACCEPTANCE_DATETIME` in Eastern time, `RECEIVED_AT` in UTC, tab-separated). Extract again into a new directory with `--receipts FILE` and use `summer-2025.settings.json`. Without that file every decision has an unknown acceptance time and none is scored.
 
 Only the summer window can be run from these three archives, with one learning quarter. Two learning quarters for both windows also need the June to August 2024 and September to November 2024 archives.
 
@@ -151,7 +151,7 @@ In the larger market a median of three families have reported at the first cross
 The programs take each of these as a stated input and recommend none.
 
 - **Credit for a tie or abstention:** wrong or half. Raw breadth abstains on ties, so scoring them as wrong gives every arm that always answers a free gain of half the tie share. From the recorded 2025 counts that is 0.5 to 2.1 of the 3 points required.
-- **Effective sample size:** no formula is registered. At about 1,780 decided synthetic outcomes, Run 3's planning formula without its sector terms gives 330 to 350, below the floor of 450. Clustering on measured differences gives 1,010 to 1,797.
+- **Effective sample size:** no formula is registered. At about 1,780 decided synthetic outcomes, Run 3's planning formula without its sector terms gives 330 to 350, below the floor of 450. Clustering on measured differences gives 1,010 to 1,797. They [measure different things](../research/thirteenf-effective-sample.md).
 - **Family membership:** which listings link, and whether a filer whose family is ambiguous is set aside or stands alone. An affiliate not yet known counts as independent confirmation.
 - **The five largest families:** by decisions, voting filers, rows or pivotal decisions, and under which identity.
 - **Removals:** the five families and the busiest day separately, together, or both.

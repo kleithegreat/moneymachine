@@ -1,0 +1,30 @@
+; mm13freconcile's intermediate results in ../thirteenf_rebuild's stage format. Kept apart so that the
+; reconstruction itself links none of the programs it is compared with.
+
+(library
+ (name reconcile_stages)
+ (modules reconcile_stages)
+ (libraries
+  thirteenf
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_pairs
+  thirteenf_reconcile
+  thirteenf_rebuild))
+
+(executable
+ (name mm13fstages)
+ (public_name mm13fstages)
+ (package mmingest)
+ (modules mm13fstages)
+ (libraries
+  reconcile_stages
+  thirteenf
+  thirteenf_data
+  thirteenf_rebuild
+  yojson))
+
+(test
+ (name agreement_test)
+ (modules agreement_test)
+ (libraries reconcile_stages thirteenf_data thirteenf_rebuild))
