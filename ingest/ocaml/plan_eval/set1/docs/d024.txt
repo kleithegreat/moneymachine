@@ -22,4 +22,3 @@ Note 10. Earnings per Share
 Unvested restricted shares that carry rights to dividends are treated as
 participating securities. Diluted earnings per share for the period exclude
 310,000 performance shares because their effect would be antidilutive.
-

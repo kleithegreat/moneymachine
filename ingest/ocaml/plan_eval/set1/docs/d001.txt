@@ -36,4 +36,3 @@ business day before the shares next trade ex-dividend, whichever comes
 first, to complete open-market purchases. If it is unable to invest the
 full dividend amount in that time, the Plan Agent will invest the
 uninvested portion in newly issued shares.
-
