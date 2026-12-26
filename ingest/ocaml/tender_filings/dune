@@ -37,3 +37,11 @@
  (flags
   (:standard -open Tender_filings -open Tender_synthetic))
  (libraries tender_filings tender_synthetic yojson zip))
+
+(test
+ (name tender_review_test)
+ (modules tender_review_test)
+ (flags
+  (:standard -open Tender_filings -open Tender_synthetic))
+ (deps mmtender.exe)
+ (libraries tender_filings tender_synthetic yojson))

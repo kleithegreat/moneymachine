@@ -15,5 +15,5 @@
 (test
  (name tender_payoff_test)
  (modules tender_payoff_test)
- (deps interface.tsv)
+ (deps interface.tsv interface_entry.tsv)
  (libraries tender_payoff))

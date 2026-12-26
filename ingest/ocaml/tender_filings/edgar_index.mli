@@ -36,7 +36,9 @@ exception Refused of string
 type stats =
   { rows : int
   ; malformed : int
-  ; malformed_tender : int (** malformed lines that mention an issuer tender form *)
+  ; malformed_tender : string option list
+    (** one for each malformed line that mentions an issuer tender form: the date on it, if
+            any field holds one *)
   }
 
 (** Calls the function on every well-formed row.

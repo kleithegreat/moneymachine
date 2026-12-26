@@ -14,7 +14,14 @@ type event =
 
 exception Refused of string
 
-let read path =
+(* A row of a table, by column name. "?" is unknown. *)
+type row =
+  { text : string -> string
+  ; known : string -> string option
+  ; number : string -> float option
+  }
+
+let rows path =
   let lines =
     In_channel.with_open_bin path In_channel.input_all
     |> String.split_on_char '\n'
@@ -24,56 +31,58 @@ let read path =
   | [] -> raise (Refused "empty table")
   | header :: rows ->
     let names = String.split_on_char '\t' header in
+    let width = List.length names in
     let at name =
       match List.find_index (( = ) name) names with
       | Some i -> i
       | None -> raise (Refused ("no column " ^ name))
     in
-    let id = at "event_id"
-    and group = at "group"
-    and launched = at "launched"
-    and expiry = at "expiry"
-    and price = at "price"
-    and percent = at "size_percent"
-    and shares = at "size_shares"
-    and tendered = at "tendered"
-    and accepted = at "accepted"
-    and rate = at "accept_rate"
-    and cancelled = at "cancelled" in
-    let width = List.length names in
     List.mapi
-      (fun i row ->
-         let cells = Array.of_list (String.split_on_char '\t' row) in
+      (fun i line ->
+         let cells = Array.of_list (String.split_on_char '\t' line) in
          if Array.length cells <> width
          then raise (Refused (Printf.sprintf "row %d has the wrong width" (i + 2)));
-         let text k = if cells.(k) = "?" then None else Some cells.(k) in
-         let number k =
+         let text name = cells.(at name) in
+         let known name = if text name = "?" then None else Some (text name) in
+         let number name =
            Option.map
              (fun s ->
                 match float_of_string_opt s with
                 | Some f when Float.is_finite f && f >= 0. -> f
                 | _ ->
                   raise (Refused (Printf.sprintf "row %d holds a bad number" (i + 2))))
-             (text k)
+             (known name)
          in
-         { id = cells.(id)
-         ; group = cells.(group)
-         ; launched = cells.(launched)
-         ; expiry =
-             Option.map (fun s -> String.sub s 0 (min 10 (String.length s))) (text expiry)
-         ; price =
-             Option.bind (text price) (fun s ->
-               match String.split_on_char ':' s with
-               | [ "nav"; f ] -> float_of_string_opt f
-               | _ -> None)
-         ; size = Option.map (fun p -> p /. 100.) (number percent)
-         ; size_shares = number shares
-         ; tendered = number tendered
-         ; accepted = number accepted
-         ; rate = number rate
-         ; cancelled = text cancelled = Some "yes"
-         })
+         { text; known; number })
       rows
+;;
+
+let nav_share price =
+  Option.bind price (fun s ->
+    match String.split_on_char ':' s with
+    | [ "nav"; f ] -> float_of_string_opt f
+    | _ -> None)
+;;
+
+let read path =
+  List.map
+    (fun row ->
+       { id = row.text "event_id"
+       ; group = row.text "group"
+       ; launched = row.text "launched"
+       ; expiry =
+           Option.map
+             (fun s -> String.sub s 0 (min 10 (String.length s)))
+             (row.known "expiry")
+       ; price = nav_share (row.known "price")
+       ; size = Option.map (fun p -> p /. 100.) (row.number "size_percent")
+       ; size_shares = row.number "size_shares"
+       ; tendered = row.number "tendered"
+       ; accepted = row.number "accepted"
+       ; rate = row.number "accept_rate"
+       ; cancelled = row.known "cancelled" = Some "yes"
+       })
+    (rows path)
 ;;
 
 (* Days from the calendar by counting: year, month and day of an ISO date. *)
@@ -142,22 +151,52 @@ let problems e =
     ]
 ;;
 
-let entry_limits e =
-  match e.price, e.size with
-  | Some price, Some size when size < 1. ->
-    let base = List.hd Payoff.scenarios in
+(* Returned shares lose 1.5 points of discount from entry, so the limit solves for the entry. *)
+let limit terms acceptance =
+  let base = List.hd Payoff.scenarios in
+  let rec go entry k =
+    let path = { base.path with entry; residual = entry -. 0.015; acceptance } in
+    let next = Payoff.entry_limit terms path base.costs in
+    if k = 0 || abs_float (next -. entry) < 1e-9 then next else go next (k - 1)
+  in
+  go terms.Payoff.price 500
+;;
+
+let hindsight_limit e =
+  match e.price, e.size, e.rate with
+  | Some price, Some size, Some rate when size < 1. && not e.cancelled ->
+    Some (limit { Payoff.price; size } rate)
+  | _ -> None
+;;
+
+type entry =
+  { event : string
+  ; listed : bool
+  ; date : string
+  ; tender_price : float option
+  ; sought : float option
+  ; gone : bool
+  ; priority : string
+  }
+
+let read_entries path =
+  List.map
+    (fun row ->
+       { event = row.text "event_id"
+       ; listed = row.text "group" = "listed_closed_end_fund"
+       ; date = row.text "entry_date"
+       ; tender_price = nav_share (row.known "price")
+       ; sought = Option.map (fun p -> p /. 100.) (row.number "size_percent")
+       ; gone = row.known "cancelled" = Some "yes"
+       ; priority = row.text "priority"
+       })
+    (rows path)
+;;
+
+let floor_limit ?(senior = 0.) e =
+  match e.tender_price, e.sought with
+  | Some price, Some size when size < 1. && not e.gone ->
     let terms = { Payoff.price; size } in
-    let limit acceptance =
-      (* Returned shares lose 1.5 points of discount from entry, so solve for the entry. *)
-      let rec go entry k =
-        let path = { base.path with entry; residual = entry -. 0.015; acceptance } in
-        let next = Payoff.entry_limit terms path base.costs in
-        if k = 0 || abs_float (next -. entry) < 1e-9 then next else go next (k - 1)
-      in
-      go price 500
-    in
-    Some
-      ( limit (Payoff.floor_acceptance terms)
-      , Option.map limit (if e.cancelled then None else e.rate) )
+    Some (limit terms (Payoff.ordinary_acceptance terms ~participation:1. ~senior))
   | _ -> None
 ;;

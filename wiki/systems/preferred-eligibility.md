@@ -99,11 +99,13 @@ For one field, the latest effective date in force wins, and for that date the la
 | Liquidation preference | Two counts: any par, as the memo's test says, and $25 | `liquidation-preference` |
 | Suspended dividend, bankruptcy, delisting | Out until a document says otherwise | `suspended`, `bankruptcy`, `delisted` |
 | Convertible | Out. Conversion only after a change of control stays in | `convertibility` |
-| Successor security, issuer merger | The old series leaves and terms don't carry over. Merged issuers count once | `successor`, `issuer-merger` |
+| Successor security, issuer merger | The old series leaves and terms don't carry over. Merged issuers count once, but only from a `parent` fact of their own | `successor`, `issuer-merger` |
 | Amended or old terms | Unsettled until restated. A listing or dividend status expires after 140 days | `stale-terms` |
 | Contradiction, later correction | Unsettled until the correction is public | `conflict-and-correction` |
 
 **Counts are ranges.** The low end is what the ledger proves. The high end adds everything it doesn't rule out. The screen passes only on the low end and fails only on the high end.
+
+**An exchange of one security doesn't prove a merger of issuers.** A `successor` fact says that one series became another. It says nothing about who owns the issuer. If A exchanges one series into B's and keeps another, A and B still count as two issuers until a `parent` fact says otherwise. That fact must be captured separately, from a document about the companies and with its own publication time. The [desktop review](../../audit/context/2026-12-26-wave27-desktop.md) tried it with 103 other issuers: 105 without the fact, 104 to 105 with the parent marked unknown, 104 with it. When you read a successor for the count, look for the parent too, and mark it unknown if you can't find it. Otherwise the certain count can be one too high.
 
 **Issuers and pairs are separate.** Issuers under one parent count once. Siblings need the same issuer key, because a subsidiary's credit isn't its parent's. Pairs come in three levels: equal rank (the memo's), comparable (also coupon type, cumulative status, par and callability), and quiet (also no ex-date that hits one leg alone during the hold). Three alike series make three pairs but only one without overlap, so the report gives both.
 

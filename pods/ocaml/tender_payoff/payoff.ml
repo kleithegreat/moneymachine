@@ -29,6 +29,14 @@ let acceptance t ~participation =
   if participation <= t.size then 1. else t.size /. participation
 ;;
 
+let ordinary_acceptance t ~participation ~senior =
+  if participation <= t.size
+  then 1.
+  else if senior >= t.size
+  then 0.
+  else (t.size -. senior) /. (participation -. senior)
+;;
+
 (* The fund pays [price] for stock worth 1, and the difference is shared by what is left. *)
 let accretion ~price ~taken = taken *. (1. -. price) /. (1. -. taken)
 
@@ -52,6 +60,32 @@ let cost p c =
 ;;
 
 let net t p c = gross t p -. cost p c
+
+type ending =
+  { weight : float
+  ; accepted : float
+  ; later : float
+  }
+
+let average endings f =
+  List.fold_left (fun s e -> s +. (e.weight *. f e)) 0. endings
+  /. List.fold_left (fun s e -> s +. e.weight) 0. endings
+;;
+
+let mean_net t p c endings =
+  average endings (fun e ->
+    net t { p with acceptance = e.accepted; residual = e.later } c)
+;;
+
+let net_of_means t p c endings =
+  net
+    t
+    { p with
+      acceptance = average endings (fun e -> e.accepted)
+    ; residual = average endings (fun e -> e.later)
+    }
+    c
+;;
 
 (* Net is linear in the acceptance, apart from the accretion a cancelled offer never pays. *)
 let acceptance_for t p c ~target =

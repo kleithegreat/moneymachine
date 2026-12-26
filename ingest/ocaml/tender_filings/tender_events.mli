@@ -87,6 +87,13 @@ type issuer =
     fund. Funds and companies report at least twice a year. *)
 val lookback_days : int
 
+(** True on positive evidence only: a 10-K or 10-Q in the {!lookback_days} before the date, and no
+    earlier sign of a fund. Rows dated on or after [before] never count. *)
+val clearly_operating : rows:Edgar_index.row list -> before:string -> bool
+
+(** Whether an index row could be used at the instant. Always true without one. *)
+val visible : until:string option -> Edgar_index.row -> bool
+
 (** [group ~rows ~launched facts] uses only rows filed before [launched]. *)
 val group : rows:Edgar_index.row list -> launched:string -> facts -> cik:string -> group
 

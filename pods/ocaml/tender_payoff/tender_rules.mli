@@ -7,6 +7,9 @@ type offer =
   ; terms : Payoff.terms
   ; entry : float
   ; residual : float
+  ; link : float
+    (** how much further the discount opens for each unit of log odds in participation. Rules
+            know it, so a forecast of participation is also one of the discount. *)
   ; participation : float
     (** share of the stock tendered. Known only after the expiration. *)
   }
@@ -15,6 +18,9 @@ type world =
   | Steady (** a fund's holders behave alike each time, and offers have one size *)
   | Sizes_vary (** the same holders, but each offer seeks a different share *)
   | Crowded (** the wider the gap between price and tender price, the more is tendered *)
+  | Linked
+  (** the more is tendered, the wider the discount afterwards, by 2 points for each unit of log
+          odds *)
   | Priced
   (** buyers know participation as well as anyone, and entry leaves only the cost *)
 

@@ -30,6 +30,9 @@ val index : (string * string * string * string * string) list -> string
 (** "2019-04-15" as "20190415". *)
 val compact : string -> string
 
+(** "April 15, 2019". *)
+val long : string -> string
+
 (** A row for each party of a filing. *)
 val rows_of : filing -> (string * string * string * string * string) list
 

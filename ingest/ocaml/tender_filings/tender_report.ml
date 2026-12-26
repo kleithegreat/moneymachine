@@ -34,8 +34,8 @@ type loaded =
   { issuers : E.issuer list
   ; files : (string * string) list (* name, SHA-256 *)
   ; stats : I.stats
-  ; gaps : (string * string) list
-  ; interval_notices : int
+  ; coverage : I.Coverage.t
+  ; notices : (string, string) Hashtbl.t (* accession to filing date *)
   }
 
 let sha256_file path =
@@ -79,14 +79,14 @@ let load interval paths =
              | Some (Tender_original | Tender_amendment | Pre_commencement) ->
                Hashtbl.replace wanted r.cik ()
              | Some Interval_notice when inside interval r.filed ->
-               Hashtbl.replace notices r.accession ()
+               Hashtbl.replace notices r.accession r.filed
              | _ -> ())
          in
          { I.rows = a.rows + s.rows
          ; malformed = a.malformed + s.malformed
-         ; malformed_tender = a.malformed_tender + s.malformed_tender
+         ; malformed_tender = s.malformed_tender @ a.malformed_tender
          })
-      { I.rows = 0; malformed = 0; malformed_tender = 0 }
+      { I.rows = 0; malformed = 0; malformed_tender = [] }
       files
   in
   let rows = Hashtbl.create 4096 in
@@ -126,9 +126,35 @@ let load interval paths =
   { issuers
   ; files = List.map (fun f -> Filename.basename f, sha256_file f) files
   ; stats
-  ; gaps = I.Coverage.gaps coverage ~from:interval.from ~until:interval.until
-  ; interval_notices = Hashtbl.length notices
+  ; coverage
+  ; notices
   }
+;;
+
+(* {2 What an answer may use at an instant} *)
+
+(* The index of a day is out by the next day. *)
+let last_day interval = function
+  | None -> interval.until
+  | Some t -> min interval.until (Clock.add_days (Clock.date_of t) (-1))
+;;
+
+let gaps interval ~at l =
+  I.Coverage.gaps l.coverage ~from:interval.from ~until:(last_day interval at)
+;;
+
+let notices interval ~at l =
+  let last = last_day interval at in
+  Hashtbl.fold (fun _ d n -> if d <= last then n + 1 else n) l.notices 0
+;;
+
+(* A malformed row without a date could belong anywhere, so it counts. *)
+let malformed_tender interval ~at l =
+  let last = last_day interval at in
+  List.length
+    (List.filter
+       (Option.fold ~none:true ~some:(fun d -> d >= interval.from && d <= last))
+       l.stats.malformed_tender)
 ;;
 
 (* {2 Output} *)
@@ -159,7 +185,7 @@ let table path columns rows =
 
 let strings l = `List (List.map (fun s -> `String s) l)
 
-let inputs (l : loaded) =
+let inputs interval ~at (l : loaded) =
   [ ( "indexes"
     , `List
         (List.map
@@ -167,23 +193,19 @@ let inputs (l : loaded) =
            l.files) )
   ; "index_rows", `Int l.stats.rows
   ; "malformed_rows", `Int l.stats.malformed
-  ; "malformed_tender_rows", `Int l.stats.malformed_tender
-  ; "date_gaps", strings (List.map (fun (a, b) -> a ^ ".." ^ b) l.gaps)
+  ; "malformed_tender_rows", `Int (malformed_tender interval ~at l)
+  ; "date_gaps", strings (List.map (fun (a, b) -> a ^ ".." ^ b) (gaps interval ~at l))
   ]
 ;;
 
 (* {2 Planning} *)
 
-(* Operating companies are left out only on positive evidence. *)
-let may_be_fund (i : E.issuer) =
-  let has k = List.exists (fun (r : I.row) -> I.kind r.form = Some k) i.rows in
-  has Fund_report || has Interval_notice || has Bdc_election || not (has Operating_report)
-;;
-
+(* A company is skipped only when every original it filed came from an operating company on the
+   evidence of its day, as [count] will judge it. *)
 let plan interval l ~out =
   prepare out;
+  let at = None in
   let lead = Clock.add_days interval.from (-200) in
-  let funds, others = List.partition may_be_fund l.issuers in
   let tender (i : E.issuer) =
     List.filter
       (fun (r : I.row) ->
@@ -193,15 +215,26 @@ let plan interval l ~out =
          | _ -> false)
       i.rows
   in
+  let operating (i : E.issuer) (r : I.row) =
+    E.clearly_operating ~rows:i.rows ~before:r.filed
+  in
   let fetch =
-    List.concat_map tender funds
+    List.concat_map
+      (fun i ->
+         let rows = tender i in
+         if List.for_all (operating i) rows then [] else rows)
+      l.issuers
     |> List.sort_uniq (fun (a : I.row) (b : I.row) -> compare a.accession b.accession)
   in
-  let originals is =
-    List.concat_map tender is
-    |> List.filter (fun (r : I.row) ->
-      I.kind r.form = Some Tender_original && inside interval r.filed)
-    |> List.length
+  let of_operating, of_others =
+    List.concat_map
+      (fun i ->
+         tender i
+         |> List.filter (fun (r : I.row) ->
+           I.kind r.form = Some Tender_original && inside interval r.filed)
+         |> List.map (operating i))
+      l.issuers
+    |> List.partition Fun.id
   in
   table
     (out / "fetch.tsv")
@@ -214,8 +247,8 @@ let plan interval l ~out =
           ; Printf.sprintf "edgar/data/%d/%s.txt" (int_of_string r.cik) r.accession
           ])
        fetch);
-  let bound = originals funds + l.stats.malformed_tender in
-  let complete = l.gaps = [] in
+  let bound = List.length of_others + malformed_tender interval ~at l in
+  let complete = gaps interval ~at l = [] in
   let json =
     `Assoc
       ([ "schema", `String "tender-plan-v1"
@@ -223,8 +256,8 @@ let plan interval l ~out =
        ; "until", `String interval.until
        ; "to_fetch", `Int (List.length fetch)
        ; "originals_by_possible_funds", `Int bound
-       ; "originals_by_operating_companies", `Int (originals others)
-       ; "interval_fund_notices", `Int l.interval_notices
+       ; "originals_by_operating_companies", `Int (List.length of_operating)
+       ; "interval_fund_notices", `Int (notices interval ~at l)
        ; "provisional_threshold", `Int provisional_threshold
        ; ( "already_below_threshold"
          , `Bool
@@ -235,7 +268,7 @@ let plan interval l ~out =
                 ~complete
               = Below) )
        ]
-       @ inputs l)
+       @ inputs interval ~at l)
   in
   save (out / "plan.json") (Yojson.Safe.pretty_to_string json ^ "\n");
   json
@@ -352,21 +385,123 @@ let power_columns =
   ]
 ;;
 
-(* The premium needs a price, so the ceiling stays unknown. If every holder tenders, the share
-   taken equals the size sought: that is the lowest fill an offer can have. *)
+(* {2 At entry, and afterwards} *)
+
+(* The design buys at the open of the first weekday after the statement could be used. *)
+type entry =
+  { date : string
+  ; decided : string (** the last second before that open, New York time *)
+  }
+
+let entry (e : E.event) =
+  let date = Clock.next_weekday (Clock.date_of e.usable) in
+  { date; decided = date ^ "T09:29:59" }
+;;
+
+let at_entry e f = E.value ~at:(entry e).decided e f
+
+(* When the last of the terms that stand at entry became usable. *)
+let terms_known (e : E.event) =
+  let n = entry e in
+  List.fold_left
+    (fun m (h : E.entry) -> if h.usable <= n.decided then max m h.usable else m)
+    e.usable
+    e.history
+;;
+
+let terms : C.field list =
+  [ Expiry; Price; Nav_reference; Size_percent; Size_shares; Size_usd; Minimum ]
+;;
+
+(* An "odd lots first" clause names no quantity. Until someone reads one, the floor below treats
+   every holder alike, which is too kind to an ordinary holder. *)
+let priority e =
+  match at_entry e C.Odd_lots with
+  | Some "no" -> "none"
+  | Some _ -> "odd_lots_first_quantity_unknown"
+  | None -> "not_stated"
+;;
+
+(* If every holder tenders and all are treated alike, the share taken equals the size sought. *)
+let floor_if_completed e =
+  match Option.bind (at_entry e C.Size_percent) float_of_string_opt with
+  | Some p when at_entry e C.Cancelled = None -> C.fraction_of_percent (min p 100.)
+  | _ -> "?"
+;;
+
+let entry_columns =
+  [ "event_id"
+  ; "group"
+  ; "counted"
+  ; "launched"
+  ; "entry_date"
+  ; "decided_et"
+  ; "terms_known_et"
+  ]
+  @ List.map C.name terms
+  @ [ "adviser"; "cancelled"; "priority"; "floor_if_completed_and_equal_priority" ]
+;;
+
+let entry_row word e =
+  let get f = Option.value ~default:"" (at_entry e f) in
+  let n = entry e in
+  [ e.E.id; E.group_name e.group; word e; e.launched; n.date; n.decided; terms_known e ]
+  @ List.map get terms
+  @ [ get Adviser; get Cancelled; priority e; floor_if_completed e ]
+;;
+
+let outcome_columns =
+  [ "event_id"
+  ; "changed_after_entry"
+  ; "final_expiry"
+  ; "final_expiry_known_et"
+  ; "cancelled"
+  ; "cancelled_known_et"
+  ; "accept_rate"
+  ; "accept_rate_known_et"
+  ; "result_stage"
+  ; "deregistered"
+  ]
+;;
+
+let outcome_row (e : E.event) =
+  let n = entry e in
+  let known f =
+    List.fold_left
+      (fun m (h : E.entry) -> if h.field = f then h.usable else m)
+      ""
+      e.history
+  in
+  let changed =
+    List.filter
+      (fun f ->
+         List.exists (fun (h : E.entry) -> h.field = f && h.usable > n.decided) e.history)
+      terms
+  in
+  [ e.id
+  ; String.concat "," (List.map C.name changed)
+  ; get e Expiry
+  ; known Expiry
+  ; get e Cancelled
+  ; known Cancelled
+  ; get e Accept_rate
+  ; known Accept_rate
+  ; get e Result_stage
+  ; Option.value ~default:"" e.deregistered
+  ]
+;;
+
+(* Only what stood at entry. An offer cancelled later keeps its row, unmarked, because nobody could
+   have left it out. The premium needs a price, so the ceiling stays unknown. The lowest fill is
+   zero: until it ends, any offer can be cancelled. *)
 let power_row o (e : E.event) =
-  let entry = Clock.next_weekday (Clock.date_of e.usable) in
-  let expiry = Option.map (fun s -> String.sub s 0 10) (E.value e C.Expiry) in
+  let n = entry e in
+  let expiry = Option.map (fun s -> String.sub s 0 10) (at_entry e C.Expiry) in
   let hold =
     match expiry with
-    | Some x when x >= entry ->
-      string_of_int (1 + Clock.weekdays_between entry x + settlement_weekdays)
+    | Some x when x >= n.date ->
+      string_of_int (1 + Clock.weekdays_between n.date x + settlement_weekdays)
     | _ -> "?"
-  in
-  let floor =
-    match float_of_string_opt (get e C.Size_percent) with
-    | Some p -> C.fraction_of_percent p
-    | None -> "?"
   in
   let bp v = Printf.sprintf "%g" v in
   let low, high =
@@ -374,25 +509,27 @@ let power_row o (e : E.event) =
     | Some (a, b) -> bp a, bp b
     | None -> "?", "?"
   in
+  let gone = at_entry e C.Cancelled <> None in
+  let known = terms_known e in
   [ e.id
   ; "24C"
   ; e.cik
-  ; get e C.Adviser
+  ; Option.value ~default:"" (at_entry e C.Adviser)
   ; "?"
   ; batch e
-  ; (if e.clock = Filing_day then e.launched else Clock.to_utc e.usable)
-  ; entry
+  ; (if e.clock = Filing_day && known = e.usable then e.launched else Clock.to_utc known)
+  ; n.date
   ; Option.value ~default:"?" expiry
   ; hold
   ; "?"
   ; "?"
   ; "?"
   ; "?"
-  ; floor
-  ; "1"
+  ; "0"
+  ; (if gone then "0" else "1")
   ; low
   ; high
-  ; "yes"
+  ; (if gone then "no" else "yes")
   ; (if o.synthetic then "yes" else "no")
   ]
 ;;
@@ -468,35 +605,43 @@ let count interval o l ~docs ~out =
       Hashtbl.replace memo accession r;
       r
   in
-  let considered = List.filter may_be_fund l.issuers in
-  let outcome = E.build ?until:o.at considered read in
+  let outcome = E.build ?until:o.at l.issuers read in
   let events =
     List.filter (fun (e : E.event) -> inside interval e.launched) outcome.events
   in
   let certain = List.filter (fun e -> standing e = Counted) events in
   let possible = List.filter (fun e -> standing e = Possible) events in
   let in_interval (_, d, _) = inside interval d in
-  let orphans = List.filter in_interval outcome.orphans in
-  let unread = List.filter (fun (_, d, _, _) -> inside interval d) outcome.unread in
-  let is_original (cik, _, accession, _) =
-    List.exists
-      (fun (i : E.issuer) ->
-         i.cik = cik
-         && List.exists
-              (fun (r : I.row) ->
-                 r.accession = accession && I.kind r.form = Some Tender_original)
-              i.rows)
-      considered
+  let rows_of =
+    let t = Hashtbl.create 1024 in
+    List.iter (fun (i : E.issuer) -> Hashtbl.replace t i.cik i.rows) l.issuers;
+    fun cik -> Option.value ~default:[] (Hashtbl.find_opt t cik)
   in
-  let unread_originals = List.filter is_original unread in
+  (* What a filer was is judged by rows older than the filing, so later rows change nothing. *)
+  let operating cik filed = E.clearly_operating ~rows:(rows_of cik) ~before:filed in
+  let orphans =
+    List.filter
+      (fun ((cik, d, _) as x) -> in_interval x && not (operating cik d))
+      outcome.orphans
+  in
+  let is_original cik accession =
+    List.exists
+      (fun (r : I.row) -> r.accession = accession && I.kind r.form = Some Tender_original)
+      (rows_of cik)
+  in
+  let of_operating, unread =
+    List.filter (fun (_, d, _, _) -> inside interval d) outcome.unread
+    |> List.partition (fun (cik, d, _, _) -> operating cik d)
+  in
+  let unread_originals = List.filter (fun (cik, _, a, _) -> is_original cik a) unread in
   let at_most =
     List.length certain
     + List.length possible
     + List.length orphans
     + List.length unread_originals
-    + l.stats.malformed_tender
+    + malformed_tender interval ~at:o.at l
   in
-  let complete = l.gaps = [] in
+  let complete = gaps interval ~at:o.at l = [] in
   let v =
     verdict
       ~threshold:provisional_threshold
@@ -612,6 +757,8 @@ let count interval o l ~docs ~out =
        (fun (e : E.event) ->
           [ e.id; e.launched; get e Expiry; get e Price; get e Accept_rate; ""; ""; "" ])
        chosen);
+  table (out / "entry.tsv") entry_columns (List.map (entry_row word) events);
+  table (out / "outcomes.tsv") outcome_columns (List.map outcome_row events);
   table (out / "events-27h.tsv") power_columns (List.map (power_row o) certain);
   let n p = List.length (List.filter p certain) in
   let share p l = List.length (List.filter p l) in
@@ -683,9 +830,8 @@ let count interval o l ~docs ~out =
                , List.length unread - List.length unread_originals )
              ; "amendments that fit no single offer", List.length orphans
              ; "announced, never offered", outcome.announced_only
-             ; "interval fund notices, not tender statements", l.interval_notices
-             ; ( "companies left out as operating companies"
-               , List.length l.issuers - List.length considered )
+             ; "interval fund notices, not tender statements", notices interval ~at:o.at l
+             ; "filings by operating companies, not read", List.length of_operating
              ; "malformed index rows", l.stats.malformed
              ] )
        ; ( "sample"
@@ -696,7 +842,7 @@ let count interval o l ~docs ~out =
              ; "proration read", share proration_readable chosen
              ] )
        ]
-       @ inputs l)
+       @ inputs interval ~at:o.at l)
   in
   save (out / "summary.json") (Yojson.Safe.pretty_to_string json ^ "\n");
   save (out / "summary.md") (markdown json);

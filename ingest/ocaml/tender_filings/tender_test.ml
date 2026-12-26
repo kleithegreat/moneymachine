@@ -574,6 +574,17 @@ let extensions () =
     "new expiry from its second"
     "2019-06-14T17:00"
     (Option.value ~default:"?" (E.value ~at:"2019-05-16T10:15:00" e Expiry));
+  let last_day =
+    amendment
+      "2019-05-17"
+      (refer
+       ^ "The Fund has extended the offer until 5:00 p.m., New York City time, on June \
+          14, 2019. To date 1,000,000 shares had been tendered.")
+  in
+  equal
+    "nor is a count in an extension filed on the last day"
+    "?"
+    (text (one "last day" (world [ original (); last_day ])) Tendered);
   let routine =
     amendment
       "2019-05-01"
@@ -759,6 +770,32 @@ let deduplication () =
   in
   ignore
     (count_events "an amendment that says which" 2 (world [ first; preferred; clear ]));
+  (* An original that could not be read may be the one a bare amendment means. *)
+  let lost =
+    original ~filed:"2019-05-13" ~t:{ terms with expires = "June 14, 2019" } ()
+  in
+  let w = world [ first; lost; amendment "2019-06-17" "The proration factor is 30%." ] in
+  let read = reader w in
+  let o =
+    E.build (issuers w) (fun a -> if a = lost.accession then Error E.Missing else read a)
+  in
+  equal
+    "a bare amendment after a lost original"
+    "1 1 ?"
+    (Printf.sprintf
+       "%d %d %s"
+       (List.length o.events)
+       (List.length o.orphans)
+       (text (List.hd o.events) Accept_rate));
+  (* Terms that could not be read are not proof that two statements are one. *)
+  let vague =
+    plain
+      ~filed:"2019-04-16"
+      "Invented Income Fund, Inc. makes an offer. The offer will expire at 5:00 p.m., \
+       New York City time, on May 17, 2019."
+  in
+  let o = count_events "same date, terms unread" 2 (world [ first; vague ]) in
+  equal "and it stays possible" "security_not_stated" (reason (List.nth o.events 1));
   (* One statement by two funds of a family is two events. *)
   let other : W.party = "0007000002", "INVENTED GROWTH FUND", None in
   let joint = { first with subjects = [ party; other ] } in
@@ -880,7 +917,7 @@ let refusals () =
   equal
     "malformed rows are counted"
     "1 2 1"
-    (Printf.sprintf "%d %d %d" s.rows s.malformed s.malformed_tender);
+    (Printf.sprintf "%d %d %d" s.rows s.malformed (List.length s.malformed_tender));
   (* A document that is not the filing the index names. *)
   let f = original () in
   let w = world [ f ] in

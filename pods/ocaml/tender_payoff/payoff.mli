@@ -31,11 +31,17 @@ type costs =
   ; position : float (** dollars invested *)
   }
 
-(** The lowest acceptance an offer can have: everyone tenders. *)
+(** The lowest acceptance a COMPLETED offer can have when everyone tenders and all holders are
+    treated alike. A cancelled offer accepts nothing, and holders with priority push an ordinary
+    holder below this: see {!ordinary_acceptance}. *)
 val floor_acceptance : terms -> float
 
 (** [acceptance terms ~participation] is the share bought when that share of the stock is tendered. *)
 val acceptance : terms -> participation:float -> float
+
+(** The share taken from an ordinary holder when [senior] of the outstanding stock is tendered by
+    holders whose shares are bought first, such as odd lots. [participation] includes them. *)
+val ordinary_acceptance : terms -> participation:float -> senior:float -> float
 
 (** NAV gain per remaining share when [taken] of the stock is bought at [price] of NAV. *)
 val accretion : price:float -> taken:float -> float
@@ -43,6 +49,21 @@ val accretion : price:float -> taken:float -> float
 val gross : terms -> path -> float
 val cost : path -> costs -> float
 val net : terms -> path -> costs -> float
+
+(** One way an offer can end. Acceptance and the later discount belong together: an offer that
+    many leave is one after which the discount may widen. *)
+type ending =
+  { weight : float
+  ; accepted : float
+  ; later : float (** price over NAV at which returned shares sell *)
+  }
+
+(** Average {!net} over the endings, each kept whole. Not the {!net} of the averages. *)
+val mean_net : terms -> path -> costs -> ending list -> float
+
+(** {!net} at the average acceptance and the average later price: what an average over endings must
+    not be replaced with. Kept to show the difference. *)
+val net_of_means : terms -> path -> costs -> ending list -> float
 
 (** Acceptance at which {!net} is [target], or [None] when no acceptance from 0 to 1 reaches it. *)
 val acceptance_for : terms -> path -> costs -> target:float -> float option

@@ -213,17 +213,74 @@ let audit () =
     "short"
     [ "open for less than 20 business days" ]
     { event with expiry = Some "2019-05-03" };
-  match Tender_audit.entry_limits event with
-  | Some (low, Some reported) ->
-    check "more accepted, more worth paying" (low < reported && reported < 0.98)
-  | _ -> check "limits" false
+  check "a hindsight limit" (Tender_audit.hindsight_limit event <> None);
+  check
+    "none for a cancelled offer"
+    (Tender_audit.hindsight_limit { event with cancelled = true } = None)
+;;
+
+(* {2 The desktop review's cases (audit/context/2026-12-26-wave27-desktop.md)} *)
+
+let paired () =
+  let mean l = bp (mean_net memo_terms memo_path memo_costs l)
+  and separate l = bp (net_of_means memo_terms memo_path memo_costs l) in
+  let two (a, b) (c, d) =
+    [ { weight = 0.5; accepted = a; later = 1. -. b }
+    ; { weight = 0.5; accepted = c; later = 1. -. d }
+    ]
+  in
+  let first = two (0.25, 0.04) (0.75, 0.16)
+  and swapped = two (0.25, 0.16) (0.75, 0.04) in
+  near "paired" 264.4 (mean first) ~tolerance:0.05;
+  near "discounts swapped" (-61.7) (mean swapped) ~tolerance:0.05;
+  near "separate averages" 101.4 (separate first) ~tolerance:0.05;
+  near "blind to the pairing" (separate first) (separate swapped);
+  (* Weights need not add to one, and a single ending is itself. *)
+  near "weights" (mean first) (mean (List.map (fun e -> { e with weight = 3. }) first));
+  near
+    "one ending"
+    (bp (net memo_terms { memo_path with acceptance = 0.25; residual = 0.96 } memo_costs))
+    (mean [ List.hd first ])
+;;
+
+let priority () =
+  let t = memo_terms in
+  near
+    "a senior 10%"
+    (0.15 /. 0.90)
+    (ordinary_acceptance t ~participation:1. ~senior:0.10);
+  near
+    "nobody senior"
+    (acceptance t ~participation:0.6)
+    (ordinary_acceptance t ~participation:0.6 ~senior:0.);
+  near "seniors fill the offer" 0. (ordinary_acceptance t ~participation:1. ~senior:0.25);
+  near "undersubscribed" 1. (ordinary_acceptance t ~participation:0.2 ~senior:0.1);
+  let e : Tender_audit.entry =
+    { event = "x"
+    ; listed = true
+    ; date = "2019-04-16"
+    ; tender_price = Some 0.98
+    ; sought = Some 0.25
+    ; gone = false
+    ; priority = "odd_lots_first_quantity_unknown"
+    }
+  in
+  let limit ?senior e = Option.get (Tender_audit.floor_limit ?senior e) in
+  near "the review's limit" 0.9075 (limit e) ~tolerance:0.00006;
+  check "a senior share lowers it" (limit ~senior:0.1 e < limit e);
+  check "none once cancelled" (Tender_audit.floor_limit { e with gone = true } = None)
 ;;
 
 (* A small table written by [mmtender count --synthetic], kept to hold the two programs to one
    format. *)
 let interface () =
   let events = Tender_audit.read "interface.tsv" in
-  check "rows" (List.length events = 23);
+  let entries = Tender_audit.read_entries "interface_entry.tsv" in
+  check
+    "both tables name the same offers"
+    (List.map (fun (e : Tender_audit.event) -> e.id) events
+     = List.map (fun (e : Tender_audit.entry) -> e.event) entries);
+  check "rows" (List.length events = 27);
   check
     "listed offers have terms"
     (List.for_all
@@ -247,6 +304,8 @@ let cases =
   ; "rules", rules
   ; "no_lookahead", no_lookahead
   ; "audit", audit
+  ; "paired", paired
+  ; "priority", priority
   ; "interface", interface
   ]
 ;;

@@ -55,7 +55,7 @@ exception Refused of string
 type stats =
   { rows : int
   ; malformed : int
-  ; malformed_tender : int
+  ; malformed_tender : string option list
   }
 
 let all_digits s =
@@ -200,11 +200,16 @@ let scan path f =
               { st with
                 malformed = st.malformed + 1
               ; malformed_tender =
-                  (st.malformed_tender
-                   + if mentions_tender (String.uppercase_ascii l) then 1 else 0)
+                  (if mentions_tender (String.uppercase_ascii l)
+                   then
+                     List.find_map
+                       (fun f -> Clock.parse_date (String.trim f))
+                       (String.split_on_char '|' l)
+                     :: st.malformed_tender
+                   else st.malformed_tender)
               })
     in
-    go 1 { rows = 0; malformed = 0; malformed_tender = 0 })
+    go 1 { rows = 0; malformed = 0; malformed_tender = [] })
 ;;
 
 module Coverage = struct

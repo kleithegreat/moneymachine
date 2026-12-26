@@ -6,6 +6,7 @@ type offer =
   ; terms : terms
   ; entry : float
   ; residual : float
+  ; link : float
   ; participation : float
   }
 
@@ -13,10 +14,16 @@ type world =
   | Steady
   | Sizes_vary
   | Crowded
+  | Linked
   | Priced
 
 let worlds =
-  [ "steady", Steady; "sizes_vary", Sizes_vary; "crowded", Crowded; "priced", Priced ]
+  [ "steady", Steady
+  ; "sizes_vary", Sizes_vary
+  ; "crowded", Crowded
+  ; "linked", Linked
+  ; "priced", Priced
+  ]
 ;;
 
 let costs = { memo_costs with sold_only = true }
@@ -52,7 +59,8 @@ let simulate ?(noise = 0.4) ?(entry = 0.92) world ~seed ~funds ~rounds =
          let size =
            match world with
            | Steady | Crowded | Priced -> 0.2
-           | Sizes_vary -> [| 0.05; 0.1; 0.2; 0.3; 0.4 |].(Random.State.int rng 5)
+           | Sizes_vary | Linked ->
+             [| 0.05; 0.1; 0.2; 0.3; 0.4 |].(Random.State.int rng 5)
          in
          let terms = { price = 0.98; size } in
          let entry = entry +. (0.015 *. normal rng) in
@@ -60,7 +68,10 @@ let simulate ?(noise = 0.4) ?(entry = 0.92) world ~seed ~funds ~rounds =
          let pull = if world = Crowded then 25. *. (gap -. 0.06) else 0. in
          let participation = logistic (habit +. pull +. (noise *. normal rng)) in
          let entry = min entry 0.975 in
-         let residual = min 1. (entry -. 0.015 +. (0.01 *. normal rng)) in
+         let link = if world = Linked then 0.02 else 0. in
+         let residual =
+           min 1. (entry -. 0.015 -. (link *. logit participation) +. (0.01 *. normal rng))
+         in
          let entry =
            if world = Priced
            then (
@@ -69,7 +80,7 @@ let simulate ?(noise = 0.4) ?(entry = 0.92) world ~seed ~funds ~rounds =
              entry_limit terms (path ~entry ~residual ~acceptance:a) costs)
            else entry
          in
-         { fund; round; terms; entry; residual; participation })))
+         { fund; round; terms; entry; residual; link; participation })))
 ;;
 
 type rule =
@@ -114,9 +125,12 @@ let median l =
   | l -> List.nth l (List.length l / 2)
 ;;
 
-(* The residual price is not known at entry: rules use the memo's 1.5 points. *)
-let expected ?residual o ~acceptance =
-  let residual = Option.value ~default:(o.entry -. 0.015) residual in
+(* The later price is not known at entry. Rules use the memo's 1.5 points, moved by the
+   participation they forecast where the two are linked: the pair stays a pair. *)
+let expected ?residual o ~acceptance ~participation =
+  let residual =
+    Option.value ~default:(o.entry -. 0.015 -. (o.link *. logit participation)) residual
+  in
   net o.terms (path ~entry:o.entry ~residual ~acceptance) costs
 ;;
 
@@ -163,7 +177,14 @@ let compare_rules offers rules =
       offers
   in
   let takes rule (o, base) =
-    let forecast q = expected o ~acceptance:(acceptance o.terms ~participation:q) >= 0. in
+    (* Log odds have no value at 1, so the discount stops opening at 98%. *)
+    let forecast q =
+      expected
+        o
+        ~acceptance:(acceptance o.terms ~participation:q)
+        ~participation:(min q 0.98)
+      >= 0.
+    in
     match rule with
     | Always -> true
     | Floor -> forecast 1.
@@ -171,13 +192,21 @@ let compare_rules offers rules =
       (match last_rate o with
        | None -> forecast base
        | Some x ->
-         expected o ~acceptance:(acceptance x.terms ~participation:x.participation) >= 0.)
+         expected
+           o
+           ~acceptance:(acceptance x.terms ~participation:x.participation)
+           ~participation:base
+         >= 0.)
     | Last_participation -> forecast base
     | Partial f ->
       forecast (logistic (logit base +. (f *. (logit o.participation -. logit base))))
     | Perfect -> forecast o.participation
     | Knows_residual ->
-      expected ~residual:o.residual o ~acceptance:(acceptance o.terms ~participation:base)
+      expected
+        ~residual:o.residual
+        o
+        ~acceptance:(acceptance o.terms ~participation:base)
+        ~participation:base
       >= 0.
   in
   let n = float_of_int (List.length judged) in

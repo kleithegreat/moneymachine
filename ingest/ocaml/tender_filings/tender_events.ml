@@ -101,6 +101,49 @@ type issuer =
   }
 
 let lookback_days = 400
+
+let recent rows ~before kind =
+  List.exists
+    (fun (r : I.row) ->
+       I.kind r.form = Some kind
+       && r.filed < before
+       && Clock.days_between r.filed before <= lookback_days)
+    rows
+;;
+
+let clearly_operating ~rows ~before =
+  recent rows ~before I.Operating_report
+  && not
+       (List.exists
+          (fun (r : I.row) ->
+             r.filed < before
+             &&
+             match I.kind r.form with
+             | Some (Fund_report | Interval_notice | Bdc_election) -> true
+             | _ -> false)
+          rows)
+;;
+
+(* An index row can be used from the day after its filing date. A tender row stays until its own
+   header has been asked for the time. *)
+let visible ~until (r : I.row) =
+  match until with
+  | None -> true
+  | Some t ->
+    (match I.kind r.form with
+     | Some (Tender_original | Tender_amendment | Pre_commencement) ->
+       r.filed <= Clock.date_of t
+     | _ -> Clock.add_days r.filed 1 ^ "T00:00:00" <= t)
+;;
+
+let latest_name rows ~default =
+  List.fold_left
+    (fun (d, n) (r : I.row) -> if r.filed > d then r.filed, r.company else d, n)
+    ("", default)
+    rows
+  |> snd
+;;
+
 let reading readings f = Option.value ~default:C.Absent (List.assoc_opt f readings)
 
 let group ~rows ~launched facts ~cik =
@@ -109,11 +152,7 @@ let group ~rows ~launched facts ~cik =
       (fun (r : I.row) -> Option.map (fun k -> k, r.filed) (I.kind r.form))
       rows
   in
-  let recent k =
-    List.exists
-      (fun (k', d) ->
-         k = k' && d < launched && Clock.days_between d launched <= lookback_days)
-      kinds
+  let recent = recent rows ~before:launched
   and last k =
     List.fold_left
       (fun m (k', d) -> if k = k' && d < launched then max m d else m)
@@ -252,7 +291,10 @@ let take_original (e : event) x =
 let results : C.field list = [ Tendered; Accepted; Accept_rate; Result_stage ]
 
 let take_amendment (e : event) x =
+  (* A statement that extends the offer is not its end, even when it is filed on the old last day. *)
   let over =
+    reading x.as_amendment Expiry = Absent
+    &&
     match expiry_date e with
     | None -> true
     | Some d -> Clock.date_of (Submission.usable x.header) >= d
@@ -327,17 +369,45 @@ let link events x =
      | l -> l)
 ;;
 
+(* Two statements are one offer only when every term reads the same, unread ones included. *)
 let same_offer (e : event) x =
   let get = found x.as_original in
   get C.Expiry <> None
   && value e C.Expiry = get C.Expiry
   && List.for_all
-       (fun f -> compatible (value e f) (get f))
+       (fun f -> value e f = get f)
        [ C.Security; Price; Size_percent; Size_shares; Size_usd ]
+;;
+
+type filed_as =
+  | New_offer
+  | Closing_amendment (** it names the statement it amends *)
+  | Unclear (** it looks back at an ended offer, and states no live term of its own *)
+
+(* Sentences about an earlier offer are common in new ones, so "expired" alone settles nothing. *)
+let filed_as events x =
+  if reading x.as_original Expired = Absent
+  then New_offer
+  else (
+    let live =
+      match found x.as_original C.Expiry with
+      | Some v -> String.sub v 0 10 >= x.header.filed
+      | None -> false
+    in
+    if live
+    then New_offer
+    else (
+      match found x.as_amendment C.Original_filed, link events x with
+      | Some _, [ _ ] -> Closing_amendment
+      | _ -> Unclear))
 ;;
 
 let build_issuer until (issuer : issuer) read =
   let in_time t = Option.fold ~none:true ~some:(fun u -> t <= u) until in
+  let issuer =
+    let rows = List.filter (visible ~until) issuer.rows in
+    { issuer with rows; company = latest_name rows ~default:issuer.company }
+  in
   let unread = ref []
   and orphans = ref [] in
   let seen = Hashtbl.create 16 in
@@ -393,9 +463,22 @@ let build_issuer until (issuer : issuer) read =
     List.map (fun (o : event) -> if o.id = e.id then e else o) events
   in
   let fold_in (e : event) x = { e with folded = e.folded @ [ x.header.accession ] } in
+  (* An original that could not be read may be the one an amendment means. *)
+  let hidden_since (e : event) x =
+    found x.as_amendment C.Original_filed = None
+    && List.exists
+         (fun (_, filed, accession, _) ->
+            filed >= e.launched
+            && filed <= x.header.filed
+            && List.exists
+                 (fun (r : I.row) ->
+                    r.accession = accession && I.kind r.form = Some Tender_original)
+                 issuer.rows)
+         !unread
+  in
   let amend events x =
     match link events x with
-    | [ e ] -> replace events (fold_in (take_amendment e x) x)
+    | [ e ] when not (hidden_since e x) -> replace events (fold_in (take_amendment e x) x)
     | _ ->
       orphans := (issuer.cik, x.header.filed, x.header.accession) :: !orphans;
       events
@@ -411,7 +494,7 @@ let build_issuer until (issuer : issuer) read =
     | `Announced filed -> events, fresh @ [ filed, usable ], lone
     | `Offer x when x.kind = Tender_amendment -> amend events x, fresh, lone
     | `Offer x ->
-      let ended = reading x.as_original Expired <> Absent && link events x <> [] in
+      let filed_as = filed_as events x in
       let open_same =
         List.filter
           (fun (e : event) ->
@@ -424,12 +507,17 @@ let build_issuer until (issuer : issuer) read =
           events
       in
       (match List.find_opt (fun e -> same_offer e x) open_same with
-       | _ when ended -> amend events x, fresh, lone
+       | _ when filed_as = Closing_amendment -> amend events x, fresh, lone
        | Some e -> replace events (fold_in e x), fresh, lone
        | None ->
          let g = group ~rows:issuer.rows ~launched:x.header.filed x ~cik:issuer.cik in
          let g =
            match g with
+           | Listed_fund _ when filed_as = Unclear ->
+             Unresolved { reason = "may_close_an_earlier_offer"; could_be_listed = true }
+           | Unresolved _ when filed_as = Unclear ->
+             (* Its text gives no terms, so it says nothing on what it is. *)
+             Unresolved { reason = "may_close_an_earlier_offer"; could_be_listed = true }
            | Listed_fund _ when open_same <> [] ->
              Unresolved { reason = "overlaps_open_offer"; could_be_listed = true }
            | g -> g
