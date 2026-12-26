@@ -11,6 +11,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Leveraged-ETF reset (F3) | [Does ETF turnover measure creations?](f3-flow-proxy.md) |
 | Source contracts | [Source manifests](manifests.md) |
 | Ingest in OCaml | [Port of the data layer, terms and archive reader](ingest-ocaml.md) · [13F ingest at scale](thirteenf-scale.md) · [13F reconciliation and harness](thirteenf-harness.md) · [The summer 2025 13F gap](thirteenf-summer-gap.md) · [13F recipe rebuilt](thirteenf-rebuild.md) · [13F acceptance and receipt clocks](thirteenf-clocks.md) · [13F effective sample size](../research/thirteenf-effective-sample.md) |
+| Fund holdings | [N-PORT ledger as of any date](nport-ledger.md) |
 | Adversarial tests | [Generated pod fixtures](adversarial-fixtures.md) |
 | Red team | [Wave 23 leakage, calibration and performance attacks](red-team-w23.md) |
 | Waves 23–25 | [Handoff: merge order, desktop commands, ranked decisions](w25-handoff.md) |
