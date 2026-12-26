@@ -1,0 +1,30 @@
+; Red team W23: the freeze gate, the restart path and the quote adapter; see
+; wiki/systems/red-team-w23.md.
+
+(test
+ (name redteam_freeze_test)
+ (modules redteam_freeze_test)
+ (libraries
+  ibit_design
+  ibit_design_fixture
+  ibit_freeze_report
+  ibit_manifest
+  ibit_pretarget
+  ibit_pretarget_fixture
+  yojson))
+
+(test
+ (name redteam_sip_test)
+ (modules redteam_sip_test)
+ (libraries hl_flow_shock ibit_cost ibit_quotes ibit_sip))
+
+(test
+ (name redteam_restart_test)
+ (modules redteam_restart_test)
+ (libraries
+  hl_flow_shock
+  ibit_checkpoint
+  ibit_handoff_cli
+  ibit_handoff_gen
+  ibit_source
+  unix))

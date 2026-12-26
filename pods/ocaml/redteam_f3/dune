@@ -1,0 +1,6 @@
+; Wave 23N attacks on the F3 selectors; see wiki/systems/red-team-w23.md.
+
+(test
+ (name redteam_f3_test)
+ (modules redteam_f3_test)
+ (libraries f3_input f3_stress f3_select))

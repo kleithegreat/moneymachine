@@ -1,0 +1,6 @@
+; Wave 23P scaling measurements; see wiki/systems/red-team-w23.md.
+
+(executable
+ (name redteam_perf_bench)
+ (modules redteam_perf_bench)
+ (libraries hl_flow_shock ibit_match ibit_admit ibit_replay unix))

@@ -1,0 +1,54 @@
+; Wave 23 red team over the 13F libraries; see wiki/systems/red-team-w23.md.
+
+(library
+ (name rt_13f)
+ (modules rt_13f)
+ (libraries thirteenf thirteenf_pairs thirteenf_reconcile))
+
+(executable
+ (name rt_13f_bench)
+ (modules rt_13f_bench)
+ (libraries rt_13f))
+
+(test
+ (name redteam_13f_test)
+ (modules redteam_13f_test)
+ (libraries rt_13f))
+
+(test
+ (name redteam_13f_heads_test)
+ (modules redteam_13f_heads_test)
+ (libraries rt_13f))
+
+(library
+ (name rt_13f_harness)
+ (modules rt_13f_harness)
+ (libraries
+  rt_13f
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_extract
+  thirteenf_gates
+  thirteenf_harness
+  thirteenf_pairs
+  thirteenf_predict
+  thirteenf_reconcile
+  thirteenf_relations
+  thirteenf_world
+  yojson))
+
+(executable
+ (name rt_13f_harness_main)
+ (modules rt_13f_harness_main)
+ (libraries rt_13f_harness))
+
+(test
+ (name redteam_13f_harness_test)
+ (modules redteam_13f_harness_test)
+ (libraries
+  rt_13f_harness
+  thirteenf_data
+  thirteenf_gates
+  thirteenf_reconcile
+  thirteenf_world
+  yojson))

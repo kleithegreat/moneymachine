@@ -116,6 +116,7 @@ type options =
   { sessions : int list
   ; holds : (string * string) list
   ; keep_r : int -> bool (** whether a session's replenished checks exist *)
+  ; keep_b1 : int -> bool (** whether a session's afternoon B1 grid point exists *)
   ; keep_s : int -> bool (** whether a session's afternoon buy confirmation exists *)
   ; pool : D.pool_options
   }
@@ -124,6 +125,7 @@ let default =
   { sessions
   ; holds = []
   ; keep_r = (fun _ -> true)
+  ; keep_b1 = (fun _ -> true)
   ; keep_s = (fun _ -> true)
   ; pool = { D.default_pool with step_ms = 600_000 }
   }
@@ -186,7 +188,9 @@ let build o =
                 ~day
                 ~s
                 ~b0:[ point (am_b0 day); point (pm_b0 day) ]
-                ~b1:[ point (am_b1 day); point (pm_b1 day) ]
+                ~b1:
+                  (point (am_b1 day)
+                   :: (if o.keep_b1 day then [ point (pm_b1 day) ] else []))
                 ~r)
          in
          let s_check sid =

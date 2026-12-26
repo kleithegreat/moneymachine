@@ -1,0 +1,173 @@
+; Independent checks of the pre-merge repairs of December 23, written from the reports and
+; not from the fixes. They drive the commands from outside; see
+; wiki/systems/w25-handoff.md.
+
+(library
+ (name repair_kit)
+ (modules repair_kit)
+ (libraries
+  hl_flow_shock
+  ibit_archive_synth
+  ibit_replay
+  ibit_source
+  unix
+  yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_source_test.exe %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_source_test)
+ (modules repair_source_test)
+ (libraries hl_flow_shock ibit_replay ibit_source repair_kit unix yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_files_test.exe %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_files_test)
+ (modules repair_files_test)
+ (libraries ibit_replay repair_kit unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_f3_test.exe)))
+
+(executable
+ (name repair_f3_test)
+ (modules repair_f3_test)
+ (libraries f3_input f3_market f3_observe f3_select repair_kit))
+
+(library
+ (name repair_quotes)
+ (modules repair_quotes)
+ (libraries ibit_admit ibit_design ibit_quotes ibit_sip repair_kit yojson))
+
+(library
+ (name repair_path)
+ (modules repair_path)
+ (libraries
+  ibit_design_fixture
+  ibit_freeze_cli
+  ibit_freeze_report
+  ibit_judge_cli
+  ibit_manifest
+  ibit_pretarget
+  ibit_pretarget_fixture
+  ibit_sip
+  ibit_sip_cli
+  repair_kit
+  repair_quotes
+  yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_gate_test.exe)))
+
+(executable
+ (name repair_gate_test)
+ (modules repair_gate_test)
+ (libraries
+  ibit_design_fixture
+  ibit_manifest
+  ibit_outputs
+  ibit_pretarget
+  ibit_pretarget_fixture
+  ibit_quote_file
+  ibit_quotes
+  ibit_sip
+  repair_kit
+  repair_path
+  unix
+  yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_age_test.exe)))
+
+(executable
+ (name repair_age_test)
+ (modules repair_age_test)
+ (libraries ibit_design_fixture ibit_quotes repair_kit repair_path yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_pairs_test.exe)))
+
+(executable
+ (name repair_pairs_test)
+ (modules repair_pairs_test)
+ (libraries
+  ibit_design
+  ibit_design_fixture
+  ibit_quotes
+  repair_kit
+  repair_path))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_owned_test.exe %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_owned_test)
+ (modules repair_owned_test)
+ (libraries ibit_design_fixture ibit_replay repair_kit repair_path unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run
+   ./repair_integrity_test.exe
+   %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_integrity_test)
+ (modules repair_integrity_test)
+ (libraries ibit_replay repair_kit unix yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_arrival_test.exe %{exe:../ibit_sip/ibit_sip_main.exe})))
+
+(executable
+ (name repair_arrival_test)
+ (modules repair_arrival_test)
+ (libraries repair_kit repair_path unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run
+   ./repair_manifest_test.exe
+   %{exe:../ibit_handoff/ibit_handoff_main.exe})))
+
+(executable
+ (name repair_manifest_test)
+ (modules repair_manifest_test)
+ (libraries ibit_manifest ibit_replay repair_kit unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./repair_seal_test.exe)))
+
+(executable
+ (name repair_seal_test)
+ (modules repair_seal_test)
+ (libraries
+  ibit_design_fixture
+  ibit_outputs
+  ibit_pretarget
+  repair_kit
+  repair_path
+  yojson))

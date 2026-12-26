@@ -1,0 +1,26 @@
+; Wave 23O statistical red team; see wiki/systems/red-team-w23.md.
+
+(library
+ (name rt_match)
+ (modules rt_match)
+ (libraries ibit_match ibit_admit hl_flow_shock))
+
+(executable
+ (name rt_match_main)
+ (modules rt_match_main)
+ (libraries rt_match ibit_match ibit_infer hl_flow_shock))
+
+(library
+ (name rt_null)
+ (modules rt_null)
+ (libraries ibit_infer hl_flow_shock))
+
+(executable
+ (name rt_null_main)
+ (modules rt_null_main)
+ (libraries rt_null))
+
+(test
+ (name redteam_stats_test)
+ (modules redteam_stats_test)
+ (libraries rt_null))

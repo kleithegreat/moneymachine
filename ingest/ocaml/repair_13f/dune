@@ -1,0 +1,16 @@
+; Independent checks of the pre-merge repairs of December 23 to the 13F tools, written from
+; the reports and not from the fixes; see wiki/systems/w25-handoff.md.
+
+(rule
+ (alias runtest)
+ (action
+  (run
+   ./repair_13f_test.exe
+   %{exe:../thirteenf_world/gen13fworld.exe}
+   %{exe:../thirteenf_extract/mm13fextract.exe}
+   %{exe:../thirteenf_develop/mm13freconcile.exe})))
+
+(executable
+ (name repair_13f_test)
+ (modules repair_13f_test)
+ (libraries rt_13f thirteenf thirteenf_pairs thirteenf_reconcile))

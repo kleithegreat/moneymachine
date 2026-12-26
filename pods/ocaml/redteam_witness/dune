@@ -1,0 +1,6 @@
+; Wave 23N differential attack on the bounded witness; see wiki/systems/red-team-w23.md.
+
+(test
+ (name redteam_witness_test)
+ (modules redteam_witness_test)
+ (libraries ibit_witness ibit_witness_stream ibit_spill))
