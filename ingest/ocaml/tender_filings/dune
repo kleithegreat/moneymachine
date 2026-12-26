@@ -1,0 +1,39 @@
+; Issuer tender offers from offline EDGAR indexes and filings (wiki/systems/tender-feasibility.md).
+
+(library
+ (name tender_filings)
+ (modules clock edgar_index submission clauses tender_events tender_report)
+ (libraries digestif.c re yojson zip))
+
+(library
+ (name tender_synthetic)
+ (modules tender_world)
+ (flags
+  (:standard -open Tender_filings))
+ (libraries tender_filings str))
+
+(executable
+ (name mmtender)
+ (public_name mmtender)
+ (package mmingest)
+ (modules mmtender)
+ (flags
+  (:standard -open Tender_filings))
+ (libraries tender_filings yojson))
+
+; Writes invented corpora. No public_name: never installed.
+
+(executable
+ (name gentender)
+ (modules gentender)
+ (flags
+  (:standard -open Tender_filings -open Tender_synthetic))
+ (libraries tender_filings tender_synthetic))
+
+(test
+ (name tender_test)
+ (modules tender_test)
+ (deps mmtender.exe)
+ (flags
+  (:standard -open Tender_filings -open Tender_synthetic))
+ (libraries tender_filings tender_synthetic yojson zip))
