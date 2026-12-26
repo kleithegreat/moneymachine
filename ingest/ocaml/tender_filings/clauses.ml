@@ -390,8 +390,10 @@ let settle_dates values =
 
 let security_re =
   pattern
-    [ [ "offer" ]; [ "purchase"; "repurchase"; "buy"; "exchange"; "tender offer for" ] ]
-    ("\\b(?:offer(?:s|ing|ed)?\\b"
+    [ [ "offer"; "seeks to"; "proposes to" ]
+    ; [ "purchase"; "repurchase"; "buy"; "exchange"; "tender offer for" ]
+    ]
+    ("\\b(?:(?:offer(?:s|ing|ed)?|seeks|proposes)\\b"
      ^ within 0 200
      ^ "\\bto (?:purchase|repurchase|buy|exchange)|tender offer for)\\b"
      ^ within 0 300
@@ -502,6 +504,10 @@ let closed_end_re =
     ("\\b(?:fund|trust|inc|company|corporation|corp|llc|l\\.p|partnership)\\b[.\")]{0,3},? \
       ?(?:\\((?:the )?\"[a-z ]{2,20}\"\\),? )?(?:is )?an? "
      ^ within 0 80
+     ^ "closed-end|\\bregistered under the (?:investment company|1940) act\\b"
+     ^ within 0 60
+     ^ "\\bas an? "
+     ^ within 0 60
      ^ "closed-end")
 ;;
 
@@ -531,19 +537,19 @@ let fund docs =
 ;;
 
 let expires =
-  "\\b(?:will expire|expires|expire|expiring|expiration date (?:is|of|means)|will \
-   terminate|terminates)\\b"
+  "\\b(?:will expire|expires|expire|expiring|expiration date\"? (?:is|of|means)|will \
+   terminate|terminates|remain open until)\\b"
 ;;
 
 let expiry_time_first =
   pattern
-    [ [ "expir"; "terminat" ]; [ "m."; "midnight"; " am"; " pm" ] ]
+    [ [ "expir"; "terminat"; "remain open" ]; [ "m."; "midnight"; " am"; " pm" ] ]
     (expires ^ within 0 80 ^ "\\b" ^ time ^ within 0 60 ^ "\\b" ^ date)
 ;;
 
 let expiry_date_first =
   pattern
-    [ [ "expir"; "terminat" ] ]
+    [ [ "expir"; "terminat"; "remain open" ] ]
     (expires ^ "(?: on)?" ^ within 0 20 ^ "\\b" ^ date ^ "(?:,? at " ^ time ^ ")?")
 ;;
 
@@ -578,12 +584,27 @@ let old_expiry h =
 
 let about_the_offer h = any (before 120 h ^ matched h) [ "offer"; "expiration" ]
 
+(* "The Offer will now expire at": the same groups as [extension_re]. *)
+let now_expires_re =
+  pattern
+    [ [ "will now expire"; "now expires"; "new expiration date" ] ]
+    ("\\b(?:will now expire|now expires|new expiration date)\\b"
+     ^ within 0 60
+     ^ "\\b(?:"
+     ^ time
+     ^ within 0 60
+     ^ "\\b)?"
+     ^ date)
+;;
+
 let extension docs =
-  settle_dates
-    (pick docs extension_re (fun h ->
-       if about_the_offer h && not (has (before 40 h) "right to" || may (before 40 h))
-       then Option.map (fun d -> d, time_at h 1) (date_at h 5)
-       else None))
+  let new_date r =
+    pick docs r (fun h ->
+      if about_the_offer h && not (has (before 40 h) "right to" || may (before 40 h))
+      then Option.map (fun d -> d, time_at h 1) (date_at h 5)
+      else None)
+  in
+  settle_dates (new_date extension_re @ new_date now_expires_re)
 ;;
 
 let stated_expiry docs =
@@ -695,7 +716,7 @@ let nav_as_of =
 let nav_reference docs =
   let value h =
     let tail = past 90 h in
-    let ends = any (matched h ^ tail) [ "expir"; "terminat" ] in
+    let ends = any (matched h ^ tail) [ "expir"; "terminat"; "remain open" ] in
     match get h 1, get h 2, date_at h 3 with
     | Some _, _, _ when ends -> Some "day_after_expiry"
     | _, Some _, _ when ends && not (has (matched h) "business day") -> Some "expiry_day"
@@ -723,19 +744,53 @@ let size_shares_re =
     (up_to ^ "([0-9][0-9,]{3,}) (?:of its |of the )?" ^ within 0 60 ^ "\\b" ^ shares)
 ;;
 
+(* "4,628,000 of its outstanding shares", without "up to", and "up to 10% (11,234,567) of". *)
+let size_shares_bare_re =
+  pattern
+    [ [ "purchase"; "for cash"; "up to" ]; [ "outstanding" ] ]
+    ("\\b(?:to purchase|for cash|up to [0-9.]+ ?%) \\(?([0-9][0-9,]{3,})\\)? of \
+      (?:its|the)\\b"
+     ^ within 0 60
+     ^ "\\boutstanding")
+;;
+
+(* "which represents approximately 25% of the Fund's outstanding shares". *)
+let size_represents_re =
+  pattern
+    [ [ "represent" ]; [ "outstanding" ] ]
+    ("\\brepresent(?:s|ing) (?:approximately |about )?([0-9]{1,3}(?:\\.[0-9]+)?) \
+      ?(?:%|percent) of (?:its|the)\\b"
+     ^ within 0 60
+     ^ "\\boutstanding")
+;;
+
 let size_usd_re =
   pattern [ [ "up to" ]; [ "$" ] ] (up_to ^ "\\$ ?([0-9][0-9,]*(?:\\.[0-9]+)?)( million)?")
 ;;
 
 let is_the_offer h =
-  let b = before 120 h in
+  let b = before 240 h in
   any (b ^ matched h) [ "offer"; "purchase"; "tender" ]
-  && (not (any (before 60 h) [ "additional"; "increase"; "borrow"; "credit"; "issue " ]))
+  && (not
+        (any
+           (before 60 h)
+           [ "additional"
+           ; "increase"
+           ; "borrow"
+           ; "credit"
+           ; "issue "
+           ; "beneficially"
+           ; " owns"
+           ; " owned"
+           ]))
   && not (String.ends_with ~suffix:"by " b)
 ;;
 
-let size docs r transform =
-  settle (pick docs r (fun h -> if is_the_offer h then transform h else None))
+let size docs rs transform =
+  settle
+    (List.concat_map
+       (fun r -> pick docs r (fun h -> if is_the_offer h then transform h else None))
+       rs)
 ;;
 
 let minimum_none =
@@ -863,7 +918,7 @@ let accepted_re =
      ^ "\\b"
      ^ count
      ^ " "
-     ^ within 0 30
+     ^ within 0 60
      ^ "\\b"
      ^ shares)
 ;;
@@ -884,6 +939,17 @@ let share_taken_re =
      ^ "\\b([0-9]{1,3}(?:\\.[0-9]+)?) ?(?:%|percent) of (?:the |each |all )?"
      ^ within 0 60
      ^ "\\btendered")
+;;
+
+(* "37.5% of the Shares so tendered by each holder have been accepted". *)
+let taken_share_re =
+  pattern
+    [ [ "accepted"; "purchased" ]; [ "%"; "percent" ]; [ "tendered" ] ]
+    ("\\b([0-9]{1,3}(?:\\.[0-9]+)?) ?(?:%|percent) of (?:the |all )?"
+     ^ within 0 40
+     ^ "\\btendered\\b"
+     ^ within 0 80
+     ^ "\\b(?:have been|were|will be|has been) (?:accepted|purchased)")
 ;;
 
 let all_taken_re =
@@ -939,6 +1005,7 @@ let accept_rate docs =
     (pick docs factor_re (fun h ->
        Option.bind (get h 1) (rate ~percent:(get h 2 <> None)))
      @ pick docs share_taken_re (fun h -> Option.bind (get h 1) (rate ~percent:true))
+     @ pick docs taken_share_re (fun h -> Option.bind (get h 1) (rate ~percent:true))
      @ pick docs all_taken_re (fun h ->
        if has (before 30 h) "not " then None else Some "1"))
 ;;
@@ -1008,11 +1075,15 @@ let read mode docs =
     | Price -> price docs
     | Nav_reference -> nav_reference docs
     | Size_percent ->
-      size docs size_percent_re (fun h -> Option.map snd (Option.bind (get h 1) number))
+      let rs =
+        size_percent_re :: (if mode = Original then [ size_represents_re ] else [])
+      in
+      size docs rs (fun h -> Option.map snd (Option.bind (get h 1) number))
     | Size_shares ->
-      size docs size_shares_re (fun h -> Option.map snd (Option.bind (get h 1) number))
+      size docs [ size_shares_re; size_shares_bare_re ] (fun h ->
+        Option.map snd (Option.bind (get h 1) number))
     | Size_usd ->
-      size docs size_usd_re (fun h ->
+      size docs [ size_usd_re ] (fun h ->
         Option.map
           (fun (f, s) -> if get h 2 <> None then Printf.sprintf "%.0f" (f *. 1e6) else s)
           (Option.bind (get h 1) number))

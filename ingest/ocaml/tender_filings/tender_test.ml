@@ -448,6 +448,105 @@ let sizes () =
     (min "The offer is not conditioned on any minimum number of shares.")
 ;;
 
+(* Whole paragraphs in the manner of several sponsors, written after the patterns. *)
+let wording () =
+  let read mode text =
+    let r = C.read mode [ "SC TO-I", Submission.plain_text text ] in
+    fun f ->
+      match List.assoc f r with
+      | C.Found (v, _) -> v
+      | Absent -> "?"
+      | Conflict l -> "conflict " ^ String.concat " " l
+  in
+  let on label mode text wanted =
+    let get = read mode text in
+    List.iter (fun (f, want) -> equal (label ^ " " ^ C.name f) want (get f)) wanted
+  in
+  on
+    "a fixed count"
+    Original
+    "THE EMBER GROWTH FUND, INC. OFFER TO PURCHASE FOR CASH 4,628,000 OF ITS ISSUED AND \
+     OUTSTANDING SHARES OF COMMON STOCK AT 98% OF NET ASSET VALUE PER SHARE. THE OFFER \
+     WILL EXPIRE AT 5:00 P.M., NEW YORK CITY TIME, ON MONDAY, JUNE 3, 2019, UNLESS \
+     EXTENDED. The Ember Growth Fund, Inc., a Maryland corporation registered under the \
+     Investment Company Act of 1940, as amended, as a non-diversified, closed-end \
+     management investment company (the \"Fund\"), is offering to purchase 4,628,000 of \
+     its issued and outstanding shares of common stock, par value $0.001 per share (the \
+     \"Shares\"), which represents approximately 25% of the Fund's outstanding Shares. \
+     The offer is for cash at a price equal to 98% of the net asset value (\"NAV\") per \
+     Share, determined as of the close of the regular trading session of the New York \
+     Stock Exchange (the \"NYSE\") on June 4, 2019. The Shares are traded on the NYSE \
+     under the symbol \"EMB\"."
+    [ Security, "common"
+    ; Listing, "listed:NYSE"
+    ; Fund, "closed_end"
+    ; Expiry, "2019-06-03T17:00"
+    ; Price, "nav:0.98"
+    ; Nav_reference, "date:2019-06-04"
+    ; Size_shares, "4628000"
+    ; Size_percent, "25"
+    ];
+  on
+    "a defined expiration date"
+    Original
+    "The term \"Expiration Date\" means 5:00 p.m., Eastern Time, on May 17, 2019. The \
+     purchase price of the Shares is 99% of their net asset value (NAV) as of the close \
+     of regular trading on the NYSE on the first business day following the Expiration \
+     Date. Birch High Income Trust (the \"Trust\") is a diversified, closed-end \
+     management investment company. The Trust is offering to purchase up to 10% \
+     (11,234,567) of its outstanding common shares of beneficial interest. The Trust's \
+     common shares are listed on the New York Stock Exchange (NYSE: BHI)."
+    [ Expiry, "2019-05-17T17:00"
+    ; Price, "nav:0.99"
+    ; Nav_reference, "day_after_expiry"
+    ; Fund, "closed_end"
+    ; Listing, "listed:NYSE"
+    ; Size_percent, "10"
+    ; Size_shares, "11234567"
+    ];
+  on
+    "an unlisted partnership"
+    Original
+    "Cedar Private Credit Fund, L.P. (the \"Fund\") is registered under the 1940 Act as \
+     a closed-end, non-diversified management investment company. The Fund seeks to \
+     purchase up to 5% of the Fund's net assets in Interests at net asset value \
+     calculated as of September 30, 2019. The Offer will remain open until 12:00 \
+     midnight, Eastern Time, on August 29, 2019. There is no established trading market \
+     for the Interests."
+    [ Security, "units"
+    ; Listing, "not_listed"
+    ; Fund, "closed_end"
+    ; Expiry, "2019-08-29T24:00"
+    ];
+  on
+    "a result told per holder"
+    Amendment
+    "The Fund accepted 4,628,000 Shares, representing approximately 25% of its \
+     outstanding Shares, for payment on June 7, 2019 at $10.23 per Share. A total of \
+     12,345,678 Shares, or approximately 66.7% of the Fund's outstanding Shares, were \
+     duly tendered. On a pro rata basis, approximately 37.5% of the Shares so tendered \
+     by each tendering stockholder have been accepted for payment."
+    [ Accepted, "4628000"; Tendered, "12345678"; Accept_rate, "0.375"; Size_percent, "?" ];
+  on
+    "a press release"
+    Amendment
+    "Birch High Income Trust today announced the final results of its cash tender offer. \
+     The Trust has accepted 11,234,567 duly tendered and not withdrawn common shares. \
+     Shares were accepted on the basis of a pro-ration factor of 23.456789%. 47,896,123 \
+     shares were tendered."
+    [ Accepted, "11234567"
+    ; Tendered, "47896123"
+    ; Accept_rate, "0.234568"
+    ; Result_stage, "final"
+    ];
+  on
+    "will now expire"
+    Amendment
+    "The Offer had been scheduled to expire at 5:00 p.m. on May 17, 2019 and will now \
+     expire at 5:00 p.m., Eastern time, on May 31, 2019."
+    [ Expiry, "2019-05-31T17:00" ]
+;;
+
 (* {2 Amendments} *)
 
 let refer =
@@ -852,6 +951,7 @@ let fresh name =
 ;;
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
+let program = Filename.concat (Filename.dirname Sys.executable_name) "mmtender.exe"
 
 let verdicts () =
   let on label want ~certain ~possible ~complete =
@@ -883,7 +983,7 @@ let command () =
     let code =
       Sys.command
         (Filename.quote_command
-           "./mmtender.exe"
+           program
            ~stdout:Filename.null
            ~stderr:Filename.null
            (args @ [ "--out"; out; index ]))
@@ -926,7 +1026,7 @@ let command () =
   let code =
     Sys.command
       (Filename.quote_command
-         "./mmtender.exe"
+         program
          ~stdout:Filename.null
          ~stderr:Filename.null
          [ "plan"; "--out"; a; index ])
@@ -948,6 +1048,7 @@ let cases =
   ; "prices", prices
   ; "expiries", expiries
   ; "sizes", sizes
+  ; "wording", wording
   ; "extensions", extensions
   ; "results", results
   ; "cancellations", cancellations
