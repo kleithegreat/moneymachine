@@ -31,6 +31,8 @@ let adverse =
   }
 ;;
 
+let one_a_day = { independent with day = 1. }
+
 type unknowns =
   | Apart
   | Together
@@ -83,8 +85,12 @@ type t =
 
 let create w unknowns =
   let term weight label = { weight; label; sums = Hashtbl.create 64; squares = 0. } in
+  (* An unknown sector can only match events of its own day. *)
   let sector_day (e : Fz_event.t) =
-    Option.map (fun s -> Printf.sprintf "%d\t%s" e.event s) e.sector
+    match e.sector, unknowns with
+    | Some s, _ -> Some (Printf.sprintf "%d\t=%s" e.event s)
+    | None, Together -> Some (Printf.sprintf "%d\t?" e.event)
+    | None, Apart -> None
   in
   { terms =
       List.filter

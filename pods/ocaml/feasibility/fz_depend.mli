@@ -30,8 +30,11 @@ val planning : weights
 (** Twice the planning weights, and 0.05 for a shared family. An assumption. *)
 val adverse : weights
 
+(** Every event of one day counts as a single observation. *)
+val one_a_day : weights
+
 (** What an unknown key means: its own group, or one group with every other
-    unknown. *)
+    unknown. Unknown sectors only group within a day. *)
 type unknowns =
   | Apart
   | Together

@@ -46,10 +46,33 @@ Simulated on an invented file of 300 events over ten dates, 20,000 draws. A test
 
 So the planning weights are not a safe default. If they are half the truth, false alarms rise about fivefold.
 
+## On Wave 27's invented outputs
+
+Each worker planted its own numbers, so these rows check the machinery and show which assumption decides. They say nothing about which idea is better.
+
+| File | Rows | Verdict | Effective observations, planning weights | Power: favourable | One shock a day | All adverse |
+|---|---:|---|---:|---:|---:|---:|
+| 24B control: wide, closing, liquid | 282 | Insufficient evidence | 117 of 271 used | 100% | 100% | 0% |
+| 24B ex-dates, permanent gaps, small gaps, illiquid | 120–348 each | **Impossible** four times | – | – | – | – |
+| 24C payoff model | 240 | Insufficient evidence | 77 of 91 used | 100% | 100% | 0% |
+| 24C filing counter | 408 | Insufficient evidence: no payoff known | – | – | – | – |
+| 24F on 24H's market | 8,918 | Insufficient evidence | 303 of 2,153 used | 100% | **47%** | 0% |
+| 24H advance estimates | 13,479 | Insufficient evidence | 660 of 4,436 used | 100% | 100% | 0% |
+| 24H measured holdings | 8,898 | Insufficient evidence: **none public before the trade** | – | – | – | – |
+
+A high power here only means that the planted payoffs are large. Every family with a priced event runs from 100% to 0% between favourable and adverse assumptions, so **no family's feasibility is settled by its event count.**
+
+
+- **24H.** Measured holdings were all published after the trade, so none of the 8,898 rows may be traded, and the tool leaves them all out. In the advance estimates the low end of every trade size is zero, because the direction is not known, and that alone takes power from 100% to 0%. Three quarters of those rows could exceed a full day's volume, where the square-root form is a guess.
+- **24F.** The rows assume 13 weekly flow days. With one shared shock a day, thirteen days give 47% power even with everything else favourable.
+- **24C.** The filing counter finds events but no payoff, so it cannot say more than how many there are. In the payoff model, the whole adverse case fails while each assumption alone leaves at least 90%. It takes several bad assumptions together, with the accepted share the worst of them.
+- **24B.** Six universes of 120 issuers all pass the 105 screen. Four cannot pay their cost and one has no pair at all.
+
 ## Reading the power rows
 
 - **Everything favourable, independent.** Used only for the "impossible" verdict.
 - **Favourable, planning dependence.** The best a study could hope for.
+- **One shock a day.** Everything favourable, but events of one day count once. It needs no weights.
 - **Everything adverse.** Low ends, high costs, unknowns resolved against the idea, no choice of events.
 
 The favourable rows keep the best-paying set of events, chosen with hindsight. The last block moves one assumption at a time to its bad end, which shows what is worth measuring first. **Payoffs are ceilings,** so high power means a study could be run. It does not mean that it would find anything, or anything beyond the family's baseline.
@@ -92,6 +115,6 @@ Dates from 2026-11-01 to 2027-01-30 are refused, as are repeated ids and reverse
 
 - Noise is Gaussian with an assumed volatility. Fat tails, and volatility that rises on event days, would lower power.
 - Correlation is constant within a key. A market-wide shock across weeks has no term.
-- The square-root impact form is recalled, not checked. It says nothing about who trades early.
+- The square-root impact form is recalled, not checked, and the report flags trades above a full day's volume. It says nothing about who trades early.
 - The effective counts depend on the keys a worker writes. Two issuers that are one company under two keys count twice.
 - A price-blind file cannot show the size of a retail order against dollar volume.

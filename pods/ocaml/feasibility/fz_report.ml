@@ -10,6 +10,7 @@ type section =
   ; verdict : verdict
   ; favourable : Fz_screen.outcome
   ; planning : Fz_screen.outcome
+  ; daily : Fz_screen.outcome
   ; adverse : Fz_screen.outcome
   ; needed : float option
   ; not_admitted : (Fz_evidence.t * string) list
@@ -28,6 +29,7 @@ let judge (profile : Fz_profile.t) events evidence =
   let run case = Fz_screen.run profile case events in
   let favourable = run Fz_screen.best
   and planning = run Fz_screen.likely_best
+  and daily = run Fz_screen.by_day
   and adverse = run Fz_screen.worst in
   let needed = Fz_screen.least_needed profile events in
   let synthetic = List.exists (fun (e : Fz_event.t) -> e.synthetic) events in
@@ -70,6 +72,14 @@ let judge (profile : Fz_profile.t) events evidence =
     let some ok text = if ok then [ text ] else [] in
     let unknown_time =
       List.length (List.filter (fun e -> Fz_event.known_in_time e = Unknown) events)
+    and oversized =
+      List.length
+        (List.filter
+           (fun (e : Fz_event.t) ->
+              e.ceiling.low = None
+              && e.ceiling.high = None
+              && Option.fold ~none:false ~some:(fun q -> q > 1.) e.size.high)
+           events)
     and unknown_route =
       List.length
         (List.filter (fun (e : Fz_event.t) -> e.executable = Fz_event.Unknown) events)
@@ -84,6 +94,12 @@ let judge (profile : Fz_profile.t) events evidence =
            favourable.unbounded)
     @ some (unknown_time > 0) (sprintf "%d events have no publication time" unknown_time)
     @ some (unknown_route > 0) (sprintf "%d events may not be tradable" unknown_route)
+    @ some
+        (oversized > 0)
+        (sprintf
+           "%d events could trade more than a full day's volume, where the impact form \
+            is a guess"
+           oversized)
     @ some
         (planning.used > 0 && planning.power < power_wanted)
         (sprintf
@@ -115,6 +131,7 @@ let judge (profile : Fz_profile.t) events evidence =
   ; verdict
   ; favourable
   ; planning
+  ; daily
   ; adverse
   ; needed
   ; not_admitted = List.rev not_admitted
@@ -180,10 +197,19 @@ let floors (s : section) =
       (median (costs (fun r -> r.low)))
       (median (costs (fun r -> r.high)))
       (count (fun (e : Fz_event.t) -> e.cost.high = None) s.events)
-  ; sprintf "  best single event, net       %s bp" (bp s.favourable.top)
+  ; (if s.favourable.offered = 0
+     then "  best single event, net       none can be used"
+     else if s.favourable.unbounded > 0
+     then
+       sprintf
+         "  best single event, net       no limit is known on %d events"
+         s.favourable.unbounded
+     else sprintf "  best single event, net       %s bp" (bp s.favourable.top))
   ; (match s.needed with
-     | None -> "  events needed at that payoff  no number is enough"
-     | Some n -> sprintf "  events needed at that payoff  %.0f independent" n)
+     | _ when s.favourable.unbounded > 0 || s.favourable.offered = 0 ->
+       "  events needed at that payoff cannot be stated"
+     | None -> "  events needed at that payoff no number is enough"
+     | Some n -> sprintf "  events needed at that payoff %.0f independent" n)
   ]
 ;;
 
@@ -211,14 +237,18 @@ let render_one (s : section) =
     List.map
       (fun key ->
          let c = Fz_depend.concentration key s.events in
-         sprintf
-           "  %-14s %6d %8d %8.0f%% %7.0f%% %10.1f"
-           (Fz_depend.key_name key)
-           c.groups
-           c.unknown
-           (100. *. c.largest)
-           (100. *. c.top5)
-           c.effective)
+         if c.groups = 0
+         then
+           sprintf "  %-14s %6s %8d  nothing known" (Fz_depend.key_name key) "?" c.unknown
+         else
+           sprintf
+             "  %-14s %6d %8d %8.0f%% %7.0f%% %10.1f"
+             (Fz_depend.key_name key)
+             c.groups
+             c.unknown
+             (100. *. c.largest)
+             (100. *. c.top5)
+             c.effective)
       Fz_depend.keys
   in
   let pieces, biggest = Fz_depend.components s.events in
@@ -258,6 +288,15 @@ let render_one (s : section) =
        [ sprintf "Who pays: %s" p.payer
        ; sprintf "Baseline to beat: %s" p.baseline
        ; sprintf "Its own provisional gate: %s. Here: %s" p.gate (p.gate_check s.events)
+       ; (let usable = Fz_screen.usable s.events in
+          if List.length usable = n
+          then "  every event was public in time and tradable, or may have been"
+          else
+            sprintf
+              "  public in time and tradable, or maybe: %d of %d. Among them: %s"
+              (List.length usable)
+              n
+              (p.gate_check usable))
        ; ""
        ; "Assumptions of this hypothesis only"
        ; span "volatility" " bp a day" p.sigma
@@ -293,6 +332,7 @@ let render_one (s : section) =
             power"
          ; case "everything favourable, independent" s.favourable
          ; case "favourable, planning dependence" s.planning
+         ; case "favourable, one shock a day" s.daily
          ; case "everything adverse" s.adverse
          ; "  payoffs are ceilings: high power says a study could be run, not that it \
             would find anything"
@@ -389,6 +429,7 @@ let to_json sections =
                       | Some n -> num n )
                   ; "favourable", outcome s.favourable
                   ; "planning", outcome s.planning
+                  ; "one_a_day", outcome s.daily
                   ; "adverse", outcome s.adverse
                   ])
              sections) )

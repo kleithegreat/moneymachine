@@ -15,6 +15,7 @@ type section =
   ; verdict : verdict
   ; favourable : Fz_screen.outcome
   ; planning : Fz_screen.outcome
+  ; daily : Fz_screen.outcome
   ; adverse : Fz_screen.outcome
   ; needed : float option
   ; not_admitted : (Fz_evidence.t * string) list
