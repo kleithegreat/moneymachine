@@ -1,0 +1,19 @@
+; Economics of NAV-linked tender offers (wiki/systems/tender-feasibility.md). It shares no code with
+; the filing reader in ingest/ocaml/tender_filings.
+
+(library
+ (name tender_payoff)
+ (wrapped false)
+ (modules payoff tender_rules tender_audit))
+
+(executable
+ (name tenderpay)
+ (public_name tenderpay)
+ (modules tenderpay)
+ (libraries tender_payoff))
+
+(test
+ (name tender_payoff_test)
+ (modules tender_payoff_test)
+ (deps interface.tsv)
+ (libraries tender_payoff))

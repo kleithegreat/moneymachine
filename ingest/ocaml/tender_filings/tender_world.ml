@@ -345,11 +345,12 @@ let population ~seed ~issuers =
       in
       let style = pick 3 in
       let fraction = 90 + pick 10 in
+      let sought = 5 * (1 + pick 6) in
       let t =
         { fund = Printf.sprintf "Invented Income Fund %d, Inc." i
         ; exchange = listed
         ; percent_nav = string_of_int fraction
-        ; size = Printf.sprintf "%d%% of its" (5 * (1 + pick 6))
+        ; size = Printf.sprintf "%d%% of its" sought
         ; expires = long expiry
         ; adviser
         }
@@ -439,7 +440,10 @@ let population ~seed ~issuers =
                  (long new_expiry));
           new_expiry)
       in
-      let rate = 20 + pick 80 in
+      (* If everyone tenders, the rate equals the size sought. It cannot be lower. *)
+      let rate =
+        if kind = "other_security_preferred" then 100 else sought + pick (100 - sought)
+      in
       if cancelled
       then
         amend
