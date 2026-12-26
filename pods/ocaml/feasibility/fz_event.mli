@@ -52,9 +52,29 @@ val name : hypothesis -> string
 val hypothesis_of_name : string -> hypothesis option
 val header : string
 
-(** Parses a whole file. Raises {!Refused} with the line number for anything the
+(** Events that the writer left out of its file, counted by reason. The file then
+    covers less than it should. *)
+type exclusion =
+  { family : hypothesis
+  ; reason : string (** lowercase letters and underscores *)
+  ; count : int (** at least 1 *)
+  }
+
+type file =
+  { events : t list
+  ; excluded : exclusion list
+  }
+
+(** Reads a whole file. Raises {!Refused} with the line number for anything the
     format does not allow, including a date in the protected window
     2026-11-01 to 2027-01-30. *)
+val read : file:string -> string -> file
+
+(** Joins several files as {!combine} does, and adds up their exclusions. *)
+val join : file list -> file
+
+(** {!read} for a file with no exclusions. Refuses one that has any, so that they
+    cannot be dropped unseen. *)
 val parse : file:string -> string -> t list
 
 (** Joins several files. Raises {!Refused} on a repeated id, or when one

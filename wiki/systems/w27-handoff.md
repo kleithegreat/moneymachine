@@ -15,7 +15,7 @@ Five draft pull requests against main at `2b7fea41`. None is merged. #56 branche
 | #54 | `duet/w26-13f-bterml` | `b94b2294` | 13F: the summer gap, an independent rebuild, clocks, effective sample size (26A–D) |
 | #55 | `duet/w26-h1-f3-mbh1xa` | `22bf835b` | H-1 matching bias and sensitivity, quote clocks, the F3 flow proxy (26E–H) |
 | #56 | `duet/w27-nport-etf-yx3n9o` | `69a87497` | N-PORT ledger, forced ETF trades, shared ownership (27A–C) |
-| #57 | `duet/w27-tender-pref-div-ls9iep` | `4056cf62` | Tenders, preferred stock, dividend plans (27D–G) |
+| #57 | `duet/w27-tender-pref-div-ls9iep` | `683d5d0a` | Tenders, preferred stock, dividend plans (27D–G) |
 | Fifth | `duet/w27-power-handoff-8z0l6g` | in its description | Feasibility and power (27H), this page |
 
 They merge in any order. The only conflicts are rows added to `wiki/systems/index.md`, where every row stays. The combined branch and its checks are named in the fifth pull request's description.
@@ -64,6 +64,15 @@ The desktop then reviewed the combined branch at `4fc482d3`. The first repairs h
 
 No verdict and no figure on Wave 27's twelve event files moved.
 
+### The last follow-up
+
+The desktop verified `0cfb3961`. Kevin then asked for two more things.
+
+| PR | Item | Now | Test |
+|---|---|---|---|
+| #57, fifth | A tender's holding period can cross into the protected window while its dates in the file do not: an October 29 expiry plus five weekdays ends in November | `mmtender` checks every day from entry to the last settlement day, keeps the offer in the count and leaves it out of 27H's file. `mmplans` does the same for a dividend sold on November 2 (`plan_ledger_test`). 27H shows the numbers by reason and cannot say "impossible" for that family | `tender_review_test` and `tender_payoff_test`, `protected_window`. `feasibility_test`, `left_out` |
+| #57 | The sample for the readability review showed later expiries and final acceptance rates | Reviewers get the terms standing at entry. Later changes and final allocations are in a file of their own. A readable proration rule and a final rate are counted apart | `tender_review_test`, `readability`. `tender_test`, `proration_rules` |
+
 ## Conclusions that were withdrawn or narrowed
 
 - **"I would stop F3" after a bad daily proxy.** Withdrawn, and with it the request for a real daily proxy test. That test informs F3 only if the proxy errs at least as much late in the day as over the whole day.
@@ -78,7 +87,7 @@ Build from a clean checkout. Each page named here exists on its own pull request
 | Step | Command | Page in `wiki/` | Time and memory |
 |---|---|---|---|
 | 1 | `mm13fforensic` and `mm13frebuild` on the 2025 extracts. **Already run at `6c761a3c`.** Stage directories from before are refused and must be written again | `systems/thirteenf-summer-gap.md`, `systems/thirteenf-rebuild.md` | 5 min, 3.5 GB. About 30 s a quarter for stages |
-| 2 | `mmtender plan`, which can end 24C before a filing is read, then `count` | `systems/tender-feasibility.md` | 1 min for the index. 20 min and 0.5 GB for 5 GB of filings |
+| 2 | `mmtender plan`, which can end 24C before a filing is read, then `count`. Fill in `sample.tsv` before opening `sample_later.tsv` | `systems/tender-feasibility.md` | 1 min for the index. 20 min and 0.5 GB for 5 GB of filings |
 | 3 | `mmpreferred cover`, then `count` | `systems/preferred-eligibility.md` | 1 to 2 min, under 200 MB |
 | 4 | `mmplans sample`, two readers, then `verdict` | `research/dividend-plan-audit.md` | Reading 100 plans is the cost |
 | 5 | `mmnport schema` on one archive, then `ingest` | `systems/nport-ledger.md` | Seconds for `schema`. Ledgers from before are refused |
@@ -100,7 +109,8 @@ Nothing was settled silently, and each has a default in code.
 7. **Dividend plan sample.** Drawn by issuer type, 35 closed-end funds, 15 BDCs and 50 others, as the desktop's cases assumed?
 8. **N-PORT amendments.** Which one prevails when release order and filing order disagree? Both are kept until the SEC's rule is known.
 9. **Matched means in any later study.** Suggested: weak evidence unless the per-block comparison passes too.
-10. **Tenders launched in October 2026.** They expire inside the protected window, and 27H refuses a whole file that holds one such date. Leave those rows out and show their number, or stop the export earlier? The refusal stays until then.
+
+**Settled by Kevin on December 26:** tenders launched in October 2026 stay in the offer count. The last expiry that fits is October 23. Those whose modeled holding period touches the protected window are left out of 27H's file, with their number shown by reason. 27H's refusal of protected dates stays.
 
 The IBIT label clock and halt records can wait while H-1 is on HOLD.
 
@@ -108,6 +118,7 @@ The IBIT label clock and halt records can wait while H-1 is on HOLD.
 
 - **Real wording and layouts.** Every reader here has met only invented filings. The desktop's 13F runs are the exception.
 - **The lost Wave 18 program.** Positive rows explain all 40 recorded counts, and so do six other single changes added to them.
+- **Readable proration rules.** The invented sample of 50 states no rule, so its count is 0 and only the hand-written cases test that reader. The memo doesn't say whether its 90% means the rule or the final rate. The sample tests the rule.
 - **Tenders.** How many shares priority holders take, whether crowded offers are followed by wider discounts, and how far discounts move at all. 27H's range for that is assumed.
 - **Independence.** 27H's dependence weights are unverified. If they are half the truth, false alarms rise about fivefold.
 - **Exchange holidays** and short days are in none of the new calendars.

@@ -406,17 +406,17 @@ let section name =
   | _ -> assert false
 ;;
 
+let contains part text =
+  let n = String.length part in
+  let rec go i =
+    i + n <= String.length text && (String.sub text i n = part || go (i + 1))
+  in
+  go 0
+;;
+
 let has_reason part (s : Fz_report.section) =
   match s.verdict with
-  | Insufficient_evidence why ->
-    List.exists
-      (fun w ->
-         let n = String.length part in
-         let rec go i =
-           i + n <= String.length w && (String.sub w i n = part || go (i + 1))
-         in
-         go 0)
-      why
+  | Insufficient_evidence why -> List.exists (contains part) why
   | _ -> false
 ;;
 
@@ -869,6 +869,134 @@ let missing_dates () =
     (Fz_calibrate.table ~seed:1 ~draws:50 (rich @ undated rich) <> [])
 ;;
 
+(* Kevin's rule of December 26: an event whose holding period touches the protected window
+   is left out by its writer, and the file says how many were. *)
+let left_out () =
+  let line cells = String.concat "\t" ("#excluded" :: cells) in
+  let settled = line [ "24B"; "settlement_protected"; "3" ] in
+  let name = "24B-count-passes-cost-fails" in
+  let rows = List.map Fz_event.to_line (Fz_fixture.get name) in
+  let read lines = Fz_event.read ~file:"t" (file lines) in
+  let judged ?(rows = rows) lines =
+    let f = Fz_event.join [ read (lines @ rows) ] in
+    match Fz_report.sections ~excluded:f.excluded Fz_profile.get f.events [] with
+    | [ s ] -> s
+    | _ -> assert false
+  in
+  let plain = judged []
+  and short = judged [ settled; line [ "24B"; "expiry_protected"; "2" ] ] in
+  check "the file alone is impossible" (impossible plain);
+  check "with events left out it is not" (not (impossible short));
+  check "and the reason counts them" (has_reason "5 events were left out" short);
+  check
+    "the counts stay apart"
+    (short.excluded = [ "expiry_protected", 2; "settlement_protected", 3 ]);
+  check
+    "they add no event and no power"
+    (short.events = plain.events
+     && short.favourable = plain.favourable
+     && short.planning = plain.planning
+     && short.daily = plain.daily
+     && short.adverse = plain.adverse);
+  let text = Fz_report.render [ short ] in
+  check
+    "the report shows each reason with its count"
+    (contains "Left out of the file by its writer: 5 events" text
+     && contains "expiry_protected             2" text
+     && contains "settlement_protected         3" text);
+  check
+    "and says nothing of it otherwise"
+    (not (contains "Left out" (Fz_report.render [ plain ])));
+  check
+    "the JSON has them"
+    (contains
+       "\"excluded\":{\"expiry_protected\":2,\"settlement_protected\":3}"
+       (Yojson.Safe.to_string (Fz_report.to_json [ short ])));
+  let capped =
+    assume [ "24H\tmax_events\t20\t20\ttest" ] H24H, Fz_fixture.get "24H-ten-dates"
+  in
+  let gone : Fz_event.exclusion =
+    { family = H24H; reason = "entry_protected"; count = 1 }
+  in
+  check
+    "a cap on events proves nothing either"
+    (impossible (Fz_report.judge (fst capped) (snd capped) [])
+     && not (impossible (Fz_report.judge ~excluded:[ gone ] (fst capped) (snd capped) []))
+    );
+  check
+    "another family's exclusions change nothing"
+    (impossible
+       (judged [ settled ]
+        |> fun s -> Fz_report.judge ~excluded:[ gone ] s.profile s.events []));
+  (* Several files. *)
+  let row = List.hd rows in
+  let joined =
+    Fz_event.join
+      [ read [ settled; row ]
+      ; read [ settled; line [ "24B"; "entry_protected"; "1" ] ]
+      ; read (List.tl rows)
+      ]
+  in
+  check
+    "joining files adds the counts up"
+    (joined.excluded
+     = [ { family = H24B; reason = "entry_protected"; count = 1 }
+       ; { family = H24B; reason = "settlement_protected"; count = 6 }
+       ]
+     && List.length joined.events = List.length rows);
+  let empty = judged ~rows:[] [ settled ] in
+  check "a file with nothing but exclusions is read" (empty.events = []);
+  check "it is not impossible" (has_reason "3 events were left out" empty);
+  check
+    "a reader that would drop them refuses"
+    (refused (fun () -> parse [ settled; row ]));
+  check "a file without them reads as before" ((read rows).excluded = []);
+  List.iter
+    (fun (why, lines) -> check ("refused: " ^ why) (refused (fun () -> read lines)))
+    [ "an unknown family", [ line [ "24Z"; "expiry_protected"; "1" ] ]
+    ; "no reason", [ line [ "24B"; ""; "1" ] ]
+    ; "a date as a reason", [ line [ "24B"; "2026-11-05"; "1" ] ]
+    ; "a capital", [ line [ "24B"; "Expiry"; "1" ] ]
+    ; "a count of zero", [ line [ "24B"; "expiry_protected"; "0" ] ]
+    ; "a padded count", [ line [ "24B"; "expiry_protected"; "01" ] ]
+    ; "a negative count", [ line [ "24B"; "expiry_protected"; "-1" ] ]
+    ; "a count that is no number", [ line [ "24B"; "expiry_protected"; "?" ] ]
+    ; "a huge count", [ line [ "24B"; "expiry_protected"; "9999999999" ] ]
+    ; "a missing column", [ line [ "24B"; "expiry_protected" ] ]
+    ; "an extra column", [ line [ "24B"; "expiry_protected"; "1"; "x" ] ]
+    ; "another directive", [ "#note\t24B\texpiry_protected\t1" ]
+    ; "the same reason twice", [ settled; settled ]
+    ; "a line after the first row", [ row; settled ]
+    ; "a blank line before the rows", [ ""; row ]
+    ];
+  (* What mmtender wrote for ten invented offers, most of them of autumn 2026. *)
+  let name = "mmtender_protected_window.tsv" in
+  let f = Fz_event.read ~file:name (In_channel.with_open_bin name In_channel.input_all) in
+  let s = Fz_report.judge ~excluded:f.excluded (Fz_profile.get H24C) f.events [] in
+  check
+    "mmtender's own exclusions are read"
+    (List.length s.events = 4
+     && s.excluded
+        = [ "entry_protected", 1; "expiry_protected", 3; "settlement_protected", 2 ]
+     && has_reason "6 events were left out" s);
+  (* The guard itself. An exclusion line does not open it. *)
+  let protected column =
+    let columns = String.split_on_char '\t' Fz_event.header in
+    String.concat
+      "\t"
+      (List.map2
+         (fun c v -> if String.equal c column then "2026-11-05" else v)
+         columns
+         (String.split_on_char '\t' row))
+  in
+  List.iter
+    (fun column ->
+       check
+         (column ^ " in the window is still refused beside an exclusion")
+         (refused (fun () -> read [ settled; protected column ])))
+    [ "known_at"; "entry_date"; "event_date" ]
+;;
+
 (* Whatever is replaced by an unknown, a file that was not impossible stays so. *)
 let unknown_never_proves () =
   let blank : (string * (Fz_event.t -> Fz_event.t)) list =
@@ -942,6 +1070,18 @@ let evidence () =
   in
   check "real, frozen, hashed evidence below its gate rejects" (rejects real good);
   check "it also rejects with no event file" (rejects [] good);
+  check
+    "a file with nothing but exclusions does not, since it hides whether it was invented"
+    (match
+       (Fz_report.judge
+          ~excluded:[ { family = H24F; reason = "expiry_protected"; count = 1 } ]
+          (Fz_profile.get H24F)
+          []
+          [ good ])
+         .verdict
+     with
+     | Empirically_rejected _ -> false
+     | _ -> true);
   check "synthetic events never allow it" (not (rejects made_up good));
   check
     "nor does one synthetic event among real ones"
@@ -1060,6 +1200,7 @@ let () =
   trade_outside_hold ();
   decision_clock ();
   missing_dates ();
+  left_out ();
   unknown_never_proves ();
   evidence ();
   report ();
