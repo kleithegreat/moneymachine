@@ -14,6 +14,35 @@ One run does these steps in order:
 
 Any machinery fault, rights or coverage gap, or support shortfall is a HOLD. This stage never asks an economic question.
 
+## Desktop acceptance for the December 26 run
+
+Kevin [approved the source-only run](../../audit/decisions.md) before counts, recorded at `dd39fef4`. The executable is pinned to `34d18e69a58af2c5dceebb9dc5d5a5d38b63c2a4`, `.#mmpods`, license tag `hl-archive-h1-source-only`, default clocks and `--leading-legs exclude`. The [historical design](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) starts April 3. The 146 candidate sessions are the calendar input, not the 137 complete-day sessions required for the study. **Stop at the unsealed explanation.** A ready report does not authorize a target request.
+
+After completion, retain the following outside the writable run directory on the desktop:
+
+1. Run date, revision, launcher and binary hashes, calendar, stage exit codes and logs. Check the calendar SHA-256 against `e43f797af838fb135d58d1e791c974a3f9e137e5a7dab4ad84236c27a54cfefa`.
+2. The original archive `SHA256SUMS` (SHA-256 `71407d89661acd4decad728fd778dc03a62cf7670c3de289e107bfc8c3298973`). Compare all fourteen `source.json` volume names and hashes with that list: seven fills and seven raw parts, each numbered 000–006 in order. A nonempty hash field is not a match check.
+3. `out/{report.json,source.json,manifest.txt}` and the unsealed `freeze/{freeze.json,freeze.md}`. Compare whole-file hashes across hosts. Independently recompute both JSON `output_sha256` values from the original bytes without that field, and the manifest's section and overall digests. A whole-file checksum and an embedded digest serve different purposes. The unsealed reporter alone does not enforce these checks.
+
+The local read-only verifier lives under `~/.local/state/moneymachine/h1/20261226-34d18e69/independent/` on the desktop. From the run directory, after verifying the copy:
+
+```bash
+(cd independent && sha256sum --strict -c CHECKSUMS && sha256sum --strict -c VOLUME-CHECKSUMS) &&
+  independent/volume_check SHA256SUMS out/source.json &&
+  independent/verify --report out/report.json --source out/source.json \
+    --manifest out/manifest.txt --sessions sessions.txt --freeze freeze/freeze.json
+```
+
+Read exit codes **per program**. Do not infer support from the enclosing service's exit status.
+
+| Result | Interpretation |
+|---|---|
+| Missing or inconsistent files, incomplete execution, or verifier exit 2 or 4 | Input, execution or integrity problem. Preserve the evidence; no scientific conclusion. |
+| Verified artifacts, handoff or unsealed reporter exit 3 | Read the blocking reasons. Distinguish witness or replay failure from an inventory, support, rank or clock-pool shortfall. An unassessed gate is not a failed count. The local verifier also uses 3 for HOLD. |
+| Integrity passes and all source gates pass | Enough source evidence to consider a separate review. No quote, return or economic result. |
+
+Check the 50 fast and 87 slow sessions across 29 weeks, the 274-admission maximum and the actual matching denominators. Keep the registered HOLD when **more than 5%** lack clock pools, using counts before rounding. Neither a HOLD nor readiness changes the cutoff.
+
 ## Commands
 
 Run these from a clean checkout at the commit under review:
@@ -103,9 +132,9 @@ A tar is refused as a whole, before any object is read, for: an unsafe name (abs
 
 ### The archive's first file
 
-Hour files are cut by the node's clock, which runs about a third of a second behind block time. So the file for 2026-04-03 hour 0 [opens with blocks stamped 2026-04-02](../../audit/reviews/2026-11-16-argon-cli-kernel-v2-v22.md), and the witness refuses a leg dated outside the archival interval. **As registered, the full archive is therefore a HOLD** (`witness_outside_archive`), if those blocks hold BTC fills.
+Hour files are cut by the node's clock, which runs about a third of a second behind block time. So the file for 2026-04-03 hour 0 [opens with blocks stamped 2026-04-02](../../audit/reviews/2026-11-16-argon-cli-kernel-v2-v22.md). With the default `refuse`, BTC fills there dated before April 3 cause a HOLD (`witness_outside_archive`).
 
-`--leading-legs exclude` is the alternative, and it waits for a decision. It leaves out fills dated 2026-04-02 in that one file and nothing else: from the witness, and from the replay before any identity table, flow window or session tape sees them, so a tid used again on April 3 is no conflict and an April 2 burst raises no signal. A block that mixes both dates loses only its April 2 fills. The file is still hashed whole, kept legs keep their recorded positions, and the choice and the leg count go into the manifest and the report. A malformed or protected line, or a malformed April 2 leg, still holds the run, and a fill received before midnight still stops it. The default stays `refuse`.
+Kevin approved `--leading-legs exclude` for the December 26 replay. It leaves out fills dated 2026-04-02 in that one file and nothing else: from the witness, and from the replay before any identity table, flow window or session tape sees them, so a tid used again on April 3 is no conflict and an April 2 burst raises no signal. A block that mixes both dates loses only its April 2 fills. The file is still hashed whole, kept legs keep their recorded positions, and the choice and the leg count go into the manifest and the report. A malformed or protected line, or a malformed April 2 leg, still holds the run, and a fill received before midnight still stops it. Reopen the decision if the observed boundary differs.
 
 ### Decompressed tree
 
