@@ -1,0 +1,35 @@
+; SEC N-PORT data-set archives to a revision-aware, price-free holdings ledger (wiki/systems/nport-ledger.md).
+
+(library
+ (name nport)
+ (wrapped false)
+ (modules
+  nport_io
+  nport_schema
+  nport_ingest
+  nport_ledger
+  nport_refs
+  nport_world)
+ (libraries thirteenf unix threads.posix zip digestif.c yojson))
+
+(executable
+ (name mmnport)
+ (public_name mmnport)
+ (package mmingest)
+ (modules mmnport)
+ (libraries nport thirteenf yojson))
+
+; Synthetic archives, for tests and memory measurements only.
+
+(executable
+ (name gennport)
+ (public_name gennport)
+ (package mmingest)
+ (modules gennport)
+ (libraries nport))
+
+(test
+ (name nport_test)
+ (modules nport_test)
+ (deps mmnport.exe gennport.exe)
+ (libraries nport support unix zip yojson))
