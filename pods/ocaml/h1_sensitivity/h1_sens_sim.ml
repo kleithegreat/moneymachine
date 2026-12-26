@@ -9,21 +9,24 @@ module S = H1_sens
 type loss =
   { rate : float (** share of events whose outcome is lost *)
   ; aimed : float
-    (** share of the lost that are the worst outcomes; the rest are lost at random *)
+    (** share of the lost that are the most extreme outcomes; the rest are lost at random *)
+  ; best : bool (** the extremes lost are the best outcomes, not the worst *)
   }
 
-let none = { rate = 0.; aimed = 0. }
+let none = { rate = 0.; aimed = 0.; best = false }
 
-(* The planted [edge] is added before anything is lost, so losses fall on the real worst. *)
+(* The planted [edge] is added before anything is lost, so losses fall on real extremes. *)
 let draw st (w : N.world) ~edge loss =
   let ps = List.map (fun (p : I.pair) -> { p with d = p.d +. edge }) (N.pairs st w) in
   let n = List.length ps in
   let m = int_of_float (loss.rate *. float n) in
-  let worst =
-    List.stable_sort (fun (a : I.pair) b -> compare a.d b.d) ps
+  let extreme =
+    List.stable_sort
+      (fun (a : I.pair) b -> if loss.best then compare b.d a.d else compare a.d b.d)
+      ps
     |> List.filteri (fun i _ -> i < int_of_float ((float m *. loss.aimed) +. 0.5))
   in
-  let left = List.filter (fun p -> not (List.memq p worst)) ps in
+  let left = List.filter (fun p -> not (List.memq p extreme)) ps in
   let random = Array.of_list left in
   for i = Array.length random - 1 downto 1 do
     let j = Random.State.int st (i + 1) in
@@ -31,8 +34,8 @@ let draw st (w : N.world) ~edge loss =
     random.(i) <- random.(j);
     random.(j) <- t
   done;
-  let extra = Array.to_list (Array.sub random 0 (m - List.length worst)) in
-  let lost = worst @ extra in
+  let extra = Array.to_list (Array.sub random 0 (m - List.length extreme)) in
+  let lost = extreme @ extra in
   let kept = List.filter (fun p -> not (List.memq p lost)) ps in
   kept, { S.obs = N.obs kept; missing = List.map (fun (p : I.pair) -> p.pday) lost }
 ;;

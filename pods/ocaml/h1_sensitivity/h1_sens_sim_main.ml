@@ -61,7 +61,7 @@ let missing ~sims =
          (fun aimed ->
             row
               ~sims
-              ~loss:{ Z.rate; aimed }
+              ~loss:{ Z.none with rate; aimed }
               (Printf.sprintf
                  "null, %.1f%% lost, %.0f%% of them the worst"
                  (100. *. rate)
@@ -77,7 +77,7 @@ let missing ~sims =
             row
               ~sims
               ~edge
-              ~loss:{ Z.rate; aimed }
+              ~loss:{ Z.none with rate; aimed }
               (Printf.sprintf
                  "true effect %.0f bp, %.1f%% lost, %.0f%% aimed"
                  edge
@@ -86,7 +86,25 @@ let missing ~sims =
               N.plain
               tests)
          [ 5.; 10.; 15. ])
-    [ 0., 0.; 0.05, 0. ]
+    [ 0., 0.; 0.05, 0. ];
+  (* The other direction: a real effect killed because its best outcomes are missing. *)
+  List.iter
+    (fun (rate, aimed) ->
+       List.iter
+         (fun edge ->
+            row
+              ~sims
+              ~edge
+              ~loss:{ Z.rate; aimed; best = true }
+              (Printf.sprintf
+                 "true effect %.0f bp, %.1f%% lost, %.0f%% the best"
+                 edge
+                 (100. *. rate)
+                 (100. *. aimed))
+              N.plain
+              tests)
+         [ 5.; 10. ])
+    [ 0.025, 1.; 0.05, 0.5; 0.05, 1. ]
 ;;
 
 let tails ~sims =
@@ -139,10 +157,61 @@ let leverage ~sims =
     [ 10.; 15. ]
 ;;
 
+(* What a study that clears the registered bound typically withstands: quartiles over the
+   passing studies of each tipping point, 5% of outcomes lost at random. *)
+let withstands ~sims =
+  List.iter
+    (fun edge ->
+       let passing =
+         List.init (min sims 400) (fun i ->
+           Z.draw
+             (Random.State.make [| 26; i; 2630 |])
+             N.plain
+             ~edge
+             { Z.none with rate = 0.05 })
+         |> List.map snd
+         |> List.filter (fun s -> Z.bound () s)
+       in
+       Printf.printf
+         "true effect %.0f bp: %d of %d studies pass\n%!"
+         edge
+         (List.length passing)
+         (min sims 400);
+       let show name f =
+         let a = Array.of_list (List.filter_map f passing) in
+         Array.sort compare a;
+         let n = Array.length a in
+         if n > 0
+         then (
+           let q x = a.(int_of_float (x *. float (n - 1))) in
+           Printf.printf
+             "  %-52s %8.2f %8.2f %8.2f  (%d of %d)\n%!"
+             name
+             (q 0.25)
+             (q 0.5)
+             (q 0.75)
+             n
+             (List.length passing))
+       in
+       let tails (s : S.study) = Result.get_ok (S.tails s.obs) in
+       show "week-to-week correlation" (fun s -> (Result.get_ok (S.weeks s.obs)).rho_tip);
+       show "missing 5% average, bp" (fun s -> (S.missing s).tip_bound);
+       show "  its rank among the seen" (fun s -> (S.missing s).tip_bound_rank);
+       show "one more event, bp" (fun s -> (tails s).one_more);
+       show "unseen 3-in-n loss that cancels the mean, bp" (fun s -> (tails s).rare_loss);
+       show "best outcomes dropped" (fun s -> Option.map float (tails s).drop_best))
+    [ 10.; 15. ]
+;;
+
 let () =
   let sims = int_of_string Sys.argv.(1) in
   let tables =
-    [ "weeks", weeks; "missing", missing; "tails", tails; "leverage", leverage ]
+    [ "weeks", weeks
+    ; "missing", missing
+    ; "tails", tails
+    ; "leverage", leverage
+    ; "withstands", withstands
+    ]
   in
   let only = if Array.length Sys.argv > 2 then Some Sys.argv.(2) else None in
   List.iter

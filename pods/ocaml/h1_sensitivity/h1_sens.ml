@@ -63,7 +63,7 @@ type weeks =
 let last_true f lo hi =
   let lo = ref lo
   and hi = ref hi in
-  for _ = 1 to 60 do
+  for _ = 1 to 45 do
     let m = 0.5 *. (!lo +. !hi) in
     if f m then lo := m else hi := m
   done;

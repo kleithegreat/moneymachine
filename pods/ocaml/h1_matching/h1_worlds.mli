@@ -65,6 +65,9 @@ and side =
   ; earlier : leg list (** only controls decided before S offered *)
   ; later : leg list (** only controls decided after S offered *)
   ; washed : leg list (** later controls whose own look-back starts after S's exit *)
+  ; first_later : leg list
+    (** R only: the first later check that passes every registered filter, rather than the
+        closest in features *)
   ; no_bin : leg list (** volatility bins ignored *)
   ; recentred : leg list
     (** [s] is S minus control, [c] the same for a random instant of S's placebo pool *)

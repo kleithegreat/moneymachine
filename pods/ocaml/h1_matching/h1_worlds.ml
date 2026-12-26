@@ -41,6 +41,7 @@ type side =
   ; earlier : leg list
   ; later : leg list
   ; washed : leg list
+  ; first_later : leg list
   ; no_bin : leg list
   ; recentred : leg list
   ; candidates : point list
@@ -312,6 +313,30 @@ let session w ~seed i =
       | Checks _ -> 11_000
     in
     let clear = M.holding_ms + M.window_ms + lead in
+    let first_later =
+      match offered with
+      | Grid _ -> []
+      | Checks l ->
+        let free (r : M.structural) =
+          List.for_all (fun (x : M.structural) -> abs (r.d - x.d) > M.holding_ms) s
+        in
+        let feat = M.structural_features own.tape in
+        List.filter_map
+          (fun (x : M.structural) ->
+             List.find_opt
+               (fun (r : M.structural) ->
+                  r.d > x.d
+                  && is_am r.d = is_am x.d
+                  && free r
+                  &&
+                  match feat x, feat r with
+                  | Some a, Some b -> a.dbin = b.dbin && M.within_calipers a b
+                  | _ -> false)
+               l
+             |> Option.map (fun (r : M.structural) -> x.d, r.d))
+          s
+        |> legs own
+    in
     let no_bin =
       match offered with
       | Checks _ -> []
@@ -376,6 +401,7 @@ let session w ~seed i =
     ; earlier = legs own (matches s (keep (against (fun g -> g < 0)) offered))
     ; later = legs own (matches s later)
     ; washed = legs own (matches s (keep (against (fun g -> g >= clear)) offered))
+    ; first_later
     ; no_bin
     ; recentred
     ; candidates

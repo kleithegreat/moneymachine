@@ -1,4 +1,5 @@
-(* [h1_matching causes|diagnostics SESSIONS]: the tables of wiki/systems/h1-diagnostics.md. *)
+(* [h1_matching_main SESSIONS [WORLD [SEED]]]: the tables of wiki/systems/h1-diagnostics.md.
+   [OCAMLRUNPARAM=s=4M] halves the time. *)
 
 open H1_worlds
 module S = H1_study
@@ -77,12 +78,13 @@ let sides = [ ("B0", fun s -> s.b0); ("B1", fun s -> s.b1); ("R", fun s -> s.r) 
 let () =
   let n = int_of_string Sys.argv.(1) in
   let only = if Array.length Sys.argv > 2 then Some Sys.argv.(2) else None in
+  let seed = if Array.length Sys.argv > 3 then int_of_string Sys.argv.(3) else 1 in
   List.iter
     (fun w ->
        if Option.fold ~none:true ~some:(( = ) w.name) only
        then (
          Printf.printf "%s\n%!" w.name;
-         let a = sessions w ~seed:1 ~n in
+         let a = sessions w ~seed ~n in
          pr "S alone" (S.Paired (fun s -> List.map (fun p -> p.pay) s.events)) a;
          List.iter
            (fun (name, side) ->
@@ -95,8 +97,9 @@ let () =
                 pr (name ^ " earlier only") (paired side (fun x -> x.earlier)) a;
                 pr (name ^ " later only") (paired side (fun x -> x.later)) a;
                 pr (name ^ " later, look-back clear") (paired side (fun x -> x.washed)) a;
-                if name <> "R"
-                then (
+                if name = "R"
+                then pr "R first later" (paired side (fun x -> x.first_later)) a
+                else (
                   pr (name ^ " no volatility bin") (paired side (fun x -> x.no_bin)) a;
                   pr (name ^ " recentred") (paired side (fun x -> x.recentred)) a);
                 pr (name ^ " pooled") (S.Pooled side) a;
