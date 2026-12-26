@@ -1,0 +1,29 @@
+; Where the merged 13F program parts from the desktop's recorded recipe (thirteenf_forensic.mli).
+
+(library
+ (name thirteenf_forensic)
+ (modules thirteenf_forensic)
+ (libraries thirteenf yojson))
+
+(executable
+ (name mm13fforensic)
+ (public_name mm13fforensic)
+ (package mmingest)
+ (modules mm13fforensic)
+ (libraries thirteenf_forensic unix yojson))
+
+(test
+ (name thirteenf_forensic_test)
+ (modules thirteenf_forensic_test)
+ (libraries
+  thirteenf_data
+  thirteenf_develop
+  thirteenf_extract
+  thirteenf_forensic
+  thirteenf_pairs
+  thirteenf_rebuild
+  thirteenf_reconcile
+  thirteenf_world
+  support
+  unix
+  yojson))

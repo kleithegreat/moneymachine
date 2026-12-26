@@ -1,0 +1,42 @@
+; 13F acceptance, dissemination and receipt clocks from offline files (wiki/systems/thirteenf-clocks.md).
+
+(library
+ (name thirteenf_clock)
+ (modules thirteenf_clock)
+ (libraries thirteenf))
+
+(library
+ (name thirteenf_clock_sources)
+ (modules thirteenf_clock_sources)
+ (libraries thirteenf thirteenf_clock yojson))
+
+(library
+ (name thirteenf_clock_run)
+ (modules thirteenf_clock_run)
+ (libraries
+  thirteenf
+  thirteenf_clock
+  thirteenf_clock_sources
+  digestif.c
+  yojson))
+
+(executable
+ (name mm13fclock)
+ (public_name mm13fclock)
+ (package mmingest)
+ (modules mm13fclock)
+ (libraries thirteenf_clock_sources thirteenf_clock_run yojson))
+
+(test
+ (name thirteenf_clock_test)
+ (modules thirteenf_clock_test)
+ (deps mm13fclock.exe)
+ (libraries
+  thirteenf
+  thirteenf_clock
+  thirteenf_clock_sources
+  thirteenf_clock_run
+  thirteenf_extract
+  support
+  unix
+  yojson))

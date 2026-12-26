@@ -292,6 +292,122 @@ let test_desktop_recipe () =
     (!bad = 0 && !events > 1000)
 ;;
 
+(* --- Rows of zero shares ------------------------------------------------------------------------------- *)
+
+(* The same recipe where some filers list positions at zero shares: 290 such rows for one filing in nine, which
+   passes 300 with them, and three in place of all but 18 rows for another, which needs them to reach 20. *)
+let with_zero_rows dir =
+  let path = Filename.concat dir "holdings.tsv" in
+  let lines = List.filter (( <> ) "") (String.split_on_char '\n' (read_file path)) in
+  let header, rows = List.hd lines, List.tl lines in
+  let names = String.split_on_char '\t' header in
+  let zero l i =
+    String.concat
+      "\t"
+      (List.map2
+         (fun n v ->
+            match n with
+            | "SSHPRNAMT" -> "0"
+            | "CUSIP" -> Printf.sprintf "Z%08d" i
+            | "SSHPRNAMTTYPE" -> "SH"
+            | "PUTCALL" | "OTHERMANAGER" -> ""
+            | "INVESTMENTDISCRETION" -> "SOLE"
+            | "TITLEOFCLASS" -> "COM"
+            | _ -> v)
+         names
+         (String.split_on_char '\t' l))
+  in
+  let accession l = String.sub l 0 (String.index l '\t') in
+  let rec group k = function
+    | [] -> []
+    | l :: _ as rows ->
+      let mine, rest = List.partition (fun x -> accession x = accession l) rows in
+      let mine =
+        match k mod 9 with
+        | 0 -> mine @ List.init 290 (zero l)
+        | 1 -> List.filteri (fun i _ -> i < 18) mine @ List.init 3 (zero l)
+        | _ -> mine
+      in
+      mine @ group (k + 1) rest
+  in
+  write_file path (String.concat "\n" (header :: group 0 rows) ^ "\n")
+;;
+
+let test_positive_rows () =
+  let same = ref 0
+  and differ = ref 0 in
+  List.iter
+    (fun seed ->
+       let dir = extract (small seed) in
+       with_zero_rows dir;
+       let subs = table (Filename.concat dir "submissions.tsv") in
+       let rows = Hashtbl.create 1024 in
+       List.iter
+         (fun h -> Hashtbl.add rows (List.assoc "ACCESSION_NUMBER" h) h)
+         (table (Filename.concat dir "holdings.tsv"));
+       let data = D.load dir ~periods:[ summer; spring; "2024-12-31" ] in
+       List.iter
+         (fun (period, prior, p, p0) ->
+            let prepared =
+              V.prepare data ~period ~prior ~issuers:V.Security ~families:None
+            in
+            List.iter
+              (fun (name, com, moves) ->
+                 let r =
+                   recipe subs (Hashtbl.find_all rows) ~period:p ~prior:p0 ~com ~moves
+                 in
+                 let found name =
+                   let s =
+                     (List.hd
+                        (V.reconcile
+                           ~isolate:false
+                           prepared
+                           [ name, Option.get (V.profile name) ])
+                          .steps)
+                       .result
+                   in
+                   match s.report.strata with
+                   | [] -> 0, 0, 0, 0, 0
+                   | x :: _ ->
+                     ( x.events
+                     , x.positive + x.negative
+                     , x.a.correct
+                     , x.b.correct
+                     , x.b.abstain )
+                 in
+                 let expected =
+                   List.length r.events, r.decided, r.adjusted, r.raw, r.ties
+                 in
+                 if found (name ^ "_positive_rows") = expected then incr same;
+                 if found name <> expected then incr differ)
+              [ "desktop_all", false, true
+              ; "desktop_com", true, true
+              ; "desktop_continuing", false, false
+              ; "desktop_both", true, false
+              ])
+         [ summer, spring, "30-JUN-2025", "31-MAR-2025"
+         ; spring, "2024-12-31", "31-MAR-2025", "31-DEC-2024"
+         ])
+    [ 1; 2 ];
+  Printf.printf "     the older conventions differ in %d of 16\n" !differ;
+  expect
+    "zero-share rows: the positive-row conventions equal the record's recipe in 16 of 16"
+    (!same = 16);
+  expect "zero-share rows: the older conventions do not" (!differ >= 12);
+  let codes n = R.codes (Option.get (V.profile n)) in
+  expect
+    "positive rows: each twin differs from its convention in the row count alone"
+    (List.for_all
+       (fun n ->
+          List.filter
+            (fun ((_, a), (_, b)) -> a <> b)
+            (List.combine (codes n) (codes (n ^ "_positive_rows")))
+          = [ ( ("row_count_basis", "qualifying_rows")
+              , ("row_count_basis", "qualifying_positive_rows") )
+            ])
+       [ "desktop_all"; "desktop_com"; "desktop_continuing"; "desktop_both" ])
+;;
+
 (* --- Accounting ---------------------------------------------------------------------------------------- *)
 
 let test_accounting () =
@@ -673,6 +789,7 @@ let test_cli () =
 
 let () =
   test_desktop_recipe ();
+  test_positive_rows ();
   test_accounting ();
   test_split_suspects ();
   test_loader ();
