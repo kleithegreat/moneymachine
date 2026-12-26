@@ -15,7 +15,7 @@ Five draft pull requests against main at `2b7fea41`. None is merged. #56 branche
 | #54 | `duet/w26-13f-bterml` | `b94b2294` | 13F: the summer gap, an independent rebuild, clocks, effective sample size (26A–D) |
 | #55 | `duet/w26-h1-f3-mbh1xa` | `22bf835b` | H-1 matching bias and sensitivity, quote clocks, the F3 flow proxy (26E–H) |
 | #56 | `duet/w27-nport-etf-yx3n9o` | `69a87497` | N-PORT ledger, forced ETF trades, shared ownership (27A–C) |
-| #57 | `duet/w27-tender-pref-div-ls9iep` | `4056cf62` | Tenders, preferred stock, dividend plans (27D–G) |
+| #57 | `duet/w27-tender-pref-div-ls9iep` | `683d5d0a` | Tenders, preferred stock, dividend plans (27D–G) |
 | Fifth | `duet/w27-power-handoff-8z0l6g` | in its description | Feasibility and power (27H), this page |
 
 They merge in any order. The only conflicts are rows added to `wiki/systems/index.md`, where every row stays. The combined branch and its checks are named in the fifth pull request's description.
