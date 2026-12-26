@@ -969,6 +969,16 @@ let left_out () =
     ; "a line after the first row", [ row; settled ]
     ; "a blank line before the rows", [ ""; row ]
     ];
+  (* What mmtender wrote for ten invented offers, most of them of autumn 2026. *)
+  let name = "mmtender_protected_window.tsv" in
+  let f = Fz_event.read ~file:name (In_channel.with_open_bin name In_channel.input_all) in
+  let s = Fz_report.judge ~excluded:f.excluded (Fz_profile.get H24C) f.events [] in
+  check
+    "mmtender's own exclusions are read"
+    (List.length s.events = 4
+     && s.excluded
+        = [ "entry_protected", 1; "expiry_protected", 3; "settlement_protected", 2 ]
+     && has_reason "6 events were left out" s);
   (* The guard itself. An exclusion line does not open it. *)
   let protected column =
     let columns = String.split_on_char '\t' Fz_event.header in

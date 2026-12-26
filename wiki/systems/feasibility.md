@@ -131,7 +131,7 @@ Tab-separated with a fixed header, one **economic** event per line after dedupli
 #excluded	24C	settlement_protected	3
 ```
 
-A repeated reason, any other `#` line, and such a line further down are refused. Counts from several files are added up. Which events to leave out is the writer's job: `mmtender` checks every day from entry through expiry to the last settlement day, on the terms known at entry.
+A repeated reason, any other `#` line, and such a line further down are refused. Counts from several files are added up. Which events to leave out is the writer's job: `mmtender` checks every day from entry through expiry to the last settlement day, on the terms known at entry. `mmplans` checks the entry and the sale on the next session.
 
 Dates from 2026-11-01 to 2027-01-30 are refused, as are repeated ids and reversed ranges.
 
@@ -162,7 +162,7 @@ A third round followed on Kevin's word. October 2026 tenders whose holding perio
 | Rule | Test |
 |---|---|
 | A file that reads as impossible does not once an event was left out of it | `left_out` |
-| The counts are shown by reason, survive joining files, and change no figure | `left_out` |
+| The counts are shown by reason, survive joining files, and change no figure | `left_out`, also on a file that `mmtender` wrote |
 | The refusal of protected dates is unchanged, with or without such a line | `left_out`, `format` |
 
 ## Limits

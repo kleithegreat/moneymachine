@@ -64,6 +64,15 @@ The desktop then reviewed the combined branch at `4fc482d3`. The first repairs h
 
 No verdict and no figure on Wave 27's twelve event files moved.
 
+### The last follow-up
+
+The desktop verified `0cfb3961`. Kevin then asked for two more things.
+
+| PR | Item | Now | Test |
+|---|---|---|---|
+| #57, fifth | A tender's holding period can cross into the protected window while its dates in the file do not: an October 29 expiry plus five weekdays ends in November | `mmtender` checks every day from entry to the last settlement day, keeps the offer in the count and leaves it out of 27H's file. 27H shows the numbers by reason and cannot say "impossible" for that family | `tender_review_test`, `protected_window`. `feasibility_test`, `left_out` |
+| #57 | The sample for the readability review showed later expiries and final acceptance rates | Reviewers get the terms standing at entry. Later changes and final allocations are in a file of their own. A readable proration rule and a final rate are counted apart | `tender_review_test`, `readability` and `proration_rules` |
+
 ## Conclusions that were withdrawn or narrowed
 
 - **"I would stop F3" after a bad daily proxy.** Withdrawn, and with it the request for a real daily proxy test. That test informs F3 only if the proxy errs at least as much late in the day as over the whole day.
@@ -78,7 +87,7 @@ Build from a clean checkout. Each page named here exists on its own pull request
 | Step | Command | Page in `wiki/` | Time and memory |
 |---|---|---|---|
 | 1 | `mm13fforensic` and `mm13frebuild` on the 2025 extracts. **Already run at `6c761a3c`.** Stage directories from before are refused and must be written again | `systems/thirteenf-summer-gap.md`, `systems/thirteenf-rebuild.md` | 5 min, 3.5 GB. About 30 s a quarter for stages |
-| 2 | `mmtender plan`, which can end 24C before a filing is read, then `count` | `systems/tender-feasibility.md` | 1 min for the index. 20 min and 0.5 GB for 5 GB of filings |
+| 2 | `mmtender plan`, which can end 24C before a filing is read, then `count`. Fill in `sample.tsv` before opening `sample_later.tsv` | `systems/tender-feasibility.md` | 1 min for the index. 20 min and 0.5 GB for 5 GB of filings |
 | 3 | `mmpreferred cover`, then `count` | `systems/preferred-eligibility.md` | 1 to 2 min, under 200 MB |
 | 4 | `mmplans sample`, two readers, then `verdict` | `research/dividend-plan-audit.md` | Reading 100 plans is the cost |
 | 5 | `mmnport schema` on one archive, then `ingest` | `systems/nport-ledger.md` | Seconds for `schema`. Ledgers from before are refused |
@@ -100,7 +109,8 @@ Nothing was settled silently, and each has a default in code.
 7. **Dividend plan sample.** Drawn by issuer type, 35 closed-end funds, 15 BDCs and 50 others, as the desktop's cases assumed?
 8. **N-PORT amendments.** Which one prevails when release order and filing order disagree? Both are kept until the SEC's rule is known.
 9. **Matched means in any later study.** Suggested: weak evidence unless the per-block comparison passes too.
-10. **Tenders launched in October 2026.** They expire inside the protected window, and 27H refuses a whole file that holds one such date. Leave those rows out and show their number, or stop the export earlier? The refusal stays until then.
+
+**Settled by Kevin on December 26:** tenders launched in October 2026 stay in the offer count. The last expiry that fits is October 23. Those whose modeled holding period touches the protected window are left out of 27H's file, with their number shown by reason. 27H's refusal of protected dates stays.
 
 The IBIT label clock and halt records can wait while H-1 is on HOLD.
 
