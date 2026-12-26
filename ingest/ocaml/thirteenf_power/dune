@@ -3,8 +3,7 @@
 
 (library
  (name thirteenf_power)
- (modules thirteenf_power)
-)
+ (modules thirteenf_power))
 
 (library
  (name thirteenf_power_worlds)
@@ -22,4 +21,9 @@
  (name thirteenf_power_test)
  (modules thirteenf_power_test)
  (deps mm13fpower.exe)
- (libraries thirteenf_harness thirteenf_power thirteenf_power_worlds support yojson))
+ (libraries
+  thirteenf_harness
+  thirteenf_power
+  thirteenf_power_worlds
+  support
+  yojson))
