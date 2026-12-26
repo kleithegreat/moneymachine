@@ -20,4 +20,4 @@
 (test
  (name f3_flow_test)
  (modules f3_flow_test)
- (libraries f3_flow f3_flow_sim f3_market))
+ (libraries f3_flow f3_flow_sim f3_market yojson))

@@ -90,3 +90,22 @@ val books : run -> books
 (** Share of the late window's squared true flow removed by the proxy of that
     window at face value. No real daily count can show this number. *)
 val late_skill : run -> float
+
+(** Signed turnover outside the late window, as a share of the fund. *)
+type outside =
+  | Silent
+  | Noise of float (** independent, with this standard deviation *)
+  | Opposing of float (** minus the late proxy, plus such noise *)
+
+type split_day =
+  { day_rows : F3_flow.row list
+  ; late_removed : float
+    (** share of the late flow's squared size the late proxy removes, on the
+        sessions {!F3_flow} judges *)
+  }
+
+(** The desktop review's counterexample (2026-12-26). Late creations are L, 1% of
+    the fund in standard deviation; the late proxy is L plus independent 0.2%
+    noise; the day's creations are L plus an independent 1%. The late proxy is
+    good whatever [outside] is, and only [signed] depends on [outside]. *)
+val split_day : ?funds:int -> seed:int -> sessions:int -> outside -> split_day

@@ -485,3 +485,71 @@ let late_skill r =
   in
   if total = 0. then 0. else 1. -. (removed /. total)
 ;;
+
+(* {2 A good late proxy inside a bad day} *)
+
+type outside =
+  | Silent
+  | Noise of float
+  | Opposing of float
+
+type split_day =
+  { day_rows : F3_flow.row list
+  ; late_removed : float
+  }
+
+let split_day ?(funds = 5) ~seed ~sessions outside =
+  if sessions < 4 || sessions > 480 then invalid_arg "F3_flow_sim.split_day: sessions";
+  let error = ref 0.
+  and size = ref 0.
+  and rows = ref [] in
+  List.iteri
+    (fun i (e : F3_input.roster_entry) ->
+       if i < funds
+       then (
+         let shares = ref 1e7
+         and nav = ref 20. in
+         for s = 0 to sessions - 1 do
+           let draws purpose =
+             stream [ "split"; string_of_int seed; purpose; e.ticker; string_of_int s ]
+           in
+           let u = draws "flows" in
+           let late = 0.01 *. normal u in
+           let proxy = late +. (0.002 *. normal u) in
+           let rest = 0.01 *. normal u in
+           let under_return = 0.03 *. normal u in
+           (* Its own stream, so no other column can depend on [outside]. *)
+           let z = normal (draws "outside") in
+           let elsewhere =
+             match outside with
+             | Silent -> 0.
+             | Noise sd -> sd *. z
+             | Opposing sd -> (sd *. z) -. proxy
+           in
+           if s >= sessions / 2
+           then (
+             error := !error +. ((late -. proxy) ** 2.);
+             size := !size +. (late *. late));
+           let before = !shares in
+           let base = !nav in
+           nav := base *. (1. +. (e.lev *. under_return));
+           shares := before *. (1. +. late +. rest);
+           rows
+           := { F3_flow.date = weekdays.(s)
+              ; ticker = e.ticker
+              ; lev = e.lev
+              ; shares = Some !shares
+              ; known = weekdays.(s) + 1
+              ; split = 1.
+              ; distribution = 0.
+              ; nav = !nav
+              ; nav_base = base
+              ; under_return
+              ; volume = 2. *. before
+              ; signed = (proxy +. elsewhere) *. before
+              }
+              :: !rows
+         done))
+    F3_input.frozen_roster;
+  { day_rows = List.rev !rows; late_removed = 1. -. (!error /. !size) }
+;;

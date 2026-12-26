@@ -1,10 +1,10 @@
 # What a historical IBIT quote can prove about time
 
-An evidence table for the target side of [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) (assignment 26G, read 2026-12-26). It covers documentation only. No quote, trade or halt record was requested, no account was used and nobody was contacted. **H-1 is unchanged and no target access is authorized.** The adapter it concerns is [`ibit_sip`](ibit-sip.md).
+An evidence table for the target side of [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) (assignment 26G, read 2026-12-26). It covers documentation only. No quote, trade or halt record was requested, no account was used and nobody was contacted. **H-1 stopped at a [verified source HOLD](../../audit/context/2026-12-26-h1-source-hold.md) on 2026-12-26,** on its Bitcoin side and before any quote. There is no replay and no target access, so nothing on this page is a next step for H-1. It is kept for any later study that needs historical quotes. The adapter it concerns is [`ibit_sip`](ibit-sip.md).
 
 ## Result
 
-1. **Alpaca's `t` is probably not the SIP's time.** Staff wrote in 2021 and again in August 2025 that `t` on a *trade* is the participant's timestamp, the exchange's own time, and in 2022 that the SIP time isn't offered. Nothing found says this for quotes. The [label-clock decision](ibit-sip.md#decision-needed-the-label-clock) asks whether "the SIP timestamp" is enough, so it may be asking about a field the data doesn't have.
+1. **Alpaca's `t` is probably not the SIP's time.** Staff wrote in 2021 and again in August 2025 that `t` on a *trade* is the participant's timestamp, the exchange's own time, and in 2022 that the SIP time isn't offered. Nothing found says this for quotes. H-1's [label-clock question](ibit-sip.md#decision-needed-the-label-clock) asks whether "the SIP timestamp" is enough, so it may be asking about a field the data doesn't have.
 2. **The adapter could then hold most real sessions whichever way rows are ordered.** In SIP order, exchange times from different venues can run backwards, and one step back holds the session, or fails the request if it falls between two pages. Sorted by `t`, the SIP order is gone, and two different quotes at one `t` hold the session.
 3. **When a quote reached a client in April to October 2026 can't be recovered.** Nobody recorded it for us. The best obtainable substitute is a bound.
 4. **A bound may be enough,** because the quotes are labels and never signals. [Alternative B](#possible-separate-registrations) gives a lower and an upper return that hold for every clock error up to a stated size and every order of tied rows.
@@ -14,7 +14,7 @@ An evidence table for the target side of [H-1](../../audit/context/2026-12-15-hl
 
 **Documented** means that a primary source states it. **Ask the provider** means that Alpaca could settle it. **Possibly unknowable** means that no source found recorded it. Source codes are listed [below](#sources).
 
-| Question | What the sources say | Source | Status | Effect on H-1 |
+| Question | What the sources say | Source | Status | What H-1's rules would make of it |
 |---|---|---|---|---|
 | Which tape carries IBIT? | Listed and traded on Nasdaq, so the UTP processor and tape C | N1 | Documented. Confirm with `z` | The UTP rules below apply |
 | **Exchange event time** | `timestamp1` is the matching engine's publication time. Exchange clocks are held within 100 µs | U1 | Documented for the feed | The earliest time a quote could have existed |
@@ -33,7 +33,7 @@ An evidence table for the target side of [H-1](../../audit/context/2026-12-15-hl
 | What do zeros mean? | Staff, 2023: a zero means no quote yet that day. UTP leaves the NBBO blank when it can't be calculated | A4, U1 | Staff statement. **Ask** about zeros during the session | A withdrawn quote must not be skipped |
 | **Halts** | UTP sends them as separate messages, and warns against reading trading status from quote conditions alone. Nasdaq's search covers the last year. An empty answer can also mean a bad query | U1, N2 | Documented source, separate from the quotes. **Expires** | H-1 refuses marks in a halt |
 | Share unit | Quote sizes are in shares since 2025-11-03 | U1, R1 | Documented on both sides | None |
-| **Account permission** | An automated support reply allows delayed SIP history for personal, non-commercial backtesting, stored locally | R2 | Not the signed agreement. Kevin's to verify (H3, H4) | Blocks any request |
+| **Account permission** | An automated support reply allows delayed SIP history for personal, non-commercial backtesting, stored locally | R2 | Not the signed agreement. Kevin's to verify (H3, H4) | Would block any request |
 | Is IBIT's history complete? | Alpaca documents history since 2016 in general | R1 | Only an approved blind audit can show it | Coverage gate |
 | Do Hyperliquid's clock and the exchanges' agree? | Nothing in our records states Hyperliquid's clock error | none | Possibly unknowable | The 2 s latency covers small errors, and nothing shows that they are small |
 
@@ -41,9 +41,9 @@ Most of what is documented describes the *feed*, not Alpaca. The rows about Alpa
 
 **Not read:** Alpaca's current documentation. This session's network refuses that host, and it was not fetched another way. The desktop should read the historical quotes page, the FAQ and the condition-code page before sending the questions, since they may answer some of them.
 
-## Questions to send to the provider
+## Questions for the provider
 
-Ready to paste. They name no symbol, strategy or account.
+**Nothing needs them while H-1 is stopped.** They are ready to paste if a new study is registered. They name no symbol, strategy or account.
 
 > I use the historical stock quotes endpoint with `feed=sip` for personal, non-commercial backtesting. Could you point me to documentation for the following, or answer directly? I am asking about dates from April to October 2026.
 >
@@ -63,11 +63,11 @@ Answers 1, 3 and 4 decide the label clock. A written answer to 5 and 6 fills two
 
 ## Possible separate registrations
 
-**None is registered or authorized.** H-1 calls itself the sole replacement for this sample and allows no second confirmatory attempt on its outcomes. No outcome has been seen, so a change of label clock is clean only if Kevin registers it before the first request. Afterwards it is exploratory.
+**None is registered or authorized, and none revives H-1.** Its source blockers, 318 unexplained order-ID pairs and 58 of the 120 replenished matches it needed, have nothing to do with quotes, so no label clock can lift them. H-1 also calls itself the sole replacement for its sample. Any design below would need its own registration, its own source checks and Kevin's approval before the first request.
 
 | | Design | What it could claim | What it needs | Main weakness |
 |---|---|---|---|---|
-| **A** | H-1 as registered, strict clock | Nothing: every session is a HOLD | A documented availability time per quote | Probably impossible with Alpaca |
+| **A** | H-1's strict label clock | Nothing: every session would be a HOLD | A documented availability time per quote | Probably impossible with Alpaca |
 | **B** | **Exchange-time labels with an adverse envelope** (below) | A prediction of quotes, true for any clock error up to `D` | Answers 1, 5 and 6, a halt record, and Kevin's registration of `D` | Says nothing of fills or of errors larger than `D` |
 | **C** | The same labels from NYSE Daily TAQ | As B, with true SIP times and order | A licence. Outside the $0 budget unless an academic subscription already covers it | Cost and terms |
 | **D** | Record receipt times live | The only route to a trading claim | New dates from 2027-02-01, its own registration | Free real-time data is IEX only, not the national best quote |
@@ -79,16 +79,18 @@ Answers 1, 3 and 4 decide the label clock. A written answer to 5 and 6 fills two
 - If the true clock differs from `t` by at most `D`, the quote truly in force is in the set. So the true return lies between the two, whatever the order of ties. This is a bound, not an estimate.
 - For S minus a control, pair S's low return with the control's high one, and the reverse for the upper value.
 - **A pass may use only the low values and a kill only the high ones.** Anything else is a HOLD.
-- Any invalid, halted or non-firm quote in the set refuses the mark. H-1's age, size and coverage rules stay.
+- Any invalid, halted or non-firm quote in the set refuses the mark. Keep age, size and coverage rules like H-1's.
 - `D` must be fixed before access. 100 ms is a proposal: it is thousands of times the SIP delay published for 2024 and is a twentieth of the primary latency.
 - **Unknown:** how much the envelope widens returns. If the best quote changes `k` times a second, about `2 k D` changes fall in each envelope. Only a blind audit could count them, and such a count needs no price.
 
-**My recommendation:** send the questions first, since they cost nothing. Consider B only if `t` turns out to be the exchange's time or the order is undocumented.
+**My recommendation:** do nothing now. If a later study needs historical quotes, send the questions first, since they cost nothing, and consider B only if `t` turns out to be the exchange's time or the order is undocumented.
 
-## Decisions for Kevin
+## Decisions for a later study
+
+None is needed while H-1 is stopped.
 
 1. **Reword the label-clock decision.** Is the exchange's time on a quote enough for a historical label, with or without an envelope? The earlier wording assumed the SIP's time.
-2. **Save the halt record before April 2027?** A search limited to halts from 2026-04-03 to 2026-10-31 would keep it. It is a record about the target, so it needs your approval, and an unlimited search would also return dates inside the protected window.
+2. **Save the halt record before April 2027?** A search limited to halts from 2026-04-03 to 2026-10-31 would keep it. That is only worth doing if a new study of those dates is likely. It is a record about the target, so it needs your approval, and an unlimited search would also return dates inside the protected window.
 3. **Is there an academic subscription to TAQ that covers this use?** Only that would make C free.
 
 ## Sources

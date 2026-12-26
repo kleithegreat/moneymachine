@@ -18,6 +18,14 @@
     - A fault in the file holds the comparison. Dropping only the faulty rows
       would select against splits and busy days.
 
+    The verdict is about daily totals. F3 uses the flow from 15:25 to 15:45,
+    whose true value no daily count shows. Errors in the rest of the day can
+    hide an accurate late proxy or cancel its errors, so neither a rejection nor
+    a survival carries over to F3 without a further assumption: that, relative
+    to the true flow, the proxy's squared error in the late window is at least
+    (for a rejection) or at most (for a survival) that of the whole day. Nothing
+    here tests it. {!F3_flow_sim.split_day} plants the counterexamples.
+
     The thresholds in {!provisional} are proposals, not registered rules. *)
 
 (** Days since 1970-01-01. *)
@@ -129,5 +137,9 @@ val t95 : int -> float
 val compare_rows : ?checks:bool -> limits -> row list -> (report, string) result
 
 val outcome_name : outcome -> string
+
+(** What a verdict does not say. Printed with every one. *)
+val scope : string
+
 val to_json : limits -> report -> Yojson.Safe.t
 val render : limits -> report -> string list
