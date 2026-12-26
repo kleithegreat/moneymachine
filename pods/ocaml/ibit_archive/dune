@@ -1,0 +1,37 @@
+; Hour sources for the historical IBIT source stage: the shared interface, the reader of
+; the compressed archive and a writer of synthetic ones (wiki/systems/ibit-handoff.md).
+
+(library
+ (name ibit_source)
+ (modules ibit_source)
+ (libraries digestif hl_flow_shock ibit_admit ibit_replay))
+
+(library
+ (name ibit_archive)
+ (modules ibit_archive)
+ (libraries
+  digestif
+  hl_flow_shock
+  ibit_codec
+  ibit_replay
+  ibit_source
+  ibit_witness
+  unix))
+
+(library
+ (name ibit_archive_synth)
+ (modules ibit_archive_synth)
+ (libraries hl_flow_shock ibit_archive ibit_codec ibit_replay ibit_source))
+
+(test
+ (name ibit_archive_test)
+ (modules ibit_archive_test)
+ (libraries
+  digestif
+  hl_flow_shock
+  ibit_archive
+  ibit_archive_synth
+  ibit_codec
+  ibit_replay
+  ibit_source
+  unix))

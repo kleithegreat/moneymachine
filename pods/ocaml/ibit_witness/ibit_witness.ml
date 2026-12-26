@@ -180,6 +180,8 @@ type report =
   ; fast : int
   ; slow : int
   ; explained_retransmissions : int
+  ; explained_order_pairs : int
+  ; late_taker_copies : int
   ; other_actions : (string * int) list
   ; tid_reuse : (string * string) list
   ; order_pairs_across_blocks : int
@@ -261,6 +263,28 @@ let compare_source a b =
   compare (a.date, a.hour, a.line, a.pos) (b.date, b.hour, b.line, b.pos)
 ;;
 
+let filed_day s =
+  match int_of_string_opt s.date with
+  | Some n -> days_of_civil (n / 10_000) (n / 100 mod 100) (n mod 100)
+  | None -> 0
+;;
+
+let files_apart = 2
+
+(* Copies, in source order, filed [files_apart] or more dates after the one before. *)
+let count_late copies =
+  let rec go n = function
+    | a :: (b :: _ as rest) ->
+      go
+        (if filed_day b.leg.source - filed_day a.leg.source >= files_apart
+         then n + 1
+         else n)
+        rest
+    | _ -> n
+  in
+  go 0 (List.sort (fun a b -> compare_source a.leg.source b.leg.source) copies)
+;;
+
 let same_line a b = a.date = b.date && a.hour = b.hour && a.line = b.line
 
 (* Earliest known, then event time, then source order. *)
@@ -336,9 +360,7 @@ type paired =
   ; pknown : int
   }
 
-let pair_fault (t : valid) (m : valid) =
-  let t = t.leg
-  and m = m.leg in
+let pair_fault (t : leg) (m : leg) =
   if t.side = m.side
   then Some Same_side
   else if t.px <> m.px
@@ -354,41 +376,88 @@ let pair_fault (t : valid) (m : valid) =
 
 let sort_uniq_ints l = List.sort_uniq compare l
 
+type checked =
+  | Refused of error
+  | Unusable of discrepancy
+  | Usable of
+      { event_ms : int
+      ; known_ms : int
+      ; day : int
+      }
+
+let error_source = function
+  | Outside_archive { source; _ } | Known_in_protected_window { source; _ } -> source
+;;
+
+let later_error a b =
+  if compare_source (error_source a) (error_source b) >= 0 then a else b
+;;
+
+(* Dating comes first so protected legs refuse the input whatever else: a receipt or known
+   time at or after the embargo instant refuses even when the event itself is earlier
+   (equality refuses). *)
+let check_leg ~lag_ms leg =
+  let embargo_ms = embargo_day * day_ms in
+  let source = leg.source in
+  match leg.receipt_ms with
+  | Some r when r >= embargo_ms -> Refused (Known_in_protected_window { source; ms = r })
+  | _ ->
+    (match event_ms_of leg with
+     | None -> Unusable (Malformed { source; reason = "time not decimal ms" })
+     | Some e ->
+       let d = utc_day_of_ms e in
+       if d < first_day || d >= embargo_day
+       then Refused (Outside_archive { source; day = d })
+       else (
+         match structural_fault leg, leg.receipt_ms with
+         | Some reason, _ -> Unusable (Malformed { source; reason })
+         | None, None -> Unusable (Never_known source)
+         | None, Some r ->
+           let known = max e r + lag_ms in
+           if known >= embargo_ms
+           then Refused (Known_in_protected_window { source; ms = known })
+           else Usable { event_ms = e; known_ms = known; day = d }))
+;;
+
+let shortfalls c ~matches ~dates ~buys ~sells ~fast ~slow =
+  List.concat
+    [ (if matches < c.min_matches then [ Too_few_matches matches ] else [])
+    ; (if dates < c.min_dates then [ Too_few_dates dates ] else [])
+    ; (if buys < c.min_per_sign then [ Too_few_buys buys ] else [])
+    ; (if sells < c.min_per_sign then [ Too_few_sells sells ] else [])
+    ; (if c.both_eras && fast = 0 then [ Missing_era Fast ] else [])
+    ; (if c.both_eras && slow = 0 then [ Missing_era Slow ] else [])
+    ]
+;;
+
+let verdict_of ~unexplained shortfalls =
+  if unexplained = 0 && shortfalls = [] then Pass else Hold { unexplained; shortfalls }
+;;
+
 let run config legs =
   let n_legs = List.length legs in
-  (* Validate. Dating comes first so protected legs refuse the input whatever else: a
-     receipt or known time at or after the embargo instant refuses even when the event
-     itself is earlier (equality refuses). *)
-  let embargo_ms = embargo_day * day_ms in
-  let rec validate acc ds = function
-    | [] -> Ok (acc, ds)
-    | { receipt_ms = Some r; source; _ } :: _ when r >= embargo_ms ->
-      Error (Known_in_protected_window { source; ms = r })
-    | leg :: rest ->
-      (match event_ms_of leg with
-       | None ->
-         validate
-           acc
-           (Malformed { source = leg.source; reason = "time not decimal ms" } :: ds)
-           rest
-       | Some e ->
-         let d = utc_day_of_ms e in
-         if d < first_day || d >= embargo_day
-         then Error (Outside_archive { source = leg.source; day = d })
-         else (
-           match structural_fault leg, leg.receipt_ms with
-           | Some reason, _ ->
-             validate acc (Malformed { source = leg.source; reason } :: ds) rest
-           | None, None -> validate acc (Never_known leg.source :: ds) rest
-           | None, Some r ->
-             let known = max e r + config.lag_ms in
-             if known >= embargo_ms
-             then Error (Known_in_protected_window { source = leg.source; ms = known })
-             else validate ({ leg; event_ms = e; known; vday = d } :: acc) ds rest))
+  (* Validate every leg. The reported refusal is that of the last refused leg in source
+     order, whatever the order of the list. *)
+  let valid, early, refused =
+    List.fold_left
+      (fun (valid, early, refused) leg ->
+         match check_leg ~lag_ms:config.lag_ms leg with
+         | Refused e ->
+           ( valid
+           , early
+           , Some
+               (match refused with
+                | None -> e
+                | Some e' -> later_error e e') )
+         | Unusable d -> valid, d :: early, refused
+         | Usable { event_ms; known_ms; day } ->
+           { leg; event_ms; known = known_ms; vday = day } :: valid, early, refused)
+      ([], [], None)
+      legs
   in
-  match validate [] [] legs with
-  | Error _ as e -> e
-  | Ok (valid, early) ->
+  match refused with
+  | Some e -> Error e
+  | None ->
     (* Group by trade key in a deterministic order: by each group's earliest source. *)
     let groups = Hashtbl.create 1024 in
     List.iter
@@ -410,6 +479,8 @@ let run config legs =
       |> List.sort (fun (a, _, _) (b, _, _) -> compare_source a b)
     in
     let explained = ref 0 in
+    let explained_pairs = ref 0 in
+    let late = ref 0 in
     let ds = ref [] in
     let add d = ds := d :: !ds in
     let paired =
@@ -419,11 +490,12 @@ let run config legs =
            let t, dt, et = reduce_role config key true takers in
            let m, dm, em = reduce_role config key false makers in
            List.iter add (dt @ dm);
+           late := !late + count_late takers;
            explained := !explained + et + em;
            let conflicted = (takers <> [] && t = None) || (makers <> [] && m = None) in
            match t, m with
            | Some t, Some m ->
-             (match pair_fault t m with
+             (match pair_fault t.leg m.leg with
               | Some fault ->
                 add (Pair_mismatch { key; fault });
                 None
@@ -482,7 +554,9 @@ let run config legs =
                    with
                    | Some r ->
                      if List.mem (block q) config.documented
-                     then incr explained
+                     then (
+                       incr explained;
+                       incr explained_pairs)
                      else add (Repeated_order_pair { kept = r.pkey; repeat = q.pkey });
                      Hashtbl.replace dropped q.pkey ();
                      kept
@@ -553,24 +627,17 @@ let run config legs =
     let slow = count (fun m -> m.era = Slow) in
     let dates = sort_uniq_ints (List.map (fun m -> m.day) matches) in
     let discrepancies = List.rev early @ List.rev !ds in
-    let c = config.criteria in
-    let n = List.length matches in
-    let shortfalls =
-      List.concat
-        [ (if n < c.min_matches then [ Too_few_matches n ] else [])
-        ; (let nd = List.length dates in
-           if nd < c.min_dates then [ Too_few_dates nd ] else [])
-        ; (if buys < c.min_per_sign then [ Too_few_buys buys ] else [])
-        ; (if sells < c.min_per_sign then [ Too_few_sells sells ] else [])
-        ; (if c.both_eras && fast = 0 then [ Missing_era Fast ] else [])
-        ; (if c.both_eras && slow = 0 then [ Missing_era Slow ] else [])
-        ]
-    in
-    let unexplained = List.length discrepancies in
     let verdict =
-      if unexplained = 0 && shortfalls = []
-      then Pass
-      else Hold { unexplained; shortfalls }
+      verdict_of
+        ~unexplained:(List.length discrepancies)
+        (shortfalls
+           config.criteria
+           ~matches:(List.length matches)
+           ~dates:(List.length dates)
+           ~buys
+           ~sells
+           ~fast
+           ~slow)
     in
     Ok
       { legs = n_legs
@@ -581,6 +648,8 @@ let run config legs =
       ; fast
       ; slow
       ; explained_retransmissions = !explained
+      ; explained_order_pairs = !explained_pairs
+      ; late_taker_copies = !late
       ; other_actions =
           Hashtbl.fold (fun a n acc -> (a, n) :: acc) others [] |> List.sort compare
       ; tid_reuse

@@ -1,0 +1,11 @@
+; Durable checkpoint bound to one run (wiki/systems/ibit-handoff.md).
+
+(library
+ (name ibit_checkpoint)
+ (modules ibit_checkpoint)
+ (libraries digestif unix))
+
+(test
+ (name ibit_checkpoint_test)
+ (modules ibit_checkpoint_test)
+ (libraries ibit_checkpoint unix))

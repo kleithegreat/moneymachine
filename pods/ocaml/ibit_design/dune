@@ -1,0 +1,40 @@
+; Frozen source-only design of the historical IBIT run: control vectors, clock-placebo
+; pools, sell-shock admissions and design diagnostics; see ibit_design.mli.
+
+(library
+ (name ibit_design)
+ (modules ibit_design)
+ (libraries
+  hl_flow_shock
+  ibit_admit
+  ibit_match
+  ibit_support
+  ibit_infer
+  ibit_manifest))
+
+(test
+ (name ibit_design_test)
+ (modules ibit_design_test)
+ (libraries
+  ibit_design
+  ibit_design_fixture
+  ibit_admit
+  ibit_match
+  ibit_support
+  ibit_infer
+  ibit_manifest
+  hl_flow_shock))
+
+; Test-only: a small frozen source run over the registered 137 sessions.
+
+(library
+ (name ibit_design_fixture)
+ (modules ibit_design_fixture)
+ (libraries
+  digestif
+  hl_flow_shock
+  ibit_admit
+  ibit_match
+  ibit_support
+  ibit_manifest
+  ibit_design))

@@ -31,8 +31,8 @@
     - A leg with no receipt is never known: it is a discrepancy and takes no part in
       pairing (its partner then also reports a missing leg). Receipts are never imputed.
 
-    Memory is linear in the legs passed; streaming over hourly files belongs to the replay
-    (19B). *)
+    Memory is linear in the legs passed. {!Ibit_witness_stream} gives the same counts,
+    refusals and verdict in bounded memory; this module is its reference. *)
 
 (** {1 Input} *)
 
@@ -204,6 +204,12 @@ type report =
   ; fast : int
   ; slow : int
   ; explained_retransmissions : int
+  ; explained_order_pairs : int
+    (** of those, order pairs repeated in a documented block under another trade key: a
+        reader that knows trades by (coin, time, tid) cannot see that they are repeats *)
+  ; late_taker_copies : int
+    (** crossed copies, explained or not, filed two or more UTC file dates after the copy
+        filed before them: beyond the replay's identity horizon *)
   ; other_actions : (string * int) list (** crossed-leg [dir], sorted *)
   ; tid_reuse : (string * string) list (** (coin, tid) seen at more than one time *)
   ; order_pairs_across_blocks : int
@@ -228,5 +234,50 @@ val error_name : error -> string
 (** Pure and deterministic in the set of legs: the order of the input list does not
     matter, only each leg's recorded source. Any leg whose event is dated outside
     [\[first_day, embargo_day)], or whose receipt or known time is at or after the start
-    of {!embargo_day}, refuses the whole input. *)
+    of {!embargo_day}, refuses the whole input; the error is that of the last such leg in
+    source order. *)
 val run : config -> leg list -> (report, error) result
+
+(** {1 Rules shared with the streaming witness} *)
+
+(** What one leg is on its own, before any pairing. *)
+type checked =
+  | Refused of error
+  | Unusable of discrepancy (** [Malformed] or [Never_known] *)
+  | Usable of
+      { event_ms : int
+      ; known_ms : int
+      ; day : int
+      }
+
+val check_leg : lag_ms:int -> leg -> checked
+
+(** What is wrong with a leg whatever its dates, or [None]. *)
+val structural_fault : leg -> string option
+
+(** The [date] of a source in days since the epoch. *)
+val filed_day : source -> int
+
+(** Dates between two filings from which a copy counts as late: 2. *)
+val files_apart : int
+
+(** Date, hour, line, position. *)
+val compare_source : source -> source -> int
+
+(** The error whose leg is later in source order. *)
+val later_error : error -> error -> error
+
+(** The first fault between the kept copies of a trade's crossed and resting legs. *)
+val pair_fault : leg -> leg -> pair_fault option
+
+val shortfalls
+  :  criteria
+  -> matches:int
+  -> dates:int
+  -> buys:int
+  -> sells:int
+  -> fast:int
+  -> slow:int
+  -> shortfall list
+
+val verdict_of : unexplained:int -> shortfall list -> verdict

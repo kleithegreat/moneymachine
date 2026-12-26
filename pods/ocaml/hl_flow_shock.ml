@@ -502,6 +502,20 @@ let parse_line ~coin line =
   else malformed "unknown schema"
 ;;
 
+let block_identity line =
+  let text = function
+    | Some (`String s) | Some (`Intlit s) -> Some s
+    | Some (`Int n) -> Some (string_of_int n)
+    | _ -> None
+  in
+  match json_of line with
+  | Error _ -> None
+  | Ok j ->
+    (match text (member "block_number" j), text (member "block_time" j) with
+     | Some n, Some t -> Some (n, t)
+     | _ -> None)
+;;
+
 let event_of = function
   | Trade t -> t.event_ms
   | Book b -> b.bevent_ms
@@ -577,6 +591,12 @@ let new_dedup ?(reuse = []) () =
 ;;
 
 let dedup_size dd = Hashtbl.length dd.copies_of
+
+let dedup_has dd tr =
+  match Hashtbl.find_opt dd.copies_of (tr.coin, tr.tid) with
+  | None -> false
+  | Some l -> List.exists (fun c -> c.event_ms = tr.event_ms) l
+;;
 
 (* Two distinct copies of one (coin, tid) may coexist only as documented reuse: different
    event times, both composite identities documented. Same event time with different
@@ -737,9 +757,9 @@ let new_tally () =
    read order of sources cannot delay a fill. Conflicting copies are recorded first and
    then passed on, so the detector sees the conflict and can block on it; the replay is
    invalid ({!replay_check}). *)
-let ingest ~coin t ~dedup line =
+let ingest_parsed t ~dedup parsed =
   t.lines <- t.lines + 1;
-  match parse_line ~coin line with
+  match parsed with
   | Error (Embargoed _) ->
     t.embargoed <- t.embargoed + 1;
     []
@@ -772,6 +792,8 @@ let ingest ~coin t ~dedup line =
     t.records <- t.records + List.length keep;
     keep
 ;;
+
+let ingest ~coin t ~dedup line = ingest_parsed t ~dedup (parse_line ~coin line)
 
 (* ---- Detector ---- *)
 

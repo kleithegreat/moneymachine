@@ -1,62 +1,65 @@
-# IBIT witness memory plan
+# IBIT witness memory
 
-This is an implementation plan for the local team. No code exists yet. The H-1 archive witness ([`Ibit_witness`](../../pods/ocaml/ibit_witness/ibit_witness.mli)) holds every leg of the chosen coin in memory during an [`ibit_handoff`](ibit-handoff.md) run, so peak memory grows with the archive's fill count. Nobody has measured it. Measure first, because the measurement decides whether any change is needed.
+The H-1 archive witness reconciles both legs of every fill of the chosen coin. Its reference form, [`Ibit_witness.run`](../../pods/ocaml/ibit_witness/ibit_witness.mli), holds every leg in memory. The bounded form, [`Ibit_witness_stream`](../../pods/ocaml/ibit_witness/ibit_witness_stream.mli), gives the same counts, refusals and verdict in memory set by a chosen spill size, and [`ibit_handoff`](ibit-handoff.md) uses it by default. No witness criterion, threshold or convention differs between them. All figures here come from synthetic legs on a four-core cloud machine; the real archive has **not** been run.
 
-## Where memory grows
+## What was measured before any change
 
-All of this happens in one process, after pass 1 of `Ibit_handoff.run` has read every hour file:
+The reference with the leg list the handoff kept, one process per size:
 
-1. **Leg list:** pass 1 appends every parsed leg of `--coin` to one list (`legs` in `ibit_handoff.ml`), and only then calls `Ibit_witness.run`.
-2. **Validated copies:** `run` builds a second list that wraps each leg with its event time, known time and day.
-3. **Trade-key groups:** a hash table from (coin, event time, tid) to every copy of that trade's legs. Its keys are then sorted by each group's earliest source.
-4. **Order pairs:** a list of reconciled trades and a hash table from (crossed oid, resting oid) to its trades, which drops repeats across blocks.
-5. **Tid reuse:** a hash table from (coin, tid) to every event time seen.
-6. **Report:** the full `matches` and `discrepancies` lists.
+| Legs | Peak resident memory |
+|---:|---:|
+| 100,000 | 94 MiB |
+| 200,000 | 183 MiB |
+| 400,000 | 373 MiB |
+| 800,000 | 744 MiB |
+| 1,600,000 | 1,561 MiB |
+| 3,200,000 | 3,138 MiB |
 
-A rough count from field sizes, not a measurement, puts one leg at about 0.6 KB as an OCaml value (15 fields, most of them short strings). With the second list, the tables and the garbage collector's headroom, plan on roughly 2 KB of resident memory per leg. Each trade has two legs.
+That is 0.98 KiB per leg and exactly linear. The archive has [78,036,923 BTC taker trades](../../audit/context/2026-12-15-hl-ibit-bip-feasibility.md), so about 156 million legs and, extrapolated, about 150 GiB. The earlier plan's limit for leaving the witness alone was 8 GiB.
 
-The handoff never uses the lists in full. `report.json` and `manifest.txt` take only counts from the witness: matches, buys, sells, dates, the two eras, explained retransmissions, other actions, tid reuse, order pairs across blocks, discrepancies by name, and the verdict. So a bounded witness has to reproduce those counts exactly, and nothing more.
+## How the bounded witness works
 
-## Measure first
+1. Each leg is checked alone first (dating and protected window, then shape and receipt), by the reference's own function. A refusal is for the leg the reference would name.
+2. Valid legs go to an [external sort](../../pods/ocaml/ibit_spill/ibit_spill.mli) ordered by coin, tid, event time, role and source. Every copy of a trade, on whatever dates it was filed, then arrives together, and so does every event time of a tid.
+3. Each reconciled trade goes to a second external sort ordered by coin, taker oid and maker oid. Every trade of an order pair arrives together, so repeats across blocks and dates are found over the whole archive, not per day.
+4. A group is reduced in constant memory. One trade with four million copies costs no more than one with two.
 
-Build a `--root` holding one complete week of hour files from before 2026-11-01, for example a directory of links to them, and the matching sessions file. Then run, from a clean checkout at the commit under review:
+Runs are zstd files in a private spool. At most `--fan-in` are open at once; more are merged in passes. A run file that is cut short or altered is refused, never read as a shorter run.
+
+The accepted matches are not kept. `source.json` carries a digest of the match set that does not depend on order, which the reference also gives, and at most five examples of each kind of discrepancy.
+
+## What the bounded witness costs
+
+| Legs | `--spill` | `--fan-in` | Peak resident memory |
+|---:|---:|---:|---:|
+| 1.6 million | 131,072 | 64 | 325 MiB |
+| 3.2 million | 131,072 | 64 | 298 MiB |
+| 6.4 million | 131,072 | 64 | 344 MiB |
+| 25.6 million | 131,072 | 64 | 371 MiB |
+| 6.4 million | 32,768 | 32 | 132 MiB |
+| 25.6 million | 32,768 | 64 | 174 MiB |
+| 8 million, all copies of one trade | 131,072 | 64 | 137 MiB |
+
+Disk was 125 bytes per leg at its peak, so expect about 20 GB of spool for the full archive. The 25.6 million legs took four minutes. What still grows is one counter per distinct `dir` text, and nothing else.
+
+## Evidence that the results are equal
+
+- Every `ibit_witness` fixture runs through both forms, with spill sizes 1 to 7 on the small ones.
+- Generated leg sets with copies, retransmissions, conflicts, missing legs, repeated order pairs and reused tids across runs: equal counts, digest and refusals for every spill size, fan-in and arrival order tried.
+- 3,000 hostile streams against the reference as it stood on `main` before this work: no difference, 262 refused by both. The red team repeated this with 3,000 worlds of its own and found none either.
+- `--witness memory` runs the reference inside the handoff. `report.json` and `manifest.txt` are the same bytes.
+
+To repeat the scaling runs from a clean checkout (the first number is trades, and each has two legs):
 
 ```bash
-nix build .#mmpods
-nix run .#heavy -- 8G /usr/bin/time -v ./result/bin/ibit_handoff \
-  --root "$WEEK_ROOT" --sessions "$WEEK_SESSIONS" --out "$OUT" \
-  --rev "$(git rev-parse HEAD)" --target .#mmpods --license "$TAG" \
-  2> "$OUT/time.txt"
-grep -E 'Maximum resident|Elapsed' "$OUT/time.txt"
-jq '.witness.legs' "$OUT/report.json"
+nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune build ./ibit_witness &&
+  ./_build/default/ibit_witness/ibit_witness_bench.exe memory 800000 &&
+  ./_build/default/ibit_witness/ibit_witness_bench.exe stream 12800000 131072 64 &&
+  ./_build/default/ibit_witness/ibit_witness_bench.exe skew 4000000 131072 64'
 ```
 
-Repeat with two weeks. The difference between the two peaks is the cost of one week. Multiply it by the archive's weeks (2026-04-03 to 2026-10-31 is 30 weeks) and add the one-week peak to estimate a full run.
+Memory outside the witness is in the [handoff's resources section](ibit-handoff.md#resources).
 
-- **Full-run estimate under 8 GiB:** no code change. Run the full archive under the same `nix run .#heavy -- 8G` cap, and record the measured peak in the handoff page.
-- **Over 8 GiB, or the one-week run is killed:** build the streaming witness below.
+## Open
 
-## Streaming witness
-
-The aim is memory set by a chosen spill size rather than by the archive, with the same counts.
-
-1. **Spill legs during pass 1.** Instead of appending to `legs`, validate each leg as `run` does now (dating and protected-window refusal first, then malformed and never-known), count the early discrepancies, and write valid legs to sorted runs of at most M legs in a private spool directory under `--out`. Sort each run by trade key, then source. Keep the refusal order: a protected leg still refuses the whole run.
-2. **Merge by trade key.** Merge the runs k ways, so that every copy of one trade arrives together. Apply the existing per-group logic (`reduce_role`, pairing, side checks and retransmission handling) to each group as it arrives. Write each reconciled trade to a second set of runs, sorted by (crossed oid, resting oid), then known time.
-3. **Merge by order pair.** Merge the second runs and apply the existing repeated-order-pair rule to each group. Count matches, signs, dates, eras and other actions from the trades that survive.
-4. **Tid reuse.** Write (coin, tid, event time) to a third set of runs and count the keys with more than one distinct time while merging. A hash table would be simpler, but it grows with distinct tids.
-5. **Clean up.** Delete the spool when the run ends, and also at start-up, as is already done for `report.json`.
-
-Expected cost: O(n log n) time over three spill passes, and memory O(M + k) for k runs. Split `Ibit_witness.run` into a per-group function and an accumulator, so the in-memory path and the streaming path share one implementation of the rules. Keep the in-memory `run` as the reference. The same pattern already worked for `mm2 finish`, which reached about 41 MiB of peak resident memory on 245 MiB state files ([confirmation wall](../research/confirmation-wall/index.md)).
-
-## Acceptance criteria
-
-- **Same counts on synthetic data:** on every existing `ibit_witness` and `ibit_handoff` fixture, and on generated leg sets with copies, retransmissions, conflicts, missing legs and repeated order pairs spread across different runs, the streaming counts equal the in-memory counts. Test each case with spill sizes from 1 to 7, so the merges are exercised.
-- **Byte-identical outputs:** the 14 rehearsal scenarios give byte-identical `report.json` and `manifest.txt` before and after the change.
-- **Same refusals:** a protected or out-of-archive leg refuses the run in both paths, with the same error.
-- **Desktop:** the one-week run gives byte-identical `report.json` and `manifest.txt` (compare `sha256sum`) under both paths. The streaming path's peak resident memory for two weeks is within 10% of its peak for one week.
-- **No change to H-1:** no witness criterion, threshold or convention changes. This is an engineering change only.
-
-## Out of scope
-
-- **Session and grid memory:** taker tapes and the B0/B1 grid points are separate costs (see [resources](ibit-handoff.md#resources-and-restart)). Measure them in the same run.
-- **All-coin witnessing:** whether H-1 should witness every coin is still open. Streaming would make it affordable, but it is a registration question.
+Whether H-1 should witness every coin is a registration question. It would mean about 507 million legs; the bounded form makes that a matter of disk and time.
