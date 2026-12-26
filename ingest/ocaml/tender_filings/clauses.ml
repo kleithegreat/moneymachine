@@ -11,6 +11,7 @@ type field =
   | Minimum
   | Conditions
   | Odd_lots
+  | Proration_rule
   | Adviser
   | Tendered
   | Accepted
@@ -34,6 +35,7 @@ let names =
   ; Minimum, "minimum"
   ; Conditions, "conditions"
   ; Odd_lots, "odd_lots"
+  ; Proration_rule, "proration_rule"
   ; Adviser, "adviser"
   ; Tendered, "tendered"
   ; Accepted, "accepted"
@@ -859,6 +861,54 @@ let odd_lots docs =
   | no -> settle no
 ;;
 
+let proration_re =
+  pattern
+    [ [ "pro rata"; "pro-rata"; "prorat"; "pro-rat"; "ratabl"; "in proportion" ] ]
+    "\\bpro[ -]?rata\\b|\\bpro-?rat(?:ed|ion)\\b|\\bratabl[ey]\\b|\\bin proportion to\\b"
+;;
+
+(* How shares are taken if too many are tendered. A rule looks ahead. What an earlier offer took is
+   not one, and neither is an exemption for small holders alone. *)
+let proration_rule docs =
+  let value h =
+    let near = before 30 h in
+    let s = before 400 h ^ matched h ^ past 400 h in
+    if any near [ "not subject to "; "not be subject to "; "no "; "without " ]
+    then
+      if any s [ "odd lot"; "fewer than 100"; "less than 100" ] then None else Some "none"
+    else if
+      any
+        s
+        [ "was oversubscribed"
+        ; "were purchased"
+        ; "were accepted"
+        ; "was accepted"
+        ; "fund purchased"
+        ; "fund accepted"
+        ; "trust purchased"
+        ; "trust accepted"
+        ]
+    then None
+    else if
+      String.ends_with ~suffix:"subject to " near
+      || (any
+            s
+            [ "if more"
+            ; "exceed"
+            ; "in excess of"
+            ; "oversubscribed"
+            ; "over-subscribed"
+            ; "greater than"
+            ; "greater number"
+            ; "more shares"
+            ]
+          && any s [ " will "; " shall "; " would " ])
+    then Some "pro_rata"
+    else None
+  in
+  settle (pick docs proration_re value)
+;;
+
 (* Capitalized words. A full stop ends the name unless it belongs to a company suffix. *)
 let adviser_re =
   let word =
@@ -1101,6 +1151,7 @@ let read mode docs =
     | Minimum -> minimum docs
     | Conditions -> settle (pick docs conditions_re (fun _ -> Some "yes"))
     | Odd_lots -> odd_lots docs
+    | Proration_rule -> if mode = Original then proration_rule docs else Absent
     | Adviser -> adviser docs
     | Tendered -> result (fun () -> settle (pick docs tendered_re shares_count))
     | Accepted -> result (fun () -> settle (pick docs accepted_re accepted_count))

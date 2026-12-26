@@ -45,5 +45,6 @@
   (:standard -open Tender_filings -open Tender_synthetic))
  (deps
   mmtender.exe
-  (glob_files missing_expiry/*.tsv))
- (libraries tender_filings tender_synthetic yojson))
+  (glob_files missing_expiry/*.tsv)
+  (glob_files protected_window/*.tsv))
+ (libraries tender_filings tender_synthetic str yojson))

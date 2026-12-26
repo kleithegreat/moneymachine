@@ -114,7 +114,8 @@ nix run .#heavy -- 4G ./result-ingest/bin/mmtender count --docs "$W/docs" --out 
 - **`plan` can end it early.** If `originals_by_possible_funds` is under 200 and there are no gaps, the hypothesis fails before a filing is read. Interval and unlisted funds are in that number, so expect it to be large.
 - **October 12 will be missing.** It is a federal holiday. One absent day is not a gap.
 - **`--out` must be new or empty.** The commands refuse anything else, and refuse any row or filing dated November 1, 2026 or later before reading its body.
-- **Read** `summary.md` first. Then fill the last three columns of `sample.tsv` by hand: it holds 50 offers in an order set by hashes. The memo's second test fails 24C if expiration, price and proration can't be read for 90% of them.
+- **Read** `summary.md` first. Then fill the last three columns of `sample.tsv` by hand: it holds 50 offers in an order set by hashes, with the expiration, price and proration rule that stood at entry and the place of each in its filing. A `?` means that the reader found none, so look in the filing. **Open `sample_later.tsv` only afterwards.** It holds the same offers' amendments, cancellations and final acceptance.
+- **The memo's second test** fails 24C if expiration, price and proration can't be read for 90% of the 50. Here proration means the *rule* in the offer, such as "pro rata if more shares are tendered". The final acceptance rate is a result, isn't known at entry and has a count of its own. The memo doesn't say which it meant. The 90% is unchanged and provisional.
 - **Send back** `summary.json`, `summary.md` and the last lines of `check.txt`. The tables hold short clauses from filings, so keep them out of Git.
 
 ## Assumptions to verify outside
@@ -170,7 +171,22 @@ Three mistakes of the same kind turned up:
 - "As of February 9, 2016, 1,200,000 shares had been tendered" was read as 2,016 shares.
 - `--cost` took infinite, hexadecimal and underscored numbers. It refuses them.
 
-**Open: offers launched in October 2026.** They are inside the count, but many end in November, inside the protected window, and 27H refuses a file with such a date. The count itself is unaffected. Kevin decides whether 27H should leave those offers out, with their number shown, or the export should stop earlier. The guard stays as it is until then.
+### The third review
+
+Kevin decided that October 2026 launches stay in the count and that anything touching the protected window stays out of 27H's file.
+
+| Finding | Now | Case |
+|---|---|---|
+| Only the dates in the columns were compared with the protected window. An offer that expires on October 29 is settled on November 5 | The whole modeled hold counts: entry, expiry and five weekdays of settlement, as known at entry. If a day of it is protected, the offer stays in every count and in `entry.tsv`, and leaves `events-27h.tsv` | `protected_window` |
+| `sample.tsv` showed 7 later expirations and 41 later acceptance rates among its 50 offers | It holds terms at entry only. What came later is in `sample_later.tsv`. The 50 ids and their order are the same | `readability` |
+| "Proration read" meant that a final acceptance rate was found | The rule and the rate are two fields with two counts | `readability`, `proration_rules` |
+
+**What is left out is counted by its first reason:** `entry_protected`, `expiry_protected` (also an expiration after the window, since the hold then runs through it) or `settlement_protected`. The last expiration that fits is October 23, 2026. The counts are in `summary.md` and in the file itself, as lines under the header such as `#excluded`, `24C`, `settlement_protected`, `2`, separated by tabs. [`protected_window/`](../../ingest/ocaml/tender_filings/protected_window/events-27h.tsv) holds an example.
+
+**Two kinds of offer stay in the file and are counted apart:**
+
+- Those with no known expiration. Nobody can say whether they cross. `summary.md` also gives how many were launched late enough to.
+- Those that a later extension carries into the window. At entry nobody knew.
 
 ## Rerun a case
 

@@ -449,6 +449,50 @@ let sizes () =
 ;;
 
 (* Whole paragraphs in the manner of several sponsors, written after the patterns. *)
+(* What an offer will do if too many shares are tendered, apart from what any offer did. *)
+let proration_rules () =
+  let rule mode text =
+    match
+      List.assoc C.Proration_rule (C.read mode [ "SC TO-I", Submission.plain_text text ])
+    with
+    | C.Found (v, _) -> v
+    | Absent -> "?"
+    | Conflict l -> "conflict " ^ String.concat " " l
+  in
+  List.iter
+    (fun (text, want) -> equal text want (rule C.Original text))
+    [ ( "If more than 5,000,000 Shares are duly tendered, the Fund will purchase Shares \
+         on a pro rata basis."
+      , "pro_rata" )
+    ; ( "In the event the Offer is oversubscribed, Shares will be accepted pro rata, \
+         disregarding fractions."
+      , "pro_rata" )
+    ; "The Fund will purchase up to 25% of its Shares, subject to proration.", "pro_rata"
+    ; ( "If the number of Shares tendered exceeds the number sought, the Fund will first \
+         buy odd lots, which are not subject to proration, and will then buy the rest \
+         pro rata."
+      , "pro_rata" )
+    ; "All Shares tendered will be bought. The Offer is not subject to proration.", "none"
+    ; ( "Holders of odd lots will not be subject to proration if more Shares are \
+         tendered than the Fund seeks."
+      , "?" )
+    ; ( "In its 2018 tender the Fund purchased 37.5% of the Shares tendered on a pro \
+         rata basis, because tenders exceeded the amount sought."
+      , "?" )
+    ; "The Fund will announce the proration factor after the Offer expires.", "?"
+    ; "Expenses are borne in proportion to net assets.", "?"
+    ; "The Offer will expire on June 3, 2019.", "?"
+    ];
+  (* A result states a share that was taken, never the rule. *)
+  equal
+    "a final amendment"
+    "?"
+    (rule
+       C.Amendment
+       "If more Shares are tendered, the Fund will purchase them on a pro rata basis. \
+        The proration factor is 40%.")
+;;
+
 let wording () =
   let read mode text =
     let r = C.read mode [ "SC TO-I", Submission.plain_text text ] in
@@ -1122,6 +1166,7 @@ let cases =
   ; "prices", prices
   ; "expiries", expiries
   ; "sizes", sizes
+  ; "proration_rules", proration_rules
   ; "wording", wording
   ; "extensions", extensions
   ; "results", results

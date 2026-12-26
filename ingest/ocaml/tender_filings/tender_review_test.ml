@@ -120,9 +120,17 @@ let summary out =
     (to_string (member "verdict" j))
 ;;
 
-(* A table as its rows of named cells. *)
+let notes path =
+  String.split_on_char '\n' (read_file path)
+  |> List.filter (String.starts_with ~prefix:"#")
+;;
+
+(* A table as its rows of named cells, without its notes. *)
 let table path =
-  match String.split_on_char '\n' (read_file path) |> List.filter (( <> ) "") with
+  match
+    String.split_on_char '\n' (read_file path)
+    |> List.filter (fun l -> l <> "" && l.[0] <> '#')
+  with
   | [] -> []
   | header :: rows ->
     let names = String.split_on_char '\t' header in
@@ -486,6 +494,196 @@ let plain_numbers () =
     [ "0,inf"; "0x10,0x20"; "nan,nan"; "1_0,2_0"; "2,1" ]
 ;;
 
+(* {2 The whole modeled hold and the protected window} *)
+
+let counts out key =
+  let open Yojson.Safe.Util in
+  Yojson.Safe.from_file (out / "summary.json")
+  |> member key
+  |> to_assoc
+  |> List.map (fun (k, v) -> k ^ "=" ^ string_of_int (to_int v))
+  |> String.concat ", "
+;;
+
+(* Ten counted offers around November 1, 2026. The files in protected_window/ are this command's own
+   output. *)
+let protected_window () =
+  let number = ref 910000 in
+  let numbered (f : W.filing) =
+    incr number;
+    { f with
+      accession = Printf.sprintf "0000770000-%s-%06d" (String.sub f.filed 2 2) !number
+    }
+  in
+  let extend ?time f filed first until =
+    amendment
+      ?time
+      f
+      filed
+      (Printf.sprintf
+         "This amends the Schedule TO originally filed on %s. The Fund has extended the \
+          offer until 5:00 p.m., New York City time, on %s."
+         (W.long first)
+         (W.long until))
+  in
+  let cases =
+    [ (* Friday, October 23: the fifth weekday after it is Friday, October 30. *)
+      "the last that fits", [ offer (fund 1) "2026-09-21" "2026-10-23" ], "yes"
+    ; ( "settles on November 2"
+      , [ offer (fund 2) "2026-09-21" "2026-10-26" ]
+      , "settlement_protected" )
+    ; ( "ends on October 29"
+      , [ offer (fund 3) "2026-09-28" "2026-10-29" ]
+      , "settlement_protected" )
+    ; "ends in November", [ offer (fund 4) "2026-10-12" "2026-11-12" ], "expiry_protected"
+    ; ( "ends after the window"
+      , [ offer (fund 5) "2026-10-12" "2027-02-16" ]
+      , "expiry_protected" )
+    ; ( "bought on November 2"
+      , [ offer (fund 6) "2026-10-30" "2026-12-01" ]
+      , "entry_protected" )
+    ; ( "extended into November before the entry"
+      , [ offer (fund 7) "2026-09-18" "2026-10-19"
+        ; extend ~time:"170000" (fund 7) "2026-09-18" "2026-09-18" "2026-11-04"
+        ]
+      , "expiry_protected" )
+    ; ( "extended into November after the entry"
+      , [ offer (fund 8) "2026-09-14" "2026-10-15"
+        ; extend (fund 8) "2026-10-14" "2026-09-14" "2026-11-04"
+        ]
+      , "yes" )
+    ; "silent on its end, in October", [ silent (fund 9) "2026-10-05" ], "yes"
+    ; "silent on its end, in 2016", [ silent (fund 10) "2016-01-15" ], "yes"
+    ]
+  in
+  let worlds which =
+    let filings = List.concat_map (fun (_, l, _) -> List.map numbered l) which in
+    let listed =
+      List.concat_map
+        (fun (f : W.filing) ->
+           let y = int_of_string (String.sub f.filed 0 4) in
+           [ row (List.hd f.subjects) "N-CSR" (Printf.sprintf "%d-12-01" (y - 1)) ])
+        filings
+    in
+    count ~cost:"96,136" (world listed filings)
+  in
+  let out = worlds cases in
+  List.iter
+    (fun f -> equal f (read_file ("protected_window" / f)) (read_file (out / f)))
+    [ "entry.tsv"; "events-27h.tsv"; "sample.tsv"; "sample_later.tsv" ];
+  equal "every offer is counted" "10 10 Undecided" (summary out);
+  let entries = table (out / "entry.tsv")
+  and exported = table (out / "events-27h.tsv") in
+  let cik r = snd (List.hd r) |> String.split_on_char ':' |> List.rev |> List.hd in
+  List.iteri
+    (fun i (name, _, want) ->
+       let id = Printf.sprintf "%010d" (7000001 + i) in
+       let mine = List.filter (fun r -> cik r = id) in
+       equal name want (List.assoc "in_events_27h" (List.hd (mine entries)));
+       equal
+         (name ^ ", rows")
+         (if want = "yes" then "1" else "0")
+         (string_of_int (List.length (mine exported))))
+    cases;
+  equal
+    "the file says what is missing"
+    "#excluded\t24C\tentry_protected\t1\n\
+     #excluded\t24C\texpiry_protected\t3\n\
+     #excluded\t24C\tsettlement_protected\t2"
+    (String.concat "\n" (notes (out / "events-27h.tsv")));
+  equal
+    "and so does the summary"
+    "rows=4, left out: entry_protected=1, left out: expiry_protected=3, left out: \
+     settlement_protected=2, kept with no known expiry=2, of these, launched late enough \
+     to reach the window=1, kept, though a later extension reaches the window=1"
+    (counts out "events_27h");
+  let only = worlds [ List.nth cases 2 ] in
+  equal
+    "a file with nothing but the exclusion"
+    "2 0"
+    (Printf.sprintf
+       "%d %d"
+       (List.length
+          (List.filter
+             (( <> ) "")
+             (String.split_on_char '\n' (read_file (only / "events-27h.tsv")))))
+       (List.length (table (only / "events-27h.tsv"))));
+  equal
+    "no note without an exclusion"
+    "0"
+    (string_of_int (List.length (notes (worlds [ List.hd cases ] / "events-27h.tsv"))))
+;;
+
+(* {2 The readability review} *)
+
+let readability () =
+  let w, _ = W.population ~seed:1035 ~issuers:230 in
+  let run (w : W.world) =
+    let dir = fresh () in
+    W.write ~dir w;
+    count dir
+  in
+  let out = run w in
+  let ids file =
+    List.fold_left
+      (fun acc r ->
+         match acc with
+         | id :: _ when id = snd (List.hd r) -> acc
+         | _ -> snd (List.hd r) :: acc)
+      []
+      (table (out / file))
+    |> List.rev
+  in
+  equal
+    "the ids and their order are the first draft's"
+    "f646b3005a784c5f580e9df01424f0e2"
+    (String.concat "\n" (ids "sample.tsv") |> Digest.string |> Digest.to_hex);
+  equal
+    "both files list the same offers"
+    (String.concat " " (ids "sample.tsv"))
+    (String.concat " " (ids "sample_later.tsv"));
+  (* A reviewer can learn nothing of the amendments: without them the file is the same. *)
+  let amended (f : W.filing) = f.form = "SC TO-I/A" in
+  let without =
+    run
+      { filings = List.filter (fun f -> not (amended f)) w.filings
+      ; rows = List.filter (fun (_, _, form, _, _) -> form <> "SC TO-I/A") w.rows
+      }
+  in
+  equal
+    "nothing of a later amendment"
+    (read_file (without / "sample.tsv"))
+    (read_file (out / "sample.tsv"));
+  equal
+    "at entry"
+    "offers=50, expiry read=50, price read=50, proration rule read=34, all three read=34"
+    (counts out "sample");
+  equal
+    "later"
+    "expiry changed=7, cancelled=9, final acceptance found=41"
+    (counts out "sample_later");
+  (* The rule is read exactly where the filing states one. *)
+  List.iter
+    (fun r ->
+       let id = List.assoc "event_id" r in
+       let accession = List.hd (String.split_on_char ':' id) in
+       let f = List.find (fun (f : W.filing) -> f.accession = accession) w.filings in
+       let text = String.concat " " (List.map snd f.documents) in
+       let stated =
+         let says s =
+           match Str.search_forward (Str.regexp_string s) text 0 with
+           | _ -> true
+           | exception Not_found -> false
+         in
+         says "pro rata basis" || says "in proportion to"
+       in
+       equal
+         ("rule of " ^ id)
+         (if stated then "pro_rata" else "?")
+         (List.assoc "proration_rule" r))
+    (table (out / "sample.tsv"))
+;;
+
 let cases =
   [ "lookahead", lookahead
   ; "counting", counting
@@ -493,6 +691,8 @@ let cases =
   ; "entry_population", entry_population
   ; "missing_expiry", missing_expiry
   ; "plain_numbers", plain_numbers
+  ; "protected_window", protected_window
+  ; "readability", readability
   ]
 ;;
 

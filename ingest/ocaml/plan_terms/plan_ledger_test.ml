@@ -670,29 +670,33 @@ let () =
   expect "from 1e-30 to 1e10: no exponent, never 0, six digits kept" !ok;
   raises "no infinite size" (fun () -> d Float.infinity);
   let export ?(payment = "2025-07-14") economics =
-    (Plan_events.events
-       ~docs:
-         [ doc
-             "w"
-             "2025-01-10"
-             ~eff:"2025-01-02"
-             "market"
-             ~fields:[ "window_days", "0..27" ]
-         ]
-       ~economics:
-         (String.concat "\t" Plan_events.economics_header
-          ^ "\ne\ts\tmuni\t"
-          ^ economics
-          ^ "\n")
-       ~participation:{ low = 0.03; high = 0.12 }
-       ~turnover:{ low = 0.003; high = 0.01 }
-       ~synthetic:true
-       [ dividend payment payment ])
-      .rows
-    |> String.split_on_char '\n'
-    |> fun l -> List.nth (String.split_on_char '\t' (List.nth l 1)) 10
+    Plan_events.events
+      ~docs:
+        [ doc
+            "w"
+            "2025-01-10"
+            ~eff:"2025-01-02"
+            "market"
+            ~fields:[ "window_days", "0..27" ]
+        ]
+      ~economics:
+        (String.concat "\t" Plan_events.economics_header
+         ^ "\ne\ts\tmuni\t"
+         ^ economics
+         ^ "\n")
+      ~participation:{ low = 0.03; high = 0.12 }
+      ~turnover:{ low = 0.003; high = 0.01 }
+      ~synthetic:true
+      [ dividend payment payment ]
   in
-  let low = export "0.0001\t0.0001\t36\t76\tyes" in
+  let lines (w : Plan_events.written) = String.split_on_char '\n' w.rows in
+  let low =
+    List.nth
+      (String.split_on_char
+         '\t'
+         (List.nth (lines (export "0.0001\t0.0001\t36\t76\tyes")) 1))
+      10
+  in
   expect ("the desktop's yield of 0.0001 (got " ^ low ^ ")") (low = "0.00000307692");
   List.iter
     (fun (name, cells) -> raises name (fun () -> export cells))
@@ -702,7 +706,19 @@ let () =
     ; "a yield with an exponent", "1e-4\t0.02\t36\t76\tyes"
     ; "a hexadecimal cost", "0.01\t0.02\t0x24\t76\tyes"
     ];
-  raises "paid on Saturday, October 31, so entered in the protected window" (fun () ->
-    export ~payment:"2026-10-31" "0.01\t0.02\t36\t76\tyes");
+  (* The whole hold must end before the protected window: in on the payment date, out the next
+     session. *)
+  let second payment =
+    match lines (export ~payment "0.01\t0.02\t36\t76\tyes") with
+    | _ :: line :: _ -> List.hd (String.split_on_char '\t' line), line
+    | _ -> "", ""
+  in
+  expect "paid on Thursday, October 29, sold on Friday" (fst (second "2026-10-29") = "e");
+  expect
+    "paid on Friday, October 30, sold on November 2"
+    (snd (second "2026-10-30") = "#excluded\t24D\texit_protected\t1");
+  expect
+    "paid on Saturday, October 31, so entered on November 2"
+    (snd (second "2026-10-31") = "#excluded\t24D\tentry_protected\t1");
   finish ()
 ;;

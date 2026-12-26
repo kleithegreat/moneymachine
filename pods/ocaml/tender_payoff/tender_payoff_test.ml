@@ -315,6 +315,16 @@ let missing_expiry () =
   | _ -> check "every offer has a limit" false
 ;;
 
+(* mmtender's own output for ten offers around the protected window. Six are left out of its power file,
+   and none of them here. *)
+let protected_window () =
+  let entries = Tender_audit.read_entries "protected_window/entry.tsv" in
+  check "no offer is dropped" (List.length entries = 10);
+  check
+    "every offer has a limit"
+    (List.for_all (fun e -> Tender_audit.floor_limit e <> None) entries)
+;;
+
 let decimals () =
   List.iter
     (fun (f, s) ->
@@ -343,6 +353,7 @@ let cases =
   ; "priority", priority
   ; "interface", interface
   ; "missing_expiry", missing_expiry
+  ; "protected_window", protected_window
   ; "decimals", decimals
   ]
 ;;

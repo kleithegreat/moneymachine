@@ -40,6 +40,7 @@ type options =
     (** assumed round-trip cost, copied into the 27H table *)
   }
 
-(** Writes the event, history, abstention and source tables, [sample.tsv] for a human check,
-    [events-27h.tsv], [summary.json] and [summary.md]. *)
+(** Writes the event, history, abstention and source tables, [events-27h.tsv], [summary.json] and
+    [summary.md]. [sample.tsv] is for a human check and holds only terms that stood at entry. What
+    became known later about the same offers is in [sample_later.tsv]. *)
 val count : interval -> options -> loaded -> docs:string -> out:string -> Yojson.Safe.t

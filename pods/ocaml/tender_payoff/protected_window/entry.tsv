@@ -1,0 +1,11 @@
+event_id	group	counted	launched	entry_date	decided_et	terms_known_et	expiry	price	nav_reference	size_percent	size_shares	size_usd	minimum	adviser	cancelled	priority	floor_if_completed_and_equal_priority	proration_rule	in_events_27h
+0000770000-16-910012:0007000010	listed_closed_end_fund	certain	2016-01-15	2016-01-18	2016-01-18T09:29:59	2016-01-15T10:15:00	?	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes
+0000770000-26-910009:0007000008	listed_closed_end_fund	certain	2026-09-14	2026-09-15	2026-09-15T09:29:59	2026-09-14T10:15:00	2026-10-15T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes
+0000770000-26-910007:0007000007	listed_closed_end_fund	certain	2026-09-18	2026-09-21	2026-09-21T09:29:59	2026-09-18T17:00:00	2026-11-04T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	expiry_protected
+0000770000-26-910001:0007000001	listed_closed_end_fund	certain	2026-09-21	2026-09-22	2026-09-22T09:29:59	2026-09-21T10:15:00	2026-10-23T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes
+0000770000-26-910002:0007000002	listed_closed_end_fund	certain	2026-09-21	2026-09-22	2026-09-22T09:29:59	2026-09-21T10:15:00	2026-10-26T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	settlement_protected
+0000770000-26-910003:0007000003	listed_closed_end_fund	certain	2026-09-28	2026-09-29	2026-09-29T09:29:59	2026-09-28T10:15:00	2026-10-29T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	settlement_protected
+0000770000-26-910011:0007000009	listed_closed_end_fund	certain	2026-10-05	2026-10-06	2026-10-06T09:29:59	2026-10-05T10:15:00	?	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	yes
+0000770000-26-910004:0007000004	listed_closed_end_fund	certain	2026-10-12	2026-10-13	2026-10-13T09:29:59	2026-10-12T10:15:00	2026-11-12T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	expiry_protected
+0000770000-26-910005:0007000005	listed_closed_end_fund	certain	2026-10-12	2026-10-13	2026-10-13T09:29:59	2026-10-12T10:15:00	2027-02-16T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	expiry_protected
+0000770000-26-910006:0007000006	listed_closed_end_fund	certain	2026-10-30	2026-11-02	2026-11-02T09:29:59	2026-10-30T10:15:00	2026-12-01T17:00	nav:0.98	?	25	?	?	?	?	?	not_stated	0.25	?	entry_protected

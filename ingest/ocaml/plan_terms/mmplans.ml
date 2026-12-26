@@ -547,10 +547,12 @@ let () =
       Printf.printf
         "%d events\n\
          left out: %d where buying can't start until after the exit, %d where it is over \
-         before the entry\n"
+         before the entry, %d entered in the protected window, %d sold in it\n"
         s.written
         s.after_exit
         s.before_entry
+        s.entry_protected
+        s.exit_protected
     | "score" -> score ()
     | "grade" -> grade ()
     | "sample" -> sample ()

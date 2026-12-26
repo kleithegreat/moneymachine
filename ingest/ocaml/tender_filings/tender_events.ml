@@ -256,15 +256,17 @@ let abstain (e : event) what why (x : facts) =
   { e with abstentions = e.abstentions @ [ { what; why; source = x.header.accession } ] }
 ;;
 
+let longest_days = 400
+
 let plausible_expiry launched v =
   let d = String.sub v 0 10 in
   let n = Clock.days_between launched d in
-  n >= 0 && n <= 400
+  n >= 0 && n <= longest_days
 ;;
 
 (* Terms an original should state. Their absence is an abstention, not a "no". *)
 let expected : C.field list =
-  [ Expiry; Price; Nav_reference; Minimum; Conditions; Adviser ]
+  [ Expiry; Price; Nav_reference; Minimum; Conditions; Proration_rule; Adviser ]
 ;;
 
 let take_original (e : event) x =
@@ -304,8 +306,15 @@ let take_amendment (e : event) x =
     (fun e (f, r) ->
        match (f : C.field), (r : C.reading) with
        (* What the issuer is, and which security it wants, is settled at the launch. *)
-       | (Security | Listing | Fund | Adviser | Original_filed | Conditions | Odd_lots), _
-         -> e
+       | ( ( Security
+           | Listing
+           | Fund
+           | Adviser
+           | Original_filed
+           | Conditions
+           | Odd_lots
+           | Proration_rule )
+         , _ ) -> e
        | _, Absent -> e
        | Restated_expiry, Found (v, _) ->
          (match expiry_date e with
