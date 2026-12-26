@@ -84,17 +84,18 @@ module Convert : sig
   (** A stated rule for when an accepted filing became public. Never inferred, never defaulted. *)
   type policy =
     { name : string
-    ; cutoff : int (** seconds after Eastern midnight: accepted later is released later *)
-    ; release : int (** seconds after Eastern midnight on the filing date, for those *)
+    ; cutoff : int (** seconds after Eastern midnight: accepted later is dated later *)
+    ; release : int
+      (** seconds after Eastern midnight on a filing date later than acceptance *)
     ; delay : int (** seconds allowed after acceptance or release *)
     }
 
   (** Error for an empty name, a time outside the day or a negative delay. *)
   val check_policy : policy -> (policy, string) result
 
-  (** Public between acceptance and acceptance plus [delay]. A filing accepted after [cutoff], or dated later than
-      its acceptance, is public between [release] on its filing date and that plus [delay]. The bounds are marked
-      {!Dissemination.Assumed}. *)
+  (** A filing dated the day it was accepted is public between acceptance and that plus [delay]. One dated later is
+      public between [release] on its filing date and that plus [delay]. One accepted after [cutoff] and not dated
+      later breaks the rule: Error. The bounds are marked {!Dissemination.Assumed}. *)
   val assume_dissemination
     :  policy
     -> filing_date:string
@@ -174,7 +175,8 @@ type problem =
   | Listing_behind_receipt
   (** information: we had the bytes while the listing still lacked them, so that absence bounds nothing *)
   | Bytes_differ (** two receipts of one accession hold different bytes *)
-  | Assumption_contradicted (** the policy's bounds miss the observed ones *)
+  | Assumption_contradicted
+  (** the filing breaks the policy, or the policy's bounds miss the observed ones *)
 
 val problem_code : problem -> string
 

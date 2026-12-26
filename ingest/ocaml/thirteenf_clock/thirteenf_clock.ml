@@ -207,9 +207,8 @@ module Convert = struct
     | Ok p ->
       let day, second = Acceptance.eastern a in
       let from =
-        if second <= p.cutoff && filing_date <= day
-        then Ok a
-        else
+        if filing_date > day
+        then
           Result.map
             (Int.max a)
             (T.utc_of_eastern
@@ -217,6 +216,9 @@ module Convert = struct
                (p.release / 3600)
                (p.release / 60 mod 60)
                (p.release mod 60))
+        else if second <= p.cutoff
+        then Ok a
+        else Error "accepted after the cutoff and not dated later"
       in
       Result.map
         (fun lo ->

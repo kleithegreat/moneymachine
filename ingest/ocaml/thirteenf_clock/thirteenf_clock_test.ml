@@ -198,8 +198,11 @@ let policies () =
     "the cutoff second itself is in time"
     (on "2025-08-14 17:30:00" = is "2025-08-14T21:30:00Z" "2025-08-14T21:40:00Z");
   expect
-    "an evening filing with that day's date is never public before its acceptance"
-    (on "2025-08-14 18:00:00" = is "2025-08-14T22:00:00Z" "2025-08-14T22:10:00Z");
+    "an evening filing with that day's date breaks the rule, so nothing is assumed"
+    (on "2025-08-14 17:30:01" = None
+     && has
+          C.Assumption_contradicted
+          (one ~policy:evening (filing 1) [ accepted 1 "2025-08-14 17:30:01" ]));
   let c =
     one
       ~policy:evening
@@ -317,6 +320,16 @@ let histories () =
      && C.first_original accept (h filings [ a1 ])
         = C.Unordered_originals [ acc 1; acc 2 ]);
   (* Accepted ten minutes apart on a Friday evening, both released on Monday: order is lost on release. *)
+  let w = h filings [ a2; received ~kind:C.Receipt.Backfill 1 "2025-10-01T00:00:00Z" ] in
+  let released = received ~kind:C.Receipt.Backfill 2 "2025-09-01T00:00:00Z" in
+  let w' = h filings [ a2; a1; released ] in
+  let at = utc "2025-09-02T00:00:00Z" in
+  expect
+    "an original that may have come first keeps the known one from being called first"
+    ((C.as_of accept at w).original = C.Unordered_originals [ acc 2; acc 1 ]
+     && (C.as_of C.On_observed_dissemination at w').original
+        = C.Unordered_originals [ acc 2; acc 1 ]
+     && (C.as_of C.On_observed_dissemination at w').maybe = [ acc 1 ]);
   let friday n s = filing ~filed:"2025-08-18" n, accepted n s in
   let f1, e1 = friday 1 "2025-08-15 18:00:00"
   and f2, e2 = friday 2 "2025-08-15 18:10:00" in
@@ -508,7 +521,7 @@ let sources () =
           ACCESSION NUMBER: 0009999999-25-000002\n\
           </SEC-HEADER>"
        ; sgml ~at:"20250309023000" 1
-       ; sgml ~filed:"20261102" 1
+       ; sgml ~filed:"20261101" 1
        ; sgml ~at:"20261101000000" 1
        ]);
   let rows =
