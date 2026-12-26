@@ -56,14 +56,16 @@ Each worker planted its own numbers, so these rows check the machinery and show 
 | 24B ex-dates, permanent gaps, small gaps, illiquid | 120–348 each | **Impossible** four times | – | – | – | – |
 | 24C payoff model | 240 | Insufficient evidence | 77 of 91 used | 100% | 100% | 0% |
 | 24C filing counter | 408 | Insufficient evidence: no payoff known | – | – | – | – |
+| 24D plan set | 785 | Insufficient evidence | 253 of 785 used | 100% | 98% | 0% |
 | 24F on 24H's market | 8,918 | Insufficient evidence | 303 of 2,153 used | 100% | **47%** | 0% |
 | 24H advance estimates | 13,479 | Insufficient evidence | 660 of 4,436 used | 100% | 100% | 0% |
 | 24H measured holdings | 8,898 | Insufficient evidence: **none public before the trade** | – | – | – | – |
 
-A high power here only means that the planted payoffs are large. Every family with a priced event runs from 100% to 0% between favourable and adverse assumptions, so **no family's feasibility is settled by its event count.**
+A high power here only means that the planted payoffs are large. Every family with a priced event runs from 100% to 0% between favourable and adverse assumptions, so **no family's feasibility is settled by its event count.** In 24D, 24F and 24H the size of the trade decides. In 24C it is the accepted share.
 
 
 - **24H.** Measured holdings were all published after the trade, so none of the 8,898 rows may be traded, and the tool leaves them all out. In the advance estimates the low end of every trade size is zero, because the direction is not known, and that alone takes power from 100% to 0%. Three quarters of those rows could exceed a full day's volume, where the square-root form is a guess.
+- **24D.** Trade sizes run from 0.2% to 75% of a day's volume for one and the same fund. That range alone takes power from 100% to 0%, so participation and turnover are what to measure, not more plans.
 - **24F.** The rows assume 13 weekly flow days. With one shared shock a day, thirteen days give 47% power even with everything else favourable.
 - **24C.** The filing counter finds events but no payoff, so it cannot say more than how many there are. In the payoff model, the whole adverse case fails while each assumption alone leaves at least 90%. It takes several bad assumptions together, with the accepted share the worst of them.
 - **24B.** Six universes of 120 issuers all pass the 105 screen. Four cannot pay their cost and one has no pair at all.
