@@ -1,0 +1,32 @@
+48 documents
+
+field               right  wrong  invented  missed  quiet
+doc_class              46      2         0       0      0
+source                 33      0         0       0     15
+below_nav              12      0         0       0     36
+at_nav                  9      0         0       0     39
+above_nav              10      0         0       0     38
+switch_line_pct         3      0         0       0     45
+remainder              12      0         0       0     36
+effective_date         26      0         0       0     22
+applies_to              9      0         0       0     39
+discount_pct           17      0         1       1     29
+window_days            15      0         0       0     33
+agent_discretion       11      0         0       1     36
+enrollment             33      0         0       0     15
+participation_pct       1      0         0       2     45
+notice_days            12      0         0       1     35
+other_terms             7      0         0       0     41
+
+Differences (a quiet one is two kinds of abstention)
+wrong    d019       doc_class          label plan             got amendment
+wrong    d036       doc_class          label amendment        got plan
+quiet    d016       source             label abstain_silent   got abstain_unclear
+quiet    d018       source             label abstain_unclear  got abstain_conflict
+quiet    d019       source             label abstain_unclear  got abstain_choice
+missed   d003       discount_pct       label 0-5              got not_stated
+invented d021       discount_pct       label unclear          got 2
+missed   d022       agent_discretion   label yes              got not_stated
+missed   d017       participation_pct  label 41 holders       got not_stated
+missed   d044       participation_pct  label 6.2 shares       got not_stated
+missed   d027       notice_days        label 30               got not_stated

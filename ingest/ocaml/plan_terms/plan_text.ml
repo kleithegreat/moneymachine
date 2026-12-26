@@ -445,6 +445,21 @@ let join_pages text =
     | Some e -> e
     | None -> n
   in
+  (* A short line without a full stop that comes back is a running head. *)
+  let seen = Hashtbl.create 64 in
+  let head s = String.length s <= 80 && not (String.contains s '.') in
+  List.iter
+    (fun l ->
+       let l = lower (String.trim l) in
+       if head l
+       then Hashtbl.replace seen l (1 + Option.value (Hashtbl.find_opt seen l) ~default:0))
+    (String.split_on_char '\n' text);
+  let furniture s =
+    furniture s
+    ||
+    let l = lower (String.trim s) in
+    head l && Option.value (Hashtbl.find_opt seen l) ~default:0 >= 2
+  in
   let rec go a =
     if a < n
     then (
@@ -473,12 +488,25 @@ let join_pages text =
   Bytes.to_string b
 ;;
 
+(* Keeps one blank of each run, so a phrase reads the same across a page break. *)
+let without_runs text from_ upto =
+  let keep =
+    List.filter
+      (fun i -> not (text.[i] = ' ' && i > 0 && text.[i - 1] = ' '))
+      (List.init (String.length text) Fun.id)
+    |> Array.of_list
+  in
+  ( String.init (Array.length keep) (fun i -> text.[keep.(i)])
+  , Array.map (fun i -> from_.(i)) keep
+  , Array.map (fun i -> upto.(i)) keep )
+;;
+
 let of_string raw =
   if String.length raw > max_bytes
   then raise (Refused (Printf.sprintf "document over %d bytes" max_bytes));
   let html = is_html raw in
   let text, from_, upto = paragraphs ~html raw in
-  let text = join_pages text in
+  let text, from_, upto = without_runs (join_pages text) from_ upto in
   { raw; html; text; low = lower text; from_; upto; sentences = split_sentences text }
 ;;
 
@@ -498,7 +526,20 @@ let squeeze s =
        (String.split_on_char ' ' (String.map (fun c -> if c = '\n' then ' ' else c) s)))
 ;;
 
-let fold ~html raw =
-  let text, _, _ = paragraphs ~html raw in
-  squeeze (join_pages text)
+let text_at t { start; stop } =
+  let b = Buffer.create (stop - start) in
+  (* Raw offsets never decrease along the text, so the first match can be found by halving. *)
+  let rec first lo hi =
+    if lo >= hi
+    then lo
+    else (
+      let m = (lo + hi) / 2 in
+      if t.from_.(m) < start then first (m + 1) hi else first lo m)
+  in
+  let i = ref (first 0 (String.length t.text)) in
+  while !i < String.length t.text && t.upto.(!i) <= stop do
+    Buffer.add_char b t.text.[!i];
+    incr i
+  done;
+  squeeze (Buffer.contents b)
 ;;

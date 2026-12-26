@@ -30,10 +30,9 @@ let case name text expected =
        List.iter
          (fun e ->
             let r = T.raw_span t e in
-            let slice = String.sub t.raw r.start (r.stop - r.start) in
             expect
               (Printf.sprintf "%s: %s folds back" name f.name)
-              (T.squeeze (T.sub t e) = T.fold ~html:t.html slice))
+              (T.squeeze (T.sub t e) = T.text_at t r))
          f.evidence)
     fields
 ;;
@@ -261,6 +260,135 @@ let () =
      market beginning not more than five business days before the dividend payment date \
      and ending no later than 30 days after the payment date."
     [ "source", "market"; "window_days", "-5b..30" ];
+  (* Written after the first scored run, for the kinds of wording it missed. *)
+  case
+    "distance from NAV"
+    "Dividend Reinvestment Plan. If the shares trade at a discount of at least 3% to net \
+     asset value on the payment date, the Agent buys them on the exchange. Otherwise the \
+     Fund issues new shares."
+    [ "source", "switch"
+    ; "switch_line_pct", "97"
+    ; "below_nav", "market"
+    ; "at_nav", "market"
+    ; "above_nav", "issue"
+    ];
+  case
+    "one-sided premium"
+    "Dividend Reinvestment Plan. When the stock is quoted at more than a 4% premium to \
+     its net asset value, holders receive newly issued stock from the Corporation. In \
+     all other cases the bank purchases stock in the open market."
+    [ "source", "switch"
+    ; "switch_line_pct", "104"
+    ; "above_nav", "issue"
+    ; "at_nav", "market"
+    ; "below_nav", "market"
+    ];
+  case
+    "a captioned rule"
+    "Dividend Reinvestment Plan. How dividends are invested. (a) Net asset value above \
+     the market price. The Agent buys shares on the open market. (b) Net asset value \
+     equal to or below the market price. The Trust issues new shares."
+    [ "source", "switch"; "below_nav", "market"; "at_nav", "issue"; "above_nav", "issue" ];
+  case
+    "table cells"
+    "<html><p>Dividend Reinvestment Plan</p><p>The closing price decides the source of \
+     shares.</p><table><tr><td>Above net asset value</td><td>New shares from the \
+     Fund</td></tr><tr><td>Net asset value or lower</td><td>Shares bought in the open \
+     market</td></tr></table></html>"
+    [ "source", "switch"
+    ; "above_nav", "issue"
+    ; "at_nav", "market"
+    ; "below_nav", "market"
+    ];
+  case
+    "unless"
+    "Dividend Reinvestment Plan. No new shares will be issued to participants unless the \
+     market price is at or above net asset value. In any other case the Agent buys in \
+     the open market."
+    [ "source", "switch"; "above_nav", "issue"; "at_nav", "issue"; "below_nav", "market" ];
+  case
+    "allowed, not required"
+    "Dividend Reinvestment Plan. If the market price is above net asset value, the Fund \
+     may issue new shares to participants. If the market price is below net asset value, \
+     the Agent will buy shares in the open market."
+    [ "source", "switch"; "above_nav", "open"; "below_nav", "market" ];
+  case
+    "free either way"
+    "Dividend Reinvestment Plan. The Company may use new shares or have the agent buy in \
+     the open market. It is free to issue new shares when the price is under net asset \
+     value and free to buy in the market when the price is above net asset value."
+    [ "source", "abstain_choice" ];
+  case
+    "denied twice"
+    "Dividend Reinvestment Plan. In no event will the Agent buy shares on any exchange \
+     for participants. The Company supplies them from its treasury."
+    [ "source", "issue" ];
+  case
+    "delivers none"
+    "Dividend Reinvestment Plan. The Company provides no shares for the Plan. The Agent \
+     goes into the market on each payment date and buys what participants need."
+    [ "source", "market" ];
+  case
+    "past years"
+    "Dividend Reinvestment Plan. In 2018 and 2019 we issued 20,000 and 31,000 shares \
+     under the plan. Dividends are reinvested in shares that the administrator buys on \
+     the New York Stock Exchange."
+    [ "source", "market" ];
+  case
+    "extra money"
+    "Dividend Reinvestment Plan. The Fund issues new shares for all reinvested \
+     dividends. You may also send in $50 to $2,000 each month. Those contributions are \
+     always used to buy shares on the exchange."
+    [ "source", "issue" ];
+  case
+    "switched back"
+    "Dividend Reinvestment Plan. The Company has elected to use treasury shares for \
+     reinvested dividends. The Company retains the right to elect open market purchases \
+     again."
+    [ "source", "issue_for_now" ];
+  case
+    "windows"
+    "Dividend Reinvestment Plan. The Agent buys shares on the open market. Buying starts \
+     on the second business day after the payment date and must end by the 25th day \
+     after it. The Agent has no authority to vary the timing of its orders."
+    [ "window_days", "2b..25"; "agent_discretion", "no" ];
+  case
+    "window within"
+    "Dividend Reinvestment Plan. The broker buys the shares on the exchange within eight \
+     trading days after the payment date and picks the times at which it buys."
+    [ "window_days", "0..8b"; "agent_discretion", "yes" ];
+  case
+    "restated with an older date"
+    "Amended and Restated Dividend Reinvestment Plan. The plan first took effect on May \
+     1, 2012. This restatement takes effect on the first day of June 2020. Dividends are \
+     reinvested in newly issued shares."
+    [ "doc_class", "plan"; "effective_date", "2020-06-01" ];
+  case
+    "suspension"
+    "The Directors voted to suspend the Company's Dividend Reinvestment Plan. The \
+     suspension applies to dividends with a record date on or after May 5, 2020, which \
+     will be paid in cash."
+    [ "doc_class", "termination"; "effective_date", "2020-05-05"; "applies_to", "record" ];
+  case
+    "supplement"
+    "This supplement describes an amendment to our Dividend Reinvestment Plan. With \
+     effect from August 1, 2019, shares for reinvested dividends are bought on the \
+     exchange. The rest of the plan stays as it is."
+    [ "doc_class", "amendment"
+    ; "source", "market"
+    ; "effective_date", "2019-08-01"
+    ; "other_terms", "unchanged"
+    ];
+  case
+    "price terms"
+    "Dividend Reinvestment Plan. To join, return the enclosed enrollment card. The \
+     Company issues the shares at the average closing price for the five days before the \
+     payment date, less 2.5%. The Company may change the Plan on 20 days' notice."
+    [ "enrollment", "opt_in"
+    ; "discount_pct", "2.5"
+    ; "notice_days", "20"
+    ; "source", "issue"
+    ];
   (match T.of_string (String.make (T.max_bytes + 1) 'a') with
    | _ -> expect "oversized document refused" false
    | exception T.Refused _ -> expect "oversized document refused" true);

@@ -36,7 +36,8 @@ val sub : t -> span -> string
 (** The raw byte range behind a span of [text]. *)
 val raw_span : t -> span -> span
 
-(** Folds a raw slice the same way, for comparing a stored quote with the file. *)
-val fold : html:bool -> string -> string
+(** The folded text behind a range of raw bytes, for comparing a stored quote with the file. *)
+val text_at : t -> span -> string
 
+(** Drops line breaks and runs of blanks. *)
 val squeeze : string -> string

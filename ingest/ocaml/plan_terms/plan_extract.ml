@@ -79,7 +79,13 @@ let issuer =
 
 let market_re =
   re
-    "open[- ]markets?|secondary market|market \
+    "\\b(?:buy|buys|buying|bought|purchas\\w+|acquir\\w+|orders?)\\b[^;,]{0,60}? \
+     (?:on|in|through|over) (?:the |any |an? )?(?:market\\b|(?:national |securities \
+     |stock \
+     )*exchange\\b|nyse\\b|nasdaq)|(?:go|goes|going|went|come|comes|came|taken|obtained) \
+     (?:in|into|from|to) the market\\b|or from the market\\b|market \
+     orders?\\b|outstanding shares on\\b|from other (?:share|stock|unit)?holders|open[- \
+     ]markets?|secondary market|market \
      purchases?|(?:purchas\\w+|bought|buy|buys|buying|acquir\\w+) (?:shares |stock \
      |common stock |them |such shares )?(?:in|on|through|over) (?:the )?(?:market\\b|new \
      york stock exchange|nyse\\b|nasdaq|(?:any |a |one or more )?(?:national |securities \
@@ -91,7 +97,14 @@ let market_re =
 
 let issue_re =
   re
-    ("newly[- ]issued|newly[- ]created|new(?:ly)? (?:common |original \
+    ("(?:issued|supplied|sold|delivered|provided) (?:to (?:\\w+ ){1,3})?(?:directly )?by \
+      (?:us|(?:the \
+      )?(?:company|fund|trust|corporation|issuer|bank|partnership))\\b|\\b(?:company|fund|trust|corporation|bank|partnership|we)\\b \
+      (?:itself )?(?:will |shall |may |then |would |instead \
+      )*(?:issues?|suppl(?:y|ies)|delivers?|sells?) (?:\\w+ \
+      ){0,5}?(?:shares|units|stock)\\b|(?:in|from|out of) (?:its |our |the )?(?:own \
+      )?treasury\\b|be issued (?:new |common |additional )*(?:shares|stock)|newly[- \
+      ]issued|newly[- ]created|new(?:ly)? (?:common |original \
       )?(?:shares|stock)|original[- ]issue|(?:authorized|authorised)(?: but|,| and)? \
       (?:previously )?unissued|unissued (?:common )?(?:shares|stock)|treasury \
       (?:shares|stock)|(?:held|shares) in (?:its |our |the )?(?:\\w+'s \
@@ -123,7 +136,8 @@ let other = function
 (* "not", "rather than" and the like in front of a source, with nothing between that starts over. *)
 let negator_re =
   re
-    "\\b(?:not|never|no longer|rather than|instead of|other \
+    "under no circumstances|in no event|at no time|none (?:are|is|will \
+     be)|\\b(?:not|never|no longer|rather than|instead of|other \
      than|neither|nor|without|cease[sd]?|ceasing|stop(?:s|ped)?|in lieu of|no (?:\\w+ \
      ){0,2}(?:shares|stock|purchases))\\b"
 ;;
@@ -132,10 +146,10 @@ let not_a_negation =
   re "^not (?:later|more|less|only|exceed|earlier|sooner|limited|yet|necessarily)"
 ;;
 
-let restart_re = re ",|;|\\bbut\\b|\\band (?:will|shall|instead)\\b"
+let restart_re = re ",|;|\\bbut\\b|\\band (?:will|shall|instead|the|it|we)\\b"
 
 let negated s a =
-  let from = max 0 (a - 70) in
+  let from = max 0 (a - 95) in
   let before = cut s from a in
   List.exists
     (fun ((_, e), g) ->
@@ -146,10 +160,19 @@ let negated s a =
 ;;
 
 (* Sources named in a slice and not denied there. *)
+(* "Delivers no shares" carries its denial inside the match. *)
+let inner_no = re "\\bno (?:\\w+ )?(?:shares|stock|units)\\b"
+let just_no = re "\\bno (?:\\w+ )?$"
+let denies s a b = negated s a || has inner_no (cut s a b) || has just_no (cut s 0 a)
+let price_word = re "^ ?(?:price|value|premium|discount|conditions|close|risk)"
+
 let sources s =
   let get src r =
     List.filter_map
-      (fun ((a, b), _) -> if negated s a then None else Some (src, a, b))
+      (fun ((a, b), _) ->
+         if denies s a b || has price_word (cut s b (String.length s))
+         then None
+         else Some (src, a, b))
       (all r s)
   in
   get Market market_re @ get Issue issue_re
@@ -157,7 +180,7 @@ let sources s =
 
 let denied s =
   let get src r =
-    List.filter_map (fun ((a, _), _) -> if negated s a then Some src else None) (all r s)
+    List.filter_map (fun ((a, b), _) -> if denies s a b then Some src else None) (all r s)
   in
   List.sort_uniq compare (get Market market_re @ get Issue issue_re)
 ;;
@@ -180,7 +203,12 @@ let dividend_re = re "dividend|distribution|reinvest|all shares|both|whether"
 
 let optional_re =
   re
-    "optional (?:cash|purchase|investment|payment)|(?:voluntary|additional|supplemental) \
+    "(?:send|sent|pay|paying|add) in (?:up to )?\\$|(?:send|add|invest) (?:in )?(?:your \
+     |their |his or her )?(?:own|extra|more|additional) \
+     (?:money|funds|cash|sums|amounts)|(?:these|such|those) \
+     (?:payments|contributions|deposits)|\\$\\d[\\d,]* (?:to|and) \\$\\d[\\d,]* \
+     (?:a|each|per|every)|optional \
+     (?:cash|purchase|investment|payment)|(?:voluntary|additional|supplemental) \
      (?:cash|purchase|investment|payment|contribution)|cash \
      (?:purchase|investment|payment|contribution)s?\\b|initial (?:cash \
      )?(?:purchase|investment)|automatic monthly"
@@ -188,15 +216,16 @@ let optional_re =
 
 let buyback_re =
   re
-    "(?:share|stock|common stock|unit)s? (?:repurchase|buy-?back)|repurchase \
-     (?:program|plan|agreement|of (?:up|its|our|shares)|up \
-     to|its|our|shares)|buy-?back|tender offer|accelerated share|rule 10b-18|board \
-     (?:has )?authorized the (?:purchase|repurchase)"
+    "\\brepurchased?\\b|\\brepurchases\\b|(?:share|stock|common stock|unit)s? \
+     (?:repurchase|buy-?back)|repurchase (?:program|plan|agreement|of \
+     (?:up|its|our|shares)|up to|its|our|shares)|buy-?back|tender offer|accelerated \
+     share|rule 10b-18|board (?:has )?authorized the (?:purchase|repurchase)"
 ;;
 
 let offering_re =
   re
-    "initial public offering|underwrit|at-the-market|rights offering|follow-on|private \
+    "incentive (?:plan|program)|\\bemployees\\b|initial public \
+     offering|underwrit|at-the-market|rights offering|follow-on|private \
      placement|employee stock|equity incentive|stock option|restricted \
      stock|registration statement"
 ;;
@@ -227,7 +256,9 @@ let fee_subject =
 
 let operative_re =
   re
-    "(?:shares|stock|dividends?|distributions?|purchases|reinvest\\w*|proceeds|funds)[^;]{0,90}(?:will|shall|are|is|must|may|to) \
+    "(?:agent|administrator|bank|broker|trustee|company|fund|trust|corporation)\\b[^;]{0,60}\\b(?:satisf\\w+|supplies|delivers|sells|issues|provides|goes)\\b|\\b(?:has|have) \
+     come\\b|\\b(?:supplied|satisfied|delivered|issued|sold) \
+     by\\b|(?:shares|stock|dividends?|distributions?|purchases|reinvest\\w*|proceeds|funds)[^;]{0,90}(?:will|shall|are|is|must|may|to) \
      (?:\\w+ \
      ){0,4}(?:purchased|bought|acquired|made|issued|invested|used|reinvested|obtained|applied|supplied|satisfied|sourced|come|consist|be)|(?:agent|administrator|bank|broker|computershare|trustee|\\bit)\\b[^;]{0,60}(?:will|shall|must|to|may)? \
      ?(?:\\w+ \
@@ -244,7 +275,11 @@ let price_subject =
 
 let past_re =
   re
-    "\\bformerly\\b|\\bhistorically\\b|in the past\\b|\\buntil (?:recently|then|that \
+    "\\buntil (?:the )?(?:spring|summer|fall|autumn|winter|end|beginning|close) \
+     of\\b|\\b(?:we|fund|company|trust|corporation|agent|administrator|broker) (?:\\w+ \
+     )?(?:issued|bought|purchased|sold|repurchased)\\b|in (?:19|20)\\d\\d(?: and \
+     (?:19|20)\\d\\d)?,? (?:we|the \\w+) |\\bformerly\\b|\\bhistorically\\b|in the \
+     past\\b|\\buntil (?:recently|then|that \
      (?:date|time)|(?:january|february|march|april|may|june|july|august|september|october|november|december)\\b|\\d{4}|the \
      (?:amendment|change))|\\b(?:prior to|before) (?:that (?:date|time|change)|then|this \
      (?:amendment|change)|the (?:amendment|change|effective \
@@ -262,8 +297,8 @@ let hypothetical_re =
 
 let choice_re =
   re
-    "\\beither\\b|\\bor\\b|(?:at|in) (?:our|its|the [\\w ]{0,30}?(?:'s)?) ?(?:sole \
-     |absolute |full \
+    "\\bwhichever\\b.{0,30}\\b(?:selects?|prefers?|decides?|directs?)\\b|\\beither\\b|\\bor\\b|(?:at|in) \
+     (?:our|its|the [\\w ]{0,30}?(?:'s)?) ?(?:sole |absolute |full \
      )*(?:option|election|discretion)|\\bdiscretion\\b|\\belects?\\b|\\bchoos\\w+|combination|as \
      (?:we|the \\w+|determined|directed|it) (?:may \
      )?(?:direct|elect|determine|decide|choose)s?"
@@ -271,23 +306,27 @@ let choice_re =
 
 let chooser_re =
   re
-    "(?:at|in) (?:our|its|the [\\w ]{0,30}?(?:'s)?) ?(?:sole |absolute |full \
-     )*(?:option|election|discretion)|\\bdiscretion\\b|\\belects?\\b|\\bchoos\\w+|as \\\n\
-    \     (?:we|the \\w+|determined|directed|it) (?:may \
+    "\\bwhichever\\b.{0,30}\\b(?:selects?|prefers?|decides?|directs?)\\b|separately for \
+     each|\\bfree to\\b|\\bmay (?:satisfy|direct|use|elect)\\b|(?:at|in) (?:our|its|the \
+     [\\w ]{0,30}?(?:'s)?) ?(?:sole |absolute |full \
+     )*(?:option|election|discretion)|\\bdiscretion\\b|\\belects?\\b|\\bchoos\\w+|as \
+     (?:we|the \\w+|determined|directed|it) (?:may \
      )?(?:direct|elect|determine|decide|choose)s?"
 ;;
 
 let may_re =
   re
-    "\\bmay\\b|\\bcould\\b|reserves? the right|at (?:our|its|the \\w+'s) \
+    "(?:retains?|has|have) the (?:right|option|ability|power)|\\bfree \
+     to\\b|\\bmay\\b|\\bcould\\b|reserves? the right|at (?:our|its|the \\w+'s) \
      (?:option|election|discretion)|has the (?:right|option|ability)|\\bcan\\b|\\bpermit"
 ;;
 
 let current_re =
   re
-    "\\bcurrently\\b|at present\\b|\\bpresently\\b|as of the date (?:of|hereof)|at \
-     (?:this|the present) time|until further notice|\\bfor \
-     now\\b|\\binitially\\b|(?:has|have) \
+    "remains (?:the case|so) today|(?:is|are) using (?:it|them)|in use \
+     (?:now|today)|\\btoday\\b|\\bnow\\b|\\bcurrently\\b|at \
+     present\\b|\\bpresently\\b|as of the date (?:of|hereof)|at (?:this|the present) \
+     time|until further notice|\\bfor now\\b|\\binitially\\b|(?:has|have) \
      (?:elected|determined|chosen|instructed|directed|decided)|\\bto \
      date\\b|(?:we|company|fund|corporation|trust) (?:now \
      )?(?:expects?|intends?|anticipates?|plans?) (?:to|that)"
@@ -304,8 +343,10 @@ let change_right_re =
 
 let override_re =
   re
-    "reserves? the right|notwithstanding|\\beven (?:if|when|though|where)\\b|regardless \
-     of|\\bmay \
+    "\\bmay,? (?:however|at any time|in its discretion),? \
+     (?:instruct|direct|elect|choose|cause|require|use)\\b|\\bmay \
+     (?:instruct|cause|require)\\b|reserves? the right|notwithstanding|\\beven \
+     (?:if|when|though|where)\\b|regardless of|\\bmay \
      (?:nevertheless|nonetheless|elect|also|instead|choose|direct|determine|at)\\b|(?:in|at) \
      (?:our|its|the \\w+'s) (?:sole |absolute \
      )*(?:discretion|option|election)|(?:retains?|has) the (?:right|discretion|option)"
@@ -313,7 +354,8 @@ let override_re =
 
 let fallback_re =
   re
-    "un-?invested|unable to \
+    "\\bstill has money\\b|\\bnot (?:been )?used by\\b|too small to|the balance is|for \
+     the balance|not yet invested|(?:has|have) been unable|un-?invested|unable to \
      (?:invest|complete|purchase|acquire|buy|find|make)|(?:has|have) not (?:been \
      )?(?:fully )?(?:completed|invested|purchased|acquired|spent)|(?:before|prior \
      to)[^;]{0,60}(?:complet|conclu|finish)|remaining \
@@ -382,6 +424,8 @@ let split_re =
      )?(?:optional|shares|purchases|dividends|cash|those)\\b"
 ;;
 
+let nav_word = re "net asset value|\\bnavs?\\b"
+
 let topic_of s =
   let dividend = has dividend_re s in
   if has buyback_re s || has offering_re s
@@ -405,7 +449,18 @@ let segments (t : T.t) =
     (fun (s : T.sentence) ->
        if has plan_re (cut t.low s.at.start s.at.stop) then about.(s.para) <- true)
     t.sentences;
-  let near p = about.(p) || (p >= 1 && about.(p - 1)) || (p >= 2 && about.(p - 2)) in
+  let short = Array.make (last + 1) false in
+  Array.iter
+    (fun (s : T.sentence) -> if s.heading then short.(s.para) <- true)
+    t.sentences;
+  let reach = Array.make (last + 1) false in
+  let since = ref 99 in
+  Array.iteri
+    (fun p mention ->
+       if mention then since := 0 else if not short.(p) then incr since;
+       reach.(p) <- !since <= 2)
+    about;
+  let near p = reach.(p) in
   let out = ref [] in
   let heading = ref None in
   let i = ref 0 in
@@ -428,6 +483,7 @@ let segments (t : T.t) =
         let inherited =
           match sentence_topic, !para_topic with
           | Some x, _ -> Some x
+          | None, Some Elsewhere when has nav_word whole -> Some Reinvestment
           | None, x -> x
         in
         let cuts = List.map (fun ((a, _), _) -> a) (all split_re whole) in
@@ -475,7 +531,7 @@ let price_re =
      |its |each )?(?:\\w+ )?(?:share|stock|unit)"
 ;;
 
-let nav_re = re "net asset value|\\bnavs?\\b"
+let nav_re = nav_word
 
 type order =
   | Up
@@ -485,20 +541,25 @@ type order =
 let comparators =
   List.map
     (fun (s, o, eq) -> re s, o, eq)
-    [ ( "(?:equal to or|equals or is|is equal to or|at or) (?:greater|higher|more) \
-         than|(?:greater|higher|more) than or equal to|(?:equals?|meets?) or exceeds?|at \
-         or above|(?:not|no|never) (?:less|lower) than|not below|at least"
+    [ ( "equal to or (?:above|over)|(?:equal to or|equals or is|is equal to or|at \
+         or|(?:the )?same as or) (?:greater|higher|more) than|(?:greater|higher|more) \
+         than or equal to|(?:equals?|meets?) or exceeds?|at or above|(?:not|no|never) \
+         (?:less|lower) than|not below|at least"
       , Up
       , true )
-    ; ( "(?:equal to or|equals or is|is equal to or|at or) (?:less|lower) \
-         than|(?:less|lower) than or equal to|at or below|(?:not|no|never) \
-         (?:greater|higher|more) than|(?:does|do|did) not exceed|not above"
+    ; ( "equal to or (?:below|under)|(?:equal to or|equals or is|is equal to or|at \
+         or|(?:the )?same as or) (?:less|lower) than|(?:less|lower) than or equal to|at \
+         or below|(?:not|no|never) (?:greater|higher|more) than|(?:does|do|did) not \
+         exceed|not above"
       , Down
       , true )
     ; ( "(?:greater|higher|more) than|exceed(?:s|ed|ing)?|\\babove\\b|in excess of"
       , Up
       , false )
-    ; "(?:less|lower) than|\\bbelow\\b", Down, false
+    ; ( "(?:less|lower) than|\\bbelow\\b|\\bunder (?:the |its |their )?(?:net \
+         asset|nav|\\d)"
+      , Down
+      , false )
     ]
 ;;
 
@@ -570,15 +631,79 @@ let sides o eq =
   | Down -> true, eq, false
 ;;
 
-(* The comparison stated at the start of a condition, if it is one of price against NAV. *)
-let nav_test s =
+(* "At a premium of 2% or more", "a discount of more than 5%": the line is that far from NAV. *)
+let distance_re =
+  re
+    "\\b(premium|discount)\\b[^;,]{0,40}? (more than |greater than |at least |over \
+     |exceeding )?(\\d{1,2}(?:\\.\\d+)?) ?(?:%|percent)( or \
+     (?:more|greater|higher))?|(more than |greater than |at least |over )?(?:an? \
+     )?(\\d{1,2}(?:\\.\\d+)?) ?(?:%|percent)( or (?:more|greater|higher))? \
+     (premium|discount)\\b"
+;;
+
+(* A row or caption that leaves the price unsaid: "Below 98% of net asset value", "NAV or higher". *)
+let bare_res =
+  List.map
+    (fun (s, o, eq) -> re s, o, eq)
+    [ ( "^\\W*(?:\\w+\\W+)?(?:at or above|equal to or (?:above|greater than|higher \
+         than))\\b.{0,30}(?:net asset value|nav)\\b"
+      , Up
+      , true )
+    ; ( "^\\W*(?:\\w+\\W+)?(?:at or below|equal to or (?:below|less than|lower \
+         than))\\b.{0,30}(?:net asset value|nav)\\b"
+      , Down
+      , true )
+    ; ( "^\\W*(?:\\w+\\W+)?(?:above|greater than|higher than|more \
+         than|over)\\b.{0,30}(?:net asset value|nav)\\b"
+      , Up
+      , false )
+    ; ( "^\\W*(?:\\w+\\W+)?(?:below|less than|lower than|under)\\b.{0,30}(?:net asset \
+         value|nav)\\b"
+      , Down
+      , false )
+    ; ( "^.{0,24}(?:net asset value|\\bnav),? (?:or|and) (?:higher|above|more|greater)"
+      , Up
+      , true )
+    ; "^.{0,24}(?:net asset value|\\bnav),? (?:or|and) (?:lower|below|less)", Down, true
+    ]
+;;
+
+(* The comparison stated at the start of a condition, if it is one of price against NAV. [near] says
+   that the sentences around it are about NAV, for those that only say "premium" or "discount". *)
+let nav_test ?(near = false) s =
   let pos r = Option.map (fun ((a, b), _) -> a, b) (find r s) in
+  let about = near || has nav_re s in
   let make (below, at_, above) ends =
     let near = cut s 0 (min (String.length s) (ends + 60)) in
     let line = Option.bind (find line_re near) (fun (_, g) -> group g 1) in
     { below; at_; above; line; odd_line = has price_line_re near; ends }
   in
-  let relative_first = first_match relative s in
+  let distance =
+    match find distance_re s with
+    | Some ((a, b), g) when about ->
+      let of_something =
+        has
+          (re
+             "^\\)? of (?:the |its |such |that )?(?:\\w+[- \
+              ]){0,2}(?:market|closing|average|net asset)")
+          (cut s b (String.length s))
+      in
+      let first l = List.find_map (group g) l in
+      (match first [ 1; 8 ], first [ 3; 6 ], first [ 2; 5 ], first [ 4; 7 ] with
+       | Some kind, Some n, before, after when not of_something ->
+         let eq = after <> None || before = Some "at least " in
+         let n = float_of_string n in
+         let up = kind = "premium" in
+         let line = Printf.sprintf "%g" (if up then 100. +. n else 100. -. n) in
+         Some
+           ( max 0 (a - 12) (* covers "at a" in front of it *)
+           , { (make (sides (if up then Up else Down) eq) b) with
+               line = Some line
+             ; odd_line = false
+             } )
+       | _ -> None)
+    | _ -> None
+  in
   let compared =
     match first_match comparators s, pos price_re, pos nav_re with
     | Some (a, b, o, eq), Some (p, pe), Some (n, ne) ->
@@ -606,18 +731,26 @@ let nav_test s =
     | _ -> None
   in
   let rel =
-    match relative_first with
+    match first_match relative s with
     | Some (a, b, o, eq)
-      when has nav_re s || has (re "market (?:premium|discount)|trad\\w+ at a") s ->
+      when about || has (re "market (?:premium|discount)|trad\\w+ at a") s ->
       Some (a, make (sides o eq) b)
     | _ -> None
   in
-  (* "at a premium" next to a comparison is the same fact; the earliest wins. *)
-  match compared, rel, equal with
-  | Some (_, t), _, _ -> Some t
-  | None, Some (_, t), _ -> Some t
-  | None, None, Some (_, t) -> Some t
-  | None, None, None -> None
+  let bare =
+    if pos price_re <> None
+    then None
+    else
+      List.find_map
+        (fun (r, o, eq) ->
+           Option.map (fun ((a, b), _) -> a, make (sides o eq) b) (find r s))
+        bare_res
+  in
+  List.filter_map Fun.id [ distance; compared; rel; equal; bare ]
+  |> List.stable_sort (fun (a, _) (b, _) -> compare a b)
+  |> function
+  | [] -> None
+  | (_, t) :: _ -> Some t
 ;;
 
 let condition_re =
@@ -625,11 +758,16 @@ let condition_re =
     "\\b(?:if|when|whenever|where|so long as|as long as|provided that|during (?:any |a \
      )?(?:period|time)s? \\w*|at (?:any |a )?times? (?:when|that)|on any \\w+ (?:date \
      )?(?:when|that|on which)|to the extent(?: that)?|in the event(?: that)?|in the case \
-     of|in case of|unless|while|otherwise|in (?:all|any) other \
+     of|in case of|unless|while|otherwise|in (?:all|any|every|each) other \
      (?:cases?|circumstances)|should|for any \\w+ (?:date )?on which)\\b"
 ;;
 
-let otherwise_re = re "^(?:otherwise|in (?:all|any) other)"
+let otherwise_re =
+  re
+    "^(?:in|for) (?:every|each) other (?:case|circumstance|dividend)|^(?:otherwise|in \
+     (?:all|any) other)"
+;;
+
 let unless_re = re "^unless"
 
 type rule =
@@ -643,61 +781,119 @@ type rule =
   }
 
 let complement t = { t with below = not t.below; at_ = not t.at_; above = not t.above }
+let opens_condition = re "^\\W*at (?:a |any )?(?:premium|discount)\\b"
 
-(* The conditional rules of one sentence. [prior] is the last test read, for "Otherwise". *)
-let nav_rules prior (seg : segment) =
-  let s = seg.s in
-  let starts = List.map (fun ((a, _), _) -> a) (all condition_re s) in
-  match starts with
-  | [] -> []
-  | first :: _ ->
+let that_case =
+  re
+    "^(?:when|if|where) (?:it|this|that) (?:is|does|happens)\\b|^if so\\b|^in \
+     (?:that|this) case"
+;;
+
+let aside_re = re "including (?:where|when|if) [^,;]*,?"
+
+let permits_re =
+  re "\\b(?:may|can|could|free to|permitted to|entitled to|authorized to)\\b"
+;;
+
+(* The sources of a slice, and whether the text only allows them. *)
+let consequence s =
+  match sources s with
+  | [] -> [], false
+  | l ->
+    let first = List.fold_left (fun m (_, _, b) -> min m b) (String.length s) l in
+    distinct l, has permits_re (cut s 0 first)
+;;
+
+(* The conditional rules of one sentence. [prior] is the last test read, for "Otherwise". [waiting]
+   is a test that stood alone, like a table cell, and applies to the sentence after it. *)
+let nav_rules ~near prior waiting (seg : segment) =
+  let s = Bytes.of_string seg.s in
+  List.iter (fun ((a, b), _) -> Bytes.fill s a (b - a) ' ') (all aside_re seg.s);
+  let s = Bytes.to_string s in
+  let starts =
+    List.sort_uniq
+      compare
+      ((if has opens_condition s then [ 0 ] else [])
+       @ List.map (fun ((a, _), _) -> a) (all condition_re s))
+  in
+  let rule t (used, permits) =
+    match used with
+    | [] -> []
+    | l ->
+      [ { below_ = t.below
+        ; at__ = t.at_
+        ; above_ = t.above
+        ; src =
+            (match l with
+             | [ x ] when not permits -> Some x
+             | _ -> None)
+        ; seg
+        ; pct = t.line
+        ; odd = t.odd_line
+        }
+      ]
+  in
+  let alone =
+    match !waiting with
+    | Some t when starts = [] ->
+      waiting := None;
+      rule t (consequence s)
+    | _ -> []
+  in
+  match alone, starts with
+  | _ :: _, _ -> alone
+  | [], [] ->
+    (match nav_test ~near s with
+     | Some t
+       when sources s = []
+            && List.length (String.split_on_char ' ' (T.squeeze s)) <= 16
+            && not (has (re "\\bwhether\\b|\\bpurpose|compare|determin|calculat") s) ->
+       prior := Some t;
+       waiting := Some t
+     | _ -> ());
+    []
+  | [], first :: _ ->
+    waiting := None;
     let ends = List.tl starts @ [ String.length s ] in
-    let lead = distinct (sources (cut s 0 first)) in
-    let postposed = lead <> [] in
+    let opening = cut s 0 first in
+    let lead = consequence opening in
+    let postposed = fst lead <> [] in
     let before = ref lead in
     List.concat_map
       (fun (a, b) ->
          let piece = cut s a b in
+         let otherwise = has otherwise_re piece in
+         (* "Will not issue shares unless" states when it will. *)
+         let only_then =
+           if has unless_re piece && a = first && not postposed
+           then denied opening
+           else []
+         in
          let test =
-           if has otherwise_re piece
+           if otherwise
            then Option.map (fun t -> complement { t with ends = 0 }) !prior
+           else if has that_case piece
+           then Option.map (fun t -> { t with ends = 0 }) !prior
            else
              Option.map
                (fun t ->
                   prior := Some t;
-                  if has unless_re piece then complement t else t)
-               (nav_test piece)
+                  if has unless_re piece && only_then = [] then complement t else t)
+               (nav_test ~near piece)
          in
          match test with
          | None ->
-           if postposed && distinct (sources piece) <> []
-           then before := distinct (sources piece);
+           if postposed && fst (consequence piece) <> [] then before := consequence piece;
            []
          | Some t ->
-           let after =
-             distinct
-               (sources
-                  (cut piece (min t.ends (String.length piece)) (String.length piece)))
-           in
-           let used =
-             if postposed && not (has otherwise_re piece) then !before else after
-           in
-           if postposed then before := after;
-           (match used with
-            | [] -> []
-            | l ->
-              [ { below_ = t.below
-                ; at__ = t.at_
-                ; above_ = t.above
-                ; src =
-                    (match l with
-                     | [ x ] -> Some x
-                     | _ -> None)
-                ; seg
-                ; pct = t.line
-                ; odd = t.odd_line
-                }
-              ]))
+           let from = min t.ends (String.length piece) in
+           let after = consequence (cut piece from (String.length piece)) in
+           if only_then <> []
+           then rule t (only_then, false)
+           else (
+             let used = if postposed && not otherwise then !before else after in
+             if postposed then before := after;
+             rule t used))
       (List.combine starts ends)
 ;;
 
@@ -727,12 +923,16 @@ let is_fallback seg =
 
 let read_statements segs =
   let prior = ref None in
+  let waiting = ref None in
+  let about_nav = ref 0 in
   let seen_rule = ref false in
   List.concat_map
     (fun seg ->
        if seg.topic <> Reinvestment
        then []
        else (
+         if has nav_re seg.whole then about_nav := 6 else decr about_nav;
+         let near = !about_nav > 0 in
          let named = sources seg.s in
          let kinds = distinct named in
          let keep st = [ { st; seg_ = seg } ] in
@@ -744,11 +944,11 @@ let read_statements segs =
              || (has fallback_re seg.s
                  && has (re "un-?invested|unable|before|remain") seg.s)
            then []
-           else nav_rules prior seg
+           else nav_rules ~near prior waiting seg
          in
          let overriding = has override_re seg.s && kinds <> [] in
          let body =
-           if kinds = []
+           if kinds = [] && nav = []
            then []
            else if has past_re seg.s
            then []
@@ -759,7 +959,9 @@ let read_statements segs =
                       (re "\\beven (?:if|when|though|where)|notwithstanding|regardless")
                       seg.s)
            then
-             List.map (fun x -> { st = Override (x, nav_test seg.s); seg_ = seg }) kinds
+             List.map
+               (fun x -> { st = Override (x, nav_test ~near seg.s); seg_ = seg })
+               kinds
            else if nav <> []
            then (
              seen_rule := true;
@@ -991,7 +1193,7 @@ let decide_source stmts =
           | [ "100" ] -> []
           | [ x ] -> [ field "switch_line_pct" x "percentage of NAV" ev ]
           | _ -> [])
-      | _ -> one "source" "abstain_unclear" "neither side of the rule is settled" ev))
+      | _ -> one "source" "abstain_choice" "the rule leaves both sides to a choice" ev))
   else (
     let stated = asserts @ currents in
     let free = choices <> [] in
@@ -1122,13 +1324,21 @@ let effective_res =
     ; "(?:apply|applies|applicable) (?:only )?to [^;]{0,90}?" ^ date_src
     ; "(?:from and after|on and after|as of) " ^ date_src
     ; "(?:dividends?|distributions?)[^;]{0,60}(?:on or after|after|from) " ^ date_src
+    ; "with effect (?:from|as of|on) " ^ date_src
+    ; "as amended (?:and restated )?(?:on |as of |effective )?" ^ date_src
+    ; "(?:first )?appl(?:y|ies|ied) (?:first )?to [^;]{0,60}?" ^ date_src
+    ; "(?:covers?|governs?) [^;]{0,80}?(?:on and after|on or after|from|after|beginning) "
+      ^ date_src
+    ; "in (?:force|effect|use)[^;]{0,40}? since " ^ date_src
     ]
 ;;
 
 let not_effective_re =
   re
-    "registration statement|\\boriginally\\b|\\binitially\\b|first adopted|was \
-     adopted|(?:was|were) established|repurchase|offering|expires?\\b|for tax|fiscal \
+    "first adopted|adopted by|approved by|\\bmet on\\b|expected to be \
+     (?:finished|completed)|registration \
+     statement|\\boriginally\\b|\\binitially\\b|first adopted|was adopted|(?:was|were) \
+     established|repurchase|offering|expires?\\b|for tax|fiscal \
      (?:year|quarter)|\\bprice[ds]?\\b|outstanding (?:shares|as of)|net asset value \
      (?:was|of)|dated|\\bfiled\\b|appointed|successor|transfer agent|internal \
      revenue|tax act"
@@ -1143,13 +1353,31 @@ let event_re =
      (?:closing|completion|approval|receipt))[^;]{0,60}effect"
 ;;
 
-let mechanics_re = re "\\bplan\\b|reinvest|amend|dividend|distribution|terms"
+let mechanics_re =
+  re
+    "effective|\\beffect\\b|\\bin \
+     force\\b|\\bplan\\b|reinvest|amend|dividend|distribution|terms"
+;;
 
-let effective (t : T.t) segs =
+let current_version_re =
+  re
+    "\\bthis (?:restatement|amendment|version|supplement|amended)|amended \
+     (?:terms|plan)|\\bas amended|amends and restates|present form|this form|new \
+     plan|terms (?:below|set out|described)|terms of the plan (?:that are )?described"
+;;
+
+let first_day_re = re "(?:the )?first day of (\\w+),? (\\d{4})"
+
+let effective segs =
   let found =
     List.concat_map
       (fun (seg : segment) ->
-         let s = seg.s in
+         let s =
+           Re.replace
+             first_day_re
+             ~f:(fun g -> Re.Group.get g 1 ^ " 1, " ^ Re.Group.get g 2)
+             seg.s
+         in
          if
            has not_effective_re s
            || has past_re (Re.replace_string (re date_src) ~by:"" s)
@@ -1188,7 +1416,19 @@ let effective (t : T.t) segs =
              effective_res)
       segs
   in
-  ignore t;
+  (* Beside the date of an older version, the one that speaks of the present terms counts. *)
+  let current =
+    List.filter
+      (fun (_, _, at) ->
+         List.exists
+           (fun (seg : segment) -> seg.at = at && has current_version_re seg.s)
+           segs)
+      found
+  in
+  let several l =
+    List.length (List.sort_uniq compare (List.map (fun (d, _, _) -> d) l)) > 1
+  in
+  let found = if several found && current <> [] then current else found in
   let dates = List.sort_uniq compare (List.map (fun (d, _, _) -> d) found) in
   let at = List.sort_uniq compare (List.map (fun (_, _, a) -> a) found) in
   match dates with
@@ -1299,18 +1539,21 @@ let discount_fixed_re =
 ;;
 
 let of_price_re =
-  re
-    (pct
-     ^ " of (?:the |such |that \
-        )?(?:(?:then|then-current|current|average|applicable|closing|fair|daily|volume-weighted|per \
-        share|prevailing) )*(?:market (?:price|value)|price|closing price|average)")
+  re (pct ^ " of (?:[\\w'-]+ ){0,5}?(?:market (?:price|value)|price|average)\\b")
 ;;
+
+(* "The closing price less 4%". *)
+let less_re = re ("(?:price|average|value)[^;]{0,90}?,? less (?:a discount of )?" ^ pct)
 
 let no_discount_re =
   re
-    "\\bno (?:\\w+ )?discount|without (?:any |a )?discount|not (?:be )?(?:\\w+ \
-     ){0,3}(?:at|receive|offer\\w*|entitled to) (?:a |any )?discount|discount (?:is|will \
-     be) not|does not (?:currently )?offer (?:a |any )?discount"
+    "discount (?:has )?(?:ended|been \
+     (?:ended|withdrawn|eliminated|discontinued))|neither case is there (?:a|any) \
+     discount|not (?:be )?(?:sold|issued|offered|purchased|made)[^;]{0,20} at (?:a|any) \
+     discount|\\bnever at a discount|\\bno (?:\\w+ )?discount|without (?:any |a \
+     )?discount|not (?:be )?(?:\\w+ ){0,3}(?:at|receive|offer\\w*|entitled to) (?:a |any \
+     )?discount|discount (?:is|will be) not|does not (?:currently )?offer (?:a |any \
+     )?discount"
 ;;
 
 let nav_discount_re =
@@ -1349,20 +1592,28 @@ let discount segs =
                  when not
                         (has price_line_re s
                          && nav_test s <> None
-                         && not (has (re "greater of|higher of") s)) ->
+                         && not (has (re "greater|higher of|never at less") s)) ->
                  (match Option.bind (group g 1) float_of_string_opt with
                   | Some x when x >= 80. && x < 100. ->
                     let d = Printf.sprintf "%g" (100. -. x) in
                     add
                       (if
                          has
-                           (re "greater of|higher of|not less than|no less than|at least")
+                           (re
+                              "greater of|higher of|whichever is (?:greater|higher)|if \
+                               (?:greater|higher)|not less than|no less than|never at \
+                               less|less than 9\\d|at least")
                            s
                        then "0-" ^ d
                        else d)
                   | _ -> ())
                | _ ->
-                 if has no_discount_re s
+                 if has less_re s
+                 then
+                   Option.iter
+                     (fun (_, g) -> Option.iter (fun x -> add (trim_pct x)) (group g 1))
+                     (find less_re s)
+                 else if has no_discount_re s
                  then zeros := ("0", seg.at) :: !zeros
                  else if not (has nav_discount_re s)
                  then (
@@ -1375,122 +1626,160 @@ let discount segs =
 ;;
 
 let pay_date =
-  "(?:dividend |distribution |the |such |each |applicable |related |cash |relevant \
-   )*(?:payment date|payable date|pay date|date of payment|payment of|dividend is \
-   paid|dividend payment|distribution payment|dividend|distribution)"
+  "(?:(?:dividend |distribution |the |such |each |a |applicable |related |cash |relevant \
+   )*(?:payment date|payable date|pay date|date of payment|payment \
+   of|(?:dividend|distribution) is paid|dividend payment|distribution \
+   payment|dividend|distribution)|it is paid|it\\b|that (?:date|day))"
 ;;
 
 let days = "(calendar |business |trading )?days?"
+
+let ordinals =
+  [ "first", 1
+  ; "second", 2
+  ; "third", 3
+  ; "fourth", 4
+  ; "fifth", 5
+  ; "sixth", 6
+  ; "seventh", 7
+  ; "eighth", 8
+  ; "ninth", 9
+  ; "tenth", 10
+  ; "fifteenth", 15
+  ; "twentieth", 20
+  ; "thirtieth", 30
+  ]
+;;
 
 let before_re =
   re (num ^ " " ^ days ^ " (?:before|prior to|preceding|in advance of) " ^ pay_date)
 ;;
 
-let within_re =
+let after_re =
   re
-    ("(?:within|no later than|not later than|up to|not more than|no more than|for|during \
-      the|until|or|over|exceed) (?:a period of )?(?:the )?(?:first )?"
-     ^ num
+    (num
      ^ "[- ]"
      ^ days
-     ^ "(?: period)? (?:after|following|of|from|beginning on) "
+     ^ "(?: period)? (?:after|following|of|from|beginning (?:on|with)|that follow) "
      ^ pay_date)
 ;;
 
-let within_start_re =
+let day_after_re =
   re
-    ("(?:within|during the|over (?:a |the )?) ?(?:period of )?(?:first )?"
-     ^ num
-     ^ "[- ]"
-     ^ days
-     ^ "(?: period)? (?:after|following|of|from|beginning on) "
+    ("(?:(\\d{1,2})(?:st|nd|rd|th)|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|fifteenth|twentieth|thirtieth)) \
+      (calendar |business |trading )?day (?:after|following) "
      ^ pay_date)
+;;
+
+let within_re = re ("within (?:a period of |the )?(?:first )?" ^ num ^ "[- ]" ^ days)
+
+let begins_re =
+  re "(?:begin\\w*|commenc\\w*|start\\w*|no(?:t)? (?:earlier|sooner) than)[^;]{0,30}$"
+;;
+
+let ends_first =
+  re "(?:end\\w*|finish\\w*|complet\\w*|stop\\w*|later than|until|up to)[^;]{0,20}$"
 ;;
 
 let start_re =
   re
-    ("(?:beginning|commenc\\w+|starting|begin|start)(?: \\w+){0,3}? (?:on|with|as \
-      of|from) "
+    ("(?:begin\\w*|commenc\\w*|start\\w*)(?: [\\w']+){0,7}? (?:on|with|as of|from) "
      ^ pay_date
      ^ "|(?:purchas\\w+|buy|bought|acquir\\w+|invest\\w*|made)[^;]{0,60}\\bon (?:or \
         (?:\\w+ ){0,5}after )?(?:the |each |such )(?:dividend |distribution )?(?:payment \
         date|payable date|pay date)")
 ;;
 
-let on_only_re =
-  re
-    "(?:on|only on) (?:the |each |such )(?:dividend |distribution )?(?:payment \
-     date|payable date|pay date)"
-;;
+let anchor_re = re "payment date|payable date|pay date|is paid|date of payment"
 
 let window segs =
   let starts = ref []
-  and ends = ref [] in
-  let at = ref [] in
-  let seen_on = ref [] in
+  and ends = ref []
+  and at = ref [] in
   List.iter
     (fun (seg : segment) ->
        let s = seg.s in
        if
          seg.topic = Reinvestment
          && (not (has past_re s))
-         && has (re "purchas|\\bbuy|bought|invest|acquir") s
-         && not (has (re "notice|enroll|withdraw|elect|record date|notif") s)
+         && has
+              (re
+                 "purchas|\\bbuy|bought|invest|acquir|\\border|\\b(?:agent|administrator|broker)\\b")
+              s
+         && has anchor_re seg.whole
+         && not
+              (has
+                 (re
+                    "notice|enroll|withdraw|elect|record date|notif|average|closing price")
+                 s)
        then (
          let hit = ref false in
-         let days_of g i =
-           match Option.bind (group g i) to_int with
-           | None -> None
-           | Some n ->
-             let b =
-               match group g (i + 1) with
-               | Some ("business " | "trading ") -> true
-               | _ -> false
-             in
-             Some (n, b)
+         let unit = function
+           | Some ("business " | "trading ") -> true
+           | _ -> false
          in
+         let put r v =
+           r := v :: !r;
+           hit := true
+         in
+         (* A day after the payment date is an end unless the words before it say that buying starts. *)
+         let later a v =
+           let before = cut s 0 a in
+           put
+             (if has begins_re before && not (has ends_first before) then starts else ends)
+             v
+         in
+         let days_of g i = Option.bind (group g i) to_int in
          List.iter
            (fun (_, g) ->
-              Option.iter
-                (fun (n, b) ->
-                   starts := (-n, b) :: !starts;
-                   hit := true)
-                (days_of g 1))
+              Option.iter (fun n -> put starts (-n, unit (group g 2))) (days_of g 1))
            (all before_re s);
+         let afters = all after_re s in
+         List.iter
+           (fun ((a, _), g) ->
+              Option.iter (fun n -> later a (n, unit (group g 2))) (days_of g 1))
+           afters;
+         List.iter
+           (fun ((a, _), g) ->
+              let n =
+                match group g 1, group g 2 with
+                | Some d, _ -> int_of_string_opt d
+                | None, Some w -> List.assoc_opt w ordinals
+                | None, None -> None
+              in
+              Option.iter (fun n -> later a (n, unit (group g 3))) n)
+           (all day_after_re s);
          List.iter
            (fun (_, g) ->
               Option.iter
-                (fun (n, b) ->
-                   ends := (n, b) :: !ends;
-                   hit := true)
+                (fun n ->
+                   if not (List.mem (n, unit (group g 2)) !ends)
+                   then put ends (n, unit (group g 2));
+                   starts := (0, false) :: !starts)
                 (days_of g 1))
            (all within_re s);
-         if has within_start_re s || has start_re s
-         then (
-           starts := (0, false) :: !starts;
-           if !ends <> [] then hit := true);
-         if has on_only_re s && has market_re s then seen_on := seg.at :: !seen_on;
+         if has start_re s then starts := (0, false) :: !starts;
          if !hit then at := seg.at :: !at))
     segs;
   let uniq l = List.sort_uniq compare l in
-  (* An explicit day before the payment date beats a start on it. *)
-  let s =
-    match List.filter (fun (n, _) -> n < 0) (uniq !starts) with
+  (* A stated first day beats a start on the payment date. *)
+  let first =
+    match List.filter (fun (n, _) -> n <> 0) (uniq !starts) with
     | [] -> uniq !starts
     | l -> l
   in
-  match s, uniq !ends with
-  | [], [] | [ (0, _) ], [] -> if !seen_on <> [] && !starts <> [] then [] else []
-  | s, e when List.length s > 1 || List.length e > 1 ->
+  match first, uniq !ends with
+  | [], [] | [ (0, _) ], [] -> []
+  | f, e when List.length f > 1 || List.length e > 1 ->
     [ field "window_days" "unclear" "more than one window" (List.rev !at) ]
-  | s, e ->
+  | f, e ->
     let txt = function
       | [] -> "?"
       | (n, b) :: _ -> string_of_int n ^ if b && n <> 0 then "b" else ""
     in
     [ field
         "window_days"
-        (txt s ^ ".." ^ txt e)
+        (txt f ^ ".." ^ txt e)
         "days from the payment date"
         (List.rev !at)
     ]
@@ -1510,15 +1799,30 @@ let discretion_about =
 
 let no_discretion_re =
   re
-    "\\bno (?:\\w+ )?discretion|without (?:any |the exercise of )?(?:\\w+ \
-     )?discretion|not (?:have|exercise|be given) (?:any )?(?:\\w+ \
-     )?discretion|(?:has|have) no (?:authority|power|right) to \
+    "\\bno \
+     (?:say|authority|latitude|control|choice|power)\\b[^;]{0,40}(?:tim(?:e|es|ing)|price|when|vary)|may \
+     not (?:depart|deviate|vary)\\b|must \
+     (?:buy|purchase|spread)\\b[^;]{0,40}(?:equal|evenly|even )|\\bno (?:\\w+ \
+     )?discretion|without (?:any |the exercise of )?(?:\\w+ )?discretion|not \
+     (?:have|exercise|be given) (?:any )?(?:\\w+ )?discretion|(?:has|have) no \
+     (?:authority|power|right) to \
      (?:decide|choose|determine|select)[^;]{0,60}(?:tim|price|when)"
+;;
+
+let elsewhere_re =
+  re
+    "adviser|advisor|portfolio|board|director|trustees|net asset value per share \
+     and|legal|regulat"
 ;;
 
 let decides_re =
   re
-    "(?:\\bagents?\\b|administrator|broker|dealer|\\bbank\\b|trustee)[^;]{0,60}(?:will \
+    "(?:\\bagents?\\b|administrator|brokers?|dealer|\\bbank\\b|trustee|\\bit\\b)[^;]{0,160}\\b(?:picks?|may \
+     (?:choose|select|decide|pick)|chooses|sole \
+     control)\\b[^;]{0,60}(?:\\btim(?:e|es|ing)\\b|\\bwhen\\b|\\bdays?\\b|\\bprices?\\b)|alone \
+     (?:decides?|determines?|chooses?)[^;]{0,60}(?:\\btim|\\bwhen\\b|\\bprice)|decisions? \
+     (?:belongs?|is|are) (?:up )?(?:to|for) the \
+     (?:agent|administrator|broker)|(?:\\bagents?\\b|administrator|broker|dealer|\\bbank\\b|trustee)[^;]{0,60}(?:will \
      |may |shall |alone \
      )*(?:determines?|decides?|selects?|chooses?)[^;]{0,60}(?:\\btim(?:e|es|ing)\\b|\\bwhen\\b|\\bprices?\\b)"
 ;;
@@ -1528,7 +1832,7 @@ let agent_discretion segs =
     List.filter_map
       (fun (seg : segment) ->
          let s = seg.s in
-         if seg.topic = Reinvestment && not (has past_re s)
+         if seg.topic = Reinvestment && (not (has past_re s)) && not (has elsewhere_re s)
          then
            if has no_discretion_re s && has discretion_about s
            then Some ("no", seg.at)
@@ -1547,7 +1851,13 @@ let agent_discretion segs =
 
 let automatic_re =
   re
-    "automatically (?:be |become |been )?(?:\\w+ )?(?:enroll|reinvest|participa|a \
+    "without (?:taking any|any) action|(?:reinvest\\w*|participa\\w*|take part|takes \
+     part|enrolled|additional shares|in the \
+     plan)\\b[^;]{0,60}(?:unless|except|until)\\b[^;]{0,120}(?:cash|\\bout\\b|opt)|\\bunless\\b[^;]{0,60}\\bcash\\b|(?:not|have \
+     not|who have not) (?:opted out|(?:asked for|chosen|elected|requested) \
+     cash)|\\\"opt[- ]out\\\"|enrolled in the plan (?:when|once|as soon \
+     as|upon)|automatically (?:be |become |been )?(?:\\w+ \
+     )?(?:enroll|reinvest|participa|a \
      participant|includ|deemed)|(?:enroll\\w*|participa\\w*) (?:is |are |will be \
      )?automatic|\\bunless (?:a |the |you |such |that |any |they \
      )?[^;]{0,80}(?:elect|opt|notif|request|instruct|direct|advis)[^;]{0,80}(?:cash|\\bout\\b|not \
@@ -1556,7 +1866,16 @@ let automatic_re =
 
 let opt_in_re =
   re
-    "(?:must|may|can|need to|have to|has to) (?:\\w+ )?(?:enroll|join|elect to \
+    "who wish to have\\b.{0,60}reinvest|may enter the plan \
+     by|\\b(?:returning|return|returns|submit\\w*|sign|signs|signing|complet\\w*|deliver\\w*|filing|file|files|filling \
+     out|sending|sends|mailing)\\b (?:in )?(?:and \\w+ )?(?:an? |the |your )?(?:\\w+ \
+     ){0,3}(?:card|form|application|authorization)\\b[^;]{0,80}(?:take \
+     part|participat|join|enrol|plan)|(?:join\\w*|enrol\\w*|participat\\w*|take \
+     part|reinvest|enter\\w*|becomes? a participant)\\b[^;]{0,60}\\b(?:by |must |to \
+     )?(?:returning|return|submit\\w*|sign\\w*|complet\\w*|deliver\\w*|fil(?:e|es|ing)|filling \
+     out|sending|mailing)\\b[^;]{0,40}(?:card|form|application|authorization|up\\b)|not \
+     be enrolled until|enrolled without asking|must (?:first )?enroll|by signing up|must \
+     sign up|(?:must|may|can|need to|have to|has to) (?:\\w+ )?(?:enroll|join|elect to \
      (?:participate|enroll|have|reinvest))|to \
      (?:enroll|participate|join)\\b[^;]{0,60}(?:complet|submit|return|sign|must|deliver)|complet\\w+ \
      (?:and (?:sign|return)\\w+ )?(?:an? |the \
@@ -1640,6 +1959,11 @@ let participation segs =
 
 let notice_res =
   [ re
+      ("(?:told|informed|advised|notified)[^;]{0,60}?(?:at least |not less than |no less \
+        than )?"
+       ^ num
+       ^ " (?:calendar |business )?days (?:before|prior to|in advance)")
+  ; re
       ("(?:at least |not less than |no less than |upon |on |with )?"
        ^ num
        ^ "[- ](?:calendar |business )?days?'? (?:prior |advance |written |of )*(?:\\w+ \
@@ -1653,7 +1977,10 @@ let notice_res =
 
 let plan_change_re =
   re
-    "\\b(?:amend|terminat|modif|suspend|discontinu|chang)\\w*[^;]{0,80}\\b(?:the |this \
+    "\\b(?:amend\\w*|terminat\\w*|discontinu\\w*|chang\\w*|end|ends|ended|suspend\\w*)\\b[^;]{0,60}\\b(?:the \
+     plan|it)\\b|\\bthe \
+     plan\\b[^;]{0,40}\\b(?:end|ends|ended|amend\\w*|chang\\w*|terminat\\w*)\\b|\\b(?:amend|terminat|modif|suspend|discontinu|chang)\\w*[^;]{0,80}\\b(?:the \
+     |this \
      )?plan\\b|\\bplan\\b[^;]{0,80}\\b(?:amend|terminat|modif|suspend|discontinu|chang)"
 ;;
 
@@ -1686,7 +2013,12 @@ let notice segs =
 
 let other_terms_re =
   re
-    "other \
+    "(?:rest|remainder|balance) of the plan (?:is|are|stays?|remains?)|otherwise \
+     (?:unchanged|unaffected|not changed)|(?:other|remaining) \
+     (?:terms|provisions)[^;]{0,40}as they (?:were|are)|except \
+     (?:as|for)[^;]{0,60}(?:continues?|not changed|in full force|as before)|terms of the \
+     plan not (?:expressly )?(?:amended|changed)|without change|not (?:expressly \
+     )?amended (?:by this|here)[^;]{0,40}(?:continue|remain|stay)|other \
      (?:terms|provisions|sections|features|aspects)[^;]{0,80}(?:unchanged|remain|continue|not \
      (?:changed|affected))|except as (?:\\w+ )?(?:amended|modified|changed|set \
      forth|provided|described)[^;]{0,120}(?:full force|unchanged|remain|in \
@@ -1720,14 +2052,14 @@ let remainder segs =
             else if
               has
                 (re
-                   "(?:paid|pay|distribut\\w+|return\\w*|remit\\w*|refund\\w*|sent)[^;]{0,60}(?:cash|participant|check)|in \
+                   "(?:paid|pay|distribut\\w+|return\\w*|remit\\w*|refund\\w*|sent|mailed)[^;]{0,60}(?:cash|participant|check)|in \
                     cash")
                 s
             then Some ("cash", seg.at)
             else if
               has
                 (re
-                   "carr(?:y|ied)|(?:held|hold|retain\\w*|kept)[^;]{0,60}(?:next|until|following)|next \
+                   "(?:stays?|remains?)[^;]{0,60}(?:account|applied)|carr(?:y|ied)|(?:held|hold|retain\\w*|kept)[^;]{0,60}(?:next|until|following)|next \
                     (?:purchase|investment|dividend|reinvestment)")
                 s
             then Some ("carry", seg.at)
@@ -1739,7 +2071,11 @@ let remainder segs =
 
 let termination_re =
   re
-    "\\b(?:plan|dividend reinvestment|reinvestment of dividends|reinvestment \
+    "(?:voted|decided|resolved|elected|determined|agreed) to \
+     (?:terminate|suspend|discontinue|end)\\b[^;]{0,50}(?:\\bplan\\b|reinvestment)|(?:has|have|hereby) \
+     (?:terminated|suspended|discontinued|ended)\\b[^;]{0,50}(?:\\bplan\\b|reinvestment)|(?:termination|suspension) \
+     (?:of the plan )?(?:is effective|applies|takes effect|will take \
+     effect)|\\b(?:plan|dividend reinvestment|reinvestment of dividends|reinvestment \
      program)\\b[^;]{0,60}(?:has been|have been|is being|is hereby|was|were|will \
      be|is|are) (?:\\w+ \
      )?(?:terminated|suspended|discontinued|ended|cancel?led)|(?:has|have|had|hereby|elected \
@@ -1756,9 +2092,13 @@ let conditional_re =
 
 let amendment_re =
   re
-    "\\b(?:this|first|second|third|fourth|fifth) amendment\\b|amendment (?:no\\.? ?\\d+ \
-     )?(?:to|of) (?:the |our |its )?(?:\\w+ ){0,6}(?:plan|reinvest)|(?:is|are|be) hereby \
-     (?:\\w+ )?(?:amended|deleted|replaced|modified)|hereby amends?|(?:has|have) (?:been \
+    "amended the\\b[^;]{0,60}(?:\\bplan\\b|reinvest)|(?:describes|contains) an \
+     amendment|following amendment|(?:announced|approved|adopted) (?:\\w+ \
+     )?(?:changes?|amendments?) to\\b[^;]{0,60}plan|is amended by|amendment \
+     (?:takes|will take) effect|\\b(?:this|first|second|third|fourth|fifth) \
+     amendment\\b|amendment (?:no\\.? ?\\d+ )?(?:to|of) (?:the |our |its )?(?:\\w+ \
+     ){0,6}(?:plan|reinvest)|(?:is|are|be) hereby (?:\\w+ \
+     )?(?:amended|deleted|replaced|modified)|hereby amends?|(?:has|have) (?:been \
      )?amended (?:the |our |its |certain )?(?:\\w+ \
      ){0,6}(?:plan|reinvest|terms)|(?:amended|changed|modified|revised) (?:to|as \
      follows|so that|by)|plan (?:has been|was|is) (?:amended|changed|modified)|will \
@@ -1767,8 +2107,9 @@ let amendment_re =
 
 let restated_re =
   re
-    "amended and restated|restat|complete text of the plan|terms and conditions of \
-     (?:the|participation)"
+    "summarized (?:below|here)|described (?:here|below)|amends and restates|as it now \
+     stands|in its entirety|amended and restated|restat|complete text of the plan|terms \
+     and conditions of (?:the|participation)"
 ;;
 
 let mechanic_re =
@@ -1831,7 +2172,7 @@ let classify (t : T.t) segs stmts =
   in
   if not plan
   then field "doc_class" "other" "no dividend reinvestment plan is named" []
-  else if ended <> [] && not states
+  else if ended <> [] && ((not states) || List.length mechanics <= 4)
   then field "doc_class" "termination" "reinvestment is ended" (at ended)
   else if amended <> [] && get restated_re = [] && List.length mechanics <= 8
   then field "doc_class" "amendment" "some terms are changed" (at amended)
@@ -1864,7 +2205,7 @@ let run (t : T.t) =
       in
       src
       @ remainder segs
-      @ effective t segs
+      @ effective segs
       @ discount segs
       @ window segs
       @ agent_discretion segs

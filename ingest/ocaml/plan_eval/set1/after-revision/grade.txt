@@ -1,0 +1,2 @@
+at decision  right 17  wrong 0  invented 0  missed 0  both abstain 13  of 30
+hindsight    right 14  wrong 0  invented 0  missed 0  both abstain 16  of 30

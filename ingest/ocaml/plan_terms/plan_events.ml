@@ -170,7 +170,7 @@ let verify ~dir entries text =
   List.iter
     (fun e ->
        let raw, h = load ~dir e in
-       let html = T.((of_string raw).html) in
+       let t = T.of_string raw in
        List.iter
          (fun c ->
             if c.(0) = e.doc_id
@@ -183,7 +183,7 @@ let verify ~dir entries text =
                 if a < 0 || z > String.length raw || a >= z
                 then refuse "%s %s: clause out of range" e.doc_id c.(2);
                 let clause = String.sub raw a (z - a) in
-                if sha clause <> c.(7) || T.fold ~html clause <> c.(8)
+                if sha clause <> c.(7) || T.text_at t { T.start = a; stop = z } <> c.(8)
                 then refuse "%s %s: the clause is not in the file" e.doc_id c.(2);
                 incr n)))
          rows)
