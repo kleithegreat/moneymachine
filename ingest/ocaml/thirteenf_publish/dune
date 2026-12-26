@@ -1,0 +1,11 @@
+; Output files that never replace anything (thirteenf_publish.mli).
+
+(library
+ (name thirteenf_publish)
+ (modules thirteenf_publish)
+ (libraries unix))
+
+(test
+ (name thirteenf_publish_test)
+ (modules thirteenf_publish_test)
+ (libraries thirteenf_publish support unix))

@@ -45,7 +45,8 @@ type row_count_basis =
   | Qualifying_cusips
   (** distinct CUSIPs with positive shares after the share-class and row filters *)
   | Qualifying_rows
-  (** rows kept by the share-class and row filters, before summing by CUSIP *)
+  (** rows kept by the share-class and row filters, before summing by CUSIP: a row of zero shares counts *)
+  | Qualifying_positive_rows (** the same, without the rows of zero shares *)
   | All_filed_rows (** every holding row of the current original, unfiltered *)
 
 type prior_baseline =
