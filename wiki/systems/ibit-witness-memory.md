@@ -1,6 +1,6 @@
 # IBIT witness memory
 
-The H-1 archive witness reconciles both legs of every fill of the chosen coin. Its reference form, [`Ibit_witness.run`](../../pods/ocaml/ibit_witness/ibit_witness.mli), holds every leg in memory. The bounded form, [`Ibit_witness_stream`](../../pods/ocaml/ibit_witness/ibit_witness_stream.mli), gives the same counts, refusals and verdict in memory set by a chosen spill size, and [`ibit_handoff`](ibit-handoff.md) uses it by default. No witness criterion, threshold or convention differs between them. All figures here come from synthetic legs on a four-core cloud machine; the real archive has **not** been run.
+The H-1 archive witness reconciles both legs of every fill of the chosen coin. Its reference form, [`Ibit_witness.run`](../../pods/ocaml/ibit_witness/ibit_witness.mli), holds every leg in memory. The bounded form, [`Ibit_witness_stream`](../../pods/ocaml/ibit_witness/ibit_witness_stream.mli), gives the same counts, refusals and verdict in memory set by a chosen spill size, and [`ibit_handoff`](ibit-handoff.md) uses it by default. No witness criterion, threshold or convention differs between them. All figures here come from synthetic legs on a four-core cloud machine. The real archive ran once, on 2026-12-26, and ended in a [source HOLD](../../audit/context/2026-12-26-h1-source-hold.md).
 
 ## What was measured before any change
 
