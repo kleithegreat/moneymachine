@@ -1,0 +1,23 @@
+; Does premium-signed ETF turnover measure creations? See f3_flow.mli and
+; wiki/systems/f3-flow-proxy.md.
+
+(library
+ (name f3_flow)
+ (modules f3_flow)
+ (libraries yojson))
+
+(library
+ (name f3_flow_sim)
+ (modules f3_flow_sim)
+ (libraries f3_flow f3_input f3_market f3_reset f3_select f3_stress))
+
+(executable
+ (name f3_flow_main)
+ (public_name f3-flow)
+ (modules f3_flow_main)
+ (libraries f3_flow f3_flow_sim yojson))
+
+(test
+ (name f3_flow_test)
+ (modules f3_flow_test)
+ (libraries f3_flow f3_flow_sim f3_market))
