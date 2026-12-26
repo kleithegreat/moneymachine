@@ -223,6 +223,37 @@ let () =
   expect "clauses verified" (Plan_events.verify ~dir:d entries fields >= 3);
   write_file (Filename.concat d "f") (text ^ " ");
   raises "a changed file" (fun () -> Plan_events.verify ~dir:d entries fields);
+  (* Event rows: only purchases certain at the decision, dated by the last fact that made them so. *)
+  let sw =
+    { s with
+      fields = ("window_days", "0..10b") :: ("participation_pct", "6 shares") :: s.fields
+    }
+  in
+  let below = dividend "2020-06-10" "2020-06-30" ~nav:(L.Below, "2020-06-29") in
+  let above = { below with event_id = "f"; nav = Some (L.Above, at "2020-06-29") } in
+  let economics =
+    String.concat "\t" Plan_events.economics_header
+    ^ "\ne\tsponsor\tmuni\t0.01\t0.02\t36\t76\tyes\n"
+  in
+  let band low high = { Plan_events.low; high } in
+  let rows =
+    Plan_events.events
+      ~docs:[ sw ]
+      ~economics
+      ~participation:(band 0.03 0.12)
+      ~turnover:(band 0.003 0.01)
+      ~synthetic:true
+      [ below; above ]
+    |> String.split_on_char '\n'
+    |> List.map (String.split_on_char '\t')
+  in
+  (match rows with
+   | [ _; r; [ "" ] ] ->
+     let f = List.nth r in
+     expect "known when NAV was" (f 6 = "2020-06-29T21:00:00Z");
+     (* 2% x 6% / 0.3% on one day; 1% x 6% / 1% over the 11 sessions of days 0 to 10. *)
+     expect "largest and smallest size" (f 11 = "0.4" && f 10 = "0.00545455")
+   | _ -> expect "one event row" false);
   (* Audit arithmetic. *)
   let c issuer doc_id = { Plan_audit.issuer; stratum = "s"; doc_id } in
   let frame =

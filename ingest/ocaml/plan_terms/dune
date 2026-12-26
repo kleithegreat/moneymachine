@@ -20,6 +20,13 @@
  (modules mmplans)
  (libraries plan_terms digestif.c))
 
+; Invented funds at any size, for the event file and the measurements. Never installed.
+
+(executable
+ (name genplans)
+ (modules genplans)
+ (libraries plan_terms unix))
+
 (tests
  (names plan_extract_test plan_ledger_test)
  (modules plan_extract_test plan_ledger_test)

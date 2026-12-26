@@ -16,6 +16,7 @@ val protected_from : t
 (** Seconds since 1970 of [YYYY-MM-DDTHH:MM:SSZ]. *)
 val instant_of_string : string -> int option
 
+val instant_to_string : int -> string
 val day_of_instant : int -> t
 
 (** 2026-11-01 begins first in UTC+14, so instants stop there. *)

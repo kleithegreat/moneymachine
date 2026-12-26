@@ -7,6 +7,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Live data | [WebSocket recorder](recorder.md) · [Vault collector](vault.md) · [Polls and coverage](../operations.md#poll-coverage) |
 | Historical data | [Book archive](archive.md) |
 | Research reserves | [Wikimedia attention density falsifier (22E)](wiki-attention.md) |
+| Research reserves | [Dividend plan share sources (27G)](dividend-plans.md) |
 | Leveraged-ETF reset (F3) | [Selectors, synthetic market and feasibility](f3-selectors.md) |
 | Source contracts | [Source manifests](manifests.md) |
 | Ingest in OCaml | [Port of the data layer, terms and archive reader](ingest-ocaml.md) · [13F ingest at scale](thirteenf-scale.md) · [13F reconciliation and harness](thirteenf-harness.md) |

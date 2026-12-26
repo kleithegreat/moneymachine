@@ -2,6 +2,69 @@
 
 **Status: protocol only, NOT RUN.** It tests the first claim of [24D](wave24/24d-dividend-reinvestment.md): that plan documents say where reinvested shares come from. It reads filings, never prices or returns. The programs are described in [dividend plan sources](../systems/dividend-plans.md).
 
+## What it decides
+
+Two versions of the idea can end here, without a price. **Every cut-off is provisional**: they come from the Wave 24 memo or are my proposals, and none is registered.
+
+| Question | Ends the idea | Goes on to the next gate | Otherwise |
+|---|---|---|---|
+| **General:** do plans name their share source? | Under half of the plan documents, even counting those that only say what is used now | At least half without counting those | Not settled |
+| **Switching:** is the buying large enough? | Under a third of the sampled funds and business development companies (BDCs) disclose purchases worth 32% of a day's volume, at the lowest assumed turnover (0.3% a day) | At least a third at the highest (1.0%) | Not settled |
+
+**No verdict on the idea** follows if the two readers disagree too much: under 85% agreement or a kappa under 0.70 on `source`. That is a failed instrument.
+
+Two results don't end anything by themselves but decide whether a historical test is possible:
+
+- **Dates.** An undated plan can't be applied to a past dividend. If under half of the plans carry a start date, a historical test would rest on a biased minority.
+- **"For now" sources.** They settle nothing for a later dividend, so they are counted apart.
+
+The sample is small. At 50 of 100 the exact 90% interval is 41% to 59%, and at 17 of 50 it is 23% to 47%. `verdict` prints the interval beside each count. Treat a result whose interval covers the cut-off as weak, whichever way it falls.
+
+## Sampling
+
+1. **Frame.** List every filing accepted from 2016-01-01 to 2026-10-31 that could hold plan terms, from the SEC's form index. Take issuers from the filings and not from today's listings, so dissolved funds and delisted companies stay in. Stop at 2026-10-31T10:00:00Z: later acceptance times are refused, because November 1 has begun somewhere.
+2. **Strata.** 35 closed-end funds, 15 BDCs, 50 other payers. The memo asked for strata by yield. A yield needs a price, so this uses the kind of issuer instead.
+3. **Draw.** Choose the seed and commit it before the frame exists. `sample` orders issuers by a hash of the seed, then picks one document for each issuer the same way. Rerunning gives the same list, whatever the order of the input.
+4. **Replacement.** A document that turns out to be `other` is recorded and replaced by the next reserve in its stratum. Report how many were replaced. A high count means the frame is loose, not that plans are vague.
+
+## Reading
+
+1. Two readers work alone from the [guide](#reading-guide), each in an order of their own. Neither sees the program's answers. They may be two people, or a person and a model that had no part in the program. Two runs of one model aren't two readers.
+2. `agree` compares them on every field and lists the differences. A third reader settles those from the document, not from the two answers.
+3. For each fund and BDC, one reader records the last disclosed count of shares bought for the plan: `doc_id`, `period_end`, `shares_bought` (0 if the report says none), `dividends` paid in that period, `shares_outstanding`, `quote`. Leave out a document that discloses no count.
+4. Only then is the program scored against the settled labels, with wrong answers, invented answers and abstentions kept apart. To claim that under 5% of its `source` answers are wrong, at 95% confidence, it needs about 59 answers with none wrong. Until then use it to find clauses, not to label plans.
+
+## Commands
+
+Build once with `nix build .#mmingest`. Everything runs offline, and nothing here fetches a filing. Keep the working directory outside the repository: quotes from filings stay out of Git.
+
+```bash
+M=./result/bin/mmplans; W=~/plan-audit
+# frame.tsv: issuer_key, stratum, doc_id, form, accepted_at
+$M sample --frame $W/frame.tsv --seed "$SEED" --quota closed_end_fund=35,bdc=15,other=50 --out $W/sample.tsv
+$M sheet --sample $W/sample.tsv --reader A --out $W/a.tsv
+$M sheet --sample $W/sample.tsv --reader B --out $W/b.tsv
+# ... both sheets are filled in, one row per field ...
+$M agree --a $W/a.tsv --b $W/b.tsv --sample $W/sample.tsv        # exit 1: reading failed, stop
+# ... final.tsv holds the settled labels, purchases.tsv the disclosed counts ...
+$M verdict --labels $W/final.tsv --sample $W/sample.tsv --purchases $W/purchases.tsv --funds closed_end_fund,bdc
+# manifest.tsv: doc_id, issuer_key, form, accepted_at, sha256, file (inside $W/docs)
+$M extract --manifest $W/manifest.tsv --dir $W/docs --out $W/fields.tsv
+$M verify  --manifest $W/manifest.tsv --dir $W/docs --fields $W/fields.tsv
+$M score   --manifest $W/manifest.tsv --labels $W/final.tsv --fields $W/fields.tsv
+```
+
+`verdict` exits 1 on a KILL. Extraction of 100 filings should take under 5 minutes and 2 GB. The rest takes seconds. Reading is the cost: at 5 to 10 minutes a document, each reader needs one to two days. That is my estimate.
+
+These commands were run as written on [invented readers](../../ingest/ocaml/plan_eval/audit/expected.txt), except that the two sheets came filled in.
+
+## What it can't show
+
+- Whether the buying moves a price, or whether others buy first. That needs a registered price test.
+- How many holders take part, unless the document says so.
+- What a plan said between two documents. An amendment that was never filed is invisible.
+- Whether the text describes what the agent really did.
+
 ## Reading guide
 
 Two people read each document without seeing the program's answers or each other's. The same guide defined the [synthetic evaluation set](../systems/dividend-plans.md#synthetic-evaluation).

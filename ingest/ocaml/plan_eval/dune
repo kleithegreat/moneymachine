@@ -1,0 +1,179 @@
+; Two evaluation sets written by helpers that saw only the reading guide; see
+; wiki/systems/dividend-plans.md. Their scores are pinned, so any change to the reader shows here.
+; first-run/ keeps the score of the version each set first met, and never changes.
+
+(rule
+ (targets set1.fields set1.answers)
+ (deps
+  (source_tree set1))
+ (action
+  (progn
+   (ignore-stdout
+    (run
+     mmplans
+     extract
+     --manifest
+     set1/manifest.tsv
+     --dir
+     set1
+     --out
+     set1.fields))
+   (ignore-stdout
+    (run
+     mmplans
+     resolve
+     --manifest
+     set1/manifest.tsv
+     --fields
+     set1.fields
+     --dividends
+     set1/dividends.tsv
+     --out
+     set1.answers)))))
+
+(rule
+ (targets set2.fields)
+ (deps
+  (source_tree set2))
+ (action
+  (ignore-stdout
+   (run
+    mmplans
+    extract
+    --manifest
+    set2/manifest.tsv
+    --dir
+    set2
+    --out
+    set2.fields))))
+
+(rule
+ (with-stdout-to
+  set1.score
+  (run
+   mmplans
+   score
+   --manifest
+   %{dep:set1/manifest.tsv}
+   --labels
+   %{dep:set1/labels.tsv}
+   --fields
+   %{dep:set1.fields})))
+
+(rule
+ (with-stdout-to
+  set2.score
+  (run
+   mmplans
+   score
+   --manifest
+   %{dep:set2/manifest.tsv}
+   --labels
+   %{dep:set2/labels.tsv}
+   --fields
+   %{dep:set2.fields})))
+
+(rule
+ (with-stdout-to
+  set1.grade
+  (run
+   mmplans
+   grade
+   --expected
+   %{dep:set1/expected.tsv}
+   --answers
+   %{dep:set1.answers})))
+
+(rule
+ (alias runtest)
+ (action
+  (diff set1/score.txt set1.score)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff set1/grade.txt set1.grade)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff set2/score.txt set2.score)))
+
+(rule
+ (alias runtest)
+ (action
+  (ignore-stdout
+   (run
+    mmplans
+    verify
+    --manifest
+    set1/manifest.tsv
+    --dir
+    set1
+    --fields
+    %{dep:set1.fields}))))
+
+(rule
+ (alias runtest)
+ (action
+  (ignore-stdout
+   (run
+    mmplans
+    verify
+    --manifest
+    set2/manifest.tsv
+    --dir
+    set2
+    --fields
+    %{dep:set2.fields}))))
+
+; The audit commands on invented readers: reader B differs from A on two of the drawn sources. The
+; invented purchases end in a KILL, so verdict exits 1.
+
+(rule
+ (targets audit.sample audit.sheet audit.out)
+ (deps
+  (source_tree audit))
+ (action
+  (with-stdout-to
+   audit.out
+   (progn
+    (run
+     mmplans
+     sample
+     --frame
+     audit/frame.tsv
+     --seed
+     example
+     --quota
+     closed_end_fund=16,bdc=2,other=14
+     --out
+     audit.sample)
+    (run mmplans sheet --sample audit.sample --reader A --out audit.sheet)
+    (run
+     mmplans
+     agree
+     --a
+     audit/reader-a.tsv
+     --b
+     audit/reader-b.tsv
+     --sample
+     audit.sample)
+    (with-accepted-exit-codes
+     1
+     (run
+      mmplans
+      verdict
+      --labels
+      audit/reader-a.tsv
+      --sample
+      audit.sample
+      --purchases
+      audit/purchases.tsv
+      --funds
+      closed_end_fund,bdc))))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff audit/expected.txt audit.out)))

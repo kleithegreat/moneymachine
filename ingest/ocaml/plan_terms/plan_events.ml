@@ -398,6 +398,18 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
            | _ -> None
          in
          let day = Plan_date.to_string v.payment in
+         (* The purchase is only certain once the dividend, the terms and the side of NAV all are. *)
+         let known =
+           List.fold_left
+             max
+             v.known_at
+             (g.accepted
+              :: src.accepted
+              ::
+              (match v.nav with
+               | Some (_, at) when L.get src "source" = "switch" -> [ at ]
+               | _ -> []))
+         in
          Buffer.add_string
            b
            (Plan_tsv.row
@@ -407,7 +419,7 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
               ; c.(1)
               ; c.(2)
               ; (if c.(1) = "?" then "?" else c.(1) ^ "@" ^ day)
-              ; Plan_date.to_string (Plan_date.day_of_instant v.known_at)
+              ; Plan_date.instant_to_string known
               ; day
               ; day
               ; "1"

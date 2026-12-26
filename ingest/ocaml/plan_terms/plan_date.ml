@@ -71,3 +71,13 @@ let instant_of_string s =
 ;;
 
 let day_of_instant i = i / 86400
+
+let instant_to_string i =
+  let s = i mod 86400 in
+  Printf.sprintf
+    "%sT%02d:%02d:%02dZ"
+    (to_string (i / 86400))
+    (s / 3600)
+    (s / 60 mod 60)
+    (s mod 60)
+;;
