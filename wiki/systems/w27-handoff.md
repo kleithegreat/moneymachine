@@ -70,8 +70,8 @@ The desktop verified `0cfb3961`. Kevin then asked for two more things.
 
 | PR | Item | Now | Test |
 |---|---|---|---|
-| #57, fifth | A tender's holding period can cross into the protected window while its dates in the file do not: an October 29 expiry plus five weekdays ends in November | `mmtender` checks every day from entry to the last settlement day, keeps the offer in the count and leaves it out of 27H's file. 27H shows the numbers by reason and cannot say "impossible" for that family | `tender_review_test`, `protected_window`. `feasibility_test`, `left_out` |
-| #57 | The sample for the readability review showed later expiries and final acceptance rates | Reviewers get the terms standing at entry. Later changes and final allocations are in a file of their own. A readable proration rule and a final rate are counted apart | `tender_review_test`, `readability` and `proration_rules` |
+| #57, fifth | A tender's holding period can cross into the protected window while its dates in the file do not: an October 29 expiry plus five weekdays ends in November | `mmtender` checks every day from entry to the last settlement day, keeps the offer in the count and leaves it out of 27H's file. `mmplans` does the same for a dividend sold on November 2 (`plan_ledger_test`). 27H shows the numbers by reason and cannot say "impossible" for that family | `tender_review_test` and `tender_payoff_test`, `protected_window`. `feasibility_test`, `left_out` |
+| #57 | The sample for the readability review showed later expiries and final acceptance rates | Reviewers get the terms standing at entry. Later changes and final allocations are in a file of their own. A readable proration rule and a final rate are counted apart | `tender_review_test`, `readability`. `tender_test`, `proration_rules` |
 
 ## Conclusions that were withdrawn or narrowed
 
@@ -118,6 +118,7 @@ The IBIT label clock and halt records can wait while H-1 is on HOLD.
 
 - **Real wording and layouts.** Every reader here has met only invented filings. The desktop's 13F runs are the exception.
 - **The lost Wave 18 program.** Positive rows explain all 40 recorded counts, and so do six other single changes added to them.
+- **Readable proration rules.** The invented sample of 50 states no rule, so its count is 0 and only the hand-written cases test that reader. The memo doesn't say whether its 90% means the rule or the final rate. The sample tests the rule.
 - **Tenders.** How many shares priority holders take, whether crowded offers are followed by wider discounts, and how far discounts move at all. 27H's range for that is assumed.
 - **Independence.** 27H's dependence weights are unverified. If they are half the truth, false alarms rise about fivefold.
 - **Exchange holidays** and short days are in none of the new calendars.
