@@ -31,7 +31,7 @@ All of these are price-blind. Build from a clean checkout: `git status --porcela
 
 ### 1. Bitcoin source stage on the real archive
 
-The December 26 source-only replay was launched at `34d18e69`. Use the [desktop acceptance procedure](ibit-handoff.md#desktop-acceptance-for-the-december-26-run) after completion. The commands below document the recipe from that clean revision; do not start another run.
+The December 26 replay at `34d18e69` ended in a [verified source HOLD](../../audit/context/2026-12-26-h1-source-hold.md). The [desktop acceptance procedure](ibit-handoff.md#desktop-acceptance-for-the-december-26-run) found intact files and insufficient support. The commands below document the recipe from that clean revision; do not start another run.
 
 **Inputs:** the fourteen `fills_by_block` and `raw` parts and `SHA256SUMS` in [the archive directory](../operations.md#local-space--reference-restore) on `prodesk7`. The parts are read in place and nothing is extracted. `prodesk7` is also the recorder host, so run there at idle priority or mount the directory read-only elsewhere. Allow 20 GB of disk for `$WORK`, 8 GB of memory and, by extrapolation, three to four hours.
 
@@ -110,7 +110,7 @@ All on synthetic data, on a four-core cloud machine.
 
 | Question | Now? | What stands in the way |
 |---|---|---|
-| Does the archive pass its identity and direction checks, and hold enough S events and matches? | **Source only** | Independent verification of the completed run |
+| Does the archive pass its identity and direction checks, and hold enough S events and matches? | **HOLD** | 318 unexplained same-order-ID pairs and 58 of 240 replenished matches |
 | Why did the 2025 13F counts not reproduce? | **Yes** | Nothing |
 | Does the 13F graph beat breadth in summer 2025? Development data only, by filing day | **Yes** | One learning quarter. Not a validation |
 | The same by acceptance time | No | A file of acceptance times |
