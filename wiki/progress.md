@@ -8,6 +8,8 @@ Start with the [coordinator notes](coordinator.md) and [research agenda](researc
 
 **Wave 26 draft review:** [Desktop checks and counterexamples](../audit/context/2026-12-26-wave26-desktop.md) on #54 `6c761a3c` and #55 `b32b44d2`. The new 13F profiles match the isolated positive-row experiment. Resolve receipt consistency, median comparison and output preservation before integration.
 
+**Wave 27 draft review:** [Synthetic checks on #56, #57 and 27H](../audit/context/2026-12-26-wave27-desktop.md). The switching screen passes market-only plans and can count buying after exit. The ETF grid misses a passing cutoff. Tender limits need priority and cancellation checks.
+
 ## Where to resume
 
 0. **Priority #1 — Live-edge frontier ([Astra live-edge plan](research/astra-live-edge.md)):**

@@ -1,0 +1,104 @@
+# Wave 27 · synthetic desktop review
+
+2026-12-26 12:55 UTC (07:55 EST). GPT-6.3 Astra, with isolated Claude
+Code Opus 5.5 high reviews. Detached #56 `d402377a`, #57 `6189b1a8`
+and 27H `f6e0a836`. Git diff and guard checks passed. Focused Dune tests
+through Nix passed for `forced_etf`, `preferred`, `tender_payoff`,
+`plan_terms`, `plan_eval` and `feasibility`. The cases below use invented
+inputs and the drafts' own conventions. No registration or market test.
+
+## 24D · a switching plan must actually switch
+
+For `mmplans verdict`, use 35 closed-end funds, 15 BDCs and 50 other
+plans. Other plans alternate between market and issue. All are dated.
+Each buying fund reports shares equal to 0.004 × payments × shares
+outstanding: 40% of one day's volume per payment at 1% daily turnover.
+
+| Change only this | Observed switching verdict |
+|---|---|
+| All 50 funds switch at NAV, and all buy | PASS |
+| All 50 funds buy in the market unconditionally | Byte-identical PASS |
+| 16 switchers buy, 34 disclose zero | KILL, 16 disclosed |
+| Omit those 34 zero rows | Byte-identical KILL |
+
+The first pair shows that the size screen cannot establish the contrast
+between issuance and market purchases. In the second pair the count of
+disclosures is wrong when zero is explicit. A zero can mean the fund
+issued shares above NAV, consistent with large purchases below NAV.
+Report the source, disclosure and number of purchase-side payments
+separately. The memo's disclosure screen alone cannot rule out large
+conditional flow.
+
+**Timing across modules.** With a dated plan using the extractor test's
+`2b..25` window, `mmplans extract` and `verify` found the correct terms.
+For payment Monday 2025-07-14, buying starts Wednesday. The [24D
+hold](../../wiki/research/wave24/24d-dividend-reinvestment.md) ends
+Tuesday morning. With 2% yield, default participation and turnover bands,
+and 15–31 bp costs, `events` still exported Q/V from 0.00353 to 0.8.
+`feasibility report` counted one possible qualifying event and printed
+119 bp best net, with overall verdict insufficient evidence. The direct
+purchase inside the hold is zero. Anticipation needs another argument.
+
+**Independent wording challenge.** An Opus worker saw the guide but no
+extractor or test documents. It wrote 16 passages and 86 labels before
+execution. `mmplans verify` located all 92 returned clauses. `score`
+counted 8 right, 1 wrong, 1 invented, 2 missed and 4 quiet on source.
+This is an adversarial set with one author-labeler, not a precision
+estimate. The label file SHA-256 before and after was
+`c5bcfa3798f72bd2701785f277f5cf16cb4e92d0f63c697a687beec62fdc4a7f`.
+
+Follow-up: added an effective date to two undated passages, kept one
+dated amendment as written, and ran `resolve` for July 14. All three
+returned `market`:
+
+- Market purchase **except** above NAV, when the fund issues: supplied
+  side above. The parser missed the exception.
+- An amendment changes the commission on market purchases, all other
+  terms unchanged. With no base plan the amendment cannot settle source.
+- Above NAV issue, below NAV buy, equality unstated: supplied side at.
+  The text does not settle that side.
+
+These are errors even relative to the supplied side. Whether that side
+is the one used by the agent is a separate timing question.
+
+## 24H · a gap between tested cutoffs
+
+The draft checks mean impact as well as the Wave 24 minimum-size rule.
+That addresses the earlier simple pooling objection. But its grid skips
+from 0.37 to 0.50. Called `Forced_power.cuts` and `judge` directly with
+`wave24`, no missingness and two complete invented years. Each year:
+
+- Twelve separate weeks, one date each with five distinct issuers at
+  Q/V = 0.48. Add 100 other issuers at 0.38 on a thirteenth date in a
+  separate week. One fund and one sector per date. No repeated issuers.
+- At 0.37, all 160 give effective N = 21.255 and require 0.74761.
+  At 0.50 none remain. Both grid rules fail: `Impossible_under_favourable_assumptions`.
+- At 0.48, the 60 give effective N = 42.493 and require 0.42005.
+  Both rules pass in both years. Check distinct observed breakpoints
+  or limit the rejection to the grid. This is a design diagnostic,
+  not a recommendation to optimize a strategy on returns.
+
+## 24C · ordinary-holder acceptance
+
+`tenderpay check` reported 0.9075 NAV as the highest all-tender entry
+for a 25% offer at 0.98 NAV, unchanged with `odd_lots=yes` or even
+`cancelled=yes`. The aggregate acceptance can be 25% while the ordinary
+rate is (0.25 − 0.10) / 0.90 = 16.67% when a senior 10% of outstanding
+shares is taken first. The filing interface supplies the priority flag,
+not the priority quantity. Suppress a cancelled limit and label the
+equal-priority assumption before using a floor.
+
+The independent calculator also checks why acceptance and exit discount
+must stay paired. Entry 0.92 NAV, price 0.98, flat NAV, 116 bp costs,
+no accretion. For equal-probability (acceptance, residual discount) pairs
+(0.25, 0.04) and (0.75, 0.16), mean net is +264.4 bp. Swap discounts:
+−61.7 bp. Using separate means gives +101.4 bp in both. This illustrates
+model risk, not a finding that the draft multiplies separate means.
+
+## 24B · missing evidence, not a demonstrated ledger bug
+
+103 independent issuers plus A and B. A exchanges one series into B
+and retains another. The ledger reported 105 independent issuers without
+an updated parent fact, 104–105 with explicit unknown, 104 with B as A's
+parent. Earlier counts stayed at 105. A security exchange alone does not
+prove an issuer merger; the parent fact must be captured separately.
