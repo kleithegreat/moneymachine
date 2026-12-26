@@ -16,6 +16,13 @@ type side =
   | At
   | Above
 
+type nav =
+  | Side of side
+  (** settled by someone, against the switching line public at the time. It answers for another line
+      only where the order of the two leaves no doubt. *)
+  | Price of float
+  (** the price as a percentage of NAV, which any line can be compared with *)
+
 type dividend =
   { event_id : string
   ; issuer : string
@@ -24,7 +31,7 @@ type dividend =
   ; payment : Plan_date.t
   ; known_at : int
   ; decision : int
-  ; nav : (side * int) option (** side of the switching line, and when that was public *)
+  ; nav : (nav * int) option (** the comparison, and when it was public *)
   }
 
 type answer =

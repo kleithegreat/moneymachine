@@ -228,6 +228,15 @@ let docs entries text =
     entries
 ;;
 
+(* What the consumer of the event file reads as a number: digits and a dot. *)
+let plain s =
+  if s <> "" && String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') s
+  then
+    Option.bind (float_of_string_opt s) (fun x ->
+      if Float.is_finite x then Some x else None)
+  else None
+;;
+
 let dividends text =
   List.mapi
     (fun i c ->
@@ -236,14 +245,19 @@ let dividends text =
          match c.(7), c.(8) with
          | "?", "?" -> None
          | s, at ->
-           let side =
-             match s with
-             | "below" -> L.Below
-             | "at" -> L.At
-             | "above" -> L.Above
-             | _ -> refuse "%s: nav_side is below, at, above or ?" what
+           let nav =
+             match s, plain s with
+             | "below", _ -> L.Side Below
+             | "at", _ -> L.Side At
+             | "above", _ -> L.Side Above
+             (* A ratio such as 0.97 is refused, not read as 0.97%. *)
+             | _, Some p when p >= 10. && p <= 1000. -> L.Price p
+             | _ ->
+               refuse
+                 "%s: nav_side is below, at, above, ? or the price as a percentage of NAV"
+                 what
            in
-           Some (side, Plan_tsv.instant ~what at)
+           Some (nav, Plan_tsv.instant ~what at)
        in
        let v =
          { L.event_id = c.(0)
@@ -384,9 +398,43 @@ let number what s =
   if s = "?"
   then None
   else (
-    match float_of_string_opt s with
-    | Some x when Float.is_finite x && x >= 0. -> Some x
-    | _ -> refuse "%s: not a number of 0 or more" what)
+    match plain s with
+    | Some x -> Some x
+    | None -> refuse "%s: not a plain number of 0 or more" what)
+;;
+
+(* Six significant digits and never an exponent, which the consumer refuses. Above zero stays above
+   zero, however small. *)
+let decimal x =
+  if not (Float.is_finite x && x >= 0.)
+  then refuse "a size or cost is not a finite number";
+  if x = 0.
+  then "0"
+  else (
+    let places = max 0 (5 - int_of_float (Float.floor (Float.log10 x))) in
+    let s = Printf.sprintf "%.*f" places x in
+    if places = 0
+    then s
+    else (
+      let n = ref (String.length s) in
+      while s.[!n - 1] = '0' do
+        decr n
+      done;
+      if s.[!n - 1] = '.' then decr n;
+      String.sub s 0 !n))
+;;
+
+(* What the consumer would refuse a whole file for, refused here with the event's name. *)
+let checked what c =
+  let ordered name i =
+    match number what c.(i), number what c.(i + 1) with
+    | Some l, Some h when l > h -> refuse "%s: %s low is above high" what name
+    | _ -> ()
+  in
+  ordered "yield" 3;
+  ordered "cost" 5;
+  if not (List.mem c.(7) [ "yes"; "no"; "?" ])
+  then refuse "%s: executable is yes, no or ?" what
 ;;
 
 let events ~docs ~economics ~participation ~turnover ~synthetic events =
@@ -409,7 +457,9 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
            | Some c -> c
            | None -> refuse "economics: no row for an event"
          in
-         let num i = number "economics" c.(i) in
+         let what = "economics, " ^ v.event_id in
+         checked what c;
+         let num i = number what c.(i) in
          let stated =
            (* Only a share of the shares outstanding measures buying. A share of holders does not. *)
            match String.split_on_char ' ' (L.get g "participation_pct") with
@@ -427,7 +477,7 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
          in
          let show = function
            | None -> "?"
-           | Some x -> Printf.sprintf "%.6g" x
+           | Some x -> decimal x
          in
          let write share =
            incr written;
@@ -439,6 +489,17 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
              | Some y, Some share -> Some (y *. part.low /. turnover.high *. share)
              | _ -> None
            in
+           (match low, high with
+            | Some l, Some h when l > h -> refuse "%s: size low is above high" what
+            | _ -> ());
+           if entry v.payment >= Plan_date.protected_from
+           then refuse "%s: the entry is in the protected window" what;
+           if
+             v.event_id = "?"
+             || List.exists
+                  (fun s -> s <> String.trim s)
+                  [ v.event_id; v.issuer; c.(1); c.(2) ]
+           then refuse "%s: an unknown or padded name" what;
            let day = Plan_date.to_string v.payment in
            (* The purchase is only certain once the dividend, the terms and the side of NAV all are. *)
            let known =
