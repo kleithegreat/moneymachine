@@ -2,22 +2,22 @@
 
 The merged program gives all twenty of the desktop's recorded spring counts and ten of twenty in summer ([December 26 record](../../audit/context/2026-12-26-13f-reconciliation.md)). The program behind the [recorded counts](../../audit/context/2026-12-15-wave18-local.md) is lost. Only its SHA-256, a paragraph describing it and the counts remain.
 
-On December 26 Kevin reported that the independent rebuild, `mm13frebuild` at `776b3c07`, gave all forty counts on the real filings with `cusip=upper`, `title=fold_case`, `words=fold_case` and `original_form=and_cover`. That run was on the desktop and was not repeated here. It narrows the question to **what the merged program does differently from that rebuild**.
+On December 26 Kevin reported that the [independent rebuild](thirteenf-rebuild.md), `mm13frebuild` at `776b3c07`, gave all forty counts on the real filings with `cusip=upper`, `title=fold_case`, `words=fold_case` and `original_form=and_cover`. That run was on the desktop and was not repeated here. It narrows the question to **what the merged program does differently from that rebuild**.
 
-**Zero-share rows do count toward manager eligibility in the merged program.** The record asks for positive shares first. That is one of four differences, and the filings needed to say which of them summer turns on are on the desktop. The commands below decide it.
+**Zero-share rows do count toward manager eligibility in the merged program.** The record asks for positive shares first. That is one of four differences, and the filings needed to say which of them summer turns on are on the desktop. [One command](#desktop-commands) decides it.
 
 ## The four differences
 
-| Reading that removes it | Merged program | Record |
-|---|---|---|
-| `positive_rows_only` | `keeps_row` never looks at the share count, so a row of zero shares counts toward 20 to 300 current rows and 1 to 1,000 prior rows. It never becomes a position or a vote | "Require positive shares", then "20–300 qualifying rows" |
-| `early_report_wins` | Refuses a report dated on or before its own period end, and uses the filer's next one | Silent. The earliest report by date is the original, whose votes then fall outside days 1 to 42 |
-| `report_type_ignored` | A 13F-HR whose cover says notice is never an original | Silent. The recorded run read no cover page, so an empty one could hide the filer's real report |
-| `identifier_any_shape` | Drops a CUSIP that is not nine letters, digits, `*`, `@` or `#` | "Nonblank CUSIP" |
+| Reading that removes it | Rebuild option that adds it | Merged program | Record |
+|---|---|---|---|
+| `positive_rows_only` | `zero_rows=counted` | `keeps_row` never looks at the share count, so a row of zero shares counts toward 20 to 300 current rows and 1 to 1,000 prior rows. It never becomes a position or a vote | "Require positive shares", then "20–300 qualifying rows" |
+| `early_report_wins` | `early_filing=reselected` | Refuses a report dated on or before its own period end, and uses the filer's next one | Silent. The earliest report by date is the original, whose votes then fall outside days 1 to 42 |
+| `report_type_ignored` | `original_form=and_cover_report` | A 13F-HR whose cover says notice is never an original | Silent. The recorded run read no cover page, so an empty one could hide the filer's real report |
+| `identifier_any_shape` | `cusip=well_formed` | Drops a CUSIP that is not nine letters, digits, `*`, `@` or `#` | "Nonblank CUSIP" |
 
 These four are all of them, as far as a test can show. On a synthetic market of 1,938 passing filers, 80 odd filers or 200 odd securities of each kind were added in turn. The two programs parted on exactly these four kinds, and removing the matching difference brought all twenty counts back together. They agreed on all twenty when March reports were missing, late or filed the same day as June's, when identifiers were in small letters, and when the other-manager field said 0.
 
-The rebuild's own author reached the first two and the last separately, by comparing the two programs stage by stage.
+The rebuild's author reached the same four separately, by comparing the programs stage by stage and by reading. With all four added, the two agree at every stage the merged one exposes ([details](thirteenf-rebuild.md#what-the-desktop-reported)).
 
 ## How a zero-share row changes a count
 
@@ -60,32 +60,10 @@ The rebuild makes the merged program's choice on each row marked **not the cause
 
 ## Desktop commands
 
-First, what the existing reports already say. Nothing needs to run:
-
-```bash
-jq '{zero_share_rows: .rows.zero_shares, ingest_exclusions}' "$OUT/spring.json" "$OUT/summer.json"
-```
-
-- `zero_share_rows`: zero in both files clears the first difference
-- `submission:filed_before_period_end` and `holding:cusip_malformed`: a missing entry clears that difference
-- a cover that says notice is not counted there; the probe counts it
-
-Then the positive-row convention, on the extract already made ([commands](thirteenf-harness.md#desktop-commands-for-2025)):
+**Run this first.** It says which of the four are needed and what else would have matched, on the extract already made ([how](thirteenf-harness.md#desktop-commands-for-2025)):
 
 ```bash
 nix build .#mmingest
-WALK=desktop_all_positive_rows,desktop_com_positive_rows,desktop_continuing_positive_rows,desktop_both_positive_rows
-./result/bin/mm13freconcile --data "$OUT/extract" --period 2025-03-31 --prior 2024-12-31 \
-  --walk "$WALK" --issuers cusip --no-isolate --out "$OUT/spring-positive.json" --summary "$OUT/spring-positive.md"
-./result/bin/mm13freconcile --data "$OUT/extract" --period 2025-06-30 --prior 2025-03-31 \
-  --walk "$WALK" --issuers cusip --no-isolate --out "$OUT/summer-positive.json" --summary "$OUT/summer-positive.md"
-```
-
-If zero-share rows are the whole cause, the four `desktop_*` lines under "Recorded figures" say yes in both windows. The `run3` lines will not.
-
-Last, the probe. It says which of the four are needed and what else would have matched:
-
-```bash
 ./result/bin/mm13fforensic --data "$OUT/extract" --out "$OUT/gap.json" --summary "$OUT/gap.md"
 ```
 
@@ -94,6 +72,19 @@ Expect about 5 minutes, two cores and 3.5 GB: measured on 9.7 million synthetic 
 1. The first two lines must say 40/40 of the merged program's reported counts and 40/40 of the recorded ones with all four differences removed. Otherwise stop: the probe does not describe these filings.
 2. The first table removes the four in all sixteen combinations. The smallest set marked `all 40` is what summer turns on.
 3. The second table changes each of 33 other choices in the rebuild. Every row marked `all 40` is a reading the counts cannot tell apart from the one that matched.
+
+**Then, only if needed:**
+
+- **Which filers, and where they first part:** the [stage comparison](thirteenf-rebuild.md#desktop-commands). Its detail files name filers, so they stay local. Its sweep has a few options the probe lacks, such as `title_step` and `float_shares`.
+- **The merged program itself on positive rows,** if the probe points to `positive_rows_only`. The four `desktop_*` lines under "Recorded figures" say yes when they match. The `run3` lines will not.
+
+```bash
+WALK=desktop_all_positive_rows,desktop_com_positive_rows,desktop_continuing_positive_rows,desktop_both_positive_rows
+./result/bin/mm13freconcile --data "$OUT/extract" --period 2025-03-31 --prior 2024-12-31 \
+  --walk "$WALK" --issuers cusip --no-isolate --out "$OUT/spring-positive.json" --summary "$OUT/spring-positive.md"
+./result/bin/mm13freconcile --data "$OUT/extract" --period 2025-06-30 --prior 2025-03-31 \
+  --walk "$WALK" --issuers cusip --no-isolate --out "$OUT/summer-positive.json" --summary "$OUT/summer-positive.md"
+```
 
 ## What a match does not show
 
@@ -107,7 +98,7 @@ Forty equal counts are strong evidence that the rebuild makes the same decisions
 
 `dune build @thirteenf_forensic/runtest @thirteenf_develop/runtest` in `ingest/ocaml`, part of the `ingest-ocaml` check:
 
-- the probe against the merged program on three synthetic markets and every small case
+- the probe against the merged program on three synthetic markets, and against both the merged program and the rebuild on every small case
 - 39 smallest cases, at least one for each reading: one odd filer, with both sets of counts written out
 - the positive-row conventions against an independent reading of the record
 - omitted against zero votes, and entries and exits alone
@@ -121,4 +112,4 @@ The older tests missed the first difference because their synthetic filings hold
 
 ## Related
 
-[13F reconciliation and harness](thirteenf-harness.md) · [13F ingest at scale](thirteenf-scale.md)
+[13F recipe rebuilt](thirteenf-rebuild.md) · [13F reconciliation and harness](thirteenf-harness.md) · [13F acceptance and receipt clocks](thirteenf-clocks.md) · [13F effective sample size](../research/thirteenf-effective-sample.md)

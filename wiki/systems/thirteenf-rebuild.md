@@ -13,14 +13,9 @@ The reconstruction links no other 13F library. Commit `776b3c07` is the version 
 
 Kevin reported on 2026-12-26 that `776b3c07` gave all 40 recorded figures on the real extracts with `cusip=upper`, `title=fold_case`, `words=fold_case` and `original_form=and_cover`. That run is the desktop's, not reproduced here. These options are not the default. How many other sets were tried, and which others match as well, is not known here. The sweep below answers the second question for every single change.
 
-That set keeps the recipe's plain reading where the merged program departs from it. The merged program
+That set keeps the recipe's plain reading where the merged program departs from it, in [four ways](thirteenf-summer-gap.md#the-four-differences): rows of zero shares, reports dated by their own quarter end, CUSIPs that are not nine valid characters, and the report type on the cover page. That page lists them with the option that adds each one here. The stage comparison found the first, and reading the code the others. With all four and folded letter case, the two programs agree at every stage the merged one exposes, for all four conventions, on a random market of 10.85 million rows and on the four small ones in the tests.
 
-1. counts rows of zero shares toward the 20–300 and 1–1,000 limits, though the record requires positive shares (`zero_rows=counted`);
-2. sets aside every report dated on or before its own quarter end, so a later original takes its place (`early_filing=reselected`);
-3. drops rows whose CUSIP is not nine letters or digits, where the record asks only for a nonblank one (`cusip=well_formed`);
-4. requires a holdings or combination report on the cover page (`original_form=and_cover_report`).
-
-The first was found by the stage comparison, the others by reading. With all four and folded letter case, the two programs agree at every stage the merged one exposes, for all four conventions, on a random market of 10.85 million rows and on the four small ones in the tests. Which of the four moved the real summer counts is for the desktop comparison to say.
+Which of the four moved the real summer counts is for the desktop to say. **Run [`mm13fforensic`](thirteenf-summer-gap.md#desktop-commands) first:** one command, counts only. The commands below then name the filers and the first stage where they part.
 
 ## The recipe and its open points
 

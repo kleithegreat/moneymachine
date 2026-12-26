@@ -35,6 +35,40 @@ let merged_program ?(edit = Fun.id) ?(suffix = "") dir (w : F.window) : F.figure
     F.conventions
 ;;
 
+(* The independent rebuild with the options the desktop reported (wiki/systems/thirteenf-rebuild.md). *)
+let rebuild_program dir (w : F.window) : F.figures =
+  let open Thirteenf_rebuild in
+  let period =
+    match w with
+    | Spring -> Day.of_ymd 2025 3 31
+    | Summer -> Day.of_ymd 2025 6 30
+  in
+  let input = Input.load ~data:dir ~period in
+  let options =
+    List.fold_left
+      (fun o (k, v) -> Recipe.set k v o)
+      Recipe.reference
+      [ "cusip", "upper"
+      ; "title", "fold_case"
+      ; "words", "fold_case"
+      ; "original_form", "and_cover"
+      ]
+  in
+  Array.map
+    (fun name ->
+       let c =
+         List.find (fun (c : Recipe.convention) -> c.name = name) Recipe.conventions
+       in
+       let t = Core.totals (Core.run input options c) in
+       { F.events = t.events
+       ; decided = t.decided
+       ; adjusted = t.adjusted_correct
+       ; raw = t.raw_correct
+       ; ties = t.raw_ties
+       })
+    F.conventions
+;;
+
 let show (f : F.figures) =
   Array.to_list f
   |> List.map (fun (c : F.counts) ->
@@ -557,8 +591,15 @@ let test_cases () =
                  merged_program ~suffix:"_positive_rows" dir w = (F.run t w o).figures)
               [ F.Summer; F.Spring ]
        in
+       let rebuilt =
+         List.for_all
+           (fun w -> rebuild_program dir w = (F.run t w F.rebuilt).figures)
+           [ F.Summer; F.Spring ]
+       in
+       if not rebuilt then Printf.eprintf "%s: the rebuild gives other counts\n" name;
        let ok =
          twin
+         && rebuilt
          && first base = merged
          && first changed = reading
          && base.figures = program

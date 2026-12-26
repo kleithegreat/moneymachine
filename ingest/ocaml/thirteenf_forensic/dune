@@ -21,6 +21,7 @@
   thirteenf_extract
   thirteenf_forensic
   thirteenf_pairs
+  thirteenf_rebuild
   thirteenf_reconcile
   thirteenf_world
   support
