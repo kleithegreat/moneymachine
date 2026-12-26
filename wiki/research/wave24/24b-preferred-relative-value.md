@@ -49,6 +49,8 @@ Run 2 projects 210 series × 20 blocks × 26% = 1,092 events. Its own factor of 
 
 Count distinct issuers with at least one listed, non-convertible, non-suspended series, using a dated symbol directory and EDGAR prospectuses. **Kill below 105 issuers** as a 0.10σ design. Then count issuers with two siblings of equal seniority. No prices. A pass leads only to a cost check on displayed spreads, which needs approval.
 
+The [offline counter](../../systems/preferred-eligibility.md) is built and has read only invented data. It shows universes that pass 105 and offer nothing to trade.
+
 ## What is known
 
 - **Facts:** Run 2 counted 438 non-convertible preferred-name matches in the consolidated symbol directory.
