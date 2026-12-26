@@ -37,6 +37,10 @@ type about =
   }
 
 val sha256_file : string -> string
+
+(** The [inputs] value for an extract directory. *)
+val inputs_hash : string -> string
+
 val write_about : string -> about -> unit
 
 (** [write_stage dir stage fill] writes the header and the rows [fill] passes to its argument. *)

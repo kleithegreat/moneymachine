@@ -27,6 +27,10 @@ let choices =
       "submission_type"
       "\"Original HR\"; the driver was given SUBMISSION columns only"
       [ "and_cover", Open, "also drop a 13F-HR whose cover page says it is an amendment"
+      ; ( "and_cover_report"
+        , Open
+        , "that, and the cover page must call it a holdings or combination report; added \
+           after reading mm13freconcile, which requires it" )
       ; "cover_flag", Open, "a 13F-HR or 13F-HR/A whose cover page does not say amendment"
       ]
   ; choice
@@ -66,6 +70,10 @@ let choices =
       ; ( "upper_pad9"
         , Open
         , "letters raised, short codes padded with zeros on the left to 9" )
+      ; ( "well_formed"
+        , Departure
+        , "letters raised, and rows whose code is not nine letters or digits dropped: \
+           what mm13freconcile does, added after reading it" )
       ]
   ; choice
       "title"
@@ -86,6 +94,15 @@ let choices =
       "rows"
       "\"20–300 qualifying rows\""
       [ "cusips", Departure, "distinct CUSIPs are counted" ]
+  ; choice
+      "zero_rows"
+      "not_counted"
+      "\"Require positive shares\", then \"20–300 qualifying rows\""
+      [ ( "counted"
+        , Departure
+        , "a row of no shares holds nothing but counts toward the row limits: what \
+           mm13freconcile does, added after comparing with it" )
+      ]
   ; choice
       "repeated_rows"
       "summed"
@@ -174,9 +191,15 @@ let is key value t =
 
 let to_string t = String.concat "," (List.map (fun (k, v) -> k ^ "=" ^ v) (M.bindings t))
 
-let single_changes =
+let changes_from base =
   List.concat_map
-    (fun c -> List.map (fun (v, s, _) -> c.key, v, s, set c.key v reference) c.others)
+    (fun c ->
+       List.filter_map
+         (fun (v, standing) ->
+            if M.find c.key base = v
+            then None
+            else Some (c.key, v, standing, set c.key v base))
+         ((c.reference, None) :: List.map (fun (v, s, _) -> v, Some s) c.others))
     choices
 ;;
 

@@ -18,6 +18,7 @@ type report =
   ; period : string
   ; form : string
   ; cover : string
+  ; cover_report : string
   ; rows : row list
   }
 

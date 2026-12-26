@@ -24,8 +24,8 @@ val set : string -> string -> t -> t
 val is : string -> string -> t -> bool
 val to_string : t -> string
 
-(** The reference with one option changed: key, value, standing, options. *)
-val single_changes : (string * string * standing * t) list
+(** Every way to change one option of a base: key, value, standing ([None] for the reference value), options. *)
+val changes_from : t -> (string * string * standing option * t) list
 
 (** The four rows of the record's table. *)
 type convention =

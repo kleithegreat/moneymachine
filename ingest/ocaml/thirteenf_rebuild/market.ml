@@ -185,6 +185,10 @@ let write ~seed ~dir size =
                  (book ())))
         quarters
     done);
+  Out_channel.with_open_bin (Filename.concat dir "other_managers.tsv") (fun oc ->
+    output_string
+      oc
+      "SOURCE_TABLE\tACCESSION_NUMBER\tSEQUENCENUMBER\tCIK\tFORM13FFILENUMBER\tCRDNUMBER\tNAME\n");
   Out_channel.with_open_bin (Filename.concat dir "submissions.tsv") (fun oc ->
     List.iter
       (fun l -> output_string oc (String.concat "\t" l ^ "\n"))

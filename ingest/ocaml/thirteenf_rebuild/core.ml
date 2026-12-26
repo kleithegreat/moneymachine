@@ -116,10 +116,19 @@ let originals (input : Input.t) o =
     | "Y" | "TRUE" | "1" -> true
     | _ -> false
   in
+  let reports_holdings (f : Input.filing) =
+    match String.uppercase_ascii f.cover_report with
+    | "13F HOLDINGS REPORT" | "13F COMBINATION REPORT" -> true
+    | _ -> false
+  in
   let admitted (f : Input.filing) =
     (if is "original_form" "cover_flag"
      then not (says_amendment f)
-     else f.form = "13F-HR" && not (is "original_form" "and_cover" && says_amendment f))
+     else
+       f.form = "13F-HR"
+       && (is "original_form" "submission_type"
+           || ((not (says_amendment f))
+               && (is "original_form" "and_cover" || reports_holdings f))))
     && ((not (is "archives" "window_pair")) || (f.filed >= first && f.filed <= last))
     && ((not (is "early_filing" "reselected")) || f.filed > f.period)
   in
@@ -167,7 +176,7 @@ let reasons =
    ; "option"
    ; "not_sole"
    ; "other_manager"
-   ; "no_cusip"
+   ; "no_usable_cusip"
    ; "title"
   |]
 ;;
@@ -186,7 +195,7 @@ let failure o ~com =
          then F.no_other
          else F.no_other lor F.zero_other)
         5
-    ; need F.cusip 6
+    ; need (if Recipe.is "cusip" "well_formed" o then F.well_formed else F.cusip) 6
     ]
     @
     if com
@@ -218,6 +227,7 @@ let read_report (input : Input.t) o canonical ~com ~limit counts (f : Input.fili
   let by_cusip = Recipe.is "count_unit" "cusips" o in
   let com_bit = if Recipe.is "title" "exact" o then F.com else F.com_fold in
   let fails = failure o ~com in
+  let count_zero = Recipe.is "zero_rows" "counted" o in
   let seen = Hashtbl.create 16 in
   let count = ref 0
   and taken = ref [] in
@@ -238,7 +248,10 @@ let read_report (input : Input.t) o canonical ~com ~limit counts (f : Input.fili
              ; com = rows.flags.{r} land com_bit <> 0
              }
              :: !taken)
-    | reason -> counts.(reason) <- counts.(reason) + 1
+    | reason ->
+      counts.(reason) <- counts.(reason) + 1;
+      if count_zero && reason = 1 && fails (rows.flags.{r} lor F.positive) = -1
+      then incr count
   done;
   let sorted =
     List.sort (fun (a : position) (b : position) -> Int.compare a.cusip b.cusip) !taken

@@ -82,6 +82,11 @@ let sha256_file p =
     go Digestif.SHA256.empty)
 ;;
 
+let inputs_hash data =
+  let h f = sha256_file (Filename.concat data f) in
+  Digestif.SHA256.(to_hex (digest_string (h "submissions.tsv" ^ h "holdings.tsv")))
+;;
+
 let totals_rows (r : Core.result) =
   let t = Core.totals r in
   let managers =

@@ -11,7 +11,7 @@
  (public_name mm13frebuild)
  (package mmingest)
  (modules mm13frebuild)
- (libraries thirteenf_rebuild digestif.c yojson))
+ (libraries thirteenf_rebuild yojson))
 
 (test
  (name rebuild_test)

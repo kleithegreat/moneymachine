@@ -9,6 +9,7 @@ type filing =
   ; period : Day.t
   ; form : string
   ; cover_amendment : string
+  ; cover_report : string
   }
 
 module Flag = struct
@@ -24,6 +25,7 @@ module Flag = struct
   let cusip = 512
   let com = 1024
   let com_fold = 2048
+  let well_formed = 4096
 end
 
 type names =
@@ -131,6 +133,13 @@ let header what ic wanted =
 
 let is_original_form f = f = "13F-HR" || f = "13F-HR/A"
 
+let ten_digits cik =
+  let n = String.length cik in
+  if n > 0 && n < 10 && String.for_all (fun c -> c >= '0' && c <= '9') cik
+  then String.make (10 - n) '0' ^ cik
+  else cik
+;;
+
 let read_submissions path ~period ~prior =
   In_channel.with_open_bin path (fun ic ->
     let what = "submissions.tsv" in
@@ -144,6 +153,7 @@ let read_submissions path ~period ~prior =
         ; "PERIODOFREPORT"
         ; "SUBMISSIONTYPE"
         ; "ISAMENDMENT"
+        ; "REPORTTYPE"
         ]
     in
     let seen = Hashtbl.create 32768 in
@@ -157,7 +167,8 @@ let read_submissions path ~period ~prior =
         let a = Array.of_list (String.split_on_char '\t' l) in
         let field i = if i < Array.length a then a.(i) else "" in
         (match List.map field ix with
-         | [ accession; cik; filed; reported; form; cover_amendment ] ->
+         | [ accession; cik; filed; reported; form; cover_amendment; cover_report ] ->
+           let cik = ten_digits cik in
            let filed = Day.of_string filed
            and period' = Day.of_string reported in
            List.iter
@@ -169,7 +180,14 @@ let read_submissions path ~period ~prior =
            (match filed, period' with
             | Some filed, Some reported when Array.length a = width ->
               let f =
-                { accession; cik; filed; period = reported; form; cover_amendment }
+                { accession
+                ; cik
+                ; filed
+                ; period = reported
+                ; form
+                ; cover_amendment
+                ; cover_report
+                }
               in
               (match Hashtbl.find_opt seen accession with
                | Some g ->
@@ -266,6 +284,14 @@ let read_holdings path wanted rows cusip_names spans =
                 (a.(i_other) <> "" && String.for_all (( = ) '0') a.(i_other))
                 Flag.zero_other
             ; bit (a.(i_cusip) <> "") Flag.cusip
+            ; bit
+                (String.length a.(i_cusip) = 9
+                 && String.for_all
+                      (function
+                        | '0' .. '9' | 'A' .. 'Z' | 'a' .. 'z' -> true
+                        | _ -> false)
+                      a.(i_cusip))
+                Flag.well_formed
             ]
         in
         push

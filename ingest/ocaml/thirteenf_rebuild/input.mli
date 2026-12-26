@@ -5,11 +5,12 @@ exception Refused of string
 
 type filing =
   { accession : string
-  ; cik : string
+  ; cik : string (** zero-padded to ten digits *)
   ; filed : Day.t
   ; period : Day.t
   ; form : string (** [13F-HR] or [13F-HR/A]; nothing else is kept *)
   ; cover_amendment : string (** ISAMENDMENT as written *)
+  ; cover_report : string (** REPORTTYPE as written *)
   }
 
 (** What a holdings row satisfies, one bit each, so that every textual option is decided from one read. *)
@@ -28,6 +29,7 @@ module Flag : sig
   val cusip : int
   val com : int
   val com_fold : int
+  val well_formed : int
 end
 
 type names

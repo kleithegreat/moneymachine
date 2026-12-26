@@ -87,7 +87,7 @@ let test_examples () =
   List.iter
     (fun (k, v, _, _) ->
        check (Printf.sprintf "%s=%s has an example" k v) (List.mem (k, v) covered))
-    Recipe.single_changes
+    (Recipe.changes_from Recipe.reference)
 ;;
 
 (* A second cause, in another manager and security, must still be reported once the first is traced. *)
@@ -194,6 +194,7 @@ let test_raw_tie () =
         ; period = "2025-03-31"
         ; form = "13F-HR"
         ; cover = "N"
+        ; cover_report = "13F HOLDINGS REPORT"
         ; rows = []
         }
     ; Examples.
@@ -203,6 +204,7 @@ let test_raw_tie () =
         ; period = "2025-06-30"
         ; form = "13F-HR"
         ; cover = "N"
+        ; cover_report = "13F HOLDINGS REPORT"
         ; rows = []
         }
     ]

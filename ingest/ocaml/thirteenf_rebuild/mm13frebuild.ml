@@ -2,7 +2,7 @@
    no prices.
 
    mm13frebuild stages   --data DIR --period YYYY-MM-DD --out DIR [--convention C]... [--set KEY=VALUE]...
-   mm13frebuild sweep    --data DIR --period YYYY-MM-DD --out FILE
+   mm13frebuild sweep    --data DIR --period YYYY-MM-DD --out FILE [--set KEY=VALUE]...
    mm13frebuild compare  --left DIR --right DIR --out FILE [--detail FILE]
    mm13frebuild options
    mm13frebuild examples --out DIR
@@ -33,11 +33,6 @@ let load data period =
   match Day.of_string period with
   | None -> fail "--period must be YYYY-MM-DD"
   | Some period -> Input.load ~data ~period
-;;
-
-let inputs_hash data =
-  let h f = Stages.sha256_file (Filename.concat data f) in
-  Digestif.SHA256.(to_hex (digest_string (h "submissions.tsv" ^ h "holdings.tsv")))
 ;;
 
 let totals_json (t : Core.totals) =
@@ -77,7 +72,7 @@ let stages ~data ~period ~out ~conventions ~sets =
         conventions
   in
   let input = load data period in
-  let inputs = inputs_hash data in
+  let inputs = Stages.inputs_hash data in
   (try Sys.mkdir out 0o755 with
    | Sys_error m -> fail (m ^ " (--out must not exist yet)"));
   let one (c : Recipe.convention) =
@@ -111,9 +106,10 @@ let stages ~data ~period ~out ~conventions ~sets =
 ;;
 
 (* What one option moves, in counts only. Net counts can hide events that swap, so those are listed too. *)
-let sweep ~data ~period ~out =
+let sweep ~data ~period ~out ~sets =
+  let start = options_of sets in
   let input = load data period in
-  let inputs = inputs_hash data in
+  let inputs = Stages.inputs_hash data in
   let four o =
     let shared = Hashtbl.create 2 in
     List.map
@@ -141,14 +137,19 @@ let sweep ~data ~period ~out =
       r.events;
     t
   in
-  let base = List.map (fun (c, r) -> c, events r) (four Recipe.reference) in
+  let base = List.map (fun (c, r) -> c, events r) (four start) in
   create out (fun oc ->
     let line l =
       let l = String.concat "\t" l in
       output_string oc (l ^ "\n");
       print_endline l
     in
-    line [ "# 13f-rebuild-sweep/1"; period; "inputs " ^ inputs ];
+    line
+      [ "# 13f-rebuild-sweep/1"
+      ; period
+      ; "inputs " ^ inputs
+      ; "base " ^ Recipe.to_string start
+      ];
     line
       [ "option"
       ; "value"
@@ -202,17 +203,18 @@ let sweep ~data ~period ~out =
                   ]))
         (four o)
     in
-    report "reference" "-" "-" Recipe.reference;
+    report "base" "-" "-" start;
     List.iter
       (fun (key, value, standing, o) ->
          report
            key
            value
            (match standing with
-            | Recipe.Open -> "open"
-            | Departure -> "departure")
+            | None -> "reference"
+            | Some Recipe.Open -> "open"
+            | Some Departure -> "departure")
            o)
-      Recipe.single_changes)
+      (Recipe.changes_from start))
 ;;
 
 let compare_dirs ~left ~right ~out ~detail =
@@ -321,7 +323,7 @@ let () =
         [ "--data", data; "--period", period; "--out", out ];
       if !sets <> [] || !conventions <> []
       then fail "sweep takes no --set or --convention";
-      sweep ~data:!data ~period:!period ~out:!out
+      sweep ~data:!data ~period:!period ~out:!out ~sets:(List.rev !sets)
     | "compare" ->
       List.iter
         (fun (n, r) -> need n r)

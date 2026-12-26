@@ -15,6 +15,7 @@ type report =
   ; period : string
   ; form : string
   ; cover : string
+  ; cover_report : string
   ; rows : row list
   }
 
@@ -46,12 +47,21 @@ let filler ?(title = "COM") ?(shares = 1000) ?(from = 0) cik n =
 
 let serial = ref 0
 
-let report ?(form = "13F-HR") ?(cover = "N") ?accession cik period filed rows =
+let report
+      ?(form = "13F-HR")
+      ?(cover = "N")
+      ?(cover_report = "13F HOLDINGS REPORT")
+      ?accession
+      cik
+      period
+      filed
+      rows
+  =
   incr serial;
   let accession =
     Printf.sprintf "0000000%s-25-%06d" cik (Option.value accession ~default:!serial)
   in
-  { cik = "0000000" ^ cik; accession; filed; period; form; cover; rows }
+  { cik = "0000000" ^ cik; accession; filed; period; form; cover; cover_report; rows }
 ;;
 
 let held cik n = row x n :: filler cik 20
@@ -127,6 +137,16 @@ let all =
       "and_cover"
       "A's 13F-HR says on its cover page that it is an amendment"
       (before :: report ~cover:"Y" a period "2025-07-10" (held a 2000) :: (b @ c))
+      full
+      without_a
+      "1-managers"
+  ; example
+      "original_form"
+      "and_cover_report"
+      "A's 13F-HR has a notice's cover page and holdings all the same"
+      (before
+       :: report ~cover_report:"13F NOTICE" a period "2025-07-10" (held a 2000)
+       :: (b @ c))
       full
       without_a
       "1-managers"
@@ -227,6 +247,22 @@ let all =
        full
        "2-holdings")
   ; example
+      "cusip"
+      "well_formed"
+      "A writes a tenth character after the CUSIP of X in both quarters, as B and C do"
+      (let long (r : report) =
+         { r with
+           rows =
+             List.map
+               (fun h -> if h.cusip = x then { h with cusip = x ^ "0" } else h)
+               r.rows
+         }
+       in
+       List.map long (buyer a "2025-07-10" @ b @ c))
+      full
+      nothing
+      "1-managers"
+  ; example
       ~convention:"com"
       "title"
       "fold_case"
@@ -243,6 +279,15 @@ let all =
        "title_step"
        "votes"
        "A holds 17 COM rows and 9 others, so it has 20 rows only before the title filter"
+       (report a prior "2025-05-12" (rows 1000) :: after (rows 2000) :: (b @ c))
+       without_a
+       full
+       "1-managers")
+  ; (let rows n = (row x n :: filler a 18) @ filler ~shares:0 ~from:18 a 1 in
+     example
+       "zero_rows"
+       "counted"
+       "A holds 19 securities and lists a twentieth with no shares"
        (report a prior "2025-05-12" (rows 1000) :: after (rows 2000) :: (b @ c))
        without_a
        full
@@ -380,6 +425,7 @@ let submissions_header =
   ; "CIK"
   ; "PERIODOFREPORT"
   ; "ISAMENDMENT"
+  ; "REPORTTYPE"
   ]
 ;;
 
@@ -404,7 +450,10 @@ let write dir world =
   table
     "submissions.tsv"
     submissions_header
-    (List.map (fun r -> [ r.accession; r.filed; r.form; r.cik; r.period; r.cover ]) world);
+    (List.map
+       (fun r ->
+          [ r.accession; r.filed; r.form; r.cik; r.period; r.cover; r.cover_report ])
+       world);
   table
     "holdings.tsv"
     holdings_header
