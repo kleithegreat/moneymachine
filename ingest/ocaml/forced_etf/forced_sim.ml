@@ -387,14 +387,17 @@ let write ~dir spec =
     file
       "shares_out.tsv"
       [ "security"; "as_of"; "shares"; "known_at"; "source" ]
-      (List.map
+      (List.concat_map
          (fun i ->
-            [ security i
-            ; "2021-12-31"
-            ; Printf.sprintf "%.0f" outstanding.(i)
-            ; "2022-02-15"
-            ; "synthetic"
-            ])
+            List.map
+              (fun year ->
+                 [ security i
+                 ; Printf.sprintf "%d-12-31" year
+                 ; Printf.sprintf "%.0f" outstanding.(i)
+                 ; Printf.sprintf "%d-02-15" (year + 1)
+                 ; "synthetic"
+                 ])
+              [ 2021; 2022; 2023; 2024 ])
          names)
   in
   let flows =

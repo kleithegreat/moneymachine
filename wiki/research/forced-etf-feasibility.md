@@ -51,7 +51,7 @@ With a buffer the misses are small trades spread over the whole fund. These runs
 
 ## Counting
 
-Trades are added per issuer and date over all funds, so two funds trading against each other cancel. A share count from before a split is carried through it. Impact, cost, turnover and clustering numbers are the [Wave 24 assumptions](wave24/index.md#shared-arithmetic), unchanged and provisional. The table of required sizes there is reproduced. Two counts of independent events are given: one shock per lead fund, and one shock per set of funds linked by shared names.
+Trades are added per issuer and date over all funds, so two funds trading against each other cancel. A share count from before a split is carried through it. One over 400 days old counts as unknown. Impact, cost, turnover and clustering numbers are the [Wave 24 assumptions](wave24/index.md#shared-arithmetic), unchanged and provisional. The table of required sizes there is reproduced. Two counts of independent events are given: one shock per lead fund, and one shock per set of funds linked by shared names.
 
 | Outcome | When |
 |---|---|
@@ -92,4 +92,4 @@ Primary sources with effective dates. No prices.
 - Two rebalances between two reports cannot be separated. Funds that rebalance monthly are left out and counted.
 - A spin-off that is not in the split file looks like a purchase by every holder.
 - Session dates are weekdays. There is no holiday calendar.
-- `prospects` lists every holding that may trade, at 0 to 20% of the position. Its counts are upper bounds.
+- `prospects` lists every holding that may trade, at 0 to 20% of the position. Its counts are upper bounds, its low size is always 0, and many highs exceed a day's volume, where the impact formula is a guess.

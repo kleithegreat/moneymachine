@@ -29,6 +29,9 @@ val required : assumptions -> capture:float -> n_eff:float -> float
 
 (** {1 Events} *)
 
+(** 400: an older share count is unknown. A reporting choice shared with [ownership_view]. *)
+val count_max_age_days : int
+
 (** Shares outstanding of a security in the units of [units_on], from the newest count dated by [on] and public at
     [at]. *)
 val outstanding

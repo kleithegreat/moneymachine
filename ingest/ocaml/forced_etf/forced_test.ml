@@ -735,6 +735,8 @@ let () =
   expect
     "a name without a share count is unknown, not small"
     (t.unknown_size = 10 && t.unknown_issuer = 10);
+  let t = count after [ [ sec 0; "2023-05-01"; "30000000"; "2023-05-15"; "x" ] ] in
+  expect "nor one more than 400 days old" (t.events = [] && t.unknown_size = 11);
   let t = count after [ [ sec 0; "2024-01-31"; "30000000"; "2024-12-15"; "x" ] ] in
   expect "a count published later is not used" (t.events = [] && t.unknown_size = 11);
   (* A 2-for-1 split after the share count: trades are in new shares, so the count must be too. *)

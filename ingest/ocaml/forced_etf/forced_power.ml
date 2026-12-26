@@ -79,9 +79,12 @@ let group key l =
   List.sort compare (Hashtbl.fold (fun k v acc -> (k, List.rev v) :: acc) tbl [])
 ;;
 
+let count_max_age_days = 400
+
 let outstanding shares_out ~actions ~at ~on ~units_on security =
   match R.shares_out shares_out ~at ~on security with
   | None -> None
+  | Some (_, dated) when days_between dated on > count_max_age_days -> None
   | Some (n, dated) ->
     (match R.carry actions ~at ~from:dated ~until:units_on security n with
      | Carried { security = s; shares; _ } when s = security && shares > 0 -> Some shares
