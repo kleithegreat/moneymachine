@@ -128,14 +128,16 @@ let at_sigma p case events sigma =
     | [] -> Float.neg_infinity
     | (x, _) :: _ -> x
   in
+  let count = List.length offered in
+  let unbounded = count - List.length priced in
   let w, unknowns = weights case.dependence in
   let set = Fz_depend.create w unknowns in
   let outcome sum =
     let n = Fz_depend.count set in
     let sd = Fz_depend.sd_mean set in
     let mean = if n = 0 then 0. else sum /. float_of_int n in
-    { offered = List.length offered
-    ; unbounded = List.length offered - List.length priced
+    { offered = count
+    ; unbounded
     ; used = n
     ; n_eff = Fz_depend.n_eff set
     ; mean
