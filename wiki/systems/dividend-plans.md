@@ -35,15 +35,15 @@ Two helpers each wrote one set. They saw the reading guide and nothing of the pr
 | Missed (it abstained and shouldn't have) | 13 | 1 |
 | Both abstain | 14 | 9 |
 
-**The second column is the one to quote.** After the first run I rewrote much of the reader for the kinds of wording it had missed, with 18 new cases of my own. The first set has been development data since. It now shows 33 right and none wrong, which says little. The reader has not changed since it met the second set.
+**The second column is the only fair score, and it belongs to version 2.** The reader is now version 3, changed after [the desktop review](#version-3), and has no score on unseen plans. After the first run I rewrote much of the reader for the kinds of wording it had missed, with 18 new cases of my own. The first set has been development data since. It now shows 33 right and none wrong, which says little. Version 2 did not change after it met the second set.
 
-**It isn't reliable enough to label plans.** 3 of 26 answers were not right, and the exact 90% interval for that rate is 3% to 27%. The three failures, left as they are:
+**It isn't reliable enough to label plans.** 3 of version 2's 26 answers were not right, and the exact 90% interval for that rate is 3% to 27%. Version 3 still makes the three mistakes:
 
 - `s20`: a termination notice that recalls where shares used to come from was read as a plan that buys in the market.
 - `s27`: "none other than shares bought on the exchange", with a clause that NAV makes no difference, was read as a switching rule.
 - `s32`: a rule in questions and answers, where the answer is "as a rule it does", was read as market only.
 
-A rule can also be right in kind and wrong on one side. In the second set the side below NAV was missed twice, the side above twice, with one invented, and the case of equality once, with one invented. The weakest other fields are enrollment (8 of 31 missed), notice (4 of 11 missed) and discount (2 wrong, 2 missed, 9 right).
+A rule can also be right in kind and wrong on one side. For version 2 on the second set, the side below NAV was missed twice, the side above twice, with one invented, and the case of equality once, with one invented. The weakest other fields are enrollment (8 of 31 missed), notice (4 of 11 missed) and discount (2 wrong, 2 missed, 9 right).
 
 On the 30 dividends of the first set the original reader gave 6 right answers, none wrong, 11 missed. The revised one agrees on all 30, again on development data. The version rules themselves have [their own tests](../../ingest/ocaml/plan_terms/plan_ledger_test.ml).
 
@@ -51,16 +51,31 @@ Limits of the evaluation: both sets were labeled by the helper that wrote them, 
 
 **To rerun:** `nix build .#mmingest` runs every case and compares both scores with the pinned tables. The score of each first meeting is kept in `first-run/` in each set.
 
+### Version 3
+
+The [desktop review of December 26](https://github.com/kleithegreat/moneymachine/blob/main/audit/context/2026-12-26-wave27-desktop.md#24d--a-switching-plan-must-actually-switch) found three wordings that version 2 resolved to `market` when it shouldn't have. Each is now a regression case that fails on version 2.
+
+| Wording | Version 2 | Version 3 |
+|---|---|---|
+| Buys in the market **except** when the price is above NAV, when the fund issues | Sides the wrong way round | Market at or below NAV, issue above |
+| A dated amendment that only changes the commission on market purchases, with no plan before it | Market | Silent on the source, so no version governs |
+| Issue above NAV, buy below, equality not mentioned | Market at NAV | Open at NAV |
+
+The same class of mistake is now closed more widely: if a sentence makes the source depend on NAV or on an exception and the reader can't read it, the answer is an abstention. Before, such a sentence could be ignored beside a plain one. The price is more misses. On the second set, the reader now abstains on two sides of `s07` that it used to get right, and no longer invents one for `s28`. **These are development results, not a new score.** A fair one needs a third set.
+
+The desktop also wrote 16 passages of its own. On source, version 2 had 8 right, 1 wrong, 1 invented, 2 missed and 4 quiet. Those passages aren't in the repository, and version 3 has not been run on them.
+
 ## Event rows
 
 `events` writes a row only when the answer at the decision is `market`. Abstentions are counted by `resolve`, not written.
 
-- **Size, high end:** highest yield × highest enrollment ÷ lowest turnover, all on one day.
-- **Size, low end:** the reverse, spread evenly over the stated purchase window. Unknown if there is no window.
+- **Only purchases that can fall inside the 24D hold count,** from 15:40 on the payment date to 10:30 the next session. A plan that starts buying after the exit, or is done before the entry, gets no row. `events` prints how many were left out for each reason. Trading ahead of such buying is another idea and needs its own argument.
+- **Size, high end:** highest yield × highest enrollment ÷ lowest turnover, all bought inside the hold.
+- **Size, low end:** the reverse, spread evenly over the stated window's sessions, counting only the 80 minutes inside the hold. Unknown if the window or its first day isn't stated. An agent with discretion may buy nothing in the hold, so this is an assumption and not a floor.
 - **Enrollment** is the share of shares outstanding if the document states one. A share of holders says nothing about size. Otherwise it is an assumed 3% to 12%, and turnover an assumed 0.3% to 1.0% a day, both from the Wave 24 memo and provisional.
 - **Known at** is the last of the dividend's announcement, the filing of the terms and, for a switching plan, the last public NAV.
 
-The synthetic world of 120 funds and 12 quarters gives 785 rows out of 1,440 dividends. The two ends of the size range lie a factor of several hundred apart, so on assumptions alone the size of the buying is unknown. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/tree/duet/w27-power-hhkzfy/pods/ocaml/feasibility) at `fa57aeb6` or later reads the rows as valid and shows what that costs: its power is 100% in the favourable case and 0% when only the size turns bad. No other single assumption does that. The disclosed purchases in the audit are what would narrow it, so record them first.
+The synthetic world of 120 funds and 12 quarters gives 785 rows out of 1,440 dividends. None is left out, because every invented window starts on the payment date. The two ends of the size range lie a factor of more than a thousand apart, so on assumptions alone the size of the buying is unknown. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/tree/duet/w27-power-hhkzfy/pods/ocaml/feasibility) at `d2068ddd` reads the rows as valid and shows what that costs: its power is 100% in the favourable case and 0% when only the size turns bad. No other single assumption does that. The disclosed purchases in the audit are what would narrow it, so record them first.
 
 **A weakness of the switching idea itself.** The usual rule compares price and NAV on the payment date, after the close. A trade entered at 15:40 that day knows only the previous NAV. For a fund near NAV the forced buyer may not appear. `resolve` uses the last public side and can't see this. A price test would need a margin from NAV, chosen before it runs.
 
@@ -77,12 +92,13 @@ All await outside verification. Questions for the external research team, primar
 
 ## Resources
 
-One core. The 158 short documents take under a second. 96 documents of 2 MiB each took 78 s and 420 MiB on the cloud machine, so allow **5 minutes and 2 GB** for 100 real filings. The other commands take under a second.
+One core. The 158 short documents take about a second. 96 documents of 2 MiB each took 78 s and 420 MiB on the cloud machine with version 2, and 20 of them took 13 s and 415 MiB with version 3, so allow **5 minutes and 2 GB** for 100 real filings. The other commands take under a second.
 
 ## Decisions for Kevin
 
 - **Strata.** The memo asks for a sample stratified by yield, which needs a price. The protocol uses the kind of issuer. Is that acceptable?
 - **"For now" sources.** Does a plan that says only what it uses today count as naming its source? `verdict` counts it for the KILL and not for the PASS.
 - **Dates.** Should too few dated plans end the historical version? The protocol reports the count and leaves it open.
+- **Purchases per payment.** Reports often give one number for a period. `verdict` needs the number of payments that fell on the buying side to size them. Should a reader work that out from published NAV and price? It reads a price, so the protocol leaves it as unknown.
 - **Turnover.** `verdict` uses the assumed band. Real volume needs your answer on [volume in a price-blind test](../research/wave24/index.md#decisions-for-kevin).
 - **Ordinary payers.** The memo gives a floor of 4% of a day's volume for them, with no share of plans that must reach it. `verdict` doesn't test it.

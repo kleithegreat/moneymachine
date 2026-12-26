@@ -4,8 +4,8 @@ field               right  wrong  invented  missed  quiet
 doc_class              34      2         0       0      0
 source                 23      2         1       1      9
 below_nav               9      0         0       2     25
-at_nav                  8      0         1       1     26
-above_nav               9      0         1       2     24
+at_nav                  7      0         0       2     27
+above_nav               8      0         1       3     24
 switch_line_pct         1      0         0       0     35
 remainder               7      0         0       3     26
 effective_date          6      0         0       0     30
@@ -21,7 +21,6 @@ other_terms             3      0         0       0     33
 Differences (a quiet one is two kinds of abstention)
 wrong    s09        doc_class          label amendment        got plan
 wrong    s20        doc_class          label termination      got plan
-quiet    s08        source             label abstain_silent   got abstain_unclear
 quiet    s11        source             label abstain_unclear  got abstain_conflict
 missed   s18        source             label issue            got abstain_silent
 invented s20        source             label abstain_silent   got market
@@ -30,10 +29,11 @@ wrong    s32        source             label switch           got market
 missed   s04        below_nav          label market           got open
 quiet    s27        below_nav          label ?                got open
 missed   s32        below_nav          label market           got ?
+missed   s07        at_nav             label issue            got open
 missed   s21        at_nav             label issue            got open
 quiet    s27        at_nav             label ?                got open
-invented s28        at_nav             label open             got market
 quiet    s32        at_nav             label open             got ?
+missed   s07        above_nav          label issue            got open
 missed   s21        above_nav          label issue            got open
 missed   s25        above_nav          label issue            got open
 invented s27        above_nav          label ?                got issue

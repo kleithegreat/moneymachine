@@ -7,6 +7,9 @@ type field =
   ; evidence : T.span list
   }
 
+(* 1 met the first evaluation set and 2 the second. 3 answers the desktop review of December 26. *)
+let version = 3
+
 let names =
   [ "doc_class"
   ; "source"
@@ -166,11 +169,29 @@ let just_no = re "\\bno (?:\\w+ )?$"
 let denies s a b = negated s a || has inner_no (cut s a b) || has just_no (cut s 0 a)
 let price_word = re "^ ?(?:price|value|premium|discount|conditions|close|risk)"
 
+(* "The commission on shares purchased in the open market": the market is named to say what the fee
+   is for, and the sentence states no source. *)
+let fee_phrase =
+  re
+    "\\b(?:commissions?|fees?|charges?|expenses?|costs?)\\b(?: \
+     (?:\\w+|\\$?[\\d.]+)){0,5}? (?:on|for|in connection with|relating to|associated \
+     with|incurred|attributable to|of) [^;,]{0,70}$"
+;;
+
+let modal_re = re "\\b(?:will|shall|must|may|is|are|and|but)\\b"
+
+let within_fee s a =
+  let before = cut s (max 0 (a - 130)) a in
+  match find fee_phrase before with
+  | None -> false
+  | Some ((x, _), _) -> not (has modal_re (cut before x (String.length before)))
+;;
+
 let sources s =
   let get src r =
     List.filter_map
       (fun ((a, b), _) ->
-         if denies s a b || has price_word (cut s b (String.length s))
+         if denies s a b || within_fee s a || has price_word (cut s b (String.length s))
          then None
          else Some (src, a, b))
       (all r s)
@@ -524,11 +545,11 @@ let segments (t : T.t) =
 
 let price_re =
   re
-    "market (?:price|value|quotation)|closing (?:sales? )?(?:market )?price|trading \
-     price|share price|sales? price|(?:shares|stock|units) (?:\\w+ \
-     )?(?:are|is|were|was|be)?(?: then| currently)? \
-     ?(?:trade|trades|trading|traded|quoted|selling)|price (?:of|for|per) (?:the |a |our \
-     |its |each )?(?:\\w+ )?(?:share|stock|unit)"
+    "\\b(?:the|its|their) price\\b|\\bthey (?:are |then |currently )*trad\\w+|market \
+     (?:price|value|quotation)|closing (?:sales? )?(?:market )?price|trading price|share \
+     price|sales? price|(?:shares|stock|units) (?:\\w+ )?(?:are|is|were|was|be)?(?: \
+     then| currently)? ?(?:trade|trades|trading|traded|quoted|selling)|price \
+     (?:of|for|per) (?:the |a |our |its |each )?(?:\\w+ )?(?:share|stock|unit)"
 ;;
 
 let nav_re = nav_word
@@ -804,6 +825,55 @@ let consequence s =
     distinct l, has permits_re (cut s 0 first)
 ;;
 
+(* "Except when the price is above NAV": the rest of the sentence holds outside the condition. *)
+let except_re =
+  re
+    "\\bexcept\\b|\\bsave (?:when|where|if|that|as)\\b|\\bother than \
+     (?:when|where|if)\\b|\\bbut not (?:when|where|if)\\b"
+;;
+
+(* An exception that bears on the source: it speaks of price, of a source or of someone deciding. *)
+let material_re =
+  re
+    "net \
+     asset|\\bnavs?\\b|premium|discount|\\bprice|(?:company|fund|trust|corporation|board|trustees|directors|\\bwe\\b)[^;]{0,60}(?:elect|decid|determin|direct|choos|issu|instruct)"
+;;
+
+let holders_re =
+  re "(?:elect|request|ask|notif|instruct|opt)\\w*[^;]{0,60}\\bcash\\b|opt(?:s|ed)? out"
+;;
+
+type exception_ =
+  { main : string
+  ; clause : string
+  }
+
+let exception_of s =
+  match find except_re s with
+  | None -> None
+  | Some ((a, _), _) ->
+    let n = String.length s in
+    if String.trim (cut s 0 a) <> ""
+    then Some { main = cut s 0 a; clause = cut s a n }
+    else (
+      (* It comes first: it ends where the main clause starts, at the comma before its subject. *)
+      let commas =
+        List.filter_map
+          (fun ((i, _), _) -> if i > a then Some i else None)
+          (all (re ", (?:the|we|dividends|shares|all|participants|it|each)\\b") s)
+      in
+      match List.rev commas with
+      | i :: _ -> Some { main = cut s i n; clause = cut s a i }
+      | [] -> Some { main = ""; clause = cut s a n })
+;;
+
+let material { clause; main } =
+  let main_sources = distinct (sources main) in
+  (has material_re clause
+   || List.exists (fun x -> not (List.mem x main_sources)) (distinct (sources clause)))
+  && not (has holders_re clause && not (has material_re clause))
+;;
+
 (* The conditional rules of one sentence. [prior] is the last test read, for "Otherwise". [waiting]
    is a test that stood alone, like a table cell, and applies to the sentence after it. *)
 let nav_rules ~near prior waiting (seg : segment) =
@@ -840,7 +910,28 @@ let nav_rules ~near prior waiting (seg : segment) =
       rule t (consequence s)
     | _ -> []
   in
+  let excepted =
+    match exception_of s with
+    | None -> None
+    | Some x ->
+      Option.map
+        (fun t ->
+           prior := Some t;
+           let main = consequence x.main in
+           rule (complement t) main
+           @
+           match consequence x.clause with
+           | [], _ -> []
+           | l, permits
+             when fst main <> [] && List.exists (fun y -> List.mem y (fst main)) l ->
+             (* The exception names the main source too, so it settles nothing for its side. *)
+             ignore permits;
+             rule t (l, true)
+           | found -> rule t found)
+        (nav_test ~near x.clause)
+  in
   match alone, starts with
+  | [], _ when excepted <> None -> Option.get excepted
   | _ :: _, _ -> alone
   | [], [] ->
     (match nav_test ~near s with
@@ -921,6 +1012,26 @@ let is_fallback seg =
   || (has (re "^[^,]{0,120}\\bif\\b") seg.whole && has fallback_re seg.whole)
 ;;
 
+(* "Whatever the premium": the test is named to say that it doesn't matter. *)
+let any_price_re =
+  re
+    "\\bwhether\\b|regardless|irrespective|whatever|no matter|\\beven \
+     (?:if|when|though)|no difference|without regard"
+;;
+
+(* "Open-market purchases will be completed ..." describes the buying. It isn't a general rule. *)
+let describes_re =
+  re "^\\W*(?:\\w+ ){0,2}(?:open[- ]market |market )?(?:purchases|buying|orders)\\b"
+;;
+
+(* A condition that names NAV before it names a source decides the source, whatever it says. *)
+let nav_condition named s =
+  match find condition_re s, find nav_re s with
+  | Some ((c, _), _), Some ((n, _), _) ->
+    c < n && (not (has any_price_re s)) && List.exists (fun (_, a, _) -> a > n) named
+  | _ -> false
+;;
+
 let read_statements segs =
   let prior = ref None in
   let waiting = ref None in
@@ -968,6 +1079,15 @@ let read_statements segs =
              List.map (fun r -> { st = Rule r; seg_ = seg }) nav)
            else if has fallback_re seg.s
            then []
+           else if
+             (* An exception or a price test that the rules above couldn't read. *)
+             Option.fold (exception_of seg.s) ~none:false ~some:material
+             || nav_condition named seg.s
+             || (List.mem Market kinds
+                 && (nav_test ~near seg.s <> None
+                     || (has nav_re seg.s && has condition_re seg.s))
+                 && not (has any_price_re seg.s))
+           then keep (Unread [ Market; Issue ])
            else if has price_subject seg.s
            then keep (Mention kinds)
            else if
@@ -1107,9 +1227,25 @@ let decide_source stmts =
     let below = side (fun r -> r.below_)
     and at_ = side (fun r -> r.at__)
     and above = side (fun r -> r.above_) in
+    (* A general rule with one exception covers the sides the exception leaves out. When both sides
+       are stated and equality isn't, equality stays open. *)
+    let general =
+      List.filter
+        (fun (_, at) ->
+           not (List.exists (fun e -> e.seg_.at = at && has describes_re e.seg_.s) stmts))
+        asserts
+    in
+    let unread_test =
+      List.exists
+        (fun e ->
+           match e.st with
+           | Unread _ -> has nav_re e.seg_.s
+           | _ -> false)
+        stmts
+    in
+    let both = below <> Unsaid && above <> Unsaid in
     let fill s =
-      (* A general rule with one exception covers the sides the exception leaves out. *)
-      match s, kinds asserts with
+      match s, if both || unread_test then [] else kinds general with
       | Unsaid, [ x ] -> Is x
       | _ -> s
     in

@@ -81,3 +81,57 @@ let instant_to_string i =
     (s / 60 mod 60)
     (s mod 60)
 ;;
+
+let ymd t = Scanf.sscanf (to_string t) "%d-%d-%d" (fun y m d -> y, m, d)
+
+(* 0 is Sunday. *)
+let weekday t = (((t + 4) mod 7) + 7) mod 7
+
+(* The Gregorian computus (Meeus, Jones and Butcher). *)
+let easter y =
+  let a = y mod 19
+  and b = y / 100
+  and c = y mod 100 in
+  let h = ((19 * a) + b - (b / 4) - ((b - ((b + 8) / 25) + 1) / 3) + 15) mod 30 in
+  let l = (32 + (2 * (b mod 4)) + (2 * (c / 4)) - h - (c mod 4)) mod 7 in
+  let m = (a + (11 * h) + (22 * l)) / 451 in
+  let n = h + l - (7 * m) + 114 in
+  days_from_civil y (n / 31) ((n mod 31) + 1)
+;;
+
+let good_friday t =
+  let y, _, _ = ymd t in
+  t = easter y - 2
+;;
+
+let holiday t =
+  let y, m, d = ymd t in
+  let w = weekday t in
+  let monday k = w = 1 && (d - 1) / 7 = k - 1 in
+  (* A fixed holiday on a Sunday closes Monday, and on a Saturday closes Friday. *)
+  let fixed m' d' =
+    let on = days_from_civil y m' d' in
+    t
+    =
+    match weekday on with
+    | 0 -> on + 1
+    | 6 -> on - 1
+    | _ -> on
+  in
+  (* New Year's Day on a Saturday doesn't close the Friday before it. *)
+  (m = 1 && ((d = 1 && w <> 6) || (d = 2 && w = 1)))
+  || (m = 1 && monday 3)
+  || (m = 2 && monday 3)
+  || (m = 5 && w = 1 && d > 24)
+  || (y >= 2022 && fixed 6 19)
+  || fixed 7 4
+  || (m = 9 && monday 1)
+  || (m = 11 && w = 4 && (d - 1) / 7 = 3)
+  || fixed 12 25
+;;
+
+let weekend t = weekday t = 0 || weekday t = 6
+let mourning = [ days_from_civil 2018 12 5; days_from_civil 2025 1 9 ]
+let business t = not (weekend t || holiday t)
+let session t = business t && (not (good_friday t)) && not (List.mem t mourning)
+let rec session_from t = if session t then t else session_from (t + 1)

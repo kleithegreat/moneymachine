@@ -244,6 +244,7 @@ let () =
       ~turnover:(band 0.003 0.01)
       ~synthetic:true
       [ below; above ]
+    |> (fun (w : Plan_events.written) -> w.rows)
     |> String.split_on_char '\n'
     |> List.map (String.split_on_char '\t')
   in
@@ -251,9 +252,133 @@ let () =
    | [ _; r; [ "" ] ] ->
      let f = List.nth r in
      expect "known when NAV was" (f 6 = "2020-06-29T21:00:00Z");
-     (* 2% x 6% / 0.3% on one day; 1% x 6% / 1% over the 11 sessions of days 0 to 10. *)
-     expect "largest and smallest size" (f 11 = "0.4" && f 10 = "0.00545455")
+     (* 2% x 6% / 0.3% inside the hold. 1% x 6% / 1%, of which 80 minutes in 11 sessions fall inside. *)
+     let low = 0.06 *. 80. /. 390. /. 11. in
+     expect
+       "largest and smallest size"
+       (f 11 = "0.4" && Float.abs (float_of_string (f 10) -. low) < 1e-8)
    | _ -> expect "one event row" false);
+  (* The desktop review's case: paid Monday 2025-07-14, buying from the second business day, so the
+     hold that ends Tuesday morning holds none of it. *)
+  let monday = dividend "2025-07-01" "2025-07-14" in
+  let plan window =
+    doc "w" "2025-01-10" ~eff:"2025-01-02" "market" ~fields:[ "window_days", window ]
+  in
+  let export window =
+    Plan_events.events
+      ~docs:[ plan window ]
+      ~economics:
+        (String.concat "\t" Plan_events.economics_header
+         ^ "\ne\tsponsor\tmuni\t0.02\t0.02\t15\t31\tyes\n")
+      ~participation:(band 0.03 0.12)
+      ~turnover:(band 0.003 0.01)
+      ~synthetic:true
+      [ monday ]
+  in
+  let w = export "2b..25" in
+  expect "buying after the exit writes no event" (w.written = 0 && w.after_exit = 1);
+  expect
+    "and still resolves to market"
+    (show (L.at_decision [ plan "2b..25" ] monday) = "market");
+  expect "from the next session it does" ((export "1b..25").written = 1);
+  expect "buying over before the payment date" ((export "-5b..-1b").before_entry = 1);
+  (* Its three wordings, read from text and resolved for the same payment. *)
+  let from_text id accepted text =
+    { L.doc_id = id
+    ; issuer = "F"
+    ; accepted = at accepted
+    ; fields =
+        List.map
+          (fun (f : Plan_extract.field) -> f.name, f.value)
+          (Plan_extract.run (Plan_text.of_string text))
+    }
+  in
+  let on side = dividend "2025-07-01" "2025-07-14" ~nav:(side, "2025-07-13") in
+  let from_2025 = " These terms are effective as of January 2, 2025." in
+  let except =
+    from_text
+      "x"
+      "2025-01-10"
+      ("Dividend Reinvestment Plan. The Agent buys shares in the open market for \
+        participants, except when the market price is above net asset value, when the \
+        Fund issues new shares."
+       ^ from_2025)
+  in
+  check "bought except above NAV, price above" [ except ] (on L.Above) "issue" "issue";
+  check "bought except above NAV, price below" [ except ] (on L.Below) "market" "market";
+  let fee =
+    from_text
+      "y"
+      "2025-05-10"
+      "Amendment No. 1 to the Dividend Reinvestment Plan. Effective June 1, 2025, the \
+       commission on shares purchased in the open market is reduced to $0.03 per share. \
+       All other terms of the Plan remain unchanged."
+  in
+  expect "the amendment is dated" (L.get fee "effective_date" = "2025-06-01");
+  check
+    "a commission amendment with no plan"
+    [ fee ]
+    (on L.Above)
+    "abstain:no_version"
+    "abstain:no_version";
+  check "the same on top of its plan" [ except; fee ] (on L.Above) "issue" "issue";
+  let silent_at =
+    from_text
+      "z"
+      "2025-01-10"
+      ("Dividend Reinvestment Plan. If the market price is above net asset value, the \
+        Fund will issue new shares. If the market price is below net asset value, the \
+        Agent will buy shares in the open market. Open market purchases will be made \
+        within 30 days after the payment date."
+       ^ from_2025)
+  in
+  check
+    "equality left unsaid"
+    [ silent_at ]
+    (on L.At)
+    "abstain:side_open"
+    "abstain:side_open";
+  let overlap p w = Plan_events.overlap ~payment:(day p) w in
+  let inside = function
+    | Plan_events.Inside _ -> true
+    | _ -> false
+  in
+  expect
+    "two calendar days after a Friday is Monday"
+    (inside (overlap "2025-07-11" "2..25"));
+  expect
+    "two calendar days after a Monday is not"
+    (overlap "2025-07-14" "2..25" = After_exit);
+  expect "over July 4: Wednesday to Monday" (inside (overlap "2025-07-03" "1b..5b"));
+  expect
+    "over Good Friday, which is a business day"
+    (inside (overlap "2025-04-17" "2b..9b"));
+  expect
+    "an unstated start can't be ruled out"
+    (overlap "2025-07-14" "?..30" = Inside None);
+  expect "nor can an unstated window" (overlap "2025-07-14" "not_stated" = Inside None);
+  expect "all of one session" (overlap "2025-07-14" "0..0" = Inside (Some (20. /. 390.)));
+  let year y =
+    List.length
+      (List.filter
+         Plan_date.session
+         (List.init 366 (fun i -> day (y ^ "-01-01") + i)
+          |> List.filter (fun t -> String.sub (Plan_date.to_string t) 0 4 = y)))
+  in
+  List.iter
+    (fun (y, n) ->
+       expect (Printf.sprintf "%s has %d sessions (got %d)" y n (year y)) (year y = n))
+    [ "2016", 252
+    ; "2017", 251
+    ; "2018", 251
+    ; "2019", 252
+    ; "2020", 253
+    ; "2021", 252
+    ; "2022", 251
+    ; "2023", 250
+    ; "2024", 252
+    ; "2025", 250
+    ];
   (* Audit arithmetic. *)
   let c issuer doc_id = { Plan_audit.issuer; stratum = "s"; doc_id } in
   let frame =

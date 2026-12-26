@@ -32,7 +32,24 @@ Source settled only when written:   3 of 30 (10%, 90% interval 3% to 24%)
 Dated:                              5 of 30 (17%, 90% interval 7% to 32%)
 General version (cut 50%, provisional): PASS
 
-Funds and BDCs with terms: 17, purchases disclosed for 8
-Worth 32% of a day at 0.3% turnover: 4 of 17 (24%, 90% interval 8% to 46%)
-Worth 32% of a day at 1.0% turnover: 0 of 17 (0%, 90% interval 0% to 16%)
-Switching version (cut 1 in 3, provisional): KILL
+Funds and BDCs with terms: 17
+Source
+  switches between market and issue              9
+  may switch, a side or the source is open       4
+  always buys in the market                      2
+  always issues, or uses one source for now      2
+Disclosure of shares bought
+  above zero                                     8
+  an explicit zero                               4
+  none                                           5
+Payments in the disclosed periods
+  all                                            48
+  on a known side of the rule                    28
+  of those, on the side that buys                10
+Worth 32% of a day a payment, at 0.3% to 1.0% turnover
+  funds that switch                              yes 0, no 0, can't tell 9
+  funds that may switch                          yes 1, no 0, can't tell 3
+  funds that always buy (no contrast to test)    yes 1, no 0, can't tell 1
+Switch and buy that much, at least: 0 of 17 (0%, 90% interval 0% to 16%)
+Switch and buy that much, at most:  13 of 17 (76%, 90% interval 54% to 92%)
+Switching version (cut 1 in 3, provisional): NOT SETTLED
