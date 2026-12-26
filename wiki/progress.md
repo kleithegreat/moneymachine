@@ -1,16 +1,12 @@
 # Current handoff · 2026-12-26
 
-**[Waves 23–25 merged](../audit/context/2026-12-26-duet-w25-closeout.md) · `d4a79eba`.** Desktop (GPT-6.3 Astra) verified #51, #52, #49, #50 and #53 against integration `80b3fbad`. Synthetic archive-to-verdict, recovery and seal checks passed. [Desktop commands and open decisions](systems/w25-handoff.md) · [Red-team findings](systems/red-team-w23.md) · [Wave 24 candidates](research/wave24/index.md). No live edge has been confirmed.
+**[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop (GPT-6.3 Astra) verified #54–58 against integration `8ca7aa0c`. The trees match. [Wave 28 plan](research/wave28.md): 13F timing, listed-fund tender counts and US share volume. Kevin approved planning only. The next decision is whether to allow a bounded SEC header pilot. No live edge has been confirmed.
 
-**Prior work:** [Wave 18](../audit/context/2026-12-15-wave18-local.md) · [Duet #18–47](../audit/context/2026-12-16-duet-closeout.md) · [Parallel work queue](research/agenda.md#parallel-work-after-wave-17-preflight). [Alpaca support](research/sources.md#live-edge-source-gates) confirms personal delayed SIP backtesting on Paper Only Basic; verify accepted terms and quote availability semantics before target access.
+**Prior work:** [Wave 18](../audit/context/2026-12-15-wave18-local.md) · [Duet #18–47](../audit/context/2026-12-16-duet-closeout.md) · [Waves 23–25](../audit/context/2026-12-26-duet-w25-closeout.md) · [Wave 24 candidates](research/wave24/index.md). The [Alpaca support answer](research/sources.md#live-edge-source-gates) conflicts with the [Paper Only IEX limitation](https://docs.alpaca.markets/us/docs/paper-trading). Verify account rights before any request.
 
 Start with the [coordinator notes](coordinator.md) and [research agenda](research/agenda.md). The priority is a **real, US-executable live trading edge**. Use Opus 5.5 or Gemini 4 Neon for verification and OCaml engineering; reserve Astra for mechanism search and impossibility bounds.
 
-**Wave 26 draft review:** [Desktop checks and counterexamples](../audit/context/2026-12-26-wave26-desktop.md) on #54 `6c761a3c` and #55 `b32b44d2`. The new 13F profiles match the isolated positive-row experiment. Resolve receipt consistency, median comparison and output preservation before integration.
-
-**Wave 27 draft review:** [Synthetic checks on #56, #57 and 27H](../audit/context/2026-12-26-wave27-desktop.md). The ETF grid misses a passing cutoff. The switching screen passes market-only plans and can count buying after exit. [Tender checks](../audit/context/2026-12-26-wave27-desktop.md#addendum--57-tender-counts-and-decision-times) found a false rejection at 200 offers and later terms stamped with launch dates.
-
-**Noon handoff:** #54–57 remain drafts. Of ten Duet heads, only 27H `f6e0a836` is outside the four PRs. It diverged from #56 at `5151a24a`; preserve #56's later N-PORT and ETF changes. No combined head tested. Desktop notes and examples: `~/.local/state/moneymachine/noon-handoff/20261226/`.
+**Desktop review:** [Wave 26 counterexamples](../audit/context/2026-12-26-wave26-desktop.md) · [Wave 27 counterexamples](../audit/context/2026-12-26-wave27-desktop.md) · [Repairs and remaining uncertainties](systems/w27-handoff.md). The old 27H `f6e0a836` stays out of main.
 
 ## Where to resume
 
