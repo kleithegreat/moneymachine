@@ -1,6 +1,6 @@
 # Current handoff · 2026-12-26
 
-**[28B index plan complete](../audit/context/2026-12-26-28b-index.md) · `e73f8c86`.** Desktop (GPT-6.3 Astra) verified all 69 approved indexes and 11,469 proposed filing paths. Offer count unknown. Kevin's approval ended at the manifest. [Next proposal](research/wave28.md): address [price exposure in citations](../audit/context/2026-12-26-wave28-design.md) on synthetic fixtures before seeking permission for a small filing pilot. No live edge has been confirmed.
+**[28B layout pilot](../audit/context/2026-12-26-28b-pilot.md) · `67b31f56`.** Kevin approved a reader repair and up to 24 originals after independent synthetic isolation checks. Desktop (GPT-6.3 Astra) froze the draw from the [69 indexes and 11,469 proposed filing paths](../audit/context/2026-12-26-28b-index.md). Offer count unknown. No live edge has been confirmed.
 
 **[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop verified #54–58 against integration `8ca7aa0c`. The trees match. Defer ETF data and 13F headers.
 
