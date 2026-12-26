@@ -12,8 +12,8 @@ let base hypothesis i : Fz_event.t =
   ; batch = Some (Printf.sprintf "shock%d" i)
   ; known = Date (day "2020-01-01")
   ; entry = day "2020-01-06"
-  ; event = day "2020-01-10"
-  ; hold = 1
+  ; event = Some (day "2020-01-10")
+  ; hold = Some 1
   ; size = unknown
   ; ceiling = unknown
   ; fill = some 1.
@@ -34,7 +34,7 @@ let rebalance =
     ; batch = Some (Printf.sprintf "rebalance%d-%d" quarter (i / 10 mod 6))
     ; known = Date (event - 14)
     ; entry = event - 1
-    ; event
+    ; event = Some event
     ; size =
         (let q = 0.02 *. float_of_int (1 + (i * 13 mod 20)) in
          between (q /. 2.) q)
@@ -51,8 +51,8 @@ let creation =
     ; batch = Some (Printf.sprintf "fundday%d" (i / 20))
     ; known = Date event
     ; entry = event + 1
-    ; event
-    ; hold = 3
+    ; event = Some event
+    ; hold = Some 3
     ; size = between 0.002 0.012
     ; cost = between 30. 45.
     })
@@ -66,8 +66,8 @@ let preferred =
       issuer = Some (Printf.sprintf "issuer%d" (i mod 120))
     ; known = Date (event - 1)
     ; entry = event
-    ; event
-    ; hold = 3
+    ; event = Some event
+    ; hold = Some 3
     ; ceiling = between 5. 35.
     ; cost = between 40. 85.
     })
@@ -82,8 +82,8 @@ let tenders =
     ; family = Some (Printf.sprintf "sponsor%d" (i * i mod 25))
     ; known = Instant (((event - 30) * 86400) + (21 * 3600))
     ; entry = event - 29
-    ; event
-    ; hold = 22
+    ; event = Some event
+    ; hold = Some 22
     ; ceiling = between 200. (300. +. float_of_int (i mod 5 * 50))
     ; fill = between 0.1 (0.4 +. (0.1 *. float_of_int (i mod 6)))
     ; cost = between 60. 116.
@@ -99,8 +99,8 @@ let plans =
     ; family = (if i mod 4 = 0 then None else Some (Printf.sprintf "agent%d" (i mod 3)))
     ; known = (if i mod 5 = 0 then Unknown_time else Date (event - 20))
     ; entry = event - 1
-    ; event
-    ; hold = 2
+    ; event = Some event
+    ; hold = Some 2
     ; size = (if i mod 4 = 0 then unknown else between 0.01 0.12)
     ; cost = between 15. 31.
     })

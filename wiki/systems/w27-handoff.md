@@ -1,6 +1,6 @@
 # Waves 26 and 27 handoff
 
-What the December 26 batch built, what the desktop review broke, how each defect was fixed, and what waits for Kevin. Every measurement made here used invented data. **None of it is evidence about a market.**
+What the December 26 batch built, what two desktop reviews broke, how each defect was fixed, and what waits for Kevin. Every measurement made here used invented data. **None of it is evidence about a market.**
 
 **H-1 is stopped at a [verified source HOLD](../../audit/context/2026-12-26-h1-source-hold.md).** 318 trades carry one order ID on both sides, and 58 of 240 events have a replenished control where 120 are needed. No replay, target request or release follows from anything on this page.
 
@@ -87,6 +87,7 @@ Nothing was settled silently, and each has a default in code.
 7. **Dividend plan sample.** Drawn by issuer type, 35 closed-end funds, 15 BDCs and 50 others, as the desktop's cases assumed?
 8. **N-PORT amendments.** Which one prevails when release order and filing order disagree? Both are kept until the SEC's rule is known.
 9. **Matched means in any later study.** Suggested: weak evidence unless the per-block comparison passes too.
+10. **Tenders launched in October 2026.** They expire inside the protected window, and 27H refuses a whole file that holds one such date. Leave those rows out and show their number, or stop the export earlier? The refusal stays until then.
 
 The IBIT label clock and halt records can wait while H-1 is on HOLD.
 
@@ -96,7 +97,8 @@ The IBIT label clock and halt records can wait while H-1 is on HOLD.
 - **The lost Wave 18 program.** Positive rows explain all 40 recorded counts, and so do six other single changes added to them.
 - **Tenders.** How many shares priority holders take, whether crowded offers are followed by wider discounts, and how far discounts move at all. 27H's range for that is assumed.
 - **Independence.** 27H's dependence weights are unverified. If they are half the truth, false alarms rise about fivefold.
-- **Exchange holidays** are in none of the new calendars.
+- **Exchange holidays** and short days are in none of the new calendars.
+- **Entry times.** The memos of 24B, 24C, 24F and 24H set none, so 27H calls anything published during the entry session uncertain.
 - **A test that failed once.** `repair_files_test` found litter after a kill, once under load, and passed in every run since. On main, a source run killed between making its private directory and writing its owner line leaves an empty directory or an empty lock that later runs refuse to delete. Both cases were reproduced directly. That this was the failure is inferred. It blocks no run and loses nothing.
 - **Receipts** that only one reading of an SEC time contradicts are still exported, marked as unsettled.
 

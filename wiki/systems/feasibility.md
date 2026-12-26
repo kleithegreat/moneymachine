@@ -12,6 +12,8 @@ One tool reads a list of events and says how many of them are independent, wheth
 
 Synthetic input cannot give the third. `Fz_evidence.admit` is the only way to build a rejection, and one synthetic row in the events or the evidence is enough for it to refuse. It also needs a named registration, a hashed source, dates in order, and a measurement that misses the gate with every unresolved unit counted in the idea's favour. **The program cannot tell an honest label from a false one.**
 
+**A gap in a row never proves anything.** An event is left out of the favourable case only when it was surely public too late, or surely not tradable. An unknown hour, cost, size or route is read in the idea's favour there. A row with no event date or no hold stays in every count, adds nothing to any power, and blocks "impossible" as long as it could be traded.
+
 Too few events is never "impossible". A file is a sample, and more events may exist, so that result needs a `max_events` row in the assumptions file.
 
 ## What is kept separate
@@ -25,6 +27,15 @@ Each family has its own section, assumptions, baseline and provisional gate in [
 | 24D | Impact of the forced purchase | 100–150 | A third of a day's volume |
 | 24F | Impact of the flow | 150–250 | 100 issuers with 8% in one family |
 | 24H | Impact of the rebalance | 150–250 | 100 effective observations at 22% of volume |
+
+**Each family decides at its own time,** in New York time with daylight saving:
+
+| Family | Enters on the entry date | Source |
+|---|---|---|
+| 24D | At 15:40 | Its memo, from Run 3 |
+| 24B, 24C, 24F, 24H | Between 9:30 and 16:00 | Their memos set no time |
+
+Something published before the earliest time is in time, and at or after the latest it is too late. In between the hour decides, so it is unknown. A bare date equal to the entry date is unknown too.
 
 The volatility ranges are mine, placed around each memo's single assumed number. Impact is `Y s √(Q/V)` with `Y = 1`, and between half and all of it is captured, as in Wave 24.
 
@@ -95,7 +106,7 @@ The program opens only the files named and refuses to overwrite one. On a four-c
 
 ## Event file
 
-Tab-separated with a fixed header, one **economic** event per line after deduplication. `?` means unknown; blanks are refused. No price, return or measured volatility has a column.
+Tab-separated with a fixed header, one **economic** event per line after deduplication. `?` means unknown; blanks are refused. Numbers are plain decimals, or decimals with an exponent such as `3.07692e-06`. Signs, hexadecimal, `nan`, `inf` and values too small to hold are refused. No price, return or measured volatility has a column.
 
 | Column | Meaning |
 |---|---|
@@ -103,8 +114,8 @@ Tab-separated with a fixed header, one **economic** event per line after dedupli
 | `issuer_key` | The company or fund traded, one key for all its securities |
 | `family_key` | Who decides or runs the event: sponsor, plan agent, index provider |
 | `sector`, `batch_key` | Sector. The one shock that several events share |
-| `known_at` | When the last change to any term in the row was public. The row holds the terms standing at entry, never a later extension or result. A bare date is usable the next day; a UTC time must fall before 13:30 on the entry date |
-| `entry_date`, `event_date`, `hold_sessions` | First session held, day of the forced trade, payment or expiry, sessions held |
+| `known_at` | When the last change to any term in the row was public. The row holds the terms standing at entry, never a later extension or result. A bare date is surely usable the next day. A UTC time is compared with [the family's own entry time](#what-is-kept-separate) |
+| `entry_date`, `event_date`, `hold_sessions` | First session held, day of the forced trade, payment or expiry, sessions held. The last two may be `?` |
 | `size_over_volume_low`, `_high` | Forced trade over one normal day's volume, as a fraction |
 | `ceiling_bp_low`, `_high` | Most the event could pay before costs, for payoffs that are not price impact. It wins over size when both are given |
 | `fill_low`, `_high` | Share of the position that executes or is accepted, 0 to 1. The low end of a live tender is 0, since it can still be cancelled |
@@ -126,9 +137,22 @@ The review of December 26 ran this tool at `f6e0a836`. Three findings touch it.
 
 The small-offer file and the review's Wednesday purchase fail on `d2068ddd`. The verdicts on Wave 27's files did not change.
 
+A second review, of `4fc482d3`, found three more. Its cases fail on `f0b800e9`.
+
+| Finding | Now | Test |
+|---|---|---|
+| Every family was cut off at 13:30 UTC. A 24D payment known at 15:00 UTC, before its 15:40 New York entry, was dropped, and the one left read as **impossible** at −10 bp | Each family has its own entry time. The payment counts, nets 73 bp, and the verdict stays insufficient evidence | `decision_clock`, `timing` |
+| One tender with no expiry made the whole file unreadable | `?` is read in `event_date` and `hold_sessions`. The offer is counted and never priced | `missing_dates`, on a file that `mmtender` wrote |
+| `3.07692e-06` was refused | Exponents are read, and this tool writes small numbers in full | `numbers` |
+
+`unknown_never_proves` replaces each field of each invented file by an unknown: no file becomes impossible that was not. All twelve of Wave 27's files give the same verdicts and the same figures as before.
+
 ## Limits
 
 - **24C can hardly be called impossible with the default range,** since a narrower discount alone pays its cost. An assumptions file with `returned_bp` from −870 to 0 asks the narrower question.
+- **October 2026 tenders can't be read yet.** An offer launched then expires in November, inside the protected window, and one such date refuses the whole file. Whether to leave those rows out and show their number, or to end the export earlier, is [Kevin's decision](w27-handoff.md#decisions-that-wait-for-kevin).
+- On a short trading day the real close comes before 15:40, so a 24D payment published in between counts as in time.
+- Before 2007 daylight saving is left open, which can only turn a yes or a no into an unknown.
 - Weekday counts know no exchange holiday, so the warning about trades outside the hold can be false.
 - The 22% line for 24H is counted at the memo's size only. `mmforced` tries every observed size.
 - Noise is Gaussian with an assumed volatility. Fat tails, and volatility that rises on event days, would lower power.

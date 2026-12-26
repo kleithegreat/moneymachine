@@ -49,6 +49,7 @@ val worst : case
 
 type outcome =
   { offered : int (** events with a usable date and route *)
+  ; undated : int (** left out: no event date or no hold *)
   ; unbounded : int (** left out: nothing limits what they could pay *)
   ; used : int
   ; n_eff : float
@@ -68,12 +69,12 @@ val multiplier : float
 val strength : outcome -> float
 
 (** Events that were, or may have been, public before entry and tradable. *)
-val usable : Fz_event.t list -> Fz_event.t list
+val usable : Fz_profile.t -> Fz_event.t list -> Fz_event.t list
 
 val run : Fz_profile.t -> case -> Fz_event.t list -> outcome
 
 (** Independent observations needed if every event paid like the best one.
-    [None] when no event pays. *)
+    [None] when no dated event pays. *)
 val least_needed : Fz_profile.t -> Fz_event.t list -> float option
 
 (** Power as each assumption alone moves to its bad end, from [likely_best]. Fill and

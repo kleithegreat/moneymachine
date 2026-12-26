@@ -51,6 +51,7 @@ let worst =
 
 type outcome =
   { offered : int
+  ; undated : int
   ; unbounded : int
   ; used : int
   ; n_eff : float
@@ -68,18 +69,19 @@ let multiplier = z_alpha +. z_power
 let normal_cdf z = 0.5 *. Float.erfc (-.z /. sqrt 2.)
 let strength o = if o.used = 0 then 0. else o.mean /. o.mde
 
-let offered case (events : Fz_event.t list) =
+let offered (p : Fz_profile.t) case (events : Fz_event.t list) =
   let admits = function
     | Fz_event.Yes -> true
     | No -> false
     | Unknown -> case.access = Good
   in
   List.filter
-    (fun (e : Fz_event.t) -> admits e.executable && admits (Fz_event.known_in_time e))
+    (fun (e : Fz_event.t) ->
+       admits e.executable && admits (Fz_event.known_in_time p.clock e))
     events
 ;;
 
-let usable = offered best
+let usable p = offered p best
 
 (* [None]: nothing in the file limits the payoff. An unknown end is read as the
    end of what is possible, not as the other end of its range. *)
@@ -123,12 +125,14 @@ let weights = function
   | One_a_day -> Fz_depend.one_a_day, Fz_depend.Together
 ;;
 
-let noise ~sigma (e : Fz_event.t) = sigma *. sqrt (float_of_int e.hold)
+(* Only dated events reach this. *)
+let noise ~sigma (e : Fz_event.t) = sigma *. sqrt (float_of_int (Option.get e.hold))
 
 let at_sigma p case events sigma =
-  let offered = offered case events in
+  let offered = offered p case events in
+  let dated = List.filter Fz_event.dated offered in
   let priced =
-    List.filter_map (fun e -> Option.map (fun x -> x, e) (net p case ~sigma e)) offered
+    List.filter_map (fun e -> Option.map (fun x -> x, e) (net p case ~sigma e)) dated
   in
   let priced = List.stable_sort (fun (a, _) (b, _) -> Float.compare b a) priced in
   let top =
@@ -137,7 +141,8 @@ let at_sigma p case events sigma =
     | (x, _) :: _ -> x
   in
   let count = List.length offered in
-  let unbounded = count - List.length priced in
+  let undated = count - List.length dated in
+  let unbounded = List.length dated - List.length priced in
   let w, unknowns = weights case.dependence in
   let set = Fz_depend.create w unknowns in
   let outcome sum =
@@ -145,6 +150,7 @@ let at_sigma p case events sigma =
     let sd = Fz_depend.sd_mean set in
     let mean = if n = 0 then 0. else sum /. float_of_int n in
     { offered = count
+    ; undated
     ; unbounded
     ; used = n
     ; n_eff = Fz_depend.n_eff set
@@ -194,7 +200,7 @@ let least_needed (p : Fz_profile.t) events =
          | None -> Float.infinity
          | Some x -> Float.max acc (x /. noise ~sigma e))
       0.
-      (offered best events)
+      (List.filter Fz_event.dated (offered p best events))
   in
   let r = Float.max (best_ratio p.sigma.least) (best_ratio p.sigma.most) in
   if r <= 0. then None else Some (Float.max 1. ((multiplier /. r) ** 2.))
