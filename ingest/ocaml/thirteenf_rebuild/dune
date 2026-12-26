@@ -16,4 +16,5 @@
 (test
  (name rebuild_test)
  (modules rebuild_test)
+ (deps mm13frebuild.exe)
  (libraries thirteenf_rebuild yojson))

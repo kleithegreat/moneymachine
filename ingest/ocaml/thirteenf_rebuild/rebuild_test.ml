@@ -320,6 +320,60 @@ let test_hidden () =
   check "holdings not exposed" (not (at "2-holdings").exposed)
 ;;
 
+(* The commands of the wiki page: a sweep around a base other than the reference, and a comparison whose counts-only
+   report carries no identifier. *)
+let test_commands () =
+  let run l =
+    Sys.command (Filename.quote_command "./mm13frebuild.exe" ~stdout:"/dev/null" l) = 0
+  in
+  let e =
+    List.find
+      (fun (e : Examples.example) -> e.change = Some ("cuts", "inclusive"))
+      Examples.all
+  in
+  let data = new_dir () in
+  Examples.write data e.world;
+  let common = [ "--data"; data; "--period"; Examples.period ] in
+  let table = fresh () in
+  check
+    "sweep around a base"
+    (run (("sweep" :: common) @ [ "--set"; "cuts=inclusive"; "--out"; table ]));
+  let lines = In_channel.with_open_bin table In_channel.input_lines in
+  check
+    "the sweep's base row"
+    (List.exists (String.starts_with ~prefix:"base\t-\t-\tall\t1\t1\t1\t1\t0\t") lines);
+  check
+    "the sweep puts the base option back"
+    (List.exists
+       (String.starts_with ~prefix:"cuts\tstrict\treference\tall\t1\t0\t0\t0\t0\t")
+       lines);
+  let left = fresh ()
+  and right = fresh ()
+  and report = fresh () in
+  check "stages" (run (("stages" :: common) @ [ "--out"; left ]));
+  check
+    "stages with an option"
+    (run (("stages" :: common) @ [ "--set"; "cuts=inclusive"; "--out"; right ]));
+  check
+    "compare"
+    (run
+       [ "compare"
+       ; "--left"
+       ; Filename.concat left "all"
+       ; "--right"
+       ; Filename.concat right "all"
+       ; "--out"
+       ; report
+       ]);
+  let text = In_channel.with_open_bin report In_channel.input_all in
+  check
+    "the first disagreement"
+    (Input.contains ~sub:{|"first_disagreement": "5-votes"|} text);
+  check
+    "no identifier in the report"
+    (not (Input.contains ~sub:"X00000001" text || Input.contains ~sub:"0000000101" text))
+;;
+
 let () =
   test_days ();
   test_exact ();
@@ -328,6 +382,7 @@ let () =
   test_raw_tie ();
   test_refusals ();
   test_hidden ();
+  test_commands ();
   if !failures > 0
   then (
     Printf.eprintf "%d failures\n" !failures;

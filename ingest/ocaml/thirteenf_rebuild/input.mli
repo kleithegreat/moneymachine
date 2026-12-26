@@ -32,6 +32,8 @@ module Flag : sig
   val well_formed : int
 end
 
+val contains : sub:string -> string -> bool
+
 type names
 
 val intern : names -> string -> int

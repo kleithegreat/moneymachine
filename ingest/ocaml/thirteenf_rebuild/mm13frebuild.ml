@@ -321,8 +321,7 @@ let () =
       List.iter
         (fun (n, r) -> need n r)
         [ "--data", data; "--period", period; "--out", out ];
-      if !sets <> [] || !conventions <> []
-      then fail "sweep takes no --set or --convention";
+      if !conventions <> [] then fail "sweep runs all four conventions";
       sweep ~data:!data ~period:!period ~out:!out ~sets:(List.rev !sets)
     | "compare" ->
       List.iter
