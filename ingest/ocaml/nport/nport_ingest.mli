@@ -17,7 +17,7 @@ val public_delay_days : int
 val filing_columns : string list
 
 (** [run ~ledger archive] adds [ledger/segments/<id>] and returns its manifest. The segment appears whole or not at
-    all. Refuses an archive already present, an accession already in another segment, and any filing, report,
+    all. A filing whose first usable second falls in the protected window is left out and counted. Refuses an archive already present, an accession already in another segment, and any filing, report,
     acceptance or public date in the protected window.
 
     [series] limits holdings to the listed series; its hash goes in the manifest. The list must include closed funds.

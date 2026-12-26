@@ -76,6 +76,9 @@ val days_between : string -> string -> int
 (** Eastern calendar date of a UTC second. *)
 val eastern_date : int -> string
 
+(** The first second of the protected window. *)
+val embargo : int
+
 (** Refuses a clock inside the protected window. *)
 val check_clock : int -> unit
 

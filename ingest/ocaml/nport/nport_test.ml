@@ -294,6 +294,21 @@ let () =
     I.run ~ledger (archive root "late" [ report 90 s1 "2026-08-31" "2026-11-02" [] ]));
   refuses "a report date in the protected window" (fun () ->
     I.run ~ledger (archive root "late2" [ report 91 s1 "2026-12-31" "2026-10-02" [] ]));
+  let early = root // "september_ledger" in
+  let m =
+    I.run
+      ~ledger:early
+      (archive
+         root
+         "september"
+         [ report 92 s1 "2026-08-31" "2026-09-29" W.[ stock a "1" ]
+         ; report 93 s2 "2026-09-15" "2026-09-29" W.[ stock a "1" ]
+         ])
+  in
+  expect
+    "a filing that becomes public inside the protected window is left out, not fatal"
+    (count m "filings_left_out" "public_only_in_protected_window" = 1
+     && List.length (fst (view early (clock "2026-10-30"))) = 1);
   expect
     "a refused archive leaves nothing behind"
     (Sys.readdir (ledger // "segments") = before);

@@ -359,28 +359,31 @@ let run ?series ?receipts ?(budget = 48 * 1024 * 1024) ~ledger path =
              | None ->
                end_of_day (max filed (add_days report_date public_delay_days)), false
            in
-           Hashtbl.replace
-             filings
-             accession
-             { accession
-             ; cik
-             ; registrant
-             ; series
-             ; series_name
-             ; amendment = form = "NPORT-P/A"
-             ; report_date
-             ; fiscal_end
-             ; filed
-             ; accepted_at =
-                 (match accepted with
-                  | Some t -> T.iso_of_utc t
-                  | None -> "")
-             ; known_at
-             ; receipt
-             ; final
-             ; rank = 0
-             ; unreadable = 0
-             }))
+           if known_at >= embargo
+           then out "public_only_in_protected_window"
+           else
+             Hashtbl.replace
+               filings
+               accession
+               { accession
+               ; cik
+               ; registrant
+               ; series
+               ; series_name
+               ; amendment = form = "NPORT-P/A"
+               ; report_date
+               ; fiscal_end
+               ; filed
+               ; accepted_at =
+                   (match accepted with
+                    | Some t -> T.iso_of_utc t
+                    | None -> "")
+               ; known_at
+               ; receipt
+               ; final
+               ; rank = 0
+               ; unreadable = 0
+               }))
     subs;
   (* An accession in two segments means overlapping archives. *)
   Array.iter
