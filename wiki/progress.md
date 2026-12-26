@@ -1,6 +1,6 @@
 # Current handoff · 2026-12-26
 
-**[28B layout pilot](../audit/context/2026-12-26-28b-pilot.md) · `67b31f56`.** Kevin approved a reader repair and up to 24 originals after independent synthetic isolation checks. Desktop (GPT-6.3 Astra) froze the draw from the [69 indexes and 11,469 proposed filing paths](../audit/context/2026-12-26-28b-index.md). Offer count unknown. No live edge has been confirmed.
+**[28B layout pilot complete](../audit/context/2026-12-26-28b-layout.md) · `fa47fb07`.** Gemini 4 Neon High repaired the reader. Desktop (GPT-6.3 Astra) verified isolation and matched all 24 approved originals to the [indexes](../audit/context/2026-12-26-28b-index.md). Two listed common-share fund candidates; one with all three entry terms detected. Odd-lot priority unknown in all 24. Hold expansion. Test alternative wording and conflicting dates on invented cases before considering further access. No live edge has been confirmed.
 
 **[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop verified #54–58 against integration `8ca7aa0c`. The trees match. Defer ETF data and 13F headers.
 
