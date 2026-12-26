@@ -457,4 +457,52 @@ let () =
      | _ -> false)
 ;;
 
+(* The desktop review's three worlds: one late proxy, equally good in each, and
+   three daily verdicts that depend only on the rest of the day. *)
+let () =
+  let starts p s =
+    String.length s >= String.length p && String.sub s 0 (String.length p) = p
+  in
+  let bare (d : S.split_day) =
+    List.map (fun (r : C.row) -> { r with signed = 0. }) d.day_rows
+  in
+  for seed = 1 to 10 do
+    let world outside = S.split_day ~seed ~sessions:120 outside in
+    let silent = world S.Silent in
+    let name what = Printf.sprintf "%s, seed %d" what seed in
+    check (name "the late proxy is good") (silent.late_removed > 0.94);
+    List.iter
+      (fun (what, outside, verdict) ->
+         let d = world outside in
+         check (name (what ^ ": same late window")) (d.late_removed = silent.late_removed);
+         check (name (what ^ ": only signed volume differs")) (bare d = bare silent);
+         check
+           (name (what ^ ": " ^ verdict))
+           (starts verdict (C.outcome_name (compare_rows d.day_rows).outcome)))
+      [ "silent", S.Silent, "SURVIVES the daily"
+      ; "noise", Noise 0.15, "REJECT the daily"
+      ; "opposing", Opposing 0.03, "REJECT the daily"
+      ]
+  done;
+  (* No verdict is printed or saved without its scope, and each names the day. *)
+  let has text part =
+    let n = String.length part in
+    let rec go i =
+      i + n <= String.length text && (String.sub text i n = part || go (i + 1))
+    in
+    go 0
+  in
+  List.iter
+    (fun outside ->
+       let r = compare_rows (S.split_day ~seed:1 ~sessions:120 outside).day_rows in
+       check "scope printed" (List.mem C.scope (C.render C.provisional r));
+       check
+         "scope saved"
+         (has
+            (Yojson.Safe.to_string (C.to_json C.provisional r))
+            "not a result about 15:25");
+       check "verdict names the day" (has (C.outcome_name r.outcome) "daily"))
+    [ S.Silent; Noise 0.15; Opposing 0.03 ]
+;;
+
 let () = if !failures > 0 then exit 1 else print_endline "f3_flow: all checks pass"

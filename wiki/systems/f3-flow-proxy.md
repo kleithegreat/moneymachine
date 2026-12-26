@@ -1,14 +1,14 @@
 # Does premium-signed ETF turnover measure creations?
 
-F3's structural score needs the money that enters or leaves each fund late in the day. Nobody publishes that, so [Phase 2 §1.3](../../audit/context/2026-12-15-astra-run1-phase2-f3.md) counts every ETF trade above the fund's indicative value as a creation and every trade below it as a redemption. [Any robust F3 disagreement rests on this proxy](f3-selectors.md#without-flows-f3-is-almost-the-naive-rule). This page tests it (assignment 26H). **Every number comes from invented funds. None is evidence about a market.**
+F3's structural score needs the money that enters or leaves each fund late in the day. Nobody publishes that, so [Phase 2 §1.3](../../audit/context/2026-12-15-astra-run1-phase2-f3.md) counts every ETF trade above the fund's indicative value as a creation and every trade below it as a redemption. [Any robust F3 disagreement rests on this proxy](f3-selectors.md#without-flows-f3-is-almost-the-naive-rule). This page tests it on whole days (assignment 26H, corrected after the [desktop review](../../audit/context/2026-12-26-wave26-desktop.md#55--synthetic-controls-and-flows)). **Every number comes from invented funds. None is evidence about a market.**
 
 ## Result
 
-- **At face value the proxy is usually worse than assuming no flow at all.** That happens in 6 of the 10 fault-free worlds below, and it breaks about even in 2 more. The cause is size, not direction: two-way trading adds large signed amounts that no creation follows.
+- **A daily result decides nothing about F3 by itself.** F3 uses the flow from 15:25 to 15:45, whose true value no daily count shows. A late proxy that removes 96% of the error can sit inside a day that [gets rejected](#why-a-daily-verdict-does-not-reach-f3), and a useless one inside a day that survives.
+- **At face value the daily proxy is usually worse than assuming no flow at all.** That happens in 6 of the 10 fault-free worlds below, and it breaks about even in 2 more. The cause is size, not direction: two-way trading adds large signed amounts that no creation follows.
 - **A good sign is not enough.** With 15% two-way turnover and 2% net buying a day, the sign is right on 90% of days, and the proxy still removes only 4% of the squared error.
 - **It moves the book often and seldom to the right one.** In the worlds where creations have nothing to do with turnover, 87% to 90% of books differ from the naive one, and 2% to 3% of those are the book the true flow gives. 64% to 69% of them left a naive book that was already right.
-- **Three funds over 120 sessions are enough to reject it** when it fails this way, and a proxy that works is not rejected.
-- **No daily count can confirm it.** F3 uses the flow from 15:25 to 15:45. In one world the proxy passes the daily test in every study and is far worse than nothing in those 20 minutes.
+- **Three funds over 120 sessions are enough to reject the daily proxy** when it fails this way, and a daily proxy that works is not rejected.
 
 ## What the comparison measures
 
@@ -50,7 +50,7 @@ Three of these are traps that a plain correlation would miss:
 
 - **Chasing.** The sign is right 85% of the time, but only because both follow the stock. Beyond returns the proxy adds 4%.
 - **Old NAV.** A day-old NAV puts every trade on one side. It also gives the only robust disagreements in the table: 17 of 250 sessions, of which one matched the true book. [`F3_pit`](f3-selectors.md#path-of-one-decision) refuses a file it can see is old, so this needs an issuer that misdates one.
-- **Noise after 15:25.** The daily test passes in 100 of 100 studies, while the late proxy carries four times the squared error of assuming nothing.
+- **Noise after 15:25.** The daily test passes and the late proxy is worse than nothing. See [below](#why-a-daily-verdict-does-not-reach-f3).
 
 ### Turnover against net buying
 
@@ -69,9 +69,25 @@ The world where the premium does follow net buying and all of it is created the 
 
 Even in this friendly world the proxy stops helping once two-way turnover is roughly eight times a typical day's net buying. Real ratios are unknown here. For scale, the Investment Company Institute puts 81% of 2024 ETF activity in the secondary market and 19% in creations and redemptions ([research paper, September 2025](https://www.ici.org/system/files/2025-09/per31-07.pdf)). That covers all ETFs, not leveraged ones.
 
-## The cheapest real test
+## Why a daily verdict does not reach F3
+
+Three invented files of five funds and 120 sessions, from the desktop's review. Creations from 15:25 to 15:45 are `L`, 1% of the fund in standard deviation. The late proxy is `P`, which is `L` plus 0.2% noise. The day's creations are `L` plus an independent 1%. Every column except signed volume is identical.
+
+| Signed turnover in the rest of the day | Late error removed | Daily face value | Daily verdict |
+|---|---:|---:|---|
+| None | 96% | +48% | Survives |
+| Independent noise, 15% standard deviation | 96% | −11,205% | Reject |
+| `P` reversed, plus 3% noise | 96% | −450% | Reject |
+
+The late window is the same, and equally good, in all three. The first file survives and the other two are rejected. The opposite also happens: in the "until 15:25, then noise" world above, the daily test passes in 100 of 100 studies, while the late proxy carries four times the squared error of assuming nothing.
+
+**The missing assumption.** The daily error is the late error plus the error of the rest of the day, and the two can hide or cancel each other. To stop F3 on a daily rejection, someone must also assume that **relative to the true flow, the proxy's squared error from 15:25 to 15:45 is at least as large as over the whole day.** To rely on a survival, assume at most as large. A daily count tests neither directly. That would take the time of real creation orders, which no source found publishes.
+
+## The cheapest real test of the daily proxy
 
 **Compare daily share counts of three leveraged funds with the proxy over at least 120 sessions that all end before 2026-11-01. NOT RUN and not authorized.** It needs your approval, because it reads historical ETF trades and stock quotes. It costs $0 and doesn't use up any F3 test date, since F3 can only be judged from 2027-02-01.
+
+**I no longer recommend running it to decide F3.** Without the assumption above, no outcome stops F3 or clears it. If you accept that assumption, write it down before any trade is read.
 
 | Input | Source | State |
 |---|---|---|
@@ -91,9 +107,9 @@ Even in this friendly world the proxy stops helping once two-way turnover is rou
 
 | Outcome | Rule | What it would mean |
 |---|---|---|
-| **Reject the proxy** | Upper bound at face value below 0, and upper bound beyond the baseline below 10% | Turnover says nothing useful about creations. F3 loses its only source of robust disagreement and is [almost the naive rule](f3-selectors.md#without-flows-f3-is-almost-the-naive-rule). I would stop F3 |
-| **Reject at face value** | Only the first | The registered proxy is wrong in size. A rescaled one would be a new design needing its own registration |
-| **Survives** | Lower bounds: face value above 0, sign above 50%, beyond the baseline above 0 | F3 may go on to its own funds. **It confirms neither F3 nor the late flow** |
+| **Reject the daily proxy** | Upper bound at face value below 0, and upper bound beyond the baseline below 10% | Over whole days, turnover says nothing useful about creations. **F3 stays open.** Only with the assumption above does it lose its source of robust disagreement and become [almost the naive rule](f3-selectors.md#without-flows-f3-is-almost-the-naive-rule) |
+| **Reject the daily proxy at face value** | Only the first | Over whole days the proxy is wrong in size. The late window stays open here too. A rescaled proxy would need its own registration |
+| **Survives the daily test** | Lower bounds: face value above 0, sign above 50%, beyond the baseline above 0 | Whole-day turnover tracks creations. **It confirms neither F3 nor the late flow** |
 | **Inconclusive** | Anything else, or fewer than 10 judged weeks or 20 days of either kind | Nothing. No second try on the same dates |
 
 The 10% line, the 10 weeks and the 20 days are my proposals. A proxy that removes less than 10% of the squared error shrinks the typical error by about 5%.
@@ -111,7 +127,7 @@ The 10% line, the 10 weeks and the 20 days are my proposals. A proxy that remove
 
 Three funds are enough unless flows chase returns. Five remove that false pass, so **take five if the data allows.**
 
-**A result on ProShares funds is evidence about the method, not about F3's funds.** A rejection there, in some of the most heavily traded leveraged funds, would make it hard to argue for the proxy in smaller ones. For F3's own funds the first possible test ends in late July 2027: 120 sessions of captured files from 2027-02-01.
+**A result on ProShares funds is evidence about the method, not about F3's funds.** A rejection there would not carry over to other funds by itself. For F3's own funds the first possible test ends in late July 2027: 120 sessions of captured files from 2027-02-01.
 
 **A cheaper first look, which cannot reject:** N-PORT reports carry each fund's monthly sales and redemptions. Set beside monthly share volume, they place F3's 15 funds on the turnover table above. This needs no price, but reading volume is [still your decision](w25-handoff.md#decisions-ranked-by-consequence) (18).
 
@@ -121,6 +137,7 @@ Three funds are enough unless flows chase returns. Five remove that false pass, 
 nix build --no-link .#checks.x86_64-linux.pod-experiments  # all checks, including these
 nix build .#mmpods
 ./result/bin/f3-flow report                                # the world tables, about 1 s
+./result/bin/f3-flow late                                  # one late window, three daily verdicts
 ./result/bin/f3-flow sweep                                 # turnover against net buying, about 1 s
 ./result/bin/f3-flow power --studies 100                   # error rates, about 50 s on four cores
 ./result/bin/f3-flow format                                # columns of the input table
@@ -135,6 +152,7 @@ nix build .#mmpods
 - **The worlds are mine.** Net buying, turnover, spreads and premium noise are round numbers. They show how the proxy can fail and how the test behaves, not how often either happens.
 - Net buying is independent from day to day. Only premiums and unrelated creations persist, in one world.
 - The baseline has four terms. A stronger one would lower the proxy's gain, never raise the face-value result.
-- The 15:25 to 15:45 flow is unobservable from any public count. Even a perfect daily result leaves F3 resting on the assumption that those 20 minutes behave like the day.
+- The 15:25 to 15:45 flow is unobservable from any public count, so no daily result, good or bad, [carries over](#why-a-daily-verdict-does-not-reach-f3) without an assumption.
+- The book tables compare the proxy with the true late flow of each invented world. They describe those worlds only.
 - The naive and true books use synthetic fund sizes, two pairs and `Opposing_signs`, [one of several open conventions](f3-selectors.md#conventions-left-open).
 - Published evidence on how fast real creations follow trading was not reviewed beyond the one industry figure above.

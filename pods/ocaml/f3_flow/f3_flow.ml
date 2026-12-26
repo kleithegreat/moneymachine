@@ -674,12 +674,17 @@ let information_name = function
   | Information_not_shown -> "not shown"
 ;;
 
+let scope =
+  "Daily totals only. This is not a result about 15:25 to 15:45: the late proxy can be \
+   accurate when the daily one is rejected, and wrong when it survives."
+;;
+
 let outcome_name = function
   | Held _ -> "HOLD: the file has faults"
   | Too_little _ -> "INCONCLUSIVE: too few flows"
-  | Judged (_, Worse_than_no_flow, None_worth_using) -> "REJECT the proxy"
-  | Judged (_, Worse_than_no_flow, _) -> "REJECT the proxy at face value"
-  | Judged (_, Better_than_no_flow, Some_information) -> "SURVIVES this test"
+  | Judged (_, Worse_than_no_flow, None_worth_using) -> "REJECT the daily proxy"
+  | Judged (_, Worse_than_no_flow, _) -> "REJECT the daily proxy at face value"
+  | Judged (_, Better_than_no_flow, Some_information) -> "SURVIVES the daily test"
   | Judged _ -> "INCONCLUSIVE"
 ;;
 
@@ -720,7 +725,7 @@ let to_json limits r =
       ]
   in
   `Assoc
-    ([ "schema", `String "mm-f3-flow/1"
+    ([ "schema", `String "mm-f3-flow/2"
      ; ( "provisional_limits"
        , `Assoc
            [ "min_weeks", `Int limits.min_weeks
@@ -733,6 +738,7 @@ let to_json limits r =
      ; "revisions", `Int r.revisions
      ; "median_publication_delay_days", `Int r.median_delay
      ; "outcome", `String (outcome_name r.outcome)
+     ; "scope", `String scope
      ]
      @ detail)
 ;;
@@ -767,6 +773,7 @@ let render limits r =
     ]
   in
   [ outcome_name r.outcome
+  ; scope
   ; Printf.sprintf
       "%d funds, %d sessions, %d gaps, %d revised counts, published %d day(s) later"
       r.funds

@@ -7,6 +7,7 @@ let usage () =
   prerr_endline
     "usage: f3-flow compare FILE [--json FILE]\n\
     \       f3-flow report [--sessions N] [--jobs N]\n\
+    \       f3-flow late [--sessions N]\n\
     \       f3-flow sweep [--sessions N] [--jobs N]\n\
     \       f3-flow power [--studies N] [--jobs N]\n\
     \       f3-flow example WORLD SEED SESSIONS   (a synthetic input table)\n\
@@ -135,6 +136,37 @@ let report args =
           results)
 ;;
 
+let late args =
+  let sessions, _ = options 120 1 args in
+  Printf.printf
+    "Synthetic funds only: 5 funds, %d sessions, the second half judged. The late flow \
+     and its proxy\n\
+     are the same in every row. Only the signed turnover outside the late window \
+     differs.\n\n"
+    sessions;
+  table
+    ([ "signed turnover outside 15:25 to 15:45"
+     ; "late error removed"
+     ; "daily face value"
+     ; "daily verdict"
+     ]
+     :: List.map
+          (fun (name, outside) ->
+             let d = S.split_day ~seed:1 ~sessions outside in
+             let r = Result.get_ok (C.compare_rows C.provisional d.day_rows) in
+             let face =
+               match r.outcome with
+               | C.Held _ -> ""
+               | Too_little m | Judged (m, _, _) -> pct m.skill.estimate
+             in
+             [ name; pct d.late_removed; face; C.outcome_name r.outcome ])
+          [ "none", S.Silent
+          ; "independent noise, sd 15%", Noise 0.15
+          ; "the late proxy reversed, plus noise, sd 3%", Opposing 0.03
+          ]);
+  print_endline ("\n" ^ C.scope)
+;;
+
 let sweep args =
   let sessions, jobs = options 250 (min 8 (Domain.recommended_domain_count ())) args in
   let base = List.find (fun (w : S.world) -> w.name = "two-way") S.worlds in
@@ -206,11 +238,11 @@ let power args =
   in
   let results = Array.of_list results in
   let names =
-    [ "REJECT the proxy"
-    ; "REJECT the proxy at face value"
+    [ "REJECT the daily proxy"
+    ; "REJECT the daily proxy at face value"
     ; "INCONCLUSIVE"
     ; "INCONCLUSIVE: too few flows"
-    ; "SURVIVES this test"
+    ; "SURVIVES the daily test"
     ]
   in
   table
@@ -272,6 +304,7 @@ let () =
   | [ "compare"; file ] -> compare_file file None
   | [ "compare"; file; "--json"; out ] -> compare_file file (Some out)
   | "report" :: args -> report args
+  | "late" :: args -> late args
   | "sweep" :: args -> sweep args
   | "power" :: args -> power args
   | [ "format" ] -> print_endline C.header
