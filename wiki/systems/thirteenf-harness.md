@@ -53,7 +53,7 @@ Four of the conventions restate the desktop driver's recipe. The walk passes thr
 | 3 | `desktop_continuing` | 3,089 and 3,020 |
 | 4 | `desktop_both` | 1,870 and 1,853 |
 
-Step 2 and every other row marked `-` is on the way to the next convention and has no recorded count. If a step differs, the summary prints both numbers. The recipe does not say how the driver took the median of an even count. `mean_of_middle` is assumed, so check that first. Repeat with `--issuers cusip6` to see how much the issuer mapping moves.
+Step 2 and every other row marked `-` is on the way to the next convention and has no recorded count. If a step differs, the summary prints both numbers. The recipe does not say how the driver took the median of an even count. `mean_of_middle` is assumed, so check that first. On the real 2025 filings these rows match in spring and differ in summer. They also count zero-share rows toward the row limits, which the record does not: [the summer gap](thirteenf-summer-gap.md) has their positive-row twins and the commands. Repeat with `--issuers cusip6` to see how much the issuer mapping moves.
 
 To add families, pass a convention whose `families` is `supplied_families` and say which listings link:
 

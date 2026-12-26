@@ -9,7 +9,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Research reserves | [Wikimedia attention density falsifier (22E)](wiki-attention.md) |
 | Leveraged-ETF reset (F3) | [Selectors, synthetic market and feasibility](f3-selectors.md) |
 | Source contracts | [Source manifests](manifests.md) |
-| Ingest in OCaml | [Port of the data layer, terms and archive reader](ingest-ocaml.md) · [13F ingest at scale](thirteenf-scale.md) · [13F reconciliation and harness](thirteenf-harness.md) |
+| Ingest in OCaml | [Port of the data layer, terms and archive reader](ingest-ocaml.md) · [13F ingest at scale](thirteenf-scale.md) · [13F reconciliation and harness](thirteenf-harness.md) · [The summer 2025 13F gap](thirteenf-summer-gap.md) |
 | Adversarial tests | [Generated pod fixtures](adversarial-fixtures.md) |
 | Red team | [Wave 23 leakage, calibration and performance attacks](red-team-w23.md) |
 | Waves 23–25 | [Handoff: merge order, desktop commands, ranked decisions](w25-handoff.md) |
