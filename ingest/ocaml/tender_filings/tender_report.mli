@@ -1,6 +1,8 @@
-(** The two offline commands: what to fetch, and how many listed closed-end fund offers there were.
+(** The three offline commands: what to fetch, how many listed closed-end fund offers there were,
+    and an allowlisted pilot check on selected original documents.
 
-    Nothing here reads a price, a return or a trading volume. *)
+    Filings can include market prices. Only [pilot] restricts output to identifiers, categories and
+    counts. *)
 
 exception Refused of string
 
@@ -42,5 +44,15 @@ type options =
 
 (** Writes the event, history, abstention and source tables, [events-27h.tsv], [summary.json] and
     [summary.md]. [sample.tsv] is for a human check and holds only terms that stood at entry. What
-    became known later about the same offers is in [sample_later.tsv]. *)
+    became known later about the same offers is in [sample_later.tsv]. Clause snippets in
+    [history.tsv], [sample.tsv] and [sample_later.tsv] are suppressed unless [synthetic] is true. *)
 val count : interval -> options -> loaded -> docs:string -> out:string -> Yojson.Safe.t
+
+(** Static error code raised by {!pilot}. Never contains paths, filenames, raw text or exception
+    messages. *)
+exception Pilot_refused of string
+
+(** Offline pilot check for a small directory of explicitly selected [ACCESSION.txt] or
+    [ACCESSION.txt.gz] original tender filings. Writes [pilot.tsv] and [pilot.json] with validated
+    accessions, strictly allowlisted categorical flags and aggregate counts only. *)
+val pilot : ?synthetic:bool -> docs:string -> out:string -> string list -> Yojson.Safe.t

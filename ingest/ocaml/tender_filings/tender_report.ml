@@ -605,7 +605,11 @@ let sample_columns =
   @ List.map (fun f -> C.name f ^ "_ok") reviewed
 ;;
 
-let sample_row (e : E.event) =
+(* Real filings can carry trading prices adjacent to matched clauses, so suppress all raw snippets
+   outside synthetic runs. *)
+let clause_cell ~synthetic clause = if synthetic then clause else "suppressed"
+
+let sample_row ~synthetic (e : E.event) =
   let n = entry e in
   let standing f =
     List.fold_left
@@ -624,7 +628,7 @@ let sample_row (e : E.event) =
            ; h.accession
            ; h.cite.doc_type
            ; string_of_int h.cite.offset
-           ; h.cite.clause
+           ; clause_cell ~synthetic h.cite.clause
            ])
       reviewed
   @ List.map (fun _ -> "") reviewed
@@ -643,7 +647,7 @@ let sample_later_columns =
 ;;
 
 (* Every id has a row, so that both files list the same offers. *)
-let sample_later_rows (e : E.event) =
+let sample_later_rows ~synthetic (e : E.event) =
   let n = entry e in
   match List.filter (fun (h : E.entry) -> h.usable > n.decided) e.history with
   | [] -> [ [ e.id; "nothing_later"; ""; ""; ""; ""; ""; "" ] ]
@@ -657,7 +661,7 @@ let sample_later_rows (e : E.event) =
          ; h.accession
          ; h.cite.doc_type
          ; string_of_int h.cite.offset
-         ; h.cite.clause
+         ; clause_cell ~synthetic h.cite.clause
          ])
       later
 ;;
@@ -839,7 +843,7 @@ let count interval o l ~docs ~out =
                ; h.accession
                ; h.cite.doc_type
                ; string_of_int h.cite.offset
-               ; h.cite.clause
+               ; clause_cell ~synthetic:o.synthetic h.cite.clause
                ])
             e.history)
        events);
@@ -871,11 +875,14 @@ let count interval o l ~docs ~out =
     [ "accession"; "sha256"; "usable_et" ]
     (Hashtbl.fold (fun a (h, u) acc -> [ a; h; u ] :: acc) sources [] |> List.sort compare);
   let chosen = sample certain in
-  table (out / "sample.tsv") sample_columns (List.map sample_row chosen);
+  table
+    (out / "sample.tsv")
+    sample_columns
+    (List.map (sample_row ~synthetic:o.synthetic) chosen);
   table
     (out / "sample_later.tsv")
     sample_later_columns
-    (List.concat_map sample_later_rows chosen);
+    (List.concat_map (sample_later_rows ~synthetic:o.synthetic) chosen);
   table (out / "entry.tsv") entry_columns (List.map (entry_row word) events);
   table (out / "outcomes.tsv") outcome_columns (List.map outcome_row events);
   let kept = List.filter (fun e -> left_out e = None) certain in
@@ -1017,5 +1024,706 @@ let count interval o l ~docs ~out =
   in
   save (out / "summary.json") (Yojson.Safe.pretty_to_string json ^ "\n");
   save (out / "summary.md") (markdown json);
+  json
+;;
+
+(* {2 Offline pilot}
+
+   Pilot outputs are constructed solely from validated accessions, closed categorical variants and
+   integer counts so that free text, clauses, company names, filenames, exception strings, results
+   and numeric economic values cannot cross the boundary. *)
+
+exception Pilot_refused of string
+
+let pilot_refuse code = raise (Pilot_refused code)
+
+let is_digit = function
+  | '0' .. '9' -> true
+  | _ -> false
+;;
+
+let valid_accession s =
+  String.length s = 20
+  && s.[10] = '-'
+  && s.[13] = '-'
+  && String.for_all is_digit (String.sub s 0 10)
+  && String.for_all is_digit (String.sub s 11 2)
+  && String.for_all is_digit (String.sub s 14 6)
+;;
+
+let accession_of_filename f =
+  let base =
+    if Filename.check_suffix f ".txt.gz"
+    then Some (Filename.chop_suffix f ".txt.gz", `Gz)
+    else if Filename.check_suffix f ".txt"
+    then Some (Filename.chop_suffix f ".txt", `Plain)
+    else None
+  in
+  match base with
+  | Some (acc, kind) when valid_accession acc -> Some (acc, kind)
+  | _ -> None
+;;
+
+let select_pilot_docs docs =
+  let entries =
+    try
+      if not (Sys.file_exists docs && Sys.is_directory docs)
+      then pilot_refuse "refused_docs_dir";
+      Sys.readdir docs |> Array.to_list |> List.sort compare
+    with
+    | Pilot_refused _ as e -> raise e
+    | _ -> pilot_refuse "refused_docs_dir"
+  in
+  let by_acc = Hashtbl.create 32 in
+  let ignored = ref 0 in
+  let duplicates = ref 0 in
+  List.iter
+    (fun f ->
+       match accession_of_filename f with
+       | None -> incr ignored
+       | Some (acc, kind) ->
+         let path = docs / f in
+         (match Hashtbl.find_opt by_acc acc with
+          | None -> Hashtbl.replace by_acc acc (kind, path)
+          | Some (prev_kind, _) ->
+            incr duplicates;
+            if prev_kind = `Gz && kind = `Plain
+            then Hashtbl.replace by_acc acc (kind, path)))
+    entries;
+  let selected =
+    Hashtbl.fold (fun acc (_, path) acc_list -> (acc, path) :: acc_list) by_acc []
+    |> List.sort (fun (a, _) (b, _) -> compare a b)
+  in
+  selected, !ignored, !duplicates
+;;
+
+type pilot_header_status =
+  | P_ok
+  | P_no_header
+  | P_no_filing_date
+  | P_too_large
+  | P_damaged_gzip
+  | P_unreadable
+
+let pilot_header_status_name = function
+  | P_ok -> "ok"
+  | P_no_header -> "no_header"
+  | P_no_filing_date -> "no_filing_date"
+  | P_too_large -> "too_large"
+  | P_damaged_gzip -> "damaged_gzip"
+  | P_unreadable -> "unreadable"
+;;
+
+type pilot_form =
+  | P_tender_original
+  | P_tender_amendment
+  | P_pre_commencement
+  | P_other_form
+  | P_form_not_read
+
+let pilot_form_name = function
+  | P_tender_original -> "tender_original"
+  | P_tender_amendment -> "tender_amendment"
+  | P_pre_commencement -> "pre_commencement"
+  | P_other_form -> "other"
+  | P_form_not_read -> "not_read"
+;;
+
+type pilot_accession_match =
+  | P_acc_match
+  | P_acc_mismatch
+  | P_acc_missing
+  | P_acc_not_read
+
+let pilot_accession_match_name = function
+  | P_acc_match -> "match"
+  | P_acc_mismatch -> "mismatch"
+  | P_acc_missing -> "missing"
+  | P_acc_not_read -> "not_read"
+;;
+
+type pilot_issuer_match =
+  | P_issuer_matched
+  | P_issuer_matched_multi
+  | P_issuer_not_in_index
+  | P_issuer_no_subject
+  | P_issuer_mismatch
+  | P_issuer_header_index_mismatch
+  | P_issuer_accession_mismatch
+  | P_issuer_not_original
+  | P_issuer_not_read
+
+let pilot_issuer_match_name = function
+  | P_issuer_matched -> "matched"
+  | P_issuer_matched_multi -> "matched_multi_issuer"
+  | P_issuer_not_in_index -> "not_in_index"
+  | P_issuer_no_subject -> "no_subject_company"
+  | P_issuer_mismatch -> "issuer_mismatch"
+  | P_issuer_header_index_mismatch -> "header_index_mismatch"
+  | P_issuer_accession_mismatch -> "accession_mismatch"
+  | P_issuer_not_original -> "not_original"
+  | P_issuer_not_read -> "not_read"
+;;
+
+type pilot_docs_status =
+  | P_docs_present
+  | P_docs_none
+  | P_docs_not_read
+
+let pilot_docs_status_name = function
+  | P_docs_present -> "present"
+  | P_docs_none -> "none"
+  | P_docs_not_read -> "not_read"
+;;
+
+type pilot_security =
+  | P_sec_common
+  | P_sec_non_common
+  | P_sec_unknown
+  | P_sec_conflict
+  | P_sec_not_read
+
+let pilot_security_name = function
+  | P_sec_common -> "common"
+  | P_sec_non_common -> "non_common"
+  | P_sec_unknown -> "unknown"
+  | P_sec_conflict -> "conflict"
+  | P_sec_not_read -> "not_read"
+;;
+
+type pilot_fund =
+  | P_fund_closed_end
+  | P_fund_bdc
+  | P_fund_interval
+  | P_fund_unknown
+  | P_fund_conflict
+  | P_fund_not_read
+
+let pilot_fund_name = function
+  | P_fund_closed_end -> "closed_end"
+  | P_fund_bdc -> "bdc"
+  | P_fund_interval -> "interval"
+  | P_fund_unknown -> "unknown"
+  | P_fund_conflict -> "conflict"
+  | P_fund_not_read -> "not_read"
+;;
+
+type pilot_listing =
+  | P_list_listed
+  | P_list_not_listed
+  | P_list_unknown
+  | P_list_conflict
+  | P_list_not_read
+
+let pilot_listing_name = function
+  | P_list_listed -> "listed"
+  | P_list_not_listed -> "not_listed"
+  | P_list_unknown -> "unknown"
+  | P_list_conflict -> "conflict"
+  | P_list_not_read -> "not_read"
+;;
+
+type pilot_group =
+  | P_grp_listed_cef
+  | P_grp_interval
+  | P_grp_unlisted
+  | P_grp_bdc
+  | P_grp_operating
+  | P_grp_other_security
+  | P_grp_unresolved
+  | P_grp_conflict
+  | P_grp_not_read
+
+let pilot_group_name = function
+  | P_grp_listed_cef -> "listed_closed_end_fund"
+  | P_grp_interval -> "interval_fund"
+  | P_grp_unlisted -> "unlisted_fund"
+  | P_grp_bdc -> "business_development_company"
+  | P_grp_operating -> "operating_company"
+  | P_grp_other_security -> "other_security"
+  | P_grp_unresolved -> "unresolved"
+  | P_grp_conflict -> "conflict"
+  | P_grp_not_read -> "not_read"
+;;
+
+type pilot_expiry =
+  | P_exp_stated
+  | P_exp_implausible
+  | P_exp_unknown
+  | P_exp_conflict
+  | P_exp_not_read
+
+let pilot_expiry_name = function
+  | P_exp_stated -> "stated"
+  | P_exp_implausible -> "implausible"
+  | P_exp_unknown -> "unknown"
+  | P_exp_conflict -> "conflict"
+  | P_exp_not_read -> "not_read"
+;;
+
+type pilot_price =
+  | P_price_nav_formula
+  | P_price_nav_less_fee
+  | P_price_fixed_usd
+  | P_price_dutch
+  | P_price_unknown
+  | P_price_conflict
+  | P_price_not_read
+
+let pilot_price_name = function
+  | P_price_nav_formula -> "nav_formula"
+  | P_price_nav_less_fee -> "nav_less_fee"
+  | P_price_fixed_usd -> "fixed_usd"
+  | P_price_dutch -> "dutch"
+  | P_price_unknown -> "unknown"
+  | P_price_conflict -> "conflict"
+  | P_price_not_read -> "not_read"
+;;
+
+type pilot_size =
+  | P_size_percent
+  | P_size_shares
+  | P_size_usd
+  | P_size_multiple
+  | P_size_unknown
+  | P_size_conflict
+  | P_size_not_read
+
+let pilot_size_name = function
+  | P_size_percent -> "percent"
+  | P_size_shares -> "shares"
+  | P_size_usd -> "usd"
+  | P_size_multiple -> "multiple"
+  | P_size_unknown -> "unknown"
+  | P_size_conflict -> "conflict"
+  | P_size_not_read -> "not_read"
+;;
+
+type pilot_proration =
+  | P_pro_rata
+  | P_pro_none
+  | P_pro_unknown
+  | P_pro_conflict
+  | P_pro_not_read
+
+let pilot_proration_name = function
+  | P_pro_rata -> "pro_rata"
+  | P_pro_none -> "none"
+  | P_pro_unknown -> "unknown"
+  | P_pro_conflict -> "conflict"
+  | P_pro_not_read -> "not_read"
+;;
+
+type pilot_priority =
+  | P_prio_odd_lots
+  | P_prio_none
+  | P_prio_unknown
+  | P_prio_conflict
+  | P_prio_not_read
+
+let pilot_priority_name = function
+  | P_prio_odd_lots -> "odd_lots_priority"
+  | P_prio_none -> "none"
+  | P_prio_unknown -> "unknown"
+  | P_prio_conflict -> "conflict"
+  | P_prio_not_read -> "not_read"
+;;
+
+let reading_of readings f = Option.value ~default:C.Absent (List.assoc_opt f readings)
+
+let classify_security readings =
+  match reading_of readings C.Security with
+  | C.Found ("common", _) -> P_sec_common
+  | C.Found (_, _) -> P_sec_non_common
+  | C.Absent -> P_sec_unknown
+  | C.Conflict _ -> P_sec_conflict
+;;
+
+let classify_fund readings =
+  match reading_of readings C.Fund with
+  | C.Found ("closed_end", _) -> P_fund_closed_end
+  | C.Found ("bdc", _) -> P_fund_bdc
+  | C.Found ("interval", _) -> P_fund_interval
+  | C.Found (_, _) | C.Absent -> P_fund_unknown
+  | C.Conflict _ -> P_fund_conflict
+;;
+
+let classify_listing readings =
+  match reading_of readings C.Listing with
+  | C.Found ("not_listed", _) -> P_list_not_listed
+  | C.Found (v, _) when String.starts_with ~prefix:"listed:" v -> P_list_listed
+  | C.Found (_, _) | C.Absent -> P_list_unknown
+  | C.Conflict _ -> P_list_conflict
+;;
+
+let plausible_expiry launched v =
+  String.length v >= 10
+  &&
+  match Clock.day (String.sub v 0 10), Clock.day launched with
+  | Some _, Some _ ->
+    let n = Clock.days_between launched (String.sub v 0 10) in
+    n >= 0 && n <= E.longest_days
+  | _ -> false
+;;
+
+let classify_expiry ~launched readings =
+  match reading_of readings C.Expiry with
+  | C.Found (v, _) ->
+    if plausible_expiry launched v then P_exp_stated else P_exp_implausible
+  | C.Absent -> P_exp_unknown
+  | C.Conflict _ -> P_exp_conflict
+;;
+
+let classify_price readings =
+  match reading_of readings C.Price with
+  | C.Found ("nav_less_fee", _) -> P_price_nav_less_fee
+  | C.Found ("dutch", _) -> P_price_dutch
+  | C.Found (v, _) when String.starts_with ~prefix:"nav:" v -> P_price_nav_formula
+  | C.Found (v, _) when String.starts_with ~prefix:"usd:" v -> P_price_fixed_usd
+  | C.Found (_, _) | C.Absent -> P_price_unknown
+  | C.Conflict _ -> P_price_conflict
+;;
+
+let classify_size readings =
+  let p = reading_of readings C.Size_percent
+  and s = reading_of readings C.Size_shares
+  and u = reading_of readings C.Size_usd in
+  match p, s, u with
+  | C.Conflict _, _, _ | _, C.Conflict _, _ | _, _, C.Conflict _ -> P_size_conflict
+  | C.Found _, C.Absent, C.Absent -> P_size_percent
+  | C.Absent, C.Found _, C.Absent -> P_size_shares
+  | C.Absent, C.Absent, C.Found _ -> P_size_usd
+  | C.Absent, C.Absent, C.Absent -> P_size_unknown
+  | _ -> P_size_multiple
+;;
+
+let classify_proration readings =
+  match reading_of readings C.Proration_rule with
+  | C.Found ("pro_rata", _) -> P_pro_rata
+  | C.Found ("none", _) -> P_pro_none
+  | C.Found (_, _) | C.Absent -> P_pro_unknown
+  | C.Conflict _ -> P_pro_conflict
+;;
+
+let classify_priority readings =
+  match reading_of readings C.Odd_lots with
+  | C.Found ("yes", _) -> P_prio_odd_lots
+  | C.Found ("no", _) -> P_prio_none
+  | C.Found (_, _) | C.Absent -> P_prio_unknown
+  | C.Conflict _ -> P_prio_conflict
+;;
+
+let classify_group = function
+  | E.Listed_fund _ -> P_grp_listed_cef
+  | E.Interval_fund -> P_grp_interval
+  | E.Unlisted_fund -> P_grp_unlisted
+  | E.Business_development _ -> P_grp_bdc
+  | E.Operating_company -> P_grp_operating
+  | E.Other_security _ -> P_grp_other_security
+  | E.Unresolved _ -> P_grp_unresolved
+;;
+
+let is_protected_submission_refusal m =
+  String.ends_with ~suffix:(": dated " ^ Clock.protected_from ^ " or later") m
+;;
+
+let classify_submission_refusal m =
+  if is_protected_submission_refusal m
+  then pilot_refuse "refused_protected_window"
+  else if String.ends_with ~suffix:": no EDGAR header" m
+  then P_no_header
+  else if String.ends_with ~suffix:": no filing date in the header" m
+  then P_no_filing_date
+  else if String.ends_with ~suffix:" bytes" m
+  then P_too_large
+  else P_unreadable
+;;
+
+let is_protected_index_refusal m =
+  String.ends_with
+    ~suffix:
+      (Printf.sprintf
+         " is dated %s or later. Use daily indexes that stop before it."
+         Clock.protected_from)
+    m
+;;
+
+let load_for_pilot index_paths =
+  try load counted index_paths with
+  | Edgar_index.Refused m ->
+    if is_protected_index_refusal m
+    then pilot_refuse "refused_protected_window"
+    else if String.ends_with ~suffix:": no master index header" m
+    then pilot_refuse "refused_index_format"
+    else pilot_refuse "refused_index_input"
+  | Refused _ -> pilot_refuse "refused_index_input"
+  | Gzip.Error _ | End_of_file -> pilot_refuse "refused_index_format"
+  | Sys_error _ -> pilot_refuse "refused_index_input"
+  | _ -> pilot_refuse "refused_internal_error"
+;;
+
+type pilot_row =
+  { accession : string
+  ; header_status : pilot_header_status
+  ; header_form : pilot_form
+  ; accession_match : pilot_accession_match
+  ; issuer_match : pilot_issuer_match
+  ; readable_docs : pilot_docs_status
+  ; security : pilot_security
+  ; fund : pilot_fund
+  ; listing : pilot_listing
+  ; group : pilot_group
+  ; expiry : pilot_expiry
+  ; price : pilot_price
+  ; size : pilot_size
+  ; proration : pilot_proration
+  ; priority : pilot_priority
+  }
+
+let empty_pilot_row accession header_status =
+  { accession
+  ; header_status
+  ; header_form = P_form_not_read
+  ; accession_match = P_acc_not_read
+  ; issuer_match = P_issuer_not_read
+  ; readable_docs = P_docs_not_read
+  ; security = P_sec_not_read
+  ; fund = P_fund_not_read
+  ; listing = P_list_not_read
+  ; group = P_grp_not_read
+  ; expiry = P_exp_not_read
+  ; price = P_price_not_read
+  ; size = P_size_not_read
+  ; proration = P_pro_not_read
+  ; priority = P_prio_not_read
+  }
+;;
+
+let analyze_pilot_doc by_accession (acc, path) =
+  let is_dir =
+    try Sys.is_directory path with
+    | Sys_error _ -> false
+  in
+  if is_dir
+  then empty_pilot_row acc P_unreadable
+  else (
+    match Submission.read path with
+    | exception Submission.Refused m ->
+      empty_pilot_row acc (classify_submission_refusal m)
+    | exception (Gzip.Error _ | End_of_file) -> empty_pilot_row acc P_damaged_gzip
+    | exception Sys_error _ -> empty_pilot_row acc P_unreadable
+    | s ->
+      let form_kind = I.kind s.header.form in
+      let header_form =
+        match form_kind with
+        | Some I.Tender_original -> P_tender_original
+        | Some I.Tender_amendment -> P_tender_amendment
+        | Some I.Pre_commencement -> P_pre_commencement
+        | _ -> P_other_form
+      in
+      let accession_match =
+        if s.header.accession = ""
+        then P_acc_missing
+        else if s.header.accession = acc
+        then P_acc_match
+        else P_acc_mismatch
+      in
+      let index_entries = Option.value ~default:[] (Hashtbl.find_opt by_accession acc) in
+      let subject_ciks =
+        List.map (fun (p : Submission.party) -> p.cik) s.header.subjects
+      in
+      let issuer_match, matched_issuers =
+        if accession_match <> P_acc_match
+        then P_issuer_accession_mismatch, []
+        else if form_kind <> Some I.Tender_original
+        then P_issuer_not_original, []
+        else if s.header.subjects = []
+        then P_issuer_no_subject, []
+        else if index_entries = []
+        then P_issuer_not_in_index, []
+        else (
+          let matched =
+            List.filter
+              (fun ((i : E.issuer), _) -> List.mem i.cik subject_ciks)
+              index_entries
+          in
+          if matched = []
+          then P_issuer_mismatch, []
+          else if
+            List.for_all
+              (fun (_, (r : I.row)) ->
+                 r.accession = s.header.accession
+                 && r.filed = s.header.filed
+                 && I.kind r.form = Some I.Tender_original)
+              matched
+          then
+            ( (if List.length matched > 1 then P_issuer_matched_multi else P_issuer_matched)
+            , List.map fst matched )
+          else P_issuer_header_index_mismatch, [])
+      in
+      let readable_docs = if s.documents = [] then P_docs_none else P_docs_present in
+      let base =
+        { (empty_pilot_row acc P_ok) with
+          header_form
+        ; accession_match
+        ; issuer_match
+        ; readable_docs
+        }
+      in
+      if
+        accession_match <> P_acc_match
+        || form_kind <> Some I.Tender_original
+        || s.documents = []
+      then base
+      else (
+        let docs =
+          List.map (fun (d : Submission.document) -> d.doc_type, d.text) s.documents
+        in
+        let readings = C.read C.Original docs in
+        let group =
+          match matched_issuers with
+          | [] -> P_grp_not_read
+          | issuers ->
+            let facts : E.facts =
+              { header = s.header
+              ; sha256 = s.sha256
+              ; kind = I.Tender_original
+              ; as_original = readings
+              ; as_amendment = []
+              }
+            in
+            let groups =
+              List.map
+                (fun (i : E.issuer) ->
+                   classify_group
+                     (E.group ~rows:i.rows ~launched:s.header.filed facts ~cik:i.cik))
+                issuers
+              |> List.sort_uniq compare
+            in
+            (match groups with
+             | [ g ] -> g
+             | _ -> P_grp_conflict)
+        in
+        { base with
+          security = classify_security readings
+        ; fund = classify_fund readings
+        ; listing = classify_listing readings
+        ; group
+        ; expiry = classify_expiry ~launched:s.header.filed readings
+        ; price = classify_price readings
+        ; size = classify_size readings
+        ; proration = classify_proration readings
+        ; priority = classify_priority readings
+        }))
+;;
+
+let pilot_columns =
+  [ "accession"
+  ; "header_status"
+  ; "header_form"
+  ; "accession_match"
+  ; "issuer_match"
+  ; "readable_docs"
+  ; "security_evidence"
+  ; "fund_evidence"
+  ; "listing_evidence"
+  ; "group_class"
+  ; "expiry_clause"
+  ; "price_formula"
+  ; "size_clause"
+  ; "proration_clause"
+  ; "priority_clause"
+  ]
+;;
+
+let pilot_row_cells (r : pilot_row) =
+  [ r.accession
+  ; pilot_header_status_name r.header_status
+  ; pilot_form_name r.header_form
+  ; pilot_accession_match_name r.accession_match
+  ; pilot_issuer_match_name r.issuer_match
+  ; pilot_docs_status_name r.readable_docs
+  ; pilot_security_name r.security
+  ; pilot_fund_name r.fund
+  ; pilot_listing_name r.listing
+  ; pilot_group_name r.group
+  ; pilot_expiry_name r.expiry
+  ; pilot_price_name r.price
+  ; pilot_size_name r.size
+  ; pilot_proration_name r.proration
+  ; pilot_priority_name r.priority
+  ]
+;;
+
+let pilot ?(synthetic = false) ~docs ~out index_paths =
+  (try
+     if Sys.file_exists out
+     then
+       if not (Sys.is_directory out && Sys.readdir out = [||])
+       then pilot_refuse "refused_output_dir"
+   with
+   | Pilot_refused _ as e -> raise e
+   | _ -> pilot_refuse "refused_output_dir");
+  let selected, ignored, duplicates = select_pilot_docs docs in
+  let l = load_for_pilot index_paths in
+  let selected_set = Hashtbl.create 64 in
+  List.iter (fun (acc, _) -> Hashtbl.replace selected_set acc ()) selected;
+  let by_accession = Hashtbl.create 64 in
+  List.iter
+    (fun (issuer : E.issuer) ->
+       List.iter
+         (fun (r : I.row) ->
+            if Hashtbl.mem selected_set r.accession
+            then (
+              let prev =
+                Option.value ~default:[] (Hashtbl.find_opt by_accession r.accession)
+              in
+              Hashtbl.replace by_accession r.accession ((issuer, r) :: prev)))
+         issuer.rows)
+    l.issuers;
+  let rows = List.map (analyze_pilot_doc by_accession) selected in
+  let tally_field f = counts (tally (List.map f rows)) in
+  let json =
+    `Assoc
+      [ "schema", `String "tender-pilot-v1"
+      ; "synthetic", `Bool synthetic
+      ; "index_files", `Int (List.length l.files)
+      ; "index_rows", `Int l.stats.rows
+      ; "malformed_index_rows", `Int l.stats.malformed
+      ; "selected_accessions", `Int (List.length rows)
+      ; "ignored_non_accession_entries", `Int ignored
+      ; "duplicate_accession_files", `Int duplicates
+      ; ( "header_status"
+        , tally_field (fun (r : pilot_row) -> pilot_header_status_name r.header_status) )
+      ; "header_form", tally_field (fun (r : pilot_row) -> pilot_form_name r.header_form)
+      ; ( "accession_match"
+        , tally_field (fun (r : pilot_row) ->
+            pilot_accession_match_name r.accession_match) )
+      ; ( "issuer_match"
+        , tally_field (fun (r : pilot_row) -> pilot_issuer_match_name r.issuer_match) )
+      ; ( "readable_docs"
+        , tally_field (fun (r : pilot_row) -> pilot_docs_status_name r.readable_docs) )
+      ; ( "security_evidence"
+        , tally_field (fun (r : pilot_row) -> pilot_security_name r.security) )
+      ; "fund_evidence", tally_field (fun (r : pilot_row) -> pilot_fund_name r.fund)
+      ; ( "listing_evidence"
+        , tally_field (fun (r : pilot_row) -> pilot_listing_name r.listing) )
+      ; "group_class", tally_field (fun (r : pilot_row) -> pilot_group_name r.group)
+      ; "expiry_clause", tally_field (fun (r : pilot_row) -> pilot_expiry_name r.expiry)
+      ; "price_formula", tally_field (fun (r : pilot_row) -> pilot_price_name r.price)
+      ; "size_clause", tally_field (fun (r : pilot_row) -> pilot_size_name r.size)
+      ; ( "proration_clause"
+        , tally_field (fun (r : pilot_row) -> pilot_proration_name r.proration) )
+      ; ( "priority_clause"
+        , tally_field (fun (r : pilot_row) -> pilot_priority_name r.priority) )
+      ]
+  in
+  (try
+     prepare out;
+     table (out / "pilot.tsv") pilot_columns (List.map pilot_row_cells rows);
+     save (out / "pilot.json") (Yojson.Safe.pretty_to_string json ^ "\n")
+   with
+   | Refused _ | Sys_error _ -> pilot_refuse "refused_output_dir"
+   | _ -> pilot_refuse "refused_internal_error");
   json
 ;;

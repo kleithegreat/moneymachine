@@ -1155,7 +1155,55 @@ let command () =
   equal
     "the window is refused"
     "2 false"
-    (Printf.sprintf "%d %b" code (Sys.file_exists out))
+    (Printf.sprintf "%d %b" code (Sys.file_exists out));
+  (* Pilot reads gzipped selected filings and emits only allowlisted flags. *)
+  let gz_dir = fresh "pilot_gz" in
+  let gz_docs = Filename.concat gz_dir "docs"
+  and gz_out = Filename.concat gz_dir "out" in
+  Sys.mkdir gz_dir 0o755;
+  Sys.mkdir gz_docs 0o755;
+  let f = original () in
+  let gz_idx = Filename.concat gz_dir "master.idx" in
+  Out_channel.with_open_bin gz_idx (fun oc ->
+    output_string oc (W.index (fund_rows @ W.rows_of f)));
+  let gz_path = Filename.concat gz_docs (f.accession ^ ".txt.gz") in
+  let oc = Gzip.open_out gz_path in
+  let body = Bytes.of_string (W.submission f) in
+  Gzip.output oc body 0 (Bytes.length body);
+  Gzip.close_out oc;
+  let code =
+    Sys.command
+      (Filename.quote_command
+         program
+         ~stdout:Filename.null
+         ~stderr:Filename.null
+         [ "pilot"; "--docs"; gz_docs; "--out"; gz_out; gz_idx ])
+  in
+  equal "pilot gzip exit" "0" (string_of_int code);
+  let pilot_tsv = read_file (Filename.concat gz_out "pilot.tsv") in
+  let pilot_json = json gz_out "pilot.json" in
+  equal "pilot gzip selected" "1" (string_of_int (int "selected_accessions" pilot_json));
+  let expected_row =
+    String.concat
+      "\t"
+      [ f.accession
+      ; "ok"
+      ; "tender_original"
+      ; "match"
+      ; "matched"
+      ; "present"
+      ; "common"
+      ; "closed_end"
+      ; "listed"
+      ; "listed_closed_end_fund"
+      ; "stated"
+      ; "nav_formula"
+      ; "percent"
+      ; "pro_rata"
+      ; "none"
+      ]
+  in
+  equal "pilot gzip row" expected_row (List.nth (String.split_on_char '\n' pilot_tsv) 1)
 ;;
 
 let cases =

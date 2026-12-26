@@ -74,7 +74,30 @@ The 200-offer threshold is the memo's and is **PROVISIONAL**. Nothing is registe
 
 **Clocks.** Acceptance is not publication. A filing accepted and dated on one day is usable from its acceptance time. One dated a day or more after acceptance is usable from 06:00 on its filing date. One with no acceptance time is usable from the next midnight. The first two are the earliest possible times, not proof of publication.
 
+## Checking the reader without revealing prices
+
+The [28B layout pilot](../../audit/context/2026-12-26-28b-pilot.md) uses
+`mmtender pilot --docs SELECTED --out EMPTY INDEX...` offline. Supply a
+private directory containing only the approved originals. The reader scans
+all accession-named files there. The indexes supply issuer history; a list of
+originals alone omits the prior fund reports used to classify a listing.
+
+`pilot.tsv` gives accession identifiers and categories. `pilot.json` and
+stdout give counts. Capture both streams privately, refuse unexpected errors,
+and validate file membership, identifiers, field vocabularies and totals
+against the frozen selection before releasing aggregates. A recognized clause
+still needs a separate check for correctness. `unknown` means the reader
+found no recognized wording.
+
+The full `count` command suppresses clause snippets by default, but still
+exports terms, names and later outcomes. `count --synthetic` includes raw
+snippets and is for invented documents only. Neither is permitted on the
+28B pilot filings. Keep the source bodies out of review sheets and logs.
+
 ## Desktop commands
+
+The full workflow below requires separate approval for acquisition, review
+and analysis. See the [current limits](../research/wave28.md).
 
 About 48 index files, 2 GB. The second command prints how many filings to fetch before you fetch any. SEC asks automated clients to identify themselves, so set `SEC_UA` yourself.
 
