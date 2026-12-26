@@ -1,6 +1,6 @@
 # Current handoff · 2026-12-26
 
-**[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop (GPT-6.3 Astra) verified #54–58 against integration `8ca7aa0c`. The trees match. [Wave 28 plan](research/wave28.md): 13F timing, listed-fund tender counts and US share volume. Kevin approved planning only. The next decision is whether to allow a bounded SEC header pilot. No live edge has been confirmed.
+**[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop (GPT-6.3 Astra) verified #54–58 against integration `8ca7aa0c`. The trees match. Kevin approved [Wave 28 planning](research/wave28.md) only. After [review](../audit/context/2026-12-26-wave28-design.md), the first proposed decision is whether to allow SEC master indexes for tender planning. The current tender review sheet can expose market prices. Defer filing downloads, ETF data and 13F headers. No live edge has been confirmed.
 
 **Prior work:** [Wave 18](../audit/context/2026-12-15-wave18-local.md) · [Duet #18–47](../audit/context/2026-12-16-duet-closeout.md) · [Waves 23–25](../audit/context/2026-12-26-duet-w25-closeout.md) · [Wave 24 candidates](research/wave24/index.md). The [Alpaca support answer](research/sources.md#live-edge-source-gates) conflicts with the [Paper Only IEX limitation](https://docs.alpaca.markets/us/docs/paper-trading). Verify account rights before any request.
 
