@@ -2,17 +2,30 @@
 
 Wave 26E and 26F: why the registered matching favours S on a market where nothing works, what could check it, and how far a finished study's result leans on its assumptions. **Everything here is synthetic. The registered matching, thresholds and verdict are unchanged,** and a test holds 24 of their files to main `6298f579`. Background: [H-1 registration](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) · [red team](red-team-w23.md#matched-controls) · [verdict](ibit-target-join.md#verdict).
 
+> **H-1 is stopped.** Its real Bitcoin side ran on 2026-12-26 and ended in a [verified source HOLD](../../audit/context/2026-12-26-h1-source-hold.md), before any IBIT price. No target release, replay or registration change follows from this page. [What the hold means here](#h-1-is-on-hold).
+
+**How to read the shares.** "Clears zero" is the share of resampled 75-session studies in which *one* comparison's 95% lower bound is above zero, in one invented world where nothing works. It is **not the false-positive rate of the full judge**, which requires every comparison, placebo, falsifier and support gate to pass together. That rate was not measured. "No bias found" means none was visible in the worlds tried, within about half a basis point. It does not mean a method is unbiased.
+
 ## Result
 
 1. **The bias comes from controls that are chosen by what the price did after them.** An earlier control is the nearest one only if nothing qualified between it and S. After a price rise something would have, so the ones left are those the price fell after.
-2. **S minus R has it too:** +2.4 ± 0.3 bp and 6% false positives in the one world tested. The red team had measured only the baselines. R is chosen by closeness in features, among checks on both sides of S.
-3. **Three comparisons are free of it here:** the registered per-block policy comparison, first controls after S, and S against *every* candidate in the same block and volatility bin. The last also finds a real 10 bp more often than the registered matching (about 83% against 73% to 90%, and the matching's rate is inflated by its bias).
+2. **S minus R has it too:** +2.4 ± 0.3 bp, and its bound clears zero in about 6% of studies, in the one world tested. The red team had measured only the baselines. R is chosen by closeness in features, among checks on both sides of S.
+3. **Three comparisons showed no bias in these worlds:** the registered per-block policy comparison, the first control after S chosen without looking ahead, and S against *every* candidate in the same block and volatility bin. The last also finds a real 10 bp more often than the registered matching (about 83% against 73% to 90%, and the matching's rate is inflated by its bias).
 4. **One real unresolved exit is enough to matter.** In a study that clears its bound with a true 10 bp, one more event at about −310 bp typically takes the bound to zero. The registered HOLD on any open exit is not overcautious.
-5. **29 weeks cannot show whether weeks resemble each other.** The standard error of that correlation is about 0.19, and 0.3 is already enough to double the false positives.
+5. **29 weeks cannot show whether weeks resemble each other.** The standard error of that correlation is about 0.19, and 0.3 is already enough to double how often one mean's bound clears zero by luck.
+
+## H-1 is on HOLD
+
+The source run failed on two separate counts, neither about returns:
+
+- **Identity.** 318 of 77,575,106 matched trades carried the same order ID on both sides (`pair_same_oid`). None may be unexplained.
+- **Support.** Only 58 of 240 S events had a replenished control R. The rule needs half of them and at least 75 pairs, so 120: 62 short.
+
+What this page adds to that is small. Of the 58 R controls, 13 were decided before S and 45 after. For R the bias can come from either side, so that split does not say how large it would have been. 235 of 240 S events had both baselines. The sizes below are for invented markets, and should not be read as a correction to H-1.
 
 ## Matching bias (26E)
 
-[`H1_worlds`](../../pods/ocaml/h1_matching/h1_worlds.mli) plants prices without drift, runs the registered grid and matcher on them, and switches on one mechanism at a time. Entries are mean S minus control in bp, with the share of 75-session studies (150 S events) whose 95% lower bound clears zero. The nominal share is 2.5%. Standard errors are 0.6 bp for 4,000 sessions, 0.45 for 8,000 and 0.37 for 12,000.
+[`H1_worlds`](../../pods/ocaml/h1_matching/h1_worlds.mli) plants prices without drift, runs the registered grid and matcher on them, and switches on one mechanism at a time. Entries are mean S minus control in bp, with the share of 75-session studies (150 S events) in which that bound clears zero. The nominal share is 2.5%. Standard errors are 0.6 bp for 4,000 sessions, 0.45 for 8,000 and 0.37 for 12,000.
 
 First, the red team's own program again, 4,000 sessions: S minus B0 +2.9 bp (7%) and S minus B1 +3.5 (9%) with S unrelated to price; +3.8 (11%) and +6.3 (23%) with S after a price rise. Reproduced.
 
@@ -27,6 +40,28 @@ First, the red team's own program again, 4,000 sessions: S minus B0 +2.9 bp (7%)
 | The same, S always the first rise of its block | 4,000 | +0.4 (3.0%) | +0.4 (2.2%) |
 
 The last row looks safe for a plain reason: S comes so early that 99% of controls come after it. **So the bias depends on how many controls were decided before S,** which the freeze report shows without any price.
+
+### Two witnesses
+
+The desktop review reproduced the bias independently. Both of its cases are now tests that run with `nix flake check`.
+
+**Eight steps, every path.** The price moves +1 or −1 at each of eight steps, S is decided at step 4, and a trade earns the next step. A control needs a rise just before it and may not overlap S, which leaves steps 1, 2, 6 and 7. Over all 256 equally likely paths:
+
+| Rule | S minus control |
+|---|---|
+| Nearest first, as registered: 2, 6, 1, 7 | **+32 over 240 matches**, so +0.13 a match |
+| First later: 6, else 7 | 0 over 192 matches |
+
+The nearest rule takes step 1 only when step 2 was not a rise. Step 2 is exactly what a trade at step 1 earns, so that control always loses. Nothing else is biased.
+
+**The registered matcher.** 6,000 sessions, seed 731, S and R told apart by a coin, 40 bp of noise, standard errors about 0.5 bp:
+
+| | S − B0 | S − B1 | S − R |
+|---|---:|---:|---:|
+| Nearest, as registered | **+1.75** | **+1.22** | **+1.79** |
+| First later, chosen without looking ahead | +0.15 | −0.32 | −0.16 |
+
+S alone earned −0.36 ± 0.37. The review's 2,000 resampled studies put the registered S − R bound above zero 4.8% of the time.
 
 ### The cause, leg by leg
 
@@ -44,31 +79,41 @@ Truth is zero for every entry. S at random, 8,000 sessions, S against B1:
 - **Overlap moves S between rows and cancels.** A later control within a minute of S's exit reads a price rise inside S's own holding, so S looks good there (+9.9) and worse elsewhere. Over all rows S pays about zero. A split by side alone therefore misreads the later controls, which are unbiased as a group.
 - **Timing does the same from S's side.** If S is the first rise, the minutes before it contain no rise, and earlier controls hold through them.
 - **Persistence creates nothing by itself but can hide something.** Where returns do persist, the baselines truly beat a random S by 6.6 bp (B0) and 8.9 bp (B1). The registered matching reports −0.2 and +0.9, a tie.
-- **S minus R:** R is the closest check in features. Among later checks, a price rise brings more candidates and so more chances of a closer one. Taking the *first* later check that passes every filter gives +0.2 ± 0.4 instead of +1.5.
+- **S minus R:** R is the closest check in features. Among later checks, a price rise brings more candidates and so more chances of a closer one. Taking the *first* later check that passes every filter gives 0.0 and +0.2 (± 0.4, two seeds). The closest later check gives +1.9 and +1.5.
+
+### A rule that cannot look ahead
+
+[`H1_causal`](../../pods/ocaml/h1_matching/h1_causal.mli) matches in time order. Each candidate, at the moment it appears, goes to the earliest S event that is still waiting and that it suits. It is skipped if it falls inside a holding already open. Nothing decided later can change that choice, not even a later S.
+
+A [test](../../pods/ocaml/h1_matching/h1_matching_test.ml) checks it directly: redraw every price after a control was chosen, and match again. The first later control stood in 35 of 35 cases. The nearest one changed in 3 of 35.
+
+**What it leaves open.** Whether S gets a control at all still depends on prices after S, within its block. An S without one drops out, so S's own pay can still be selected a little. No bias was visible from that here. S's decision and the control's are also at different times of the block, which matters if returns drift within it.
 
 ### Alternatives
 
 Isolated in [`H1_study`](../../pods/ocaml/h1_matching/h1_study.mli). None is wired into anything. Ranges are over B0 and B1 in the two 8,000-session worlds. "Finds 10 bp" is the share of studies with a bound above zero when S truly earns 10 bp more.
 
-| Diagnostic | Bias, bp | False positives | Finds 10 bp | S events used | Cost |
+| Diagnostic | Bias, bp | Clears zero | Finds 10 bp | S events used | Cost |
 |---|---|---|---|---|---|
 | Registered nearest | +2.4 to +6.5 | 7% to 25% | 73% to 90%, inflated | 99% | |
 | Earlier only | +12 to +20 | 61% to 96% | | 78% to 91% | Shows the cause, not a remedy |
-| **First control after S** | −0.0 to +0.3 | 1.9% to 2.9% | 51% to 57% | 94% to 100% | Power |
+| **First control after S** | −0.0 to +0.3 | 1.9% to 2.8% | 51% to 57% | 94% to 100% | Power |
 | **Per-block policy** (registered) | −0.0 to +0.1 | 2.1% to 2.5% | 55% to 59% | all blocks | Answers a slightly different question |
 | **All candidates, by block and volatility bin** | +0.1 to +0.3 | 2.5% to 3.3% | 83% to 84% | 100% | Marks at every candidate second |
 | Registered, less the same for random instants of S's placebo pool | −0.7 to +2.6 | 1.5% to 5.2% | 32% to 49% | 98% | Fails when S follows a rise, over-corrects when S comes first |
 
-"All candidates" compares S's mean with the mean pay of every qualifying second in its stratum and clusters both by day and week. No candidate is preferred, so nothing after it can choose it. For S minus R, the first later check that passes every filter gives +0.2 (2.5%), and all replenished checks −0.0 (2.6%).
+"All candidates" compares S's mean with the mean pay of every qualifying second in its stratum and clusters both by day and week. No candidate is preferred, so nothing after it can choose it. For S minus R, the first later check that passes every filter gives 0.0 and +0.2 (2.2% and 2.5%), and all replenished checks −0.1 and −0.0 (2.5% and 2.6%).
 
-**What this does not show:** the sizes on real data. S here follows price in one of three simple ways, books and quotes are ideal, and R was tested in one world with far more shocks than H-1 will have.
+**What this does not show:** the sizes on real data. S here follows price in one of three simple ways, books and quotes are ideal, and R was tested in one world with far more shocks than H-1 had.
 
-### What to do with it
+### If a later study matches controls
 
-- **Now, price-blind:** read the earlier and later control counts of B0, B1 and R in `freeze.json`. With few earlier controls the baseline bias is small. Near half, expect 2 to 6 bp in S's favour.
-- **Never pay these comparisons with the archive's own Bitcoin returns.** IBIT follows Bitcoin, so that would reveal the target before its release.
-- **After a judged study:** `h1_sensitivity` splits each matched mean by side, gap and leg.
-- Using the pooled or first-after comparison as evidence would need its own registration, and the freeze would have to export every candidate second. Neither exists.
+H-1 needs none of this while it is on HOLD. For a new registration:
+
+- Choose controls in time order, or compare per block or against all candidates. Do not take the nearest in time or in features.
+- Any of these needs its own registration before outcomes are seen. The pooled comparison would also need the source run to export every candidate second.
+- **Never pay such a comparison with the archive's own Bitcoin returns.** IBIT follows Bitcoin, so that would reveal the target before its release.
+- `h1_sensitivity` prints a caution on the three matched means, puts the judge's own per-block comparisons beside them, and splits each mean by side, gap and leg.
 
 ## Sensitivity of a finished study (26F)
 
@@ -84,7 +129,7 @@ Isolated in [`H1_study`](../../pods/ocaml/h1_matching/h1_study.mli). None is wir
 
 ### Where the registered result becomes unreliable
 
-False positives of the registered 95% lower bound, nominal 2.5%. 137 events over 29 weeks at 40 bp, 2,000 studies a row (1,000 for leverage and lost best outcomes).
+How often the 95% lower bound of one mean clears zero when the truth is zero, nominal 2.5%. Again one bound, not the whole judge. 137 events over 29 weeks at 40 bp, 2,000 studies a row (1,000 for leverage and lost best outcomes).
 
 | Assumption | Fine until | Then | A check that helps, and its price |
 |---|---|---|---|
@@ -115,7 +160,7 @@ What a study that clears its bound typically withstands, by quartiles, 5% missin
 
 ```bash
 nix build .#mmpods
-# After a judged study only. Give --out a directory of its own. Exit 3: withheld, with the reason.
+# For a study the judge has finished. H-1 has none: it stopped at its source HOLD. Give --out a directory of its own. Exit 3: withheld, with the reason.
 ./result/bin/h1_sensitivity --freeze "$FREEZE" --approval "$APPROVAL" --normalized "$NORMALIZED" \
   --audit "$AUDIT" --quotes "$EVENTS" --judge "$RESULT/judge.json" --out "$SENSITIVITY"
 
@@ -136,6 +181,7 @@ $B/h1_sensitivity/h1_sens_sim_main.exe 1000 leverage                      # and 
 
 ## Decisions for Kevin
 
-1. **How much should the matched S−B0, S−B1 and S−R means count?** They stay required, and the bias can only help S pass them. Suggested: before the target is released, record that a matched pass is weak evidence unless the per-block comparison also passes.
-2. **Is S−R's bias a problem for the structural claim?** Its two placebo tests and the regression use the same pairs. They were not measured in this world.
-3. **May a later registration use all candidates or first-after controls?** Either needs new source outputs.
+None is needed while H-1 is on HOLD. If H-1 is ever registered again, or another study matches controls:
+
+1. **Should a matched mean count as more than weak evidence?** I suggest not, unless the per-block comparison passes too.
+2. **Is S−R's bias a problem for the structural claim?** Its two placebo tests and the regression would use the same pairs. They were not measured.
