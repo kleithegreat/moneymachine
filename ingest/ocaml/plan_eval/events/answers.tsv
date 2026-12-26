@@ -1,0 +1,9 @@
+event_id	answer	reason	governing_doc	source_doc	hindsight_answer	hindsight_doc	bracketed
+yield-1bp	market	?	always	always	market	always	?
+yield-tiny	market	?	always	always	market	always	?
+yield-zero	market	?	always	always	market	always	?
+yield-unknown	market	?	always	always	market	always	?
+yield-huge	market	?	always	always	market	always	?
+window-unknown	market	?	open	open	market	open	?
+line-moved-price	market	?	switch	switch	issue	moved	?
+line-moved-side	market	?	switch	switch	abstain	moved	?

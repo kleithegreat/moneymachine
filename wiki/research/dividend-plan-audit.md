@@ -117,5 +117,5 @@ These rules decide the answer for one dividend at one decision time: `market`, `
 4. Two documents with the same effective date and different sources give `abstain`.
 5. An amendment that doesn't mention the source keeps the earlier source only if `other_terms` is `unchanged`. Otherwise the answer is `abstain`.
 6. `market_for_now` and `issue_for_now` settle dividends paid up to the day the document was accepted. After that the answer is `abstain`.
-7. For `switch`, the side comes from the last NAV and price comparison that was public at the decision. Without one the answer is `abstain`. A side marked `open` gives `abstain`.
+7. For `switch`, the side comes from the last NAV and price comparison that was public at the decision. Without one the answer is `abstain`. A side marked `open` gives `abstain`. A side belongs to the line it was settled against. If another line governs, compare the price again. With no price, keep the side only where the order of the two lines leaves no doubt, and `abstain` otherwise.
 8. No governing document gives `abstain`.

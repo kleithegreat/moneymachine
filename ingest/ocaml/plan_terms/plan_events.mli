@@ -55,6 +55,9 @@ type overlap =
 
 val overlap : payment:Plan_date.t -> string -> overlap
 
+(** A number as the event file writes it: digits and a dot, six significant digits. *)
+val decimal : float -> string
+
 type written =
   { rows : string
   ; written : int

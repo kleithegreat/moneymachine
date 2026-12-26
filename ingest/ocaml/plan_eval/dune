@@ -175,3 +175,58 @@
  (alias runtest)
  (action
   (diff audit/expected.txt audit.out)))
+
+; The event file at the sizes that once came out with an exponent, and an amendment that moves the
+; switching line back over a decision. events/24D.tsv is the exact file that the feasibility tool must
+; read: the two programs live in projects that can't link, so its tests take these bytes.
+
+(rule
+ (targets small.fields small.answers small.events)
+ (deps
+  (source_tree events))
+ (action
+  (ignore-stdout
+   (progn
+    (run
+     mmplans
+     extract
+     --manifest
+     events/manifest.tsv
+     --dir
+     events
+     --out
+     small.fields)
+    (run
+     mmplans
+     resolve
+     --manifest
+     events/manifest.tsv
+     --fields
+     small.fields
+     --dividends
+     events/dividends.tsv
+     --out
+     small.answers)
+    (run
+     mmplans
+     events
+     --manifest
+     events/manifest.tsv
+     --fields
+     small.fields
+     --dividends
+     events/dividends.tsv
+     --economics
+     events/economics.tsv
+     --out
+     small.events)))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff events/answers.tsv small.answers)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff events/24D.tsv small.events)))
