@@ -1,0 +1,22 @@
+; Wave 26E: why nearest-time matching favors S, and what could check it; see
+; wiki/systems/h1-diagnostics.md. Reads the registered matcher and changes nothing.
+
+(library
+ (name h1_worlds)
+ (modules h1_worlds)
+ (libraries ibit_match ibit_admit ibit_design hl_flow_shock))
+
+(library
+ (name h1_study)
+ (modules h1_study)
+ (libraries h1_worlds ibit_infer hl_flow_shock))
+
+(executable
+ (name h1_matching_main)
+ (modules h1_matching_main)
+ (libraries h1_worlds h1_study ibit_match))
+
+(test
+ (name h1_matching_test)
+ (modules h1_matching_test)
+ (libraries h1_worlds h1_study ibit_infer ibit_match hl_flow_shock))

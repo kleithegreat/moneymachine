@@ -8,6 +8,7 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Historical data | [Book archive](archive.md) |
 | Research reserves | [Wikimedia attention density falsifier (22E)](wiki-attention.md) |
 | Leveraged-ETF reset (F3) | [Selectors, synthetic market and feasibility](f3-selectors.md) |
+| Leveraged-ETF reset (F3) | [Does ETF turnover measure creations?](f3-flow-proxy.md) |
 | Source contracts | [Source manifests](manifests.md) |
 | Ingest in OCaml | [Port of the data layer, terms and archive reader](ingest-ocaml.md) · [13F ingest at scale](thirteenf-scale.md) · [13F reconciliation and harness](thirteenf-harness.md) |
 | Adversarial tests | [Generated pod fixtures](adversarial-fixtures.md) |
@@ -17,7 +18,9 @@ Follow a fact from [capture to decision](../architecture.md). File names here ar
 | Historical IBIT (H-1) | [Desktop source-only handoff](ibit-handoff.md) |
 | Historical IBIT (H-1) | [Offline rehearsal and verdict precedence](ibit-rehearsal.md) |
 | Historical IBIT (H-1) | [Offline SIP quote adapter](ibit-sip.md) |
+| Historical IBIT (H-1) | [What a historical quote can prove about time](ibit-sip-evidence.md) |
 | Historical IBIT (H-1) | [Freeze, target join and verdict](ibit-target-join.md) |
+| Historical IBIT (H-1) | [Matching bias and sensitivity of a finished study](h1-diagnostics.md) |
 | Historical IBIT (H-1) | [Behaviour across dates and open questions](ibit-multi-day.md) |
 | Historical IBIT (H-1) | [Witness memory](ibit-witness-memory.md) |
 | Kernel2 | [Kernel2 contract (A17–A19)](kernel2.md) · A1–A16 in part A of [`audit/program/kernel-v2.md`](../../audit/program/kernel-v2.md) · [Implementation status](../research/confirmation-wall/index.md) · [ADR 0006](../adrs/0006-kernel2-mpfr-reference-and-lean-invariants.md) |
