@@ -6,6 +6,8 @@
 
 Start with the [coordinator notes](coordinator.md) and [research agenda](research/agenda.md). The priority is a **real, US-executable live trading edge**. Use Opus 5.5 or Gemini 4 Neon for verification and OCaml engineering; reserve Astra for mechanism search and impossibility bounds.
 
+**Wave 26 draft review:** [Desktop checks and counterexamples](../audit/context/2026-12-26-wave26-desktop.md) on #54 `6c761a3c` and #55 `b32b44d2`. The new 13F profiles match the isolated positive-row experiment. Resolve receipt consistency, median comparison and output preservation before integration.
+
 ## Where to resume
 
 0. **Priority #1 — Live-edge frontier ([Astra live-edge plan](research/astra-live-edge.md)):**
