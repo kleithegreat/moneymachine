@@ -1,0 +1,110 @@
+; Wave 26F: sensitivity bounds for a frozen H-1 study. They read a verdict and never change
+; one; see wiki/systems/h1-diagnostics.md.
+
+(library
+ (name h1_sens)
+ (modules h1_sens)
+ (libraries ibit_infer ibit_admit))
+
+(library
+ (name h1_sens_sim)
+ (modules h1_sens_sim)
+ (libraries h1_sens rt_null ibit_infer))
+
+(executable
+ (name h1_sens_sim_main)
+ (modules h1_sens_sim_main)
+ (libraries h1_sens h1_sens_sim rt_null ibit_infer))
+
+(library
+ (name h1_frozen)
+ (modules h1_frozen)
+ (libraries
+  h1_sens
+  ibit_infer
+  ibit_design
+  ibit_manifest
+  ibit_match
+  ibit_admit
+  ibit_quotes
+  ibit_quote_file
+  ibit_cost
+  yojson
+  zarith))
+
+(library
+ (name h1_report)
+ (modules h1_report)
+ (libraries h1_sens h1_frozen yojson))
+
+(library
+ (name h1_sensitivity_cli)
+ (modules h1_sensitivity_cli)
+ (libraries
+  h1_frozen
+  h1_report
+  ibit_pretarget
+  ibit_outputs
+  ibit_quote_file
+  ibit_sip
+  yojson))
+
+(executable
+ (name h1_sensitivity_main)
+ (public_name h1_sensitivity)
+ (modules h1_sensitivity_main)
+ (libraries h1_sensitivity_cli))
+
+(test
+ (name h1_sensitivity_test)
+ (modules h1_sensitivity_test)
+ (libraries
+  h1_sens
+  h1_frozen
+  h1_report
+  h1_sensitivity_cli
+  hl_flow_shock
+  ibit_infer
+  ibit_design_fixture
+  ibit_pretarget
+  ibit_pretarget_fixture
+  ibit_freeze_cli
+  ibit_manifest
+  ibit_quotes
+  ibit_quote_file
+  ibit_judge
+  ibit_judge_cli
+  ibit_sip
+  ibit_sip_cli
+  yojson))
+
+(test
+ (name h1_registered_test)
+ (modules h1_registered_test)
+ (deps
+  registered.sha256
+  ../hl_flow_shock.ml
+  ../hl_flow_shock.mli
+  ../ibit_admit/ibit_admit.ml
+  ../ibit_admit/ibit_admit.mli
+  ../ibit_match/ibit_match.ml
+  ../ibit_match/ibit_match.mli
+  ../ibit_support/ibit_support.ml
+  ../ibit_support/ibit_support.mli
+  ../ibit_infer/ibit_infer.ml
+  ../ibit_infer/ibit_infer.mli
+  ../ibit_design/ibit_design.ml
+  ../ibit_design/ibit_design.mli
+  ../ibit_cost/ibit_cost.ml
+  ../ibit_cost/ibit_cost.mli
+  ../ibit_quotes/ibit_quotes.ml
+  ../ibit_quotes/ibit_quotes.mli
+  ../ibit_manifest/ibit_manifest.ml
+  ../ibit_rehearsal/ibit_verdict.ml
+  ../ibit_rehearsal/ibit_verdict.mli
+  ../ibit_judge/ibit_judge.ml
+  ../ibit_judge/ibit_judge.mli
+  ../ibit_judge/ibit_judge_cli.ml
+  ../ibit_judge/ibit_judge_main.ml
+  ../ibit_judge/ibit_quote_file.ml)
+ (libraries digestif))

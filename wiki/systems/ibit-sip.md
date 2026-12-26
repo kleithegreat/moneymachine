@@ -98,7 +98,7 @@ The quote files hold prices, so only `export` writes them, one `YYYY-MM-DD.jsonl
 
 H-1 replaces the parent's §§5.1–5.2 and says to "use the last quote state at or before each fixed mark in documented event/sequence order". It also says "never represent event time as client receipt". The parent's §5.2 made event time alone an exploratory proxy, and its §12.3 still asks for documented availability semantics.
 
-`Ibit_quotes` follows the stricter reading. Without documented availability it refuses every mark, coverage is zero, and the 95% gate gives a HOLD. Whether the SIP timestamp alone is enough for a label is a registration question for a human, to be settled before any request. This adapter does not settle it.
+`Ibit_quotes` follows the stricter reading. Without documented availability it refuses every mark, coverage is zero, and the 95% gate gives a HOLD. Whether the SIP timestamp alone is enough for a label is a registration question for a human, to be settled before any request. This adapter does not settle it. Alpaca's `t` may not be the SIP's time at all: see the [evidence table, provider questions and alternatives](ibit-sip-evidence.md).
 
 ## Unresolved provider questions
 

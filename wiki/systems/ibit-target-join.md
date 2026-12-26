@@ -2,6 +2,8 @@
 
 This page covers what happens after [`ibit_handoff`](ibit-handoff.md) finishes: explaining the frozen source side, deciding whether quotes may be requested at all, joining them, and reaching a verdict. It has run on synthetic data only. The governing texts are the [H-1 registration](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) and its [parent specification](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md).
 
+**H-1 is stopped at step 1.** Its source run ended in a [verified HOLD](../../audit/context/2026-12-26-h1-source-hold.md) on 2026-12-26, so there is no sealed record and no quote may be requested. The steps and commands below describe the tools and are not next steps.
+
 | Step | Tool | Reads | Stops when |
 |---|---|---|---|
 | 1. Freeze | `ibit_handoff` | archive hours | any source gate fails |
