@@ -1,6 +1,8 @@
 # Current handoff · 2026-12-26
 
-**[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop (GPT-6.3 Astra) verified #54–58 against integration `8ca7aa0c`. The trees match. Kevin approved [28B indexes only](research/wave28.md) at `4135a1e2`. Desktop owns the index plan. The [tender review sheet can expose market prices](../audit/context/2026-12-26-wave28-design.md). Defer filing downloads, ETF data and 13F headers. No live edge has been confirmed.
+**[28B index plan complete](../audit/context/2026-12-26-28b-index.md) · `e73f8c86`.** Desktop (GPT-6.3 Astra) verified all 69 approved indexes and 11,469 proposed filing paths. Offer count unknown. Kevin's approval ended at the manifest. [Next proposal](research/wave28.md): address [price exposure in citations](../audit/context/2026-12-26-wave28-design.md) on synthetic fixtures before seeking permission for a small filing pilot. No live edge has been confirmed.
+
+**[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop verified #54–58 against integration `8ca7aa0c`. The trees match. Defer ETF data and 13F headers.
 
 **Prior work:** [Wave 18](../audit/context/2026-12-15-wave18-local.md) · [Duet #18–47](../audit/context/2026-12-16-duet-closeout.md) · [Waves 23–25](../audit/context/2026-12-26-duet-w25-closeout.md) · [Wave 24 candidates](research/wave24/index.md). The [Alpaca support answer](research/sources.md#live-edge-source-gates) conflicts with the [Paper Only IEX limitation](https://docs.alpaca.markets/us/docs/paper-trading). Verify account rights before any request.
 
