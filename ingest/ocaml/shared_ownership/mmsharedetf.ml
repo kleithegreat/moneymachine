@@ -13,6 +13,7 @@ mmsharedetf events --ledger DIR --refs DIR --at TIME --flow-days FILE --out FILE
                      27H rows for an ASSUMED flow schedule (FILE: flow_day, next_session)
 mmsharedetf world [--large] DIR
                      an invented ledger and reference files
+--count-age DAYS keeps share counts up to that old (400 when absent).
 TIME is a date, usable the next day, or a UTC second. --against takes 24H events in 27H's format.
 Exit codes: 0 done, 2 refused or bad arguments.|}
 ;;
@@ -25,6 +26,7 @@ type options =
   ; flow_days : string option
   ; out : string option
   ; level : float
+  ; count_age : int
   }
 
 let rec parse o = function
@@ -40,6 +42,10 @@ let rec parse o = function
     (match float_of_string_opt v with
      | Some x when x >= 0. && x <= 1. -> parse { o with level = x } tl
      | Some _ | None -> refuse "--level is a share from 0 to 1")
+  | "--count-age" :: v :: tl ->
+    (match int_of_string_opt v with
+     | Some d when d >= 0 -> parse { o with count_age = d } tl
+     | Some _ | None -> refuse "--count-age is a number of days")
   | _ -> refuse "bad arguments\n%s" usage
 ;;
 
@@ -53,7 +59,13 @@ let views o =
   let ledger = Nport_ledger.open_dir (need "--ledger" o.ledger)
   and refs = V.load_refs (need "--refs" o.refs) in
   List.map
-    (fun at -> at, V.build ledger refs ~at:(Nport_io.known_at ~name:"--at" ~line:0 at))
+    (fun at ->
+       ( at
+       , V.build
+           ~count_age:o.count_age
+           ledger
+           refs
+           ~at:(Nport_io.known_at ~name:"--at" ~line:0 at) ))
     o.at
 ;;
 
@@ -183,7 +195,7 @@ let report o =
             (fun level ->
                let b = S.beyond c ~level ~theirs:(Hashtbl.mem set) in
                p "  at %6s  %d in both, %d only here" (pct level) b.shared b.only_here)
-            [ 0.079; 0.129 ]);
+            [ level; S.to_confirm (S.wave24 ~capture:1. ~n_eff:200.) ]);
        p "")
     (views o)
 ;;
@@ -250,6 +262,7 @@ let () =
     ; flow_days = None
     ; out = None
     ; level = 0.
+    ; count_age = V.count_age_limit
     }
   in
   try

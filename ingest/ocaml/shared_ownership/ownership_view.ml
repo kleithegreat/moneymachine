@@ -107,7 +107,7 @@ let holdings refs ~at ~on (s : L.snapshot) =
   sums, !gone, !unclear
 ;;
 
-let lookup refs ~at ~on security : S.security =
+let lookup refs ~count_age ~at ~on security : S.security =
   let info = R.security refs.securities ~at security in
   { issuer = Option.map (fun (i : R.security) -> i.issuer) info
   ; sector =
@@ -115,7 +115,7 @@ let lookup refs ~at ~on security : S.security =
         if i.sector = "?" then None else Some i.sector)
   ; outstanding =
       Option.bind (R.shares_out refs.shares_out ~at ~on security) (fun (count, as_of) ->
-        if Nport_io.days_between as_of on > count_age_limit
+        if Nport_io.days_between as_of on > count_age
         then None
         else (
           match R.carry refs.actions ~at ~from:as_of ~until:on security count with
@@ -125,7 +125,7 @@ let lookup refs ~at ~on security : S.security =
   }
 ;;
 
-let build ledger refs ~at =
+let build ?(count_age = count_age_limit) ledger refs ~at =
   let on = Nport_io.eastern_date at in
   let newest = Hashtbl.create 1024 in
   ignore
@@ -179,7 +179,7 @@ let build ledger refs ~at =
            ; unclear = (n.unclear + if wide then 0 else unclear)
            })
   in
-  let lookup = lookup refs ~at ~on in
+  let lookup = lookup refs ~count_age ~at ~on in
   { at
   ; on
   ; funds = t

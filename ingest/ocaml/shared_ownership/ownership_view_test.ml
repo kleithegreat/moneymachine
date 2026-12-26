@@ -100,12 +100,13 @@ let write_refs dir c =
       c.events
 ;;
 
-let build c at =
+let build ?count_age c at =
   let dir = tmp_dir () in
   W.write ~dir:(dir // "a") (List.to_seq c.reports);
   ignore (Nport_ingest.run ~ledger:(dir // "l") (dir // "a") : Yojson.Safe.t);
   write_refs (dir // "refs") c;
   V.build
+    ?count_age
     (Nport_ledger.open_dir (dir // "l"))
     (V.load_refs (dir // "refs"))
     ~at:(clock at)
@@ -202,6 +203,9 @@ let () =
     }
   in
   expect "so does one older than 400 days" ((build old_count june).section.unresolved = 1);
+  expect
+    "unless the caller accepts it"
+    ((build ~count_age:600 old_count june).section.unresolved = 0);
   let delisted =
     { plain with
       actions = [ [ x; "delisting"; ""; ""; "2024-05-01"; "2024-04-20"; "t" ] ]

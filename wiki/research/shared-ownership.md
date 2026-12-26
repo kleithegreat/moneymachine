@@ -43,6 +43,15 @@ At 7.9% ownership, a scheduled trade of only **2.2% of the position** already re
 
 On an invented market of 24 narrow funds from 8 families, the tool recovers planted ownership exactly at five levels. Forty issuers held at 10% fail the gate and 120 reach it. Its 24 baskets are worth 9.8 independent ones, because funds of one family hold much the same stocks. Adding later amendments, splits, closures, labels and counts leaves every earlier answer unchanged.
 
+**On 24H's own invented market** (40 narrow funds, 686 issuers, every fund with scheduled trades), read on two dates:
+
+| Public by | Issuers at 8% | At 7.9% | Of those, also a 24H stock at 22% of volume | Only here |
+|---|---:|---:|---:|---:|
+| 2024-09-10 | 32 | 33 | 33 | 0 |
+| 2025-09-10 | 58 | 61 | 61 | 0 |
+
+The answer is the same against 24H's measured past trades and against its advance estimates. It follows from the arithmetic above, since every fund there trades on a schedule. **The real count that matters is "only here"**, which needs funds without one. The 40 baskets are worth 33 independent ones, because this market picks each fund's stocks at random. Real themes overlap more, by an amount nobody here has measured.
+
 **Resources.** 1,100 funds and 4,000 stocks over three quarters, 1.56 million holding rows: 2.3 seconds and 65 MiB for one date. Memory follows one date's narrow funds, not history.
 
 ## Commands
@@ -55,6 +64,8 @@ nix build .#mmingest
   --flow-days DAYS.tsv --out flows.tsv --level 0.08
 ./result/bin/mmsharedetf world /tmp/shared-world      # an invented ledger to try it on
 ```
+
+A share count older than 400 days is unknown unless `--count-age DAYS` says otherwise. The invented market has one count from 2021, so the table above used `--count-age 2000`.
 
 `REFS` holds the ledger's `funds.tsv`, `securities.tsv` and `shares_out.tsv`, and `actions.tsv` and `fund_events.tsv` if there are any. Build the ledger with `--series` limited to exchange-traded funds, closed ones included. Otherwise every mutual fund missing from `funds.tsv` raises the high end and the gate stays open.
 
