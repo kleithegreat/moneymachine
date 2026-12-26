@@ -218,10 +218,24 @@ type missing =
   ; if_mirrored : float option
   }
 
+let imputed how s =
+  let m = List.length s.missing in
+  match List.sort compare (zs s.obs) with
+  | [] -> None
+  | _ when m = 0 -> None
+  | least :: _ as l ->
+    (match how with
+     | `Worst_seen -> bound_with s.obs (List.map (fun d -> d, least) s.missing)
+     | `Mirrored when List.length l < m -> None
+     | `Mirrored ->
+       let med = median l in
+       let best = List.filteri (fun i _ -> i < m) (List.rev l) in
+       bound_with s.obs (List.map2 (fun d z -> d, (2. *. med) -. z) s.missing best))
+;;
+
 let missing s =
   let m = List.length s.missing in
-  let l = List.sort compare (zs s.obs) in
-  if m = 0 || l = []
+  if m = 0 || s.obs = []
   then
     { m
     ; tip_mean = None
@@ -232,19 +246,12 @@ let missing s =
     }
   else (
     let tip_bound = tip Bound s.obs s.missing in
-    let med = median l in
-    let best = List.filteri (fun i _ -> i < m) (List.rev l) in
-    let mirrored =
-      if List.length best < m
-      then None
-      else bound_with s.obs (List.map2 (fun d z -> d, (2. *. med) -. z) s.missing best)
-    in
     { m
     ; tip_mean = tip Mean s.obs s.missing
     ; tip_bound
     ; tip_bound_rank = Option.map (rank s.obs) tip_bound
-    ; if_least = bound_with s.obs (List.map (fun d -> d, List.hd l) s.missing)
-    ; if_mirrored = mirrored
+    ; if_least = imputed `Worst_seen s
+    ; if_mirrored = imputed `Mirrored s
     })
 ;;
 
@@ -268,9 +275,19 @@ let moments l =
 ;;
 
 (* Johnson (1978): the sample's own skewness moves the [t] of a mean against zero. *)
-let johnson l =
+let johnson_t l =
   let m, v, m3, n = moments l in
   (m +. (m3 /. (6. *. v *. n)) +. (m3 *. m *. m /. (3. *. v *. v))) *. sqrt (n /. v)
+;;
+
+let johnson os =
+  let by key =
+    let l = List.map snd (totals key (fun (o : I.obs) -> o.z) os) in
+    johnson_t l, t975 (List.length l - 1)
+  in
+  let jd, cd = by (fun (o : I.obs) -> o.day)
+  and jw, cw = by week in
+  jd, jw, jd > cd && jw > cw
 ;;
 
 let without_best k os =
@@ -295,18 +312,13 @@ let fewest n bound =
 let tails os =
   let* m = infer os in
   let _, v, m3, _ = moments (zs os) in
-  let by key =
-    let l = List.map snd (totals key (fun (o : I.obs) -> o.z) os) in
-    johnson l, t975 (List.length l - 1)
-  in
-  let jd, cd = by (fun (o : I.obs) -> o.day)
-  and jw, cw = by week in
+  let johnson_day, johnson_week, johnson_above = johnson os in
   let last = List.fold_left (fun a (o : I.obs) -> max a o.day) min_int os in
   Ok
     { skew = m3 /. (v ** 1.5)
-    ; johnson_day = jd
-    ; johnson_week = jw
-    ; johnson_above = jd > cd && jw > cw
+    ; johnson_day
+    ; johnson_week
+    ; johnson_above
     ; drop_best =
         fewest m.n (fun k ->
           Result.to_option

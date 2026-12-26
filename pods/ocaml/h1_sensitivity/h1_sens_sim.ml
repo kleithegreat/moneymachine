@@ -87,9 +87,13 @@ let survives rho _ (s : S.study) =
     (I.mean_inference s.obs)
 ;;
 
-let least _ s = positive (S.missing s).if_least
-let mirrored _ s = positive (S.missing s).if_mirrored
-let johnson _ (s : S.study) = ok (fun (t : S.tails) -> t.johnson_above) (S.tails s.obs)
+let least _ s = positive (S.imputed `Worst_seen s)
+let mirrored _ s = positive (S.imputed `Mirrored s)
+
+let johnson _ (s : S.study) =
+  let _, _, above = S.johnson s.obs in
+  above
+;;
 
 let regression ps _ =
   ok (fun (r : I.regression) -> r.reg_lcb95 > 0.) (I.structural_regression ps)

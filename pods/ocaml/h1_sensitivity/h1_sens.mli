@@ -79,6 +79,9 @@ type missing =
 
 val missing : study -> missing
 
+(** [if_least] or [if_mirrored] alone, without the search for a tipping point. *)
+val imputed : [ `Worst_seen | `Mirrored ] -> study -> float option
+
 (** {1 Tails} *)
 
 type tails =
@@ -93,6 +96,9 @@ type tails =
     (** the loss that, striking 3 in [n] events and so unseen in one study in twenty, takes
         the true mean to zero *)
   }
+
+(** [johnson_day], [johnson_week] and [johnson_above] alone. *)
+val johnson : I.obs list -> float * float * bool
 
 val tails : I.obs list -> (tails, string) result
 
