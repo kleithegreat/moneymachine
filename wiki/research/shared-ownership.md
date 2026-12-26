@@ -24,8 +24,9 @@ At 7.9% ownership, a scheduled trade of only **2.2% of the position** already re
 ## What the tool measures
 
 - **Ownership.** For each issuer, the largest share of one security held by a single family's thematic and sector funds. Broad funds are left out, as in the memo.
-- **Two ends.** The low end uses only what is known. The high end gives that family every share held by funds of unknown family or kind, by funds with old, conflicting or merged-away reports, and counts every security without an issuer or share count as one more issuer.
-- **The gate.** 100 issuers at 8% is provisional. It is *not reached* only when the high end is below 100 and no fund has unreadable rows. Otherwise it is *reached* or *open*.
+- **Two ends.** The low end uses only what is known. The high end gives that family every share held by funds of unknown family or kind, by funds with old, conflicting, contradictorily dated or merged-away reports, and counts every security without an issuer or share count as one more issuer.
+- **Conflicting reports.** When two versions of one report disagree and nothing orders them, the high end takes the larger balance of each stock. The low end counts neither. A fund is closed only if every version says so.
+- **The gate.** 100 issuers at 8% is provisional. It is *not reached* only when the high end is below 100, no fund has unreadable rows, and the ledger placed every public filing under a fund and date. Otherwise it is *reached* or *open*.
 - **Independent baskets.** `n² / Σ cos²` over all pairs of funds, comparing the fraction of each stock they hold. No price is needed. It is `n` when no two share a stock and 1 when all are copies.
 - **Pressure.** The ownership at which a 2% flow pays 30 bp, and at which it clears 3.41 standard errors. These reproduce 24F's 12.9%, 7.9%, 51.6% and 31.7%.
 

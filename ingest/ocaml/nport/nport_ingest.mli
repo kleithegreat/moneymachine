@@ -2,8 +2,11 @@
 
     {b Availability.} A filing is usable from its public receipt when one is supplied. Otherwise it is usable from the
     Eastern midnight after the later of its filing date and {!public_delay_days} days past its report date, because
-    these reports are submitted before they are published. The SEC's acceptance time is stored and never used as a
-    public time.
+    these reports are submitted before they are published. The SEC's acceptance time is stored and never used as a public time.
+
+    {b Clocks that contradict each other} are counted and kept on the filing ([clock_conflict]): accepted after the
+    filing date or more than seven days before it, or public before its acceptance or its filing date. Such a filing
+    waits for the latest of every stated clock and the rule above, and readers treat it as in doubt.
 
     {b Memory.} One archive's filings are held in memory. Holdings go through a disk sort with a fixed budget, so
     memory does not depend on holdings per archive or on archives already in the ledger.

@@ -25,3 +25,9 @@
  (package mmingest)
  (modules ownership_view_test)
  (libraries nport shared_ownership support yojson))
+
+(test
+ (name shared_review_test)
+ (package mmingest)
+ (modules shared_review_test)
+ (libraries nport shared_ownership support))

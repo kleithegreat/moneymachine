@@ -244,7 +244,7 @@ let () =
         (plain.reports
          @
          if reported
-         then [ report ~date:"2024-04-30" ~filed:"2024-06-10" (s 5) [ x, "55" ] ]
+         then [ report ~date:"2024-06-30" ~filed:"2024-08-29" (s 5) [ x, "55" ] ]
          else [])
     }
   in
@@ -253,8 +253,8 @@ let () =
     (build (renamed ~reported:false) june)
     "ix"
     (0.09, 0.09);
-  (* The new report is public from 2024-06-29, sixty days after its date. *)
-  let v = build (renamed ~reported:true) "2024-07-05" in
+  (* The new report is public from 2024-08-30, sixty days after its date. *)
+  let v = build (renamed ~reported:true) "2024-09-05" in
   is "then under its new one" v "ix" (0.095, 0.095);
   expect "the old series is dropped" (v.tally.replaced = 1);
   let merged =

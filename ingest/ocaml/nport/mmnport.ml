@@ -34,7 +34,9 @@ let coverage_json (c : Nport_ledger.coverage) =
     ; "filings_not_yet_public", `Int c.hidden
     ; "superseded", `Int c.superseded
     ; "conflicts", `Int c.conflicts
+    ; "clock_conflicts", `Int c.clock_conflicts
     ; "missing_quarters", `Int c.missing_quarters
+    ; "reports_under_a_quarter_apart", `Int c.under_a_quarter
     ; "closed", `Int c.closed
     ; "vanished", `Int c.vanished
     ; "peak_rss_kib", peak_rss_kib ()
@@ -113,10 +115,18 @@ let run args =
     let at = clock () in
     let cov =
       output
-        "series\treport_date\taccession\tknown_at\tbasis\tconflict\tunreadable_rows\tsecurity\tshares\tlots"
+        "series\treport_date\taccession\tknown_at\tbasis\tclock_conflict\treading\tof_readings\tunreadable_rows\tsecurity\tshares\tlots"
         (fun put ->
-           let one (s : Nport_ledger.snapshot) =
-             let f = s.filing in
+           let readings (s : Nport_ledger.snapshot) =
+             let all =
+               (s.filing, s.holdings)
+               :: List.map
+                    (fun (v : Nport_ledger.version) -> v.v_filing, v.v_holdings)
+                    s.alternatives
+             in
+             List.mapi (fun i (f, h) -> i + 1, List.length all, f, h) all
+           in
+           let one (i, n, (f : Nport_ledger.filing), holdings) =
              let head =
                String.concat
                  "\t"
@@ -125,7 +135,9 @@ let run args =
                  ; f.accession
                  ; Thirteenf.iso_of_utc f.known_at
                  ; Nport_ledger.basis_code f.basis
-                 ; string_of_bool s.conflict
+                 ; (if f.clock_conflict = "" then "none" else f.clock_conflict)
+                 ; string_of_int i
+                 ; string_of_int n
                  ; string_of_int f.unreadable_rows
                  ]
              in
@@ -138,11 +150,13 @@ let run args =
                        h.security
                        (shares h.shares)
                        h.lots))
-               s.holdings
+               holdings
            in
            if !latest
-           then Nport_ledger.iter_latest l ~at (fun s ~age_days:_ -> one s)
-           else Nport_ledger.iter_as_of l ~at one)
+           then
+             Nport_ledger.iter_latest l ~at (fun s ~age_days:_ ->
+               List.iter one (readings s))
+           else Nport_ledger.iter_as_of l ~at (fun s -> List.iter one (readings s)))
     in
     prerr_endline (Yojson.Safe.to_string (coverage_json cov))
   | "funds", [] ->
@@ -151,7 +165,7 @@ let run args =
     let previous = ref ("", "") in
     let cov =
       output
-        "series\treport_date\taccession\tfiled\tknown_at\tamendment\tfinal_filing\tsecurities\tdays_since_previous\tage_days"
+        "series\treport_date\taccession\tfiled\tknown_at\tamendment\tfinal_filing\treadings\tclock_conflict\tsecurities\tdays_since_previous\tage_days"
         (fun put ->
            Nport_ledger.iter_as_of l ~at (fun s ->
              let f = s.filing in
@@ -165,6 +179,8 @@ let run args =
                   ; Thirteenf.iso_of_utc f.known_at
                   ; string_of_bool f.amendment
                   ; string_of_bool f.final_filing
+                  ; string_of_int (1 + List.length s.alternatives)
+                  ; (if f.clock_conflict = "" then "none" else f.clock_conflict)
                   ; string_of_int (Array.length s.holdings)
                   ; (if fst !previous = f.series
                      then string_of_int (days_between (snd !previous) f.report_date)

@@ -430,6 +430,13 @@ let () =
     | _ -> "", false
   in
   expect "two amendments of one day are in doubt" (get "2024-06-12" = (acc 3, true));
+  let readings = ref [] in
+  ignore
+    (L.iter_as_of (L.open_dir l) ~at:(clock "2024-06-12") (fun s ->
+       readings
+       := s.holdings.(0).shares
+          :: List.map (fun (v : L.version) -> v.v_holdings.(0).shares) s.alternatives));
+  expect "and both readings are given" (!readings = [ 3_000_000; 2_000_000 ]);
   expect "a later amendment settles it" (get "2024-06-14" = (acc 4, false));
   (* An amendment filed before the sixtieth day becomes public with its original and wins without doubt. *)
   let l = root // "early" in
@@ -475,8 +482,21 @@ let () =
          "ACCESSION_NUMBER\tACCEPTED_AT\tPUBLIC_AT\n\
           %s\t2024-05-10T12:00:00Z\t2024-05-09T12:00:00Z\n"
          (acc 1)));
-  refuses "public before accepted" (fun () ->
-    I.run ~receipts:rc ~ledger:(root // "r2") (root // "c4"));
+  let l = root // "r2" in
+  let m = I.run ~receipts:rc ~ledger:l (root // "c4") in
+  expect
+    "clocks that contradict each other are counted"
+    (count m "notes" "clock_public_before_acceptance" = 1);
+  let clocks = ref [] in
+  let cov =
+    L.iter_as_of (L.open_dir l) ~at:(clock "2024-05-30") (fun s ->
+      clocks := s.filing.clock_conflict :: !clocks)
+  in
+  expect
+    "kept on the filing, which waits for the sixtieth day"
+    (List.rev !clocks = [ "public_before_acceptance"; "" ]
+     && cov.clock_conflicts = 1
+     && fst (view l (clock "2024-05-29")) = []);
   (* A header that is not the assumed one *)
   let d = archive root "schema" [ report 1 s1 "2024-03-31" "2024-05-30" [ row ] ] in
   expect "the assumed layout matches itself" (fst (I.schema d));

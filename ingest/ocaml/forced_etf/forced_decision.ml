@@ -106,6 +106,8 @@ let candidates ?(history = []) ledger ~rules ~actions ~fund_events ~lead ~from ~
                    then skip n "fund_closed"
                    else if s.conflict
                    then skip n "conflicting_versions"
+                   else if f.clock_conflict <> ""
+                   then skip n "contradictory_clock"
                    else (
                      let past =
                        List.filter_map

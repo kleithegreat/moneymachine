@@ -14,17 +14,28 @@ Fund share balances from the SEC's Form N-PORT data sets, stored with the date e
 
 A filing is usable from its **public receipt**, if a file of receipts gives one. Otherwise it is usable from the Eastern midnight after the later of its filing date and 60 days past its report date. The SEC's acceptance time is stored and never used as a public time, because these reports are submitted before they are published.
 
+**Publication decides what is visible. It does not decide which visible version is right.** An amendment is a complete form, so the version that prevails replaces the whole report, and a name it leaves out is no longer held. If a fund files two amendments and the first one is released last, nothing we know says whether filing or release decides. The ledger then gives every reading and marks the report as in doubt.
+
+**Historical public coverage is quarterly.** Each fund's public history is one report per fiscal quarter, so what happened inside a quarter can't be seen. Reports less than 80 days apart are counted: they mean a changed fiscal year, or an input that is not what it is taken for.
+
 | Case | Handling |
 |---|---|
-| Amendment | Replaces the original from its own public time, never earlier |
-| Second original that differs | The first stays and the report is marked as in conflict |
-| Two amendments of one day that differ | The later accession is kept and marked, until another amendment settles it |
+| Amendment of an original filed no later | Replaces it from the amendment's own public time, never earlier |
+| Later amendment, filed and released in one order | Replaces the earlier one |
+| Amendments released out of filing order, or filed on one date with no acceptance times | Both readings are kept, the later filed one first, until another amendment settles it |
+| Second original that differs | Both readings are kept, the first one first |
+| Versions that say the same | One reading |
+| Clocks that contradict each other | The filing waits for the latest of them, stays marked, and is never put before or after another version |
 | No series identifier | Kept under the registrant's number |
 | Missing quarter, closed fund, silent fund | Counted at every date asked about. The fund stays in the ledger |
 | Changed identifier, split, merger | Applied from a dated file, only once public. Two records that disagree make the holding unclear |
 | Unreadable row | Counted on its filing, so a missing holding is not taken for a sale |
 | Debt, derivatives, shorts, balances not in shares | Left out and counted by reason |
 | Dates from 2026-11-01 | A filing or report date refuses the archive. A filing that only becomes public then is left out and counted |
+
+Contradictory means accepted after the filing date or more than seven days before it, or public before the acceptance or the filing date. The seven days are a margin for filings accepted after hours, taken from the 13F reader. Anything that measures or decides leaves such reports out and counts them, along with reports in doubt.
+
+`asof` writes every reading, numbered, and `funds` says how many there are. Segments written before December 26 (`nport-segment/1`) are refused. Ingest again.
 
 Archives are independent segments, merged while reading. Order of ingest changes no byte, and an interrupted ingest leaves nothing.
 
@@ -57,16 +68,18 @@ Six and a half times the history added 4 MiB to ingest and 3 MiB to reading, whi
 
 ## Checks
 
-`nport_test` rebuilds the ledger with everything later removed and requires identical answers, on a hand-written case at six dates and on a random nine-quarter market at four. It also covers ingest order, a sort that spills every few rows, ZIP against folder, truncated and edited files, overlapping archives, and a marker in every value column that must never reach an output. Rerun with `nix build .#checks.x86_64-linux.ingest-ocaml`.
+`nport_test` rebuilds the ledger with everything later removed and requires identical answers, on a hand-written case at six dates and on a random nine-quarter market at four. `nport_review_test` holds the desktop review's counterexamples of December 26. The tests also cover ingest order, a sort that spills every few rows, ZIP against folder, truncated and edited files, overlapping archives, and a marker in every value column that must never reach an output. Rerun with `nix build .#checks.x86_64-linux.ingest-ocaml`.
 
 ## Awaiting outside verification
 
 The layout is from recollection. Questions for the external research team, primary SEC sources only:
 
+Kevin has settled two points: historical public coverage is quarterly, and an amendment requires a complete form response.
+
 1. **Layout.** In the current Form N-PORT data sets, what are the exact member and column names for submissions, registrants, funds, holdings and identifiers? Is `HOLDING_ID` unique within a quarterly archive?
-2. **Publication.** Is a report public exactly 60 days after its period? Is the data set's `FILING_DATE` the submission date or the public date? Have the 2024 rule changes altered either, and from when?
+2. **Publication.** Is a report public exactly 60 days after its period? Is the data set's `FILING_DATE` the submission date or the public date? Can a filing be accepted after its filing date? Have the 2024 rule changes altered any of this, and from when?
 3. **Dates.** Is `REPORT_DATE` the date of the balances and `REPORT_ENDING_PERIOD` the fiscal year end, as assumed?
-4. **Amendments.** Is an `NPORT-P/A` always a complete restatement? Do the data sets include every amendment?
+4. **Which amendment prevails.** When two `NPORT-P/A` filings for one period are released out of filing order, or filed on one day, which is the fund's report of record? Does the SEC say, and does any field name the filing that an amendment replaces? Do the data sets include every amendment, or only the last?
 5. **Last filing.** What does `IS_LAST_FILING` mean for a fund that merges, and which values does it take?
 6. **Holdings.** Which `ASSET_CAT`, `UNIT` and `PAYOFF_PROFILE` codes mark long common stock? How often is the CUSIP blank for listed equities, and are depositary receipts `EC`?
 7. **Exchange-traded funds.** Which free dated source lists them by series, closed ones included, with the sponsor? Form N-CEN is a candidate.

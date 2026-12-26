@@ -201,6 +201,8 @@ let measure
     then Error "a_quarter_is_missing"
     else if a.conflict || b.conflict
     then Error "conflicting_versions"
+    else if a.filing.clock_conflict <> "" || b.filing.clock_conflict <> ""
+    then Error "contradictory_clock"
     else if a.filing.unreadable_rows + b.filing.unreadable_rows > 0
     then Error "unread_rows"
     else if R.absorbed_another fund_events ~at ~from ~until series

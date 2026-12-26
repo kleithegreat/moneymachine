@@ -33,3 +33,8 @@
  (modules nport_test)
  (deps mmnport.exe gennport.exe)
  (libraries nport support unix zip yojson))
+
+(test
+ (name nport_review_test)
+ (modules nport_review_test)
+ (libraries nport support))

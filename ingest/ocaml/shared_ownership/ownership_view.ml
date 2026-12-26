@@ -34,6 +34,7 @@ type tally =
   ; gone : int
   ; unclear : int
   ; not_public : int
+  ; unplaced : int
   }
 
 type t =
@@ -61,7 +62,12 @@ let standing refs ~at ~on ~newest (s : L.snapshot) ~age_days =
   in
   let renamed = List.assoc_opt f.series (R.renames refs.events ~at) in
   let events = R.events refs.events ~at ~from:f.report_date ~until:on f.series in
-  if f.final_filing || List.mem R.Closure events
+  (* Closed for certain only when every version of the report says so. *)
+  let final =
+    f.final_filing
+    && List.for_all (fun (v : L.version) -> v.v_filing.final_filing) s.alternatives
+  in
+  if final || List.mem R.Closure events
   then Closed
   else if Option.fold ~none:false ~some:later renamed
   then Replaced
@@ -75,7 +81,11 @@ let standing refs ~at ~on ~newest (s : L.snapshot) ~age_days =
     in
     if List.exists later absorbed
     then Replaced
-    else if absorbed <> [] || s.conflict || age_days > L.stale_after_days
+    else if
+      absorbed <> []
+      || s.conflict
+      || f.clock_conflict <> ""
+      || age_days > L.stale_after_days
     then Doubtful
     else Current)
 ;;
@@ -83,7 +93,7 @@ let standing refs ~at ~on ~newest (s : L.snapshot) ~age_days =
 (* An identifier no real security has, so that its lookup is unknown. *)
 let untraceable security = "unclear:" ^ security
 
-let holdings refs ~at ~on (s : L.snapshot) =
+let carried refs ~at ~on ~from held =
   let sums = Hashtbl.create 64 in
   let gone = ref 0
   and unclear = ref 0 in
@@ -95,16 +105,31 @@ let holdings refs ~at ~on (s : L.snapshot) =
   in
   Array.iter
     (fun (h : L.holding) ->
-       match
-         R.carry refs.actions ~at ~from:s.filing.report_date ~until:on h.security h.shares
-       with
+       match R.carry refs.actions ~at ~from ~until:on h.security h.shares with
        | Carried { security; shares; applied = _ } -> bump security shares
        | Gone -> incr gone
        | Unclear _ ->
          incr unclear;
          bump (untraceable h.security) h.shares)
-    s.holdings;
+    held;
   sums, !gone, !unclear
+;;
+
+(* A security's largest balance over every version that may be the right one. *)
+let holdings refs ~at ~on (s : L.snapshot) =
+  let read = carried refs ~at ~on ~from:s.filing.report_date in
+  List.fold_left
+    (fun (most, gone, unclear) (v : L.version) ->
+       let sums, g, u = read v.v_holdings in
+       Hashtbl.iter
+         (fun security shares ->
+            match Hashtbl.find_opt most security with
+            | Some x when x >= shares -> ()
+            | _ -> Hashtbl.replace most security shares)
+         sums;
+       most, max gone g, max unclear u)
+    (read s.holdings)
+    s.alternatives
 ;;
 
 let lookup refs ~count_age ~at ~on security : S.security =
@@ -143,6 +168,7 @@ let build ?(count_age = count_age_limit) ledger refs ~at =
       ; gone = 0
       ; unclear = 0
       ; not_public = 0
+      ; unplaced = L.unplaced ledger
       }
   in
   let coverage =
@@ -174,7 +200,14 @@ let build ?(count_age = count_age_limit) ledger refs ~at =
         tally
         := { n with
              doubtful = bump (standing = Doubtful) n.doubtful
-           ; incomplete = bump (s.filing.unreadable_rows > 0 && not wide) n.incomplete
+           ; incomplete =
+               bump
+                 ((not wide)
+                  && (s.filing.unreadable_rows > 0
+                      || List.exists
+                           (fun (v : L.version) -> v.v_filing.unreadable_rows > 0)
+                           s.alternatives))
+                 n.incomplete
            ; gone = (n.gone + if wide then 0 else gone)
            ; unclear = (n.unclear + if wide then 0 else unclear)
            })
@@ -191,6 +224,6 @@ let build ?(count_age = count_age_limit) ledger refs ~at =
 
 let gate t =
   match S.gate t.section with
-  | Fails when t.tally.incomplete > 0 -> S.Open
+  | Fails when t.tally.incomplete > 0 || t.tally.unplaced > 0 -> S.Open
   | g -> g
 ;;

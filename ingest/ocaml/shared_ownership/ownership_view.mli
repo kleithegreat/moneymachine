@@ -19,13 +19,18 @@ type tally =
   ; closed : int (** left out: final report, or a closure since *)
   ; replaced : int (** left out: the same fund reports under a newer series *)
   ; doubtful : int
-    (** merged away with no report from the successor yet, too old, or two
-        versions in conflict. Their shares only raise the upper end *)
+    (** merged away with no report from the successor yet, too old, dated by
+        clocks that contradict each other, or with versions in conflict. Their
+        shares only raise the upper end, which takes the largest balance of each
+        security over all versions *)
   ; incomplete : int
     (** funds with rows that could not be read. Above 0, no upper end holds *)
   ; gone : int (** holdings delisted since *)
   ; unclear : int (** holdings whose identifier cannot be followed *)
   ; not_public : int (** filings hidden at this time *)
+  ; unplaced : int
+    (** public filings the ledger could not place under a fund and date, at any
+        time. Above 0, no upper end holds *)
   }
 
 type t =
@@ -39,5 +44,6 @@ type t =
 
 val build : ?count_age:int -> Nport_ledger.t -> refs -> at:int -> t
 
-(** {!Shared_ownership.gate}, never [Fails] while a fund is incomplete. *)
+(** {!Shared_ownership.gate}, never [Fails] while a fund is incomplete or a filing
+    is unplaced. *)
 val gate : t -> Shared_ownership.gate

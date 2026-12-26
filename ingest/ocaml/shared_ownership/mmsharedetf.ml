@@ -126,13 +126,14 @@ let report o =
          c.unclassified_funds;
        p
          "Reports: %d read, %d not yet public, %d closed, %d replaced, %d doubtful, %d \
-          with unreadable rows."
+          with unreadable rows. %d filings the ledger could not place."
          t.reports
          t.not_public
          t.closed
          t.replaced
          t.doubtful
-         t.incomplete;
+         t.incomplete
+         t.unplaced;
        p
          "Holdings: %d delisted, %d with an identifier that can't be followed, %d \
           securities unresolved."

@@ -18,6 +18,7 @@ type filing =
   ; accepted_at : int option
   ; known_at : int
   ; basis : basis
+  ; clock_conflict : string
   ; final_filing : bool
   ; unreadable_rows : int
   ; content : string
@@ -30,9 +31,15 @@ type holding =
   ; lots : int
   }
 
+type version =
+  { v_filing : filing
+  ; v_holdings : holding array
+  }
+
 type snapshot =
   { filing : filing
   ; holdings : holding array
+  ; alternatives : version list
   ; conflict : bool
   }
 
@@ -42,7 +49,9 @@ type coverage =
   ; hidden : int
   ; superseded : int
   ; conflicts : int
+  ; clock_conflicts : int
   ; missing_quarters : int
+  ; under_a_quarter : int
   ; closed : int
   ; vanished : int
   }
@@ -58,9 +67,23 @@ type segment =
   { dir : string
   ; source : string
   ; files : (string * string * int) list
+  ; unplaced : int
   }
 
 type t = segment list
+
+(* Reasons for which ingest leaves out a filing that may be somebody's current report. *)
+let unplaced_reasons =
+  [ "malformed_row"
+  ; "conflicting_submission_rows"
+  ; "conflicting_registrant_rows"
+  ; "conflicting_fund_rows"
+  ; "no_registrant"
+  ; "unreadable_date"
+  ; "unreadable_cik"
+  ; "report_after_filing"
+  ]
+;;
 
 let open_dir ledger =
   let root = Filename.concat ledger "segments" in
@@ -80,7 +103,7 @@ let open_dir ledger =
     in
     let open Yojson.Safe.Util in
     match
-      if j |> member "schema" |> to_string <> "nport-segment/1" then bad "unknown schema";
+      if j |> member "schema" |> to_string <> "nport-segment/2" then bad "unknown schema";
       ( j |> member "source_sha256" |> to_string
       , j
         |> member "files"
@@ -88,10 +111,16 @@ let open_dir ledger =
         |> List.map (fun f ->
           ( f |> member "name" |> to_string
           , f |> member "sha256" |> to_string
-          , f |> member "bytes" |> to_int )) )
+          , f |> member "bytes" |> to_int ))
+      , j
+        |> member "filings_left_out"
+        |> to_assoc
+        |> List.fold_left
+             (fun n (why, k) -> if List.mem why unplaced_reasons then n + to_int k else n)
+             0 )
     with
     | exception Type_error _ -> bad "unreadable manifest"
-    | source, files ->
+    | source, files, unplaced ->
       List.iter
         (fun n ->
            match List.find_opt (fun (m, _, _) -> m = n) files with
@@ -101,10 +130,11 @@ let open_dir ledger =
              if (not (Sys.file_exists p)) || (Unix.stat p).st_size <> bytes
              then bad (n ^ " does not have the size in the manifest"))
         [ "filings.tsv"; "holdings.tsv" ];
-      { dir; source; files })
+      { dir; source; files; unplaced })
 ;;
 
 let segments = List.length
+let unplaced t = List.fold_left (fun n s -> n + s.unplaced) 0 t
 
 let verify t =
   List.iter
@@ -154,6 +184,7 @@ let advance c =
            ; accepted
            ; known
            ; basis
+           ; clock_conflict
            ; final
            ; rows
            ; unreadable
@@ -175,6 +206,7 @@ let advance c =
                     | "public_receipt" -> Public_receipt
                     | "filing_day_floor" -> Filing_day_floor
                     | _ -> bad c "unknown basis")
+               ; clock_conflict
                ; final_filing = final = "1"
                ; unreadable_rows = int_of_string unreadable
                ; content
@@ -214,6 +246,60 @@ module Q = Set.Make (struct
     let compare = compare
   end)
 
+(* Is [a] certainly the later word on the report than [b]? Contradictory clocks order nothing. *)
+let replaces (a : filing) (b : filing) =
+  let accepted f =
+    match a.accepted_at, b.accepted_at with
+    | Some x, Some y -> Some (f x y)
+    | _ -> None
+  in
+  a.clock_conflict = ""
+  && b.clock_conflict = ""
+  &&
+  match a.amendment, b.amendment with
+  | false, _ -> false
+  | true, false -> a.filed >= b.filed && accepted (fun x y -> x < y) <> Some true
+  | true, true ->
+    a.known_at >= b.known_at
+    &&
+    if a.filed = b.filed
+    then accepted (fun x y -> x > y) = Some true
+    else a.filed > b.filed && accepted (fun x y -> x <= y) <> Some true
+;;
+
+(* One snapshot from the versions nothing replaces: the latest filed amendment, else the first original. *)
+let in_force versions =
+  let says v = v.v_filing.content, v.v_filing.unreadable_rows, v.v_filing.final_filing in
+  let first =
+    List.sort (fun a b ->
+      let f = a.v_filing
+      and g = b.v_filing in
+      match f.amendment, g.amendment with
+      | true, true ->
+        compare (g.filed, g.accepted_at, g.accession) (f.filed, f.accepted_at, f.accession)
+      | false, false ->
+        compare (f.known_at, f.filed, f.accession) (g.known_at, g.filed, g.accession)
+      | a, b -> compare b a)
+  in
+  match first versions with
+  | [] -> None
+  | v :: rest ->
+    let alternatives =
+      List.fold_left
+        (fun kept w ->
+           if List.exists (fun k -> says k = says w) (v :: kept) then kept else w :: kept)
+        []
+        rest
+      |> List.rev
+    in
+    Some
+      { filing = v.v_filing
+      ; holdings = v.v_holdings
+      ; alternatives
+      ; conflict = alternatives <> []
+      }
+;;
+
 let iter_as_of t ~at f =
   check_clock at;
   let cursors =
@@ -247,7 +333,9 @@ let iter_as_of t ~at f =
       ; hidden = 0
       ; superseded = 0
       ; conflicts = 0
+      ; clock_conflicts = 0
       ; missing_quarters = 0
+      ; under_a_quarter = 0
       ; closed = 0
       ; vanished = 0
       }
@@ -263,8 +351,8 @@ let iter_as_of t ~at f =
        advance c;
        push i)
     cursors;
-  let held : snapshot option ref =
-    ref None (* best version of the current series and report date *)
+  let group : filing list ref = ref [] (* visible versions of the current report *)
+  and standing : version list ref = ref [] (* those nothing replaces *)
   and newest : filing option ref = ref None in
   let end_series () =
     Option.iter
@@ -283,70 +371,62 @@ let iter_as_of t ~at f =
     newest := None
   in
   let emit () =
-    Option.iter
-      (fun s ->
-         let c = !cov in
-         let gap =
-           match !newest with
-           | Some (n : filing) when n.series = s.filing.series ->
-             days_between n.report_date s.filing.report_date > 100
-           | _ ->
-             end_series ();
-             false
-         in
-         cov
-         := { !cov with
-              snapshots = c.snapshots + 1
-            ; conflicts = (c.conflicts + if s.conflict then 1 else 0)
-            ; missing_quarters = (c.missing_quarters + if gap then 1 else 0)
-            };
-         newest := Some s.filing;
-         f s)
-      !held;
-    held := None
+    (match in_force !standing with
+     | None -> ()
+     | Some s ->
+       let c = !cov in
+       let since =
+         match !newest with
+         | Some (n : filing) when n.series = s.filing.series ->
+           Some (days_between n.report_date s.filing.report_date)
+         | _ ->
+           end_series ();
+           None
+       in
+       let one b = if b then 1 else 0 in
+       cov
+       := { !cov with
+            snapshots = c.snapshots + 1
+          ; superseded = c.superseded + List.length !group - 1
+          ; conflicts = c.conflicts + one s.conflict
+          ; missing_quarters =
+              c.missing_quarters
+              + one (Option.fold ~none:false ~some:(fun d -> d > 100) since)
+          ; under_a_quarter =
+              c.under_a_quarter
+              + one (Option.fold ~none:false ~some:(fun d -> d < 80) since)
+          };
+       newest := Some s.filing;
+       f s);
+    group := [];
+    standing := []
   in
   while not (Q.is_empty !q) do
     let ((_, i) as top) = Q.min_elt !q in
     q := Q.remove top !q;
     let c = cursors.(i) in
     let filing, rows = Option.get c.head in
-    (match !held with
-     | Some h
-       when h.filing.series <> filing.series || h.filing.report_date <> filing.report_date
-       -> emit ()
+    (match !group with
+     | (g : filing) :: _
+       when g.series <> filing.series || g.report_date <> filing.report_date -> emit ()
      | _ -> ());
     if filing.known_at > at
     then (
       ignore (holdings c rows ~keep:false);
       cov := { !cov with hidden = !cov.hidden + 1 })
     else (
-      match !held with
-      | None ->
-        held := Some { filing; holdings = holdings c rows ~keep:true; conflict = false }
-      | Some h when h.filing.accession = filing.accession ->
-        bad c ("accession " ^ filing.accession ^ " is in two segments")
-      | Some h ->
-        cov := { !cov with superseded = !cov.superseded + 1 };
-        let differs = h.filing.content <> filing.content in
-        if filing.amendment
-        then (
-          (* Two amendments that became public together and were filed the same day have no order. *)
-          let unordered =
-            h.filing.amendment
-            && h.filing.known_at = filing.known_at
-            && h.filing.filed = filing.filed
-          in
-          held
-          := Some
-               { filing
-               ; holdings = holdings c rows ~keep:true
-               ; conflict = unordered && (differs || h.conflict)
-               })
-        else (
-          ignore (holdings c rows ~keep:false);
-          (* An original after an amendment changes nothing; two unlike originals leave the first in doubt. *)
-          if differs && not h.filing.amendment
-          then held := Some { h with conflict = true }));
+      if List.exists (fun (g : filing) -> g.accession = filing.accession) !group
+      then bad c ("accession " ^ filing.accession ^ " is in two segments");
+      if filing.clock_conflict <> ""
+      then cov := { !cov with clock_conflicts = !cov.clock_conflicts + 1 };
+      let replaced = List.exists (fun g -> replaces g filing) !group in
+      group := filing :: !group;
+      let v_holdings = holdings c rows ~keep:(not replaced) in
+      if not replaced
+      then
+        standing
+        := { v_filing = filing; v_holdings }
+           :: List.filter (fun v -> not (replaces filing v.v_filing)) !standing);
     advance c;
     push i
   done;

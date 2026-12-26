@@ -19,6 +19,7 @@ let filing_columns =
   ; "accepted_at"
   ; "known_at"
   ; "basis"
+  ; "clock_conflict"
   ; "final_filing"
   ; "rows"
   ; "unreadable_rows"
@@ -39,6 +40,7 @@ type filing =
   ; accepted_at : string
   ; known_at : int
   ; receipt : bool
+  ; clock_conflict : string (* "" when the stated clocks agree *)
   ; final : bool
   ; mutable rank : int
   ; mutable unreadable : int
@@ -99,10 +101,6 @@ let read_receipts path =
            in
            let accepted = time "ACCEPTED_AT"
            and public = time "PUBLIC_AT" in
-           (match accepted, public with
-            | Some a, Some p when p < a ->
-              refuse "receipts line %d: public before it was accepted" line
-            | _ -> ());
            Hashtbl.replace tbl a (accepted, public)))
   in
   tbl, sha
@@ -133,6 +131,26 @@ let of_isin raw =
     | "US" | "CA" -> cusip (String.sub s 2 9)
     | _ -> Some s)
   else None
+;;
+
+(* When a filing may be used, whether a public receipt says so, and what is wrong with the stated clocks. Clocks that
+   contradict each other date nothing: such a filing waits for the latest of them and stays marked. *)
+let availability ~filed ~report_date ~accepted ~public =
+  let start d = end_of_day (add_days d (-1)) in
+  let floor = end_of_day (max filed (add_days report_date public_delay_days)) in
+  let wrong =
+    match accepted, public with
+    | Some a, _ when a >= end_of_day filed -> "accepted_after_filing_date"
+    | Some a, _ when a < start (add_days filed (-7)) -> "accepted_long_before_filing_date"
+    | Some a, Some p when p < a -> "public_before_acceptance"
+    | _, Some p when p < start filed -> "public_before_filing_date"
+    | _ -> ""
+  in
+  match public with
+  | Some p when wrong = "" -> p, true, ""
+  | _ ->
+    let later = Option.fold ~none:floor ~some:(max floor) in
+    max (later accepted) (later public), false, wrong
 ;;
 
 let segments ledger = Filename.concat ledger "segments"
@@ -350,15 +368,10 @@ let run ?series ?receipts ?(budget = 48 * 1024 * 1024) ~ledger path =
                Option.value ~default:(None, None) (Hashtbl.find_opt r accession)
              | None -> None, None
            in
-           let known_at, receipt =
-             match public with
-             | Some p ->
-               if p < end_of_day (add_days report_date (-1))
-               then refuse "receipts: %s is public before its report date" accession;
-               p, true
-             | None ->
-               end_of_day (max filed (add_days report_date public_delay_days)), false
+           let known_at, receipt, clock_conflict =
+             availability ~filed ~report_date ~accepted ~public
            in
+           if clock_conflict <> "" then Count.add notes ("clock_" ^ clock_conflict);
            if known_at >= embargo
            then out "public_only_in_protected_window"
            else
@@ -380,6 +393,7 @@ let run ?series ?receipts ?(budget = 48 * 1024 * 1024) ~ledger path =
                     | None -> "")
                ; known_at
                ; receipt
+               ; clock_conflict
                ; final
                ; rank = 0
                ; unreadable = 0
@@ -563,6 +577,7 @@ let run ?series ?receipts ?(budget = 48 * 1024 * 1024) ~ledger path =
             ; f.accepted_at
             ; T.iso_of_utc f.known_at
             ; (if f.receipt then "public_receipt" else "filing_day_floor")
+            ; f.clock_conflict
             ; yes f.final
             ; string_of_int counts.(i)
             ; string_of_int f.unreadable
@@ -580,7 +595,7 @@ let run ?series ?receipts ?(budget = 48 * 1024 * 1024) ~ledger path =
   let opened = List.map (fun (m : S.member) -> m.name) S.members in
   let manifest =
     `Assoc
-      [ "schema", `String "nport-segment/1"
+      [ "schema", `String "nport-segment/2"
       ; "source_sha256", `String source
       ; "source_name", `String (Filename.basename path)
       ; "series_list_sha256", sha_of wanted

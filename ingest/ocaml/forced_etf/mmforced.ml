@@ -70,7 +70,13 @@ let difference_line (d : M.difference) =
     ]
 ;;
 
-let year_json (y : P.year) =
+let year_json a (y : P.year) =
+  let s = P.scan a y.tally.events in
+  let at = function
+    | None -> `Null
+    | Some (size, eff) ->
+      `Assoc [ "size_over_volume_at_least", num size; "n_eff_favourable", num eff ]
+  in
   `Assoc
     [ "year", `String y.year
     ; "complete", `Bool y.complete
@@ -80,7 +86,10 @@ let year_json (y : P.year) =
     ; "issuer_dates", `Int (List.length y.tally.events)
     ; "issuer_dates_without_share_count", `Int y.tally.unknown_size
     ; "securities_without_issuer", `Int y.tally.unknown_issuer
-    ; ( "floors"
+    ; "sizes_tried_as_cut_off", `Int s.sizes
+    ; "passes_all_captured_at", at s.memo_at
+    ; "passes_on_mean_impact_at", at s.mean_at
+    ; ( "printed_floors"
       , `List
           (List.map
              (fun (c : P.cut) ->
@@ -108,7 +117,11 @@ let outcome_json o =
   in
   match o with
   | P.Impossible_under_favourable_assumptions ->
-    of_ "impossible_under_favourable_assumptions" []
+    of_
+      "impossible_under_favourable_assumptions"
+      [ "every observed trade size was tried as the cut-off and none passed in both years"
+      ; "other ways to choose events were not tried"
+      ]
   | Insufficient_evidence l -> of_ "insufficient_evidence" l
   | Passes_this_gate l -> of_ "passes_this_gate_only" l
 ;;
@@ -291,7 +304,7 @@ let run () =
         ; "measured_fund_events", `Int r.measured
         ; "left_out", counts r.out
         ; "announced_changes", `Int (List.length (Forced_rules.changes rules ~at))
-        ; "years", `List (List.map year_json years)
+        ; "years", `List (List.map (year_json a) years)
         ]
     in
     write (p "gate.json") [ Yojson.Safe.pretty_to_string j ];

@@ -300,6 +300,69 @@ let cuts a events =
     floors
 ;;
 
+type scan =
+  { sizes : int
+  ; memo_at : (float * float) option
+  ; mean_at : (float * float) option
+  }
+
+(* Adds events from the largest down and keeps, for each clustering key, the sum over groups of c (c - 1), so one pass
+   gives {!n_eff} at every size. *)
+let scan a events =
+  let ordered = List.sort (fun x y -> compare y.size_high x.size_high) events in
+  let key w name =
+    let sizes = Hashtbl.create 256
+    and pairs = ref 0 in
+    ( (fun e ->
+        Option.iter
+          (fun k ->
+             let c = Option.value ~default:0 (Hashtbl.find_opt sizes k) in
+             Hashtbl.replace sizes k (c + 1);
+             pairs := !pairs + (2 * c))
+          (name e))
+    , fun n -> w *. float !pairs /. float n )
+  in
+  let keys =
+    [ key a.w_issuer (fun e -> Some e.issuer)
+    ; key a.w_day (fun e -> Some e.trade_date)
+    ; key a.w_sector_day (fun e -> Option.map (fun s -> e.trade_date ^ "\t" ^ s) e.sector)
+    ; key a.w_week (fun e -> Some (string_of_int (week e.trade_date)))
+    ; key a.w_batch (fun e -> Some (e.trade_date ^ e.lead_fund))
+    ]
+  in
+  let better now eff = Option.fold ~none:true ~some:(fun (_, e) -> eff > e) now in
+  let rec go r n roots = function
+    | [] -> r
+    | e :: rest ->
+      List.iter (fun (add, _) -> add e) keys;
+      let n = n + 1
+      and roots = roots +. sqrt e.size_high in
+      (match rest with
+       | next :: _ when next.size_high = e.size_high -> go r n roots rest
+       | _ ->
+         let eff = float n /. List.fold_left (fun d (_, share) -> d +. share n) 1. keys in
+         let memo = e.size_high >= required a ~capture:a.capture_all ~n_eff:eff
+         and mean =
+           a.capture_all *. a.impact *. a.sigma_bp *. (roots /. float n) >= hurdle a eff
+         in
+         go
+           { sizes = r.sizes + 1
+           ; memo_at =
+               (if memo && better r.memo_at eff
+                then Some (e.size_high, eff)
+                else r.memo_at)
+           ; mean_at =
+               (if mean && better r.mean_at eff
+                then Some (e.size_high, eff)
+                else r.mean_at)
+           }
+           n
+           roots
+           rest)
+  in
+  go { sizes = 0; memo_at = None; mean_at = None } 0 0. ordered
+;;
+
 type outcome =
   | Impossible_under_favourable_assumptions
   | Insufficient_evidence of string list
@@ -367,8 +430,10 @@ let judge a years =
   let done_ = List.filter (fun y -> y.complete) years in
   match List.rev done_ with
   | last :: before :: _ ->
-    let pass y = List.exists (fun c -> c.memo_all) y.cuts in
-    let kind y = List.exists (fun c -> c.memo_all || c.mean_all) y.cuts in
+    let of_last = scan a last.tally.events
+    and of_before = scan a before.tally.events in
+    let pass s = s.memo_at <> None in
+    let kind s = pass s || s.mean_at <> None in
     let gaps y =
       let share n d = float n /. float (max 1 d) in
       let sized = List.length y.tally.events + y.tally.unknown_size in
@@ -401,15 +466,10 @@ let judge a years =
         ]
       else []
     in
-    if pass last && pass before
+    if pass of_last && pass of_before
     then (
-      let widest y =
-        List.fold_left
-          (fun m c -> if c.memo_all then Float.max m c.eff_favourable else m)
-          0.
-          y.cuts
-      in
-      let few = Float.min (widest last) (widest before) in
+      let widest s = Option.fold ~none:0. ~some:snd s.memo_at in
+      let few = Float.min (widest of_last) (widest of_before) in
       Passes_this_gate
         ((if few < 50.
           then
@@ -427,7 +487,7 @@ let judge a years =
       let missing = gaps last @ gaps before in
       if missing <> []
       then Insufficient_evidence missing
-      else if kind last && kind before
+      else if kind of_last && kind of_before
       then
         Insufficient_evidence
           [ "the memo's floor rule fails and the mean-impact reading of the same events \

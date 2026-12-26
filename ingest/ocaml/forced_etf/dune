@@ -25,3 +25,8 @@
  (modules forced_test)
  (deps mmforced.exe)
  (libraries forced_etf nport thirteenf support yojson))
+
+(test
+ (name forced_review_test)
+ (modules forced_review_test)
+ (libraries forced_etf nport support))

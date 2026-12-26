@@ -8,7 +8,8 @@
 - **The cap itself fixes it.** If cut names end at the cap `c`, that factor is `1 + c × Σ(1/r − 1)`, where `r` is each cut name's ratio to the median. No price is needed. It is exact on 500 random funds and recovers 98% of purchases at the right size. Daily share counts do the same and work for any rule.
 - **So the memo's kill needs the rule book or share counts.** Without either, a failed count is reported as insufficient evidence, because purchases may be hidden.
 - **The memo's pass is weak at the top.** Its rule can pass on a few very large trades, where the square-root impact formula is least believable. The harness says how many effective observations a pass rests on.
-- **Quarter-end reports cannot show timing.** Trading over one or five sessions leaves the same reports, and a trade undone before quarter end leaves none.
+- **Quarterly reports cannot show timing.** Public history is one report a fiscal quarter. Trading over one or five sessions leaves the same reports, and a trade undone before quarter end leaves none.
+- **A fixed list of cut-offs can reject too much.** The first version tried twelve sizes. It called impossible a design that passes at 48% of a day's volume, between its 37% and 50%. Every observed size is now tried.
 - **Direction needs prices.** Without weights, a decision can know which holdings may trade, not which way. In the synthetic market, applying the cap to the newest public report caught 38% of trades with that report's old values and 99% with current ones. A later gate therefore needs price access or daily fund files, under its own registration.
 
 ## Two kinds of fact that never mix
@@ -55,9 +56,11 @@ Trades are added per issuer and date over all funds, so two funds trading agains
 
 | Outcome | When |
 |---|---|
-| Impossible under favourable assumptions | No size cut-off passes in both of the last two complete years, on the memo's rule or on mean impact, with nearly everything measured |
+| Impossible under favourable assumptions | No observed trade size passes as the cut-off in both of the last two complete years, on the memo's rule or on mean impact, with nearly everything measured |
 | Insufficient evidence | More than 10% (provisional) of events are unmeasured, unsized or able to hide trades, or the two rules disagree |
 | Passes this gate only | Earns the next gate. It shows no profit, direction or fill |
+
+Cut-offs between two observed sizes keep the same trades, so trying the observed ones covers them all. The verdict is about size cut-offs only. It does not say that no other way of choosing trades could work. The twelve sizes in `gate.json` are for reading, and no threshold changed.
 
 Synthetic funds owning 2% of each issuer pass, those owning 0.02% are impossible, and the same without a stated cap are insufficient. In the passing market 160 fund-dates a year gave about 2,600 issuer-dates, worth 364 effective observations by lead fund and 161 by linked funds. Overlapping funds can halve the count.
 
@@ -89,6 +92,7 @@ Primary sources with effective dates. No prices.
 ## Limits
 
 - The cap identity assumes cut names end at the cap and the rest are bought pro rata. Sector caps, tiered caps and partial replication break it.
+- Reports with several readings or contradictory dates are left out and counted.
 - Two rebalances between two reports cannot be separated. Funds that rebalance monthly are left out and counted.
 - A spin-off that is not in the split file looks like a purchase by every holder.
 - Session dates are weekdays. There is no holiday calendar.

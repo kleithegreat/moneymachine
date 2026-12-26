@@ -103,11 +103,24 @@ type cut =
   ; mean_all : bool (** the kinder rule: mean impact above the floor covers the hurdle *)
   }
 
+(** A dozen fixed floors, for printing only. {!judge} does not use them. *)
 val cuts : assumptions -> event list -> cut list
+
+(** Every distinct event size tried as the floor, by the favourable count. Floors between two sizes keep the same events
+    at a lower minimum, so none of them can pass where the larger size fails. *)
+type scan =
+  { sizes : int (** distinct sizes tried *)
+  ; memo_at : (float * float) option
+    (** the floor that passes the memo's rule with the most effective observations, and that number *)
+  ; mean_at : (float * float) option (** the same for mean impact *)
+  }
+
+val scan : assumptions -> event list -> scan
 
 type outcome =
   | Impossible_under_favourable_assumptions
-  (** no floor passes in either of the last two complete years, with every kind reading *)
+  (** no observed size passes as the floor, on the memo's rule or on mean impact, in both of the last two complete
+        years. It speaks of size cut-offs only: other ways to choose events were not tried *)
   | Insufficient_evidence of string list
   | Passes_this_gate of string list
   (** only earns the next gate; the strings say what this pass does not show *)
