@@ -63,7 +63,7 @@ Write a stock's naive score as `N`, its structural correction as `C` and `H = su
 
 Exposures on the target's side leave every sign unchanged, so a different book needs some X above Y structurally with `N_X <= N_Y`. Surviving the box needs `C_X - C_Y > 0.01 (H_X + H_Y)`, hence `m > 1%` for X or Y. At target exposure, `m` is `|R_a r_late|` for a 2x fund and twice that for a −1x fund. A 5% day with a 1% late move gives 0.05% to 0.1%, ten times too small.
 
-**Any robust disagreement therefore has to come from the flow proxy**, and that proxy counts all premium-signed ETF turnover as creations. Tested on 20,000 random markets; not proved in Lean.
+**Any robust disagreement therefore has to come from the flow proxy**, and that proxy counts all premium-signed ETF turnover as creations. Tested on 20,000 random markets; not proved in Lean. [A comparison with share counts](f3-flow-proxy.md) shows when that is worse than assuming no flow.
 
 ## Measured on synthetic worlds
 
