@@ -159,19 +159,27 @@ type acceptance =
   (** sources disagree; none is preferred *)
   | Missing
 
+(** The problems that compare something with an acceptance also hold against an API time of unsettled zone when they
+    hold in both readings. When only one reading contradicts, nothing is said: the zone may be the other. *)
 type problem =
   | Acceptance_conflict
   | Acceptance_missing
   | Acceptance_zone_undecided (** the only time is an API time of unsettled zone *)
   | Acceptance_after_filing_date
-  | Acceptance_long_before_filing_date (** more than seven days *)
+  | Acceptance_long_before_filing_date
+  (** before Eastern midnight seven dates earlier, where {!Thirteenf} stops believing it *)
   | Dated_later (** information: the filing date is after the acceptance date *)
   | Cik_mismatch
   | Form_mismatch
   | Period_mismatch
   | Filing_date_mismatch
+  | Api_time_disagrees
+  (** the acceptance is settled by another source, and an API time of unsettled zone matches it in neither reading *)
   | Received_before_acceptance
+  | Received_before_filing_window
+  (** live or backfilled, before Eastern midnight seven dates before the filing date *)
   | Listed_before_acceptance
+  | Listed_before_filing_window
   | Listing_behind_receipt
   (** information: we had the bytes while the listing still lacked them, so that absence bounds nothing *)
   | Bytes_differ (** two receipts of one accession hold different bytes *)

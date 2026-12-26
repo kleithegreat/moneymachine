@@ -18,6 +18,7 @@
   thirteenf_clock
   thirteenf_clock_sources
   digestif.c
+  unix
   yojson))
 
 (executable
@@ -40,3 +41,15 @@
   support
   unix
   yojson))
+
+; Counterexamples of the desktop review; each export is read back through Thirteenf.
+
+(test
+ (name thirteenf_clock_repair_test)
+ (modules thirteenf_clock_repair_test)
+ (libraries
+  thirteenf
+  thirteenf_clock_sources
+  thirteenf_clock_run
+  support
+  unix))

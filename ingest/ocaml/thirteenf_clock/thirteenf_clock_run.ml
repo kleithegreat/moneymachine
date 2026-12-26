@@ -188,7 +188,12 @@ let export_columns = [ "ACCESSION_NUMBER"; "ACCEPTANCE_DATETIME"; "RECEIVED_AT" 
 let export_row kind (c : C.clocks) =
   let accepted =
     match c.acceptance with
-    | C.Known (a, _) -> Some (C.Acceptance.to_eastern a)
+    | C.Known (a, _) ->
+      (* The column holds Eastern text, which names no single second in the hour that daylight time repeats. *)
+      let text = C.Acceptance.to_eastern a in
+      (match C.Acceptance.of_eastern text with
+       | Ok b when C.Acceptance.equal a b -> Some text
+       | _ -> None)
     | C.Conflicting _ | C.Missing -> None
   in
   let row a r = Some (String.concat "\t" [ c.filing.f_accession; a; r ]) in
@@ -255,6 +260,63 @@ let zone_text = function
   | S.Undecided -> "undecided"
 ;;
 
+(* Anything under the name, a dangling link included. *)
+let taken path =
+  match Unix.lstat path with
+  | _ -> true
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+  | exception Unix.Unix_error (error, _, _) ->
+    refuse "cannot look at %s: %s" (Filename.basename path) (Unix.error_message error)
+;;
+
+let partial path = path ^ ".partial"
+
+(* Every file is created new and published by a link, and neither step replaces or follows what is there, even if it
+   appeared after the first check. On failure only files made here are removed. *)
+let publish ~out outputs =
+  let made = ref [] in
+  let remove path =
+    try Unix.unlink path with
+    | Unix.Unix_error _ -> ()
+  in
+  try
+    let write (name, text) =
+      let path = Filename.concat out name in
+      let fd =
+        Unix.openfile
+          (partial path)
+          [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
+          0o644
+      in
+      made := partial path :: !made;
+      let oc = Unix.out_channel_of_descr fd in
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc)
+        (fun () ->
+           set_binary_mode_out oc true;
+           output_string oc text;
+           close_out oc);
+      path
+    in
+    let paths = List.map write outputs in
+    List.iter
+      (fun path ->
+         Unix.link (partial path) path;
+         made := path :: !made)
+      paths;
+    List.iter (fun path -> remove (partial path)) paths
+  with
+  | e ->
+    List.iter remove !made;
+    (match e with
+     | Unix.Unix_error (Unix.EEXIST, _, path) ->
+       refuse "%s appeared while running" (Filename.basename path)
+     | Unix.Unix_error (error, _, path) ->
+       refuse "cannot write %s: %s" (Filename.basename path) (Unix.error_message error)
+     | Sys_error m -> refuse "cannot write: %s" m
+     | e -> raise e)
+;;
+
 let run i ~out =
   let digests = ref [] in
   let read ?(note = fun d -> digests := d :: !digests) path =
@@ -272,10 +334,10 @@ let run i ~out =
   let names = [ "clocks.tsv"; "histories.tsv"; "receipts.tsv"; "report.json" ] in
   if not (Sys.file_exists out && Sys.is_directory out)
   then refuse "the output directory does not exist";
+  (* Before any input is read. An input under one of these names is refused here too. *)
   List.iter
-    (fun n ->
-       if Sys.file_exists (Filename.concat out n) then refuse "%s already exists" n)
-    names;
+    (fun n -> if taken (Filename.concat out n) then refuse "%s already exists" n)
+    (names @ List.map partial names);
   let filings =
     ok (S.filings ~name:(Filename.basename i.submissions) (read i.submissions))
   in
@@ -442,13 +504,8 @@ let run i ~out =
       ; "outputs", hex (List.map (fun (n, t) -> n, sha256 t) outputs)
       ]
   in
-  let write (n, text) =
-    let path = Filename.concat out n in
-    Out_channel.with_open_bin (path ^ ".partial") (fun oc -> output_string oc text);
-    Sys.rename (path ^ ".partial") path
-  in
-  List.iter write outputs;
-  write ("report.json", Yojson.Safe.pretty_to_string report ^ "\n");
+  (* The report last: a directory without one was not finished. *)
+  publish ~out (outputs @ [ "report.json", Yojson.Safe.pretty_to_string report ^ "\n" ]);
   report
 ;;
 
