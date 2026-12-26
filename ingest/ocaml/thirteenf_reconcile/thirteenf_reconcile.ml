@@ -145,6 +145,7 @@ type row_filter =
 type row_count_basis =
   | Qualifying_cusips
   | Qualifying_rows
+  | Qualifying_positive_rows
   | All_filed_rows
 
 type prior_baseline =
@@ -282,17 +283,23 @@ let fields
         | Sole_any_other -> "sole_any_other"
         | Any_discretion -> "any_discretion" )
   ; ( "row_count_basis"
-    , [ "qualifying_cusips"; "qualifying_rows"; "all_filed_rows" ]
+    , [ "qualifying_cusips"
+      ; "qualifying_rows"
+      ; "qualifying_positive_rows"
+      ; "all_filed_rows"
+      ]
     , Rules_out [ "all_filed_rows" ]
     , screen_text
     , src 158
     , "The bounds 20-300 and 15 are fixed; 'qualifying' rows are the filtered ones, so \
        counting every filed row departs; whether they are counted per CUSIP or per row \
-       is not stated."
+       is not stated, nor whether a row of zero shares is one. qualifying_rows counts \
+       it; qualifying_positive_rows does not."
     , fun c ->
         match c.row_count_basis with
         | Qualifying_cusips -> "qualifying_cusips"
         | Qualifying_rows -> "qualifying_rows"
+        | Qualifying_positive_rows -> "qualifying_positive_rows"
         | All_filed_rows -> "all_filed_rows" )
   ; ( "duplicate_rows"
     , [ "sum_as_filed"; "count_once" ]
@@ -825,6 +832,13 @@ let screen_manager c (m : manager) =
          match c.row_count_basis with
          | Qualifying_cusips -> SM.cardinal positive
          | Qualifying_rows -> List.length (List.filter (keeps_row c) rows)
+         | Qualifying_positive_rows ->
+           let keeps = keeps_row c in
+           List.length
+             (List.filter
+                (fun (h : T.holding) ->
+                   keeps h && not (N.is_zero (qty_of_shares h.shares).mant))
+                rows)
          | All_filed_rows -> List.length rows
        in
        let n_rows = count cur_rows now in
@@ -1391,6 +1405,7 @@ let convention_of_codes l =
       "row_count_basis"
       [ "qualifying_cusips", Qualifying_cusips
       ; "qualifying_rows", Qualifying_rows
+      ; "qualifying_positive_rows", Qualifying_positive_rows
       ; "all_filed_rows", All_filed_rows
       ]
   in

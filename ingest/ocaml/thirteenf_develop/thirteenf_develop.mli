@@ -35,7 +35,12 @@ val recorded : recorded list
 
 (** The desktop's four conventions, as its record describes them, and [point_in_time], a strict reading that uses
     only certain knowledge. The record does not say how the desktop took the median of an even number of
-    positions, so each desktop profile uses the mean of the middle two and says so in its note. *)
+    positions, so each desktop profile uses the mean of the middle two and says so in its note.
+
+    [desktop_all], [desktop_com], [desktop_continuing] and [desktop_both] count a row of zero shares toward the row
+    limits, which the record does not: it asks for positive shares of a qualifying row. Each has a twin named with
+    [_positive_rows] that reads the record so and differs in nothing else
+    (wiki/systems/thirteenf-summer-gap.md). *)
 val profiles : (string * string * Thirteenf_reconcile.convention) list
 
 val profile : string -> Thirteenf_reconcile.convention option
@@ -171,7 +176,7 @@ type t =
   ; isolated : isolated list
   ; suspects : split_suspect list
   ; comparisons : comparison list
-    (** the desktop's figures against the steps named for its own profile, and Run 3's against every step *)
+    (** the desktop's figures against the steps named for its own profile or its twin, and Run 3's against every step *)
   }
 
 (** [reconcile prepared walk]: [walk] names conventions in order; the path between consecutive ones changes one

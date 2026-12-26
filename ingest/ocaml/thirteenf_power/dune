@@ -1,0 +1,29 @@
+; Effective sample size of a 13F window: competing definitions and their behaviour on synthetic dependence
+; (wiki/research/thirteenf-effective-sample.md).
+
+(library
+ (name thirteenf_power)
+ (modules thirteenf_power))
+
+(library
+ (name thirteenf_power_worlds)
+ (modules thirteenf_power_worlds)
+ (libraries thirteenf_power))
+
+(executable
+ (name mm13fpower)
+ (public_name mm13fpower)
+ (package mmingest)
+ (modules mm13fpower)
+ (libraries thirteenf thirteenf_power thirteenf_power_worlds yojson))
+
+(test
+ (name thirteenf_power_test)
+ (modules thirteenf_power_test)
+ (deps mm13fpower.exe)
+ (libraries
+  thirteenf_harness
+  thirteenf_power
+  thirteenf_power_worlds
+  support
+  yojson))

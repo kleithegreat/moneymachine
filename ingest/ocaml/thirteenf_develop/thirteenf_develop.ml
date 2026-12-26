@@ -108,26 +108,39 @@ let point_in_time =
   }
 ;;
 
+let positive_suffix = "_positive_rows"
+
 let profiles =
+  let positive c = { c with R.row_count_basis = R.Qualifying_positive_rows } in
   let median =
     "the record does not say how an even number of positions was halved: mean of the \
      middle two assumed"
   in
-  [ "desktop_all", "all qualifying shares; " ^ median, desktop_all
-  ; ( "desktop_com"
-    , "class title contains COM; " ^ median
-    , { desktop_all with share_class = com } )
-  ; ( "desktop_continuing"
-    , "no entries or exits; " ^ median
-    , { desktop_all with entries_exits = R.Continuing_only } )
-  ; ( "desktop_both"
-    , "both restrictions; " ^ median
-    , { desktop_all with share_class = com; entries_exits = R.Continuing_only } )
-  ; ( "point_in_time"
-    , "only certain knowledge: known-at clock, certain originals, the prior report as \
-       amended by then"
-    , point_in_time )
-  ]
+  let desktop =
+    [ "desktop_all", "all qualifying shares; " ^ median, desktop_all
+    ; ( "desktop_com"
+      , "class title contains COM; " ^ median
+      , { desktop_all with share_class = com } )
+    ; ( "desktop_continuing"
+      , "no entries or exits; " ^ median
+      , { desktop_all with entries_exits = R.Continuing_only } )
+    ; ( "desktop_both"
+      , "both restrictions; " ^ median
+      , { desktop_all with share_class = com; entries_exits = R.Continuing_only } )
+    ]
+  in
+  desktop
+  @ List.map
+      (fun (name, note, c) ->
+         ( name ^ positive_suffix
+         , note ^ "; rows of zero shares do not count toward the row limits"
+         , positive c ))
+      desktop
+  @ [ ( "point_in_time"
+      , "only certain knowledge: known-at clock, certain originals, the prior report as \
+         amended by then"
+      , point_in_time )
+    ]
 ;;
 
 let profile name =
@@ -720,7 +733,10 @@ let reconcile ?(isolate = true) ?(progress = ignore) (p : prepared) walk =
                    Some f.r_window = window
                    && (f.r_label = run3_label
                        || (s.names <> []
-                           && Option.map R.codes (profile f.r_label) = Some (R.codes c)))
+                           && List.exists
+                                (fun name ->
+                                   Option.map R.codes (profile name) = Some (R.codes c))
+                                [ f.r_label; f.r_label ^ positive_suffix ]))
                  then Some (compare_with i f s.result)
                  else None)
               recorded)
