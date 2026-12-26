@@ -130,3 +130,52 @@ passed via Nix. Synthetic counterexamples:
   11, before its supplied acceptance. With no acceptance, an April 4 public
   timestamp was trusted for that June filing. Flag inconsistent clocks;
   acceptance alone cannot establish publication.
+
+## Addendum · #57 tender counts and decision times
+
+2026-12-26 16:43 UTC (11:43 EST). Desktop Astra verified two isolated
+Opus 5.5 high probes and the #57 `6189b1a8` → 27H `f6e0a836` export.
+The focused `tender_filings` Dune suite passed via Nix. All cases below
+are synthetic. None measures error frequency in real filings.
+
+**One sentence reversed the provisional 200-offer screen.** With a
+complete weekday index, 100 listed funds each made two distinct offers
+in 2025: January 6 to February 4, and April 7 to May 6. The CLI counted
+200 certain and 200 possible. Adding only “The Fund's most recent tender
+offer expired on February 4, 2025.” to one April original changed both
+counts to 199 and the verdict to below threshold. `Tender_events.step`
+folded it into January as an amendment. A past expiry alone cannot
+establish that link. Preserve ambiguous offers in the upper count.
+
+**Future index rows changed a past answer.** At April 30, 2025, issuer
+A had a February offer without a fund report. B had a missing February
+offer after three 10-Qs. The upper count was 1. Adding just a December
+10-K for A changed it to 0; adding just a December N-CSR for B instead
+changed it to 2. The certain count stayed 0. All three sparse-index cases
+were undecided. `may_be_fund` filtered issuers before the `--at` cutoff
+was applied. Test this at the CLI boundary.
+
+**The feasibility export mixed later terms with launch timestamps.**
+`gentender corpus 1035 230` gave an exact match on all 138 planted
+listed-offer IDs. `tenderpay check` found no contradictions in 386 rows.
+But `events-27h.tsv` stamped 17 later extensions with the original
+`known_at`. For synthetic offer `0000990000-16-000756:0007000054`:
+
+| Export for January 19, 2016 entry | Expiry | Hold sessions | Fill floor |
+|---|---|---:|---:|
+| `--at 2016-01-19T09:29:59` (New York) | February 19 | 29 | 15% |
+| Full history including February 17 extension | February 26 | 34 | 15% |
+| Also increase size to 25% in that amendment | February 26 | 34 | 25% |
+
+The entry snapshot remained byte-identical after the planted increase.
+All 18 cancelled listed offers still had positive minimum fills. Keep
+entry terms distinct from subsequent changes and realized acceptance;
+do not remove later cancellations from the entry universe. The 27H
+report correctly withheld an economic conclusion.
+
+Verified desktop checksum lists under `~/.local/state/moneymachine/`:
+
+| File | SHA-256 |
+|---|---|
+| `wave27-review/20261226/tender1035/CHECKSUMS` | `f3872f0c179656bfa43a1dc1dd7fca4daa761631460de35eb583624c73e068b0` |
+| `noon-handoff/20261226/CHECKSUMS` | `36c3500e4886e116cf332b9b36f568da4e3d60d9e177a3b885677276a1c85b0c` |
