@@ -420,14 +420,15 @@ let ordering () =
   List.iter
     (fun (name, events) ->
        let p = Fz_profile.get (List.hd events).Fz_event.hypothesis in
-       let top = (Fz_screen.run p Fz_screen.best events).power in
+       let top = Fz_screen.(strength (run p best events)) in
        check
          (name ^ ": no combination beats the favourable case")
          (List.for_all
             (fun case ->
                List.for_all
                  (fun dependence ->
-                    (Fz_screen.run p { case with dependence } events).power <= top +. 1e-9)
+                    Fz_screen.(strength (run p { case with dependence } events))
+                    <= top +. 1e-9)
                  Fz_screen.[ Independent; Planning; Adverse ])
             all_ends))
     Fz_fixture.all
@@ -478,7 +479,8 @@ let by_hand () =
          check
            (name ^ ": a bad end never helps")
            (List.for_all
-              (fun (_, (o : Fz_screen.outcome)) -> o.power <= base.power +. 1e-9)
+              (fun (_, (o : Fz_screen.outcome)) ->
+                 Fz_screen.(strength o <= strength base +. 1e-9))
               rest)
        | [] -> assert false)
     Fz_fixture.all
@@ -611,6 +613,10 @@ let report () =
                   | '\n' -> ' '
                   | c -> c)
                 text))));
+  check
+    "an empty file says so"
+    (Fz_report.sections Fz_profile.get (parse []) [] = []
+     && String.length (Fz_report.render []) > 200);
   let json = Yojson.Safe.to_string (Fz_report.to_json sections) in
   check "the JSON reads back" (Yojson.Safe.from_string json = Yojson.Safe.from_string json)
 ;;

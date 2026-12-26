@@ -315,7 +315,10 @@ let render sections =
         each has its own assumptions and gate, all provisional. Nothing here is a \
         return."
      ]
-     @ List.map render_one sections)
+     @
+     if sections = []
+     then [ "No events in the files given. That is a count of zero, not a verdict." ]
+     else List.map render_one sections)
   ^ "\n"
 ;;
 

@@ -61,6 +61,7 @@ let z_alpha = 2.1280452341849
 let z_power = 1.2815515655446
 let multiplier = z_alpha +. z_power
 let normal_cdf z = 0.5 *. Float.erfc (-.z /. sqrt 2.)
+let strength o = if o.used = 0 then 0. else o.mean /. o.mde
 
 let offered case (events : Fz_event.t list) =
   let admits = function
@@ -150,7 +151,7 @@ let at_sigma p case events sigma =
            Fz_depend.add set e ~s:(noise ~sigma e);
            let now = outcome sum in
            ( sum
-           , if case.cut = Bad || now.power > kept.power || kept.used = 0
+           , if case.cut = Bad || strength now > strength kept || kept.used = 0
              then now
              else kept )))
       (0., empty)
@@ -163,7 +164,7 @@ let run (p : Fz_profile.t) case events =
   let a = at_sigma p case events p.sigma.least
   and b = at_sigma p case events p.sigma.most in
   let first_better =
-    match Float.compare a.power b.power with
+    match Float.compare (strength a) (strength b) with
     | 0 -> a.top >= b.top
     | c -> c > 0
   in

@@ -53,6 +53,11 @@ type outcome =
 (** 3.41: 90% power, one-sided 5% across three candidates. *)
 val multiplier : float
 
+(** Net mean over the smallest detectable one: 1 is 90% power. Unlike power it
+    never saturates, so it is what cases are compared by. Zero when no event
+    is used, since trading nothing earns nothing. *)
+val strength : outcome -> float
+
 val run : Fz_profile.t -> case -> Fz_event.t list -> outcome
 
 (** Independent observations needed if every event paid like the best one.
