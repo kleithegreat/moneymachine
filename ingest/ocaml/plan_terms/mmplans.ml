@@ -309,6 +309,17 @@ let general_cut = 0.5
 let switching_cut = 1. /. 3.
 let size_cut = 0.32
 
+let purchases_header =
+  [ "doc_id"
+  ; "period_end"
+  ; "shares_bought"
+  ; "dividends"
+  ; "buy_side_payments"
+  ; "shares_outstanding"
+  ; "quote"
+  ]
+;;
+
 let verdict () =
   let rows = List.filter (fun c -> c.(2) = "read") (drawn ()) in
   let h = E.labels (read (need "labels")) in
@@ -365,52 +376,110 @@ let verdict () =
   List.iteri
     (fun i c ->
        let what = Printf.sprintf "purchases line %d" (i + 2) in
-       let f j =
-         match float_of_string_opt c.(j) with
-         | Some x when Float.is_finite x && x > 0. -> x
-         | _ -> Plan_tsv.refuse "%s: not a positive number" what
+       let whole name s =
+         match int_of_string_opt s with
+         | Some n when n >= 0 -> n
+         | _ -> Plan_tsv.refuse "%s: %s is not a whole number of 0 or more" what name
        in
        ignore (Plan_tsv.date ~what c.(1));
-       if c.(2) <> "0" then Hashtbl.replace purchases c.(0) (f 2 /. f 3 /. f 4))
+       if not (List.exists (fun r -> r.(4) = c.(0)) rows)
+       then Plan_tsv.refuse "%s: the document isn't in the sample" what;
+       let shares = whole "shares_bought" c.(2)
+       and dividends = whole "dividends" c.(3)
+       and buy_side = if c.(4) = "?" then None else Some (whole "buy_side_payments" c.(4))
+       and outstanding = whole "shares_outstanding" c.(5) in
+       if dividends = 0 || outstanding = 0
+       then Plan_tsv.refuse "%s: dividends and shares_outstanding must be above 0" what;
+       if
+         Option.fold buy_side ~none:false ~some:(fun b ->
+           b > dividends || (b = 0 && shares > 0))
+       then Plan_tsv.refuse "%s: buy_side_payments contradicts the other columns" what;
+       Hashtbl.replace
+         purchases
+         c.(0)
+         { Plan_audit.shares = float_of_int shares
+         ; dividends
+         ; buy_side
+         ; outstanding = float_of_int outstanding
+         })
     (Plan_tsv.parse
        ~what:"purchases"
-       ~header:
-         [ "doc_id"
-         ; "period_end"
-         ; "shares_bought"
-         ; "dividends"
-         ; "shares_outstanding"
-         ; "quote"
-         ]
+       ~header:purchases_header
        ~key:[ 0 ]
        (read (need "purchases")));
-  let reaches t c =
-    match Hashtbl.find_opt purchases c.(4) with
-    | None -> false
-    | Some fraction -> fraction /. t >= size_cut
-  in
   let m = List.length mine in
-  let easy = count (reaches turnover.low) mine
-  and hard = count (reaches turnover.high) mine in
+  let disclosed c = Hashtbl.find_opt purchases c.(4) in
+  let contrast c =
+    Plan_audit.contrast
+      ~source:(src c)
+      ~below:(value h c.(4) "below_nav")
+      ~above:(value h c.(4) "above_nav")
+  in
+  let size c =
+    Plan_audit.size ~cut:size_cut ~turnover:(turnover.low, turnover.high) (disclosed c)
+  in
+  let line name k = Printf.printf "  %-46s %d\n" name k in
+  Printf.printf "Funds and BDCs with terms: %d\n" m;
+  Printf.printf "Source\n";
+  line "switches between market and issue" (count (fun c -> contrast c = Switches) mine);
+  line
+    "may switch, a side or the source is open"
+    (count (fun c -> contrast c = May_switch) mine);
+  line "always buys in the market" (count (fun c -> src c = "market") mine);
+  line
+    "always issues, or uses one source for now"
+    (count (fun c -> contrast c = Doesn't_switch && src c <> "market") mine);
+  let kind f = count (fun c -> Option.fold (disclosed c) ~none:false ~some:f) mine in
+  Printf.printf "Disclosure of shares bought\n";
+  line "above zero" (kind (fun d -> d.Plan_audit.shares > 0.));
+  line "an explicit zero" (kind (fun d -> d.Plan_audit.shares = 0.));
+  line "none" (count (fun c -> disclosed c = None) mine);
+  let payments =
+    List.fold_left
+      (fun (all, known, buying) c ->
+         match disclosed c with
+         | None -> all, known, buying
+         | Some d ->
+           ( all + d.dividends
+           , (known + if d.buy_side = None then 0 else d.dividends)
+           , buying + Option.value d.buy_side ~default:0 ))
+      (0, 0, 0)
+      mine
+  in
+  let all, known, buying = payments in
+  Printf.printf "Payments in the disclosed periods\n";
+  line "all" all;
+  line "on a known side of the rule" known;
+  line "of those, on the side that buys" buying;
+  Printf.printf
+    "Worth %.0f%% of a day a payment, at %.1f%% to %.1f%% turnover\n"
+    (100. *. size_cut)
+    (100. *. turnover.low)
+    (100. *. turnover.high);
+  let sized l s = count (fun c -> size c = s) l in
+  let table name l =
+    Printf.printf
+      "  %-46s yes %d, no %d, can't tell %d\n"
+      name
+      (sized l Plan_audit.Large)
+      (sized l Small)
+      (sized l Unknown_size)
+  in
+  table "funds that switch" (List.filter (fun c -> contrast c = Switches) mine);
+  table "funds that may switch" (List.filter (fun c -> contrast c = May_switch) mine);
+  table
+    "funds that always buy (no contrast to test)"
+    (List.filter (fun c -> src c = "market") mine);
+  let least, most = Plan_audit.switching (List.map (fun c -> contrast c, size c) mine) in
   let switching =
-    Plan_audit.call ~favourable:easy ~unfavourable:hard ~n:m ~cut:switching_cut
+    Plan_audit.call ~favourable:most ~unfavourable:least ~n:m ~cut:switching_cut
   in
   if m > 0
-  then (
+  then
     Printf.printf
-      "Funds and BDCs with terms: %d, purchases disclosed for %d\n"
-      m
-      (count (fun c -> Hashtbl.mem purchases c.(4)) mine);
-    Printf.printf
-      "Worth %.0f%% of a day at %.1f%% turnover: %s\n"
-      (100. *. size_cut)
-      (100. *. turnover.low)
-      (show easy m);
-    Printf.printf
-      "Worth %.0f%% of a day at %.1f%% turnover: %s\n"
-      (100. *. size_cut)
-      (100. *. turnover.high)
-      (show hard m));
+      "Switch and buy that much, at least: %s\nSwitch and buy that much, at most:  %s\n"
+      (show least m)
+      (show most m);
   Printf.printf "Switching version (cut 1 in 3, provisional): %s\n" (word switching);
   if general = Kill || switching = Kill then exit 1
 ;;
@@ -441,7 +510,10 @@ let () =
     | "extract" ->
       let entries = entries () in
       write (need "out") (E.extract ~dir:(need "dir") entries);
-      Printf.printf "%d documents\n" (List.length entries)
+      Printf.printf
+        "%d documents, reader version %d\n"
+        (List.length entries)
+        Plan_extract.version
     | "verify" ->
       let n = E.verify ~dir:(need "dir") (entries ()) (read (need "fields")) in
       Printf.printf "%d clauses found in their files\n" n
@@ -471,8 +543,14 @@ let () =
           ~synthetic:(not (Hashtbl.mem table "real"))
           (E.dividends (read (need "dividends")))
       in
-      write (need "out") s;
-      Printf.printf "%d events\n" (List.length (String.split_on_char '\n' s) - 2)
+      write (need "out") s.rows;
+      Printf.printf
+        "%d events\n\
+         left out: %d where buying can't start until after the exit, %d where it is over \
+         before the entry\n"
+        s.written
+        s.after_exit
+        s.before_entry
     | "score" -> score ()
     | "grade" -> grade ()
     | "sample" -> sample ()

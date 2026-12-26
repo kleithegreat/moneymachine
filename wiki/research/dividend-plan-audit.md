@@ -9,7 +9,11 @@ Two versions of the idea can end here, without a price. **Every cut-off is provi
 | Question | Ends the idea | Goes on to the next gate | Otherwise |
 |---|---|---|---|
 | **General:** do plans name their share source? | Under half of the plan documents, even counting those that only say what is used now | At least half without counting those | Not settled |
-| **Switching:** is the buying large enough? | Under a third of the sampled funds and business development companies (BDCs) disclose purchases worth 32% of a day's volume, at the lowest assumed turnover (0.3% a day) | At least a third at the highest (1.0%) | Not settled |
+| **Switching:** do enough funds switch, and buy a lot when they do? | Under a third of the sampled funds and business development companies (BDCs) could both switch and buy 32% of a day's volume for a payment | At least a third certainly do both, even at the highest assumed turnover (1.0% a day) | Not settled |
+
+**A fund that always buys doesn't count for the switching version,** however much it buys. The idea is a contrast between buying below NAV and issuing above it, and such a fund has none. `verdict` lists it apart. A fund whose source or side stays open counts as one that could switch.
+
+**Little or no disclosed buying ends nothing by itself.** A fund that traded above NAV all period issues shares, reports zero and could still buy a lot below NAV. So `verdict` shows the source, the disclosure (above zero, an explicit zero, none) and the payments on the buying side separately. It rules a fund out only when even its whole disclosed total, bought for one payment at the lowest turnover (0.3%), falls short, or when payments are known to have fallen on the buying side. The cut-offs of a third and 32% are the memo's and haven't moved.
 
 **No verdict on the idea** follows if the two readers disagree too much: under 85% agreement or a kappa under 0.70 on `source`. That is a failed instrument.
 
@@ -31,8 +35,8 @@ The sample is small. At 50 of 100 the exact 90% interval is 41% to 59%, and at 1
 
 1. Two readers work alone from the [guide](#reading-guide), each in an order of their own. Neither sees the program's answers. They may be two people, or a person and a model that had no part in the program. Two runs of one model aren't two readers.
 2. `agree` compares them on every field and lists the differences. A third reader settles those from the document, not from the two answers.
-3. For each fund and BDC, one reader records the last disclosed count of shares bought for the plan: `doc_id`, `period_end`, `shares_bought` (0 if the report says none), `dividends` paid in that period, `shares_outstanding`, `quote`. Leave out a document that discloses no count.
-4. Only then is the program scored against the settled labels, with wrong answers, invented answers and abstentions kept apart. To claim that under 5% of its `source` answers are wrong, at 95% confidence, it needs about 59 answers with none wrong. Until then use it to find clauses, not to label plans.
+3. For each fund and BDC, one reader records the last disclosed count of shares bought for the plan: `doc_id`, `period_end`, `shares_bought` (0 only if the report says none), `dividends` (payments in that period), `buy_side_payments` (how many of those fell on the side where the plan buys, or `?`), `shares_outstanding`, `quote`. Leave out a document that discloses no count: a missing row and a zero mean different things.
+4. Only then is the program scored against the settled labels, with wrong answers, invented answers and abstentions kept apart. Name the reader version that `extract` prints with every score. To claim that under 5% of its `source` answers are wrong, at 95% confidence, it needs about 59 answers with none wrong. Until then use it to find clauses, not to label plans.
 
 ## Commands
 

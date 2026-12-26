@@ -31,3 +31,13 @@
  (names plan_extract_test plan_ledger_test)
  (modules plan_extract_test plan_ledger_test)
  (libraries plan_terms support))
+
+(executable
+ (name plan_verdict_test)
+ (modules plan_verdict_test)
+ (libraries support unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run ./plan_verdict_test.exe %{exe:mmplans.exe})))

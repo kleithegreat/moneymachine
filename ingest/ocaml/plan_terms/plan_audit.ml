@@ -97,3 +97,54 @@ let call ~favourable ~unfavourable ~n ~cut =
   then Pass
   else Unsettled
 ;;
+
+type disclosure =
+  { shares : float
+  ; dividends : int
+  ; buy_side : int option
+  ; outstanding : float
+  }
+
+type size =
+  | Large
+  | Small
+  | Unknown_size
+
+let size ~cut ~turnover:(slow, fast) = function
+  | None -> Unknown_size
+  | Some { shares; dividends; buy_side; outstanding } ->
+    let days turnover payments =
+      shares /. float_of_int payments /. outstanding /. turnover
+    in
+    (match buy_side with
+     | Some 0 -> Unknown_size
+     | _ when shares = 0. && buy_side = None -> Unknown_size
+     | _ ->
+       (* The average over the payments is reached by at least one of them. *)
+       let most = Option.value buy_side ~default:dividends
+       and fewest = Option.value buy_side ~default:1 in
+       if days fast most >= cut
+       then Large
+       else if days slow fewest < cut
+       then Small
+       else Unknown_size)
+;;
+
+type contrast =
+  | Switches
+  | May_switch
+  | Doesn't_switch
+
+let contrast ~source ~below ~above =
+  match source, below, above with
+  | "switch", "market", "issue" | "switch", "issue", "market" -> Switches
+  | "switch", _, _ -> May_switch
+  | s, _, _ when Plan_extract.is_abstention s -> May_switch
+  | _ -> Doesn't_switch
+;;
+
+let switching funds =
+  let count f = List.length (List.filter f funds) in
+  ( count (fun (c, s) -> c = Switches && s = Large)
+  , count (fun (c, s) -> c <> Doesn't_switch && s <> Small) )
+;;

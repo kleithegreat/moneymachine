@@ -296,6 +296,13 @@ type band =
   ; high : float
   }
 
+type written =
+  { rows : string
+  ; written : int
+  ; before_entry : int
+  ; after_exit : int
+  }
+
 let event_header =
   [ "event_id"
   ; "hypothesis"
@@ -320,26 +327,57 @@ let event_header =
   ]
 ;;
 
-(* Buying days a window can hold. Calendar days count five sevenths. *)
-let window_sessions w =
-  let side s =
-    let n = String.length s in
-    let business = n > 1 && s.[n - 1] = 'b' in
+type overlap =
+  | Before_entry
+  | After_exit
+  | Inside of float option
+
+(* The 24D hold: in at 15:40 on the payment date, out at 10:30 the next session. *)
+let entry_minutes = 20.
+let exit_minutes = 60.
+let day_minutes = 390.
+let entry payment = Plan_date.session_from payment
+
+(* One end of a window as a date. Business days are counted, whichever way. *)
+let window_end payment s =
+  let n = String.length s in
+  if n > 1 && s.[n - 1] = 'b'
+  then
     Option.map
-      (fun d ->
-         if business then float_of_int (abs d) else float_of_int (abs d) *. 5. /. 7.)
-      (int_of_string_opt (if business then String.sub s 0 (n - 1) else s))
-  in
-  match Re.split_delim (Re.compile (Re.str "..")) w with
+      (fun k ->
+         let step = if k < 0 then -1 else 1 in
+         let rec go t left =
+           if left = 0
+           then t
+           else (
+             let t = t + step in
+             go t (if Plan_date.business t then left - 1 else left))
+         in
+         go payment (abs k))
+      (int_of_string_opt (String.sub s 0 (n - 1)))
+  else Option.map (fun k -> payment + k) (int_of_string_opt s)
+;;
+
+let overlap ~payment window =
+  let first = entry payment in
+  let next = Plan_date.session_from (first + 1) in
+  match Re.split_delim (Re.compile (Re.str "..")) window with
   | [ a; b ] ->
-    (match side a, side b with
-     | Some x, Some y ->
-       let before = String.length a > 0 && a.[0] = '-' in
-       (* A window from day 0 or earlier holds the payment date too. *)
-       let days = if before then x +. y +. 1. else y -. x +. 1. in
-       if days >= 1. then Some (int_of_float (Float.ceil (days -. 1e-9))) else None
-     | _ -> None)
-  | _ -> None
+    (match window_end payment a, window_end payment b with
+     | Some a, _ when a > next -> After_exit
+     | _, Some b when b < first -> Before_entry
+     | Some a, Some b when a <= b ->
+       let sessions = ref 0 in
+       for t = a to b do
+         if Plan_date.session t then incr sessions
+       done;
+       let minutes t m = if a <= t && t <= b then m else 0. in
+       let held = minutes first entry_minutes +. minutes next exit_minutes in
+       if !sessions = 0 || held = 0.
+       then if a > first then After_exit else Before_entry
+       else Inside (Some (held /. day_minutes /. float_of_int !sessions))
+     | _ -> Inside None)
+  | _ -> Inside None
 ;;
 
 let number what s =
@@ -357,6 +395,9 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
     (fun c -> Hashtbl.replace table c.(0) c)
     (Plan_tsv.parse ~what:"economics" ~header:economics_header ~key:[ 0 ] economics);
   let b = Buffer.create 4096 in
+  let early = ref 0
+  and late = ref 0
+  and written = ref 0 in
   Buffer.add_string b (Plan_tsv.row event_header);
   List.iter
     (fun (v : L.dividend) ->
@@ -388,53 +429,63 @@ let events ~docs ~economics ~participation ~turnover ~synthetic events =
            | None -> "?"
            | Some x -> Printf.sprintf "%.6g" x
          in
-         (* High: all of it on one day. Low: spread evenly over the stated window, and unknown
-            without one. *)
-         let high = Option.map (fun y -> y *. part.high /. turnover.low) (num 4) in
-         let low =
-           match num 3, window_sessions window with
-           | Some y, Some days ->
-             Some (y *. part.low /. turnover.high /. float_of_int days)
-           | _ -> None
+         let write share =
+           incr written;
+           (* High: all of it inside the hold. Low: spread evenly over the stated window, and only the
+              minutes inside the hold. Unknown when a side of the window is. *)
+           let high = Option.map (fun y -> y *. part.high /. turnover.low) (num 4) in
+           let low =
+             match num 3, share with
+             | Some y, Some share -> Some (y *. part.low /. turnover.high *. share)
+             | _ -> None
+           in
+           let day = Plan_date.to_string v.payment in
+           (* The purchase is only certain once the dividend, the terms and the side of NAV all are. *)
+           let known =
+             List.fold_left
+               max
+               v.known_at
+               (g.accepted
+                :: src.accepted
+                ::
+                (match v.nav with
+                 | Some (_, at) when L.get src "source" = "switch" -> [ at ]
+                 | _ -> []))
+           in
+           Buffer.add_string
+             b
+             (Plan_tsv.row
+                [ v.event_id
+                ; "24D"
+                ; v.issuer
+                ; c.(1)
+                ; c.(2)
+                ; (if c.(1) = "?" then "?" else c.(1) ^ "@" ^ day)
+                ; Plan_date.instant_to_string known
+                ; Plan_date.to_string (entry v.payment)
+                ; day
+                ; "1"
+                ; show low
+                ; show high
+                ; "?"
+                ; "?"
+                ; "1"
+                ; "1"
+                ; show (num 5)
+                ; show (num 6)
+                ; c.(7)
+                ; (if synthetic then "yes" else "no")
+                ])
          in
-         let day = Plan_date.to_string v.payment in
-         (* The purchase is only certain once the dividend, the terms and the side of NAV all are. *)
-         let known =
-           List.fold_left
-             max
-             v.known_at
-             (g.accepted
-              :: src.accepted
-              ::
-              (match v.nav with
-               | Some (_, at) when L.get src "source" = "switch" -> [ at ]
-               | _ -> []))
-         in
-         Buffer.add_string
-           b
-           (Plan_tsv.row
-              [ v.event_id
-              ; "24D"
-              ; v.issuer
-              ; c.(1)
-              ; c.(2)
-              ; (if c.(1) = "?" then "?" else c.(1) ^ "@" ^ day)
-              ; Plan_date.instant_to_string known
-              ; day
-              ; day
-              ; "1"
-              ; show low
-              ; show high
-              ; "?"
-              ; "?"
-              ; "1"
-              ; "1"
-              ; show (num 5)
-              ; show (num 6)
-              ; c.(7)
-              ; (if synthetic then "yes" else "no")
-              ])
+         (match overlap ~payment:v.payment window with
+          | Before_entry -> incr early
+          | After_exit -> incr late
+          | Inside share -> write share)
        | _ -> ())
     events;
-  Buffer.contents b
+  { rows = Buffer.contents b
+  ; written = !written
+  ; before_entry = !early
+  ; after_exit = !late
+  }
 ;;

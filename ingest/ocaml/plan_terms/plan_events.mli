@@ -44,8 +44,27 @@ type band =
   ; high : float
   }
 
-(** Wave 27 event rows (hypothesis 24D) for dividends whose answer at the decision is [market].
-    [participation] is used where the governing document states none. *)
+(** How a purchase window meets the 24D hold, from 15:40 on the payment date to 10:30 the next
+    session. *)
+type overlap =
+  | Before_entry (** buying is over before the entry *)
+  | After_exit (** it can't start until after the exit *)
+  | Inside of float option
+  (** The share of the buying that falls inside if it is spread evenly over the window's sessions.
+      [None] when the window is not stated, or only its end is. *)
+
+val overlap : payment:Plan_date.t -> string -> overlap
+
+type written =
+  { rows : string
+  ; written : int
+  ; before_entry : int (** left out *)
+  ; after_exit : int (** left out *)
+  }
+
+(** Wave 27 event rows (hypothesis 24D) for dividends whose answer at the decision is [market] and
+    whose agent can buy inside the hold. The size is only what falls inside it. [participation] is
+    used where the governing document states none. *)
 val events
   :  docs:Plan_ledger.doc list
   -> economics:string
@@ -53,4 +72,4 @@ val events
   -> turnover:band
   -> synthetic:bool
   -> Plan_ledger.dividend list
-  -> string
+  -> written

@@ -128,7 +128,7 @@
     %{dep:set2.fields}))))
 
 ; The audit commands on invented readers: reader B differs from A on two of the drawn sources. The
-; invented purchases end in a KILL, so verdict exits 1.
+; invented purchases leave the switching version unsettled.
 
 (rule
  (targets audit.sample audit.sheet audit.out)
@@ -159,19 +159,17 @@
      audit/reader-b.tsv
      --sample
      audit.sample)
-    (with-accepted-exit-codes
-     1
-     (run
-      mmplans
-      verdict
-      --labels
-      audit/reader-a.tsv
-      --sample
-      audit.sample
-      --purchases
-      audit/purchases.tsv
-      --funds
-      closed_end_fund,bdc))))))
+    (run
+     mmplans
+     verdict
+     --labels
+     audit/reader-a.tsv
+     --sample
+     audit.sample
+     --purchases
+     audit/purchases.tsv
+     --funds
+     closed_end_fund,bdc)))))
 
 (rule
  (alias runtest)

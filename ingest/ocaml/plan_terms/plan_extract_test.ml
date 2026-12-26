@@ -389,6 +389,123 @@ let () =
     ; "notice_days", "20"
     ; "source", "issue"
     ];
+  (* From the desktop review of December 26: each was read as an unconditional purchase, or with the
+     sides the wrong way round. *)
+  let excepted name text = case name ("Dividend Reinvestment Plan. " ^ text) in
+  excepted
+    "except when above, when"
+    "The Agent buys shares in the open market for participants, except when the market \
+     price is above net asset value, when the Fund issues new shares."
+    [ "source", "switch"
+    ; "below_nav", "market"
+    ; "at_nav", "market"
+    ; "above_nav", "issue"
+    ];
+  excepted
+    "except that ... if"
+    "Dividends are reinvested in shares bought in the open market, except that the Fund \
+     issues new shares if the market price is above net asset value."
+    [ "source", "switch"
+    ; "below_nav", "market"
+    ; "at_nav", "market"
+    ; "above_nav", "issue"
+    ];
+  excepted
+    "except above"
+    "Dividends are reinvested in shares purchased on the open market except above net \
+     asset value, when the Fund issues new shares."
+    [ "source", "switch"
+    ; "below_nav", "market"
+    ; "at_nav", "market"
+    ; "above_nav", "issue"
+    ];
+  excepted
+    "except, then in that case"
+    "The Plan Agent will purchase shares in the open market except when the shares are \
+     trading at a premium to net asset value. In that case the Fund will issue new \
+     shares."
+    [ "source", "switch"
+    ; "below_nav", "market"
+    ; "at_nav", "market"
+    ; "above_nav", "issue"
+    ];
+  excepted
+    "exception first"
+    "Except when the shares trade above net asset value, in which case the Fund issues \
+     new shares, the Agent buys in the open market."
+    [ "source", "switch"
+    ; "below_nav", "market"
+    ; "at_nav", "market"
+    ; "above_nav", "issue"
+    ];
+  excepted
+    "exception from issue"
+    "The Fund issues new shares for all dividends, save when the market price is less \
+     than net asset value, when the Agent buys on the exchange."
+    [ "source", "switch"; "below_nav", "market"; "at_nav", "issue"; "above_nav", "issue" ];
+  excepted
+    "exception with nothing in its place"
+    "The Agent buys shares in the open market except when the market price is above net \
+     asset value."
+    [ "source", "switch"; "below_nav", "market"; "at_nav", "market"; "above_nav", "open" ];
+  excepted
+    "exception that isn't a price test"
+    "The Agent buys shares in the open market, except for dividends that the Board \
+     decides to satisfy otherwise."
+    [ "source", "abstain_unclear" ];
+  excepted
+    "a holder's exception"
+    "Dividends are reinvested in shares bought in the open market, except for holders \
+     who have asked for cash."
+    [ "source", "market" ];
+  excepted
+    "a price test in no known form"
+    "The Agent buys shares in the open market on dates with a market price below net \
+     asset value."
+    [ "source", "abstain_unclear" ];
+  List.iter
+    (fun (name, text) ->
+       case
+         name
+         ("Amendment No. 1 to the Dividend Reinvestment Plan. "
+          ^ text
+          ^ " All other terms of the Plan remain unchanged.")
+         [ "doc_class", "amendment"
+         ; "source", "abstain_silent"
+         ; "other_terms", "unchanged"
+         ])
+    [ ( "commission only"
+      , "The commission on shares purchased in the open market is reduced to $0.03 per \
+         share." )
+    ; ( "commission charged for purchases"
+      , "Effective June 1, 2025, the brokerage commission charged for open market \
+         purchases will be $0.02 per share." )
+    ; ( "commission for each share"
+      , "Participants will pay a commission of 5 cents for each share that the Agent \
+         purchases in the open market." )
+    ];
+  excepted
+    "except as described below"
+    "Dividends are reinvested in shares bought in the open market except as described \
+     below. If the price is above net asset value the Fund issues new shares."
+    [ "source", "switch"; "below_nav", "market"; "above_nav", "issue" ];
+  excepted
+    "a NAV condition that isn't understood"
+    "Dividends are reinvested in shares bought in the open market. If net asset value \
+     has been passed on that date the Fund issues new shares."
+    [ "source", "abstain_unclear" ];
+  excepted
+    "equality unstated"
+    "If the market price is above net asset value, the Fund will issue new shares. If \
+     the market price is below net asset value, the Agent will buy shares in the open \
+     market. Open market purchases will be made within 30 days after the payment date."
+    [ "source", "switch"; "below_nav", "market"; "at_nav", "open"; "above_nav", "issue" ];
+  excepted
+    "equality unstated beside a plain sentence"
+    "When shares trade above net asset value, the Fund issues new shares. When they \
+     trade below net asset value, the Agent buys in the open market. The Agent will buy \
+     the shares on the exchange within 30 days after the payment date."
+    [ "source", "switch"; "below_nav", "market"; "at_nav", "open"; "above_nav", "issue" ];
   (match T.of_string (String.make (T.max_bytes + 1) 'a') with
    | _ -> expect "oversized document refused" false
    | exception T.Refused _ -> expect "oversized document refused" true);

@@ -12,6 +12,9 @@ type field =
   ; evidence : Plan_text.span list (** in [Plan_text.text]; empty only for a default *)
   }
 
+(** Raised by one with every change to what the reader answers. A score belongs to one version. *)
+val version : int
+
 (** Every field of the guide in its order. Defaults are included, except the three sides when there
     is no switching rule. *)
 val run : Plan_text.t -> field list
