@@ -27,9 +27,9 @@ let report () =
   List.iter
     (fun c ->
        Printf.printf
-         "| %s | %g | %.1f | %s |\n"
+         "| %s | %s | %.1f | %s |\n"
          c.what
-         c.memo
+         (Tender_audit.decimal c.memo)
          c.here
          (if c.agrees then "yes" else "NO"))
     (memo_claims ());
@@ -251,7 +251,7 @@ let events () =
       bp (cost { memo_path with days = 38. } { memo_costs with spread })
     in
     Printf.printf
-      "t%04d\t24C\tfund%02d\tsponsor%02d\t%s\tsponsor%02d-%s\t%sT21:35:00Z\t%s\t%s\t%d\t?\t?\t%.0f\t%.0f\t0\t%g\t%.0f\t%.0f\tyes\tyes\n"
+      "t%04d\t24C\tfund%02d\tsponsor%02d\t%s\tsponsor%02d-%s\t%sT21:35:00Z\t%s\t%s\t%d\t?\t?\t%.0f\t%.0f\t0\t%s\t%.0f\t%.0f\tyes\tyes\n"
       i
       fund
       family
@@ -264,7 +264,7 @@ let events () =
       (1 + Tender_audit.business_days entry expiry + settled)
       (max 0. (bp (at 0.95)))
       (bp (at 0.91))
-      (acceptance { price; size } ~participation:0.4)
+      (Tender_audit.decimal (acceptance { price; size } ~participation:0.4))
       (cost 36.)
       (cost 76.)
   done

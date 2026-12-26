@@ -29,7 +29,12 @@ let () =
   and synthetic = ref false
   and indexes = ref [] in
   let range s =
-    match List.map float_of_string_opt (String.split_on_char ',' s) with
+    let number s =
+      if String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') s
+      then float_of_string_opt s
+      else None
+    in
+    match List.map number (String.split_on_char ',' s) with
     | [ Some a; Some b ] when 0. <= a && a <= b -> cost := Some (a, b)
     | _ -> raise (Arg.Bad "--cost takes LOW,HIGH in basis points")
   in

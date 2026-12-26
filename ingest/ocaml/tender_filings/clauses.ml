@@ -338,7 +338,15 @@ let number s =
   Option.map (fun f -> f, trim_decimal s) (float_of_string_opt s)
 ;;
 
-let fraction_of_percent f = trim_decimal (Printf.sprintf "%.6f" (f /. 100.))
+let decimal f =
+  if f = 0.
+  then "0"
+  else (
+    let digits = max 0 (11 - int_of_float (floor (log10 (abs_float f)))) in
+    trim_decimal (Printf.sprintf "%.*f" digits f))
+;;
+
+let fraction_of_percent f = decimal (f /. 100.)
 
 let months =
   String.split_on_char '|' (String.sub month 1 (String.length month - 2))
@@ -890,7 +898,10 @@ let adviser docs =
 
 (* {2 Results, read from amendments only} *)
 
-let count = "([0-9][0-9,]{2,})"
+(* Four bare digits that read as a year are one: "as of February 9, 2016, 1,200,000 shares". *)
+let count =
+  "\\b([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3}|[0-9]{5,}|(?:1[0-8]|2[1-9]|[3-9][0-9])[0-9]{2})"
+;;
 
 let tendered_re =
   pattern

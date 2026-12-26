@@ -14,6 +14,23 @@ type event =
 
 exception Refused of string
 
+let decimal f =
+  if f = 0.
+  then "0"
+  else (
+    let digits = max 0 (11 - int_of_float (floor (log10 (abs_float f)))) in
+    let s = Printf.sprintf "%.*f" digits f in
+    if not (String.contains s '.')
+    then s
+    else (
+      let n = ref (String.length s) in
+      while s.[!n - 1] = '0' do
+        decr n
+      done;
+      if s.[!n - 1] = '.' then decr n;
+      String.sub s 0 !n))
+;;
+
 (* A row of a table, by column name. "?" is unknown. *)
 type row =
   { text : string -> string

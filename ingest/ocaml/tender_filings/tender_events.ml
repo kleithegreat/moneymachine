@@ -296,8 +296,9 @@ let take_amendment (e : event) x =
     reading x.as_amendment Expiry = Absent
     &&
     match expiry_date e with
-    | None -> true
     | Some d -> Clock.date_of (Submission.usable x.header) >= d
+    (* With no known end, only the filing itself can say that the offer is over. *)
+    | None -> reading x.as_amendment Expired <> Absent
   in
   List.fold_left
     (fun e (f, r) ->
@@ -325,7 +326,11 @@ let take_amendment (e : event) x =
          abstain e "expiry" "implausible" x
        | f, Found _ when List.mem f results && not over ->
          (* Extension notices report how many shares are in so far. *)
-         abstain e (C.name f) "before_expiry" x
+         abstain
+           e
+           (C.name f)
+           (if expiry_date e = None then "no_known_expiry" else "before_expiry")
+           x
        | f, Found (v, c) -> add_entry e f v c x)
     e
     x.as_amendment

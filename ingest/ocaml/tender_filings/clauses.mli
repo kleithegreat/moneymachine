@@ -49,6 +49,10 @@ type mode =
   | Original
   | Amendment
 
+(** Twelve significant digits and never an exponent, so other programs can read it and a small
+    value doesn't print as 0. *)
+val decimal : float -> string
+
 (** 98. is "0.98". *)
 val fraction_of_percent : float -> string
 

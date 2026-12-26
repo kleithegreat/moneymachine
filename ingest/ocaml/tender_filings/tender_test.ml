@@ -536,7 +536,7 @@ let wording () =
      shares were tendered."
     [ Accepted, "11234567"
     ; Tendered, "47896123"
-    ; Accept_rate, "0.234568"
+    ; Accept_rate, "0.23456789"
     ; Result_stage, "final"
     ];
   on

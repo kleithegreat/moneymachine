@@ -157,6 +157,21 @@ Each case is a test in [`tender_review_test`](../../ingest/ocaml/tender_filings/
 
 Found on the way: a count of shares tendered so far, in an extension filed on the old last day, was read as the final result. It no longer is.
 
+### The second review
+
+| Finding | Now | Case |
+|---|---|---|
+| An offer that doesn't say when it ends is counted, and its `event_date` and `hold_sessions` are `?`. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/pull/58) refused the whole file | The count and the `?` stay. 27H has to accept the row as incomplete. [`missing_expiry/`](../../ingest/ocaml/tender_filings/missing_expiry/events-27h.tsv) holds the command's own output for three such offers, for readers to test on | `missing_expiry`, in both test programs |
+| Numbers with an exponent: a cost of 0.00001 was written `1e-05`, and 1234567.5 as `1.23457e+06` | Plain decimals with 12 significant digits. A value above zero never prints as 0 | `plain_numbers`, `decimals` |
+
+Three mistakes of the same kind turned up:
+
+- With no known end, a count of shares tendered so far was read as the final result. Now it is one only if the filing says that the offer has expired, and otherwise an abstention, `no_known_expiry`.
+- "As of February 9, 2016, 1,200,000 shares had been tendered" was read as 2,016 shares.
+- `--cost` took infinite, hexadecimal and underscored numbers. It refuses them.
+
+**Open: offers launched in October 2026.** They are inside the count, but many end in November, inside the protected window, and 27H refuses a file with such a date. The count itself is unaffected. Kevin decides whether 27H should leave those offers out, with their number shown, or the export should stop earlier. The guard stays as it is until then.
+
 ## Rerun a case
 
 ```bash
