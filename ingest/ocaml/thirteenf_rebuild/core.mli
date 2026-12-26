@@ -16,17 +16,15 @@ val status_name : status -> string
 
 type position =
   { cusip : int
-  ; shares : int
+  ; shares : Exact.quantity
   ; com : bool (** some qualifying row of it has a [COM] title *)
   }
 
-(** The median is the mean of the two; they are equal unless an even count is averaged. *)
 type median =
-  { low : Exact.ratio
-  ; high : Exact.ratio
+  { value : Exact.ratio
+  ; float : float
+    (** what a program working in doubles gets; read only by the [float_] options *)
   }
-
-val median_float : median -> float
 
 type manager =
   { cik : string

@@ -7,6 +7,7 @@ type size =
   { managers : int
   ; rows : int (** roughly the mean rows per report *)
   ; cusips : int
+  ; decimals : bool (** one share count in twenty has decimal places *)
   }
 
 val write : seed:int -> dir:string -> size -> unit

@@ -112,14 +112,6 @@ let write l ~convention ~inputs ~dir =
   let step = R.run l.prepared.input c in
   (try Sys.mkdir dir 0o755 with
    | Sys_error m -> raise (S.Refused m));
-  S.write_about
-    dir
-    { producer = "mm13freconcile"
-    ; period = Day.to_string l.period
-    ; convention
-    ; options = "desktop_" ^ convention
-    ; inputs
-    };
   let write file fill =
     S.write_stage
       dir
@@ -215,5 +207,13 @@ let write l ~convention ~inputs ~dir =
     ; [ "raw_correct"; int raw_correct ]
     ; [ "raw_ties"; int ties ]
     ]);
+  S.write_about
+    dir
+    { producer = "mm13freconcile"
+    ; period = Day.to_string l.period
+    ; convention
+    ; options = "desktop_" ^ convention
+    ; inputs
+    };
   totals
 ;;

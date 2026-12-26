@@ -27,6 +27,7 @@ let () =
   if !data = "" || !period = "" || !out = "" then fail usage;
   Gc.set { (Gc.get ()) with minor_heap_size = 4_194_304; space_overhead = 120 };
   try
+    Outputs.check ~inputs:[ !data ] [ "--out", !out ];
     let loaded = Reconcile_stages.load ~data:!data ~period:!period in
     Sys.mkdir !out 0o755;
     let inputs = Stages.inputs_hash !data in
@@ -61,7 +62,10 @@ let () =
                       (Reconcile_stages.set_aside loaded)) )
              ]))
   with
-  | Thirteenf_data.Refused m | Stages.Refused m | Invalid_argument m | Sys_error m ->
-    fail m
+  | Thirteenf_data.Refused m
+  | Stages.Refused m
+  | Outputs.Refused m
+  | Invalid_argument m
+  | Sys_error m -> fail m
   | Thirteenf.Fatal m -> fail ("refused: " ^ m)
 ;;

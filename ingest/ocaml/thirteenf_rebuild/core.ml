@@ -22,16 +22,20 @@ let status_name s = List.assoc s statuses
 
 type position =
   { cusip : int
-  ; shares : int
+  ; shares : Exact.quantity
   ; com : bool
   }
 
 type median =
-  { low : Exact.ratio
-  ; high : Exact.ratio
+  { value : Exact.ratio
+  ; float : float
   }
 
-let median_float m = (Exact.to_float m.low +. Exact.to_float m.high) /. 2.
+let median_between low high =
+  { value = (if Exact.equal_ratio low high then low else Exact.mean low high)
+  ; float = (Exact.to_float low +. Exact.to_float high) /. 2.
+  }
+;;
 
 type manager =
   { cik : string
@@ -234,7 +238,8 @@ let read_report (input : Input.t) o canonical ~com ~limit counts (f : Input.fili
   for r = first to stop - 1 do
     match fails rows.flags.{r} with
     | -1 ->
-      let key = rows.cusips.{r}, rows.titles.{r}, rows.shares.{r} in
+      let shares = Input.shares rows r in
+      let key = rows.cusips.{r}, rows.titles.{r}, shares in
       if not (once && Hashtbl.mem seen key)
       then (
         if once then Hashtbl.replace seen key ();
@@ -244,7 +249,7 @@ let read_report (input : Input.t) o canonical ~com ~limit counts (f : Input.fili
         then
           taken
           := { cusip = canonical.(rows.cusips.{r})
-             ; shares = rows.shares.{r}
+             ; shares
              ; com = rows.flags.{r} land com_bit <> 0
              }
              :: !taken)
@@ -261,7 +266,8 @@ let read_report (input : Input.t) o canonical ~com ~limit counts (f : Input.fili
       (fun acc (p : position) ->
          match acc with
          | (q : position) :: rest when q.cusip = p.cusip ->
-           { q with shares = q.shares + p.shares; com = q.com || p.com } :: rest
+           { q with shares = Exact.add_quantity q.shares p.shares; com = q.com || p.com }
+           :: rest
          | _ -> p :: acc)
       []
       sorted
@@ -327,10 +333,10 @@ let median_of o ratios =
   let low = a.((n - 1) / 2)
   and high = a.(n / 2) in
   if Recipe.is "median" "lower" o
-  then { low; high = low }
+  then median_between low low
   else if Recipe.is "median" "upper" o
-  then { low = high; high }
-  else { low; high }
+  then median_between high high
+  else median_between low high
 ;;
 
 let manager input o canonical ~com table counts (current : Input.filing) =
@@ -387,7 +393,7 @@ let manager input o canonical ~com table counts (current : Input.filing) =
       (fun kind a b ->
          match kind, a, b with
          | Continuing, Some a, Some b ->
-           ratios := { Exact.num = a.shares; den = b.shares } :: !ratios
+           ratios := Exact.ratio a.shares b.shares :: !ratios
          | Entry, _, _ -> incr entries
          | _ -> incr exits);
     let continuing = List.length !ratios in
@@ -441,21 +447,21 @@ let direction o median (now : position) (earlier : position) =
     then -1
     else 0
   in
-  let r = { Exact.num = now.shares; den = earlier.shares } in
+  let r = Exact.ratio now.shares earlier.shares in
   if Recipe.is "arithmetic" "exact" o
   then (
-    let against tenths = Exact.compare_scaled_mean r ~tenths (median.low, median.high) in
+    let against tenths = Exact.compare_scaled r ~tenths median.value in
     sign (against 11) (against 9))
   else (
-    let m = median_float median
+    let m = median.float
     and x = Exact.to_float r in
     if Recipe.is "arithmetic" "float_product" o
     then sign (Float.compare x (1.1 *. m)) (Float.compare x (0.9 *. m))
     else if Recipe.is "arithmetic" "float_quotient" o
     then sign (Float.compare (x /. m) 1.1) (Float.compare (x /. m) 0.9)
     else (
-      let shares = float_of_int now.shares
-      and base = float_of_int earlier.shares in
+      let shares = Exact.quantity_to_float now.shares
+      and base = Exact.quantity_to_float earlier.shares in
       sign
         (Float.compare shares (1.1 *. m *. base))
         (Float.compare shares (0.9 *. m *. base))))
@@ -471,8 +477,8 @@ let last_day = 49
 let votes p (c : Recipe.convention) =
   let o = p.options in
   let vote_com = c.com_only && not (com_in_rows o c) in
-  let one = { Exact.num = 1; den = 1 } in
-  let flat = { low = one; high = one } in
+  let one = Exact.(ratio (whole 1) (whole 1)) in
+  let flat = median_between one one in
   let carried = Recipe.is "early_filing" "carried" o in
   let out = ref [] in
   List.iter

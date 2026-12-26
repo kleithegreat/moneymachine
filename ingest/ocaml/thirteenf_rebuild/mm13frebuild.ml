@@ -17,16 +17,8 @@ let fail m =
   exit 2
 ;;
 
-let create path f =
-  Out_channel.with_open_gen
-    [ Open_wronly; Open_creat; Open_excl; Open_binary ]
-    0o644
-    path
-    f
-;;
-
 let write_json path j =
-  create path (fun oc -> output_string oc (Yojson.Safe.pretty_to_string j ^ "\n"))
+  Outputs.create path (fun oc -> output_string oc (Yojson.Safe.pretty_to_string j ^ "\n"))
 ;;
 
 let load data period =
@@ -71,6 +63,7 @@ let stages ~data ~period ~out ~conventions ~sets =
            | None -> fail ("no convention " ^ n))
         conventions
   in
+  Outputs.check ~inputs:[ data ] [ "--out", out ];
   let input = load data period in
   let inputs = Stages.inputs_hash data in
   (try Sys.mkdir out 0o755 with
@@ -90,7 +83,7 @@ let stages ~data ~period ~out ~conventions ~sets =
   in
   let summary =
     `Assoc
-      [ "format", `String "13f-rebuild-summary/1"
+      [ "format", `String "13f-rebuild-summary/2"
       ; "period", `String period
       ; "options", `String (Recipe.to_string o)
       ; "inputs", `String inputs
@@ -108,6 +101,7 @@ let stages ~data ~period ~out ~conventions ~sets =
 (* What one option moves, in counts only. Net counts can hide events that swap, so those are listed too. *)
 let sweep ~data ~period ~out ~sets =
   let start = options_of sets in
+  Outputs.check ~inputs:[ data ] [ "--out", out ];
   let input = load data period in
   let inputs = Stages.inputs_hash data in
   let four o =
@@ -138,14 +132,14 @@ let sweep ~data ~period ~out ~sets =
     t
   in
   let base = List.map (fun (c, r) -> c, events r) (four start) in
-  create out (fun oc ->
+  Outputs.create out (fun oc ->
     let line l =
       let l = String.concat "\t" l in
       output_string oc (l ^ "\n");
       print_endline l
     in
     line
-      [ "# 13f-rebuild-sweep/1"
+      [ "# 13f-rebuild-sweep/2"
       ; period
       ; "inputs " ^ inputs
       ; "base " ^ Recipe.to_string start
@@ -214,14 +208,19 @@ let sweep ~data ~period ~out ~sets =
             | Some Recipe.Open -> "open"
             | Some Departure -> "departure")
            o)
-      (Recipe.changes_from start))
+      (Recipe.changes_from start);
+    (* a table without this line was cut short *)
+    line [ "# complete" ])
 ;;
 
 let compare_dirs ~left ~right ~out ~detail =
+  Outputs.check
+    ~inputs:[ left; right ]
+    (("--out", out) :: (if detail = "" then [] else [ "--detail", detail ]));
   let r =
     match detail with
     | "" -> Stages.compare_dirs left right
-    | f -> create f (fun oc -> Stages.compare_dirs ~detail:oc left right)
+    | f -> Outputs.create f (fun oc -> Stages.compare_dirs ~detail:oc left right)
   in
   let j = Stages.report_to_json r in
   write_json out j;
@@ -264,7 +263,7 @@ let market ~out ~seed size =
 ;;
 
 let () =
-  let size = ref { Market.managers = 200; rows = 120; cusips = 1500 }
+  let size = ref { Market.managers = 200; rows = 120; cusips = 1500; decimals = false }
   and seed = ref 1 in
   let data = ref ""
   and period = ref ""
@@ -337,5 +336,9 @@ let () =
       market ~out:!out ~seed:!seed !size
     | _ -> fail usage
   with
-  | Input.Refused m | Stages.Refused m | Invalid_argument m | Sys_error m -> fail m
+  | Input.Refused m
+  | Stages.Refused m
+  | Outputs.Refused m
+  | Invalid_argument m
+  | Sys_error m -> fail m
 ;;

@@ -55,6 +55,7 @@ type 'k column = (int, 'k, Bigarray.c_layout) Bigarray.Array1.t
 
 type rows =
   { mutable shares : Bigarray.int_elt column
+  ; exact : (int, Exact.quantity) Hashtbl.t
   ; mutable cusips : Bigarray.int_elt column
   ; mutable titles : Bigarray.int_elt column
   ; mutable flags : Bigarray.int16_unsigned_elt column
@@ -88,6 +89,7 @@ let grow kind old =
 let new_rows () =
   let n = 1 lsl 16 in
   { shares = column Bigarray.int n
+  ; exact = Hashtbl.create 16
   ; cusips = column Bigarray.int n
   ; titles = column Bigarray.int n
   ; flags = column Bigarray.int16_unsigned n
@@ -102,11 +104,21 @@ let push r ~shares ~cusip ~title ~flags =
     r.cusips <- grow Bigarray.int r.cusips;
     r.titles <- grow Bigarray.int r.titles;
     r.flags <- grow Bigarray.int16_unsigned r.flags);
-  r.shares.{r.used} <- shares;
+  (match shares with
+   | `Whole n -> r.shares.{r.used} <- n
+   | `Exact q ->
+     r.shares.{r.used} <- -1;
+     Hashtbl.replace r.exact r.used q);
   r.cusips.{r.used} <- cusip;
   r.titles.{r.used} <- title;
   r.flags.{r.used} <- flags;
   r.used <- r.used + 1
+;;
+
+let shares r i =
+  match r.shares.{i} with
+  | -1 -> Hashtbl.find r.exact i
+  | n -> Exact.whole n
 ;;
 
 let contains ~sub s =
@@ -240,7 +252,7 @@ let read_holdings path wanted rows cusip_names spans =
     let row l =
       let a = Array.of_list (String.split_on_char '\t' l) in
       if Array.length a <> width
-      then push rows ~shares:0 ~cusip:(intern cusip_names "") ~title:0 ~flags:0
+      then push rows ~shares:(`Whole 0) ~cusip:(intern cusip_names "") ~title:0 ~flags:0
       else (
         let title = intern titles a.(i_title) in
         let title_bits =
@@ -259,12 +271,9 @@ let read_holdings path wanted rows cusip_names spans =
         let digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s in
         let shares =
           let s = a.(i_shares) in
-          let s' =
-            if String.starts_with ~prefix:"-" s
-            then String.sub s 1 (String.length s - 1)
-            else s
-          in
-          if digits s' && String.length s' <= 18 then int_of_string_opt s else None
+          if digits s && String.length s <= 18
+          then Some (`Whole (int_of_string s))
+          else Option.map (fun q -> `Exact q) (Exact.quantity_of_string s)
         in
         let bit b v = if b then v else 0 in
         let fold = String.uppercase_ascii in
@@ -273,7 +282,12 @@ let read_holdings path wanted rows cusip_names spans =
             ( lor )
             title_bits
             [ bit (shares <> None) Flag.readable
-            ; bit (Option.value shares ~default:0 > 0) Flag.positive
+            ; bit
+                (match shares with
+                 | None -> false
+                 | Some (`Whole n) -> n > 0
+                 | Some (`Exact q) -> not (Exact.is_zero q))
+                Flag.positive
             ; bit (a.(i_type) = "SH") Flag.sh
             ; bit (fold a.(i_type) = "SH") Flag.sh_fold
             ; bit (a.(i_put) = "") Flag.no_option
@@ -296,7 +310,7 @@ let read_holdings path wanted rows cusip_names spans =
         in
         push
           rows
-          ~shares:(Option.value shares ~default:0)
+          ~shares:(Option.value shares ~default:(`Whole 0))
           ~cusip:(intern cusip_names a.(i_cusip))
           ~title
           ~flags)

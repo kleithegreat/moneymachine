@@ -15,7 +15,7 @@ type filing =
 
 (** What a holdings row satisfies, one bit each, so that every textual option is decided from one read. *)
 module Flag : sig
-  (** the row has every column and whole shares *)
+  (** the row has every column and a decimal share count *)
   val readable : int
 
   val positive : int
@@ -42,12 +42,16 @@ val name : names -> int -> string
 type 'k column = (int, 'k, Bigarray.c_layout) Bigarray.Array1.t
 
 type rows =
-  { mutable shares : Bigarray.int_elt column
+  { mutable shares : Bigarray.int_elt column (** read through {!shares} *)
+  ; exact : (int, Exact.quantity) Hashtbl.t
+    (** counts that are no plain integer of 18 digits or fewer *)
   ; mutable cusips : Bigarray.int_elt column (** as written, interned in [cusip_names] *)
   ; mutable titles : Bigarray.int_elt column
   ; mutable flags : Bigarray.int16_unsigned_elt column
   ; mutable used : int
   }
+
+val shares : rows -> int -> Exact.quantity
 
 type t =
   { period : Day.t
