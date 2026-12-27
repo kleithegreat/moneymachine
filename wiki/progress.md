@@ -1,6 +1,6 @@
 # Current handoff · 2026-12-26
 
-**[Operating-company screen](../audit/context/2026-12-26-28b-issuer-scope.md) · `df6b9398`.** Desktop (GPT-6.3 Astra) froze 60 originals after [synthetic reader repairs](../audit/context/2026-12-26-28b-priority.md). Kevin authorized the screen. [Defer broker choice](research/wave28.md#operating-company-buybacks) until there is a candidate to verify.
+**[Operating-company screen complete](../audit/context/2026-12-26-28b-issuer-results.md) · `32bc05e2`.** Desktop (GPT-6.3 Astra) matched all 60 originals. Zero automatic matches for listed common shares, fixed cash and explicit priority. Priority unresolved in 14 of 15 filings with odd-lot wording. Hold expansion and [defer broker choice](research/wave28.md#operating-company-buybacks). The next reader check should distinguish operative terms from other securities and earlier offers. Economics unjudged.
 
 **[28B layout pilot complete](../audit/context/2026-12-26-28b-layout.md) · `fa47fb07`.** Gemini 4 Neon High repaired the reader. Desktop (GPT-6.3 Astra) verified isolation and matched all 24 approved originals to the [indexes](../audit/context/2026-12-26-28b-index.md). Two listed common-share fund candidates; one with all three entry terms detected. Odd-lot priority unknown in all 24. Hold expansion. Test alternative wording and conflicting dates on invented cases before considering further access. No live edge has been confirmed.
 

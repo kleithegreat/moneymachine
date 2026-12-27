@@ -30,7 +30,7 @@ No other real-data run, contact, new account, financial data spending, registrat
 
 ### Operating-company buybacks
 
-**[Issuer screen authorized](../../audit/context/2026-12-26-28b-issuer-scope.md).** Keep the fund study on hold.
+**[Issuer screen complete](../../audit/context/2026-12-26-28b-issuer-results.md).** Keep the fund study on hold.
 [Rule 13e-4(f)(3)(i)](https://www.law.cornell.edu/cfr/text/17/240.13e-4#f_3_i)
 permits a preference for holders who tender all their shares and whose
 aggregate holdings fall within the specified limit below 100. The issuer
@@ -46,21 +46,15 @@ street name, whether the shares must already be settled and when cash
 and returned shares become available. A fractional remainder could
 complicate a tender-all requirement. No account contact or action.
 
-Screen a $0 sample of 60 original issuer tenders from the 644 operating-company pairs in the
-[index review](../../audit/context/2026-12-26-28b-index.md). [Sizing and
-reader checks](../../audit/context/2026-12-26-28b-priority.md). Reconcile
-that population first. Freeze a uniform draw without replacement, paths
-and hashes before access. Fetch each unique original once, at most 60
-identified requests including failures, no replacements, no amendments or
-market data. Apply the same date, isolation and output checks as the
-[layout pilot](../../audit/context/2026-12-26-28b-layout.md).
-
-Report joint detections of listed common shares, a fixed cash price and
-explicit odd-lot preference. Separate auctions, option exchanges, unknown
-and conflicting terms. Any match needs verification of eligibility and
-the operative terms before considering a separate price study. If none
-are detected, pause expansion and report how much is unresolved. No claim
-about profits or absence of opportunities follows from the screen.
+The [$0 draw](../../audit/context/2026-12-26-28b-issuer-scope.md) covered
+60 of 644 issuer/accession pairs. One listed common-share fixed-price
+candidate mentioned odd lots. The reader could not determine priority.
+It found 36 conflicting security classifications. Hold further downloads.
+Next test: on invented filings, distinguish the offered class and allocation
+section from references to employee options, older buybacks and unrelated
+prices. A revised reader would need independent verification before any
+trade study. [Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
+remain illustrative.
 
 **Where the broker matters.** Screen the offer terms, dates and conditions
 first. Model a range of fees, settlement lags and advance election deadlines.
