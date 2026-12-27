@@ -2,7 +2,7 @@
 
 Two programs for [24C](../research/wave24/24c-cef-shadow-nav.md), the hypothesis that dated tender offers priced off net asset value (NAV) can be traded. `mmtender` counts the offers from EDGAR files. `tenderpay` works out what one is worth. They share no code, so each can catch the other's mistakes.
 
-**All tests use invented companies. The real count is NOT RUN, and nothing here is evidence about a market.** The [desktop review](../../audit/context/2026-12-26-wave27-desktop.md) broke the first draft in five places. [What changed](#after-the-desktop-review).
+The payoff examples and tests use invented companies. The [two filing pilots](../research/wave28.md) checked the reader. The full count and economic study remain unrun. The [desktop review](../../audit/context/2026-12-26-wave27-desktop.md) broke the first draft in five places. [What changed](#after-the-desktop-review).
 
 ## What the payoff model says
 

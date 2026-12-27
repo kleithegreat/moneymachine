@@ -431,6 +431,7 @@
           toolsFor = py: [ py pkgs.git pkgs.sqlite pkgs.jq pkgs.openssh pkgs.rsync pkgs.procps pkgs.util-linux ];
           prose = [
             ./audit
+            ./README.md
             ./CLAUDE.md
             ./AGENTS.md
             ./pods/ocaml
@@ -548,9 +549,9 @@
           mmwiki-tests = (mmwikiFor pkgs).tests;
           wiki-style = (mmwikiFor pkgs).style;
           wiki-site = self.packages.${system}.wiki-site;
-          # Relative links and #anchors in the wiki and AGENTS.md resolve in the tracked tree (`mmwiki links`).
+          # Check the wiki and both root entry points against the tracked tree.
           wiki-links = pkgs.runCommand "wiki-links" { nativeBuildInputs = [ self.packages.${system}.mmwiki ]; } ''
-            mmwiki links --root ${self} wiki AGENTS.md
+            mmwiki links --root ${self} wiki AGENTS.md README.md
             touch $out
           '';
           ingest = pytestCheck { name = "ingest"; paths = "ingest/tests"; };

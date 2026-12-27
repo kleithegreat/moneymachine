@@ -6,7 +6,7 @@ Given a fixed list of candidate formulas, does an AI agent select a better candi
 
 | Study | Evidence | Decision |
 |---|---|---|
-| Separate ranking vs. entry (`S1`) | [Factorial experiment](../agenda.md), `a641060` | Complexity penalties save money on noise by abstaining, but hurt ranking on majority signals. |
+| Separate ranking vs. entry (`S1`) | [Factorial experiment](../../../pods/ocaml/factorial.ml) ([replay command](../experiments.md#agent-selection--formula-discovery)), `a641060` | Complexity penalties save money on noise by abstaining, but hurt ranking on majority signals. |
 | Compare selectors (`S2`) | [Protocol, four locked vectors, and hashes](../../../audit/context/2026-12-12-selector.md) | Both main vectors matched the Bayesian posterior exactly; CLI requested Neon high without backend attestation. |
 | Prior-shift value (`S3a`) | [Design and results](../../../audit/context/2026-12-12-shift.md), `05e3ea4` | Fitted mixture weights captured most of the gain; even the oracle mix fell below the `0.005` spending bar. Stop here. |
 | Candidate expansion (`S4a`) | [Freeze](../../../audit/context/2026-12-12-proposer.md), [results](../../../audit/context/2026-12-12-proposer-results.md), `5cf8b88` | A cheap 4-slot screen recovered `97.8%` of the gain from adding missing pairs; all design gates passed. |

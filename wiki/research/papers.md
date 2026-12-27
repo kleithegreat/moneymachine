@@ -15,7 +15,7 @@ Working papers and proposed studies are stored under `subprojects/<slug>/` with 
 | [E · Funding dispersion (Parked)](funding-dispersion/index.md) | Does cross-venue predicted funding predict 15m relative returns? | [6 pages](../../subprojects/parked/funding-dispersion/whitepaper.pdf) | [TeX](../../subprojects/parked/funding-dispersion/whitepaper.tex) | Parked (2026-12-14): no lawful US execution leg |
 | [F · Learned discovery](learned-discovery/index.md) | Can a small trained specialist beat a generalist at proposing formulas? | [5 pages](../../subprojects/learned-discovery/whitepaper.pdf) | [TeX](../../subprojects/learned-discovery/whitepaper.tex) | Certify exact subset targets beyond toy grammar |
 
-Studies A–E originated as user-supplied Gemini Deep Research briefs (`2026-12-12`); Study F originated from a user-supplied Deep Research report (`2026-12-13`). See [survey provenance and verification limits](literature-receipts.md) and [proposal prompts](proposal-prompts.md). Before scoring any real-world hypothesis, require dated sources, licenses, content hashes, publication vs. receipt clocks, and a frozen protocol separating forecasts from execution.
+Studies A–E originated as user-supplied Gemini Deep Research briefs (`2026-12-12`); Study F originated from a user-supplied Deep Research report (`2026-12-13`). See [survey provenance and verification limits](literature-receipts.md) and [archived proposal prompts](https://github.com/kleithegreat/moneymachine/blob/013d07f84d1c947d7452b9ef754ecbd0c2d4f37e/wiki/research/proposal-prompts.md). Before scoring any real-world hypothesis, require dated sources, licenses, content hashes, publication vs. receipt clocks, and a frozen protocol separating forecasts from execution.
 
 ## Building papers
 

@@ -43,7 +43,7 @@ let category path =
   then "proposal"
   else if starts path "wiki/systems/"
   then "contract"
-  else if starts path "wiki/" || ends path "/README.md"
+  else if starts path "wiki/" || path = "README.md" || ends path "/README.md"
   then "reference"
   else "contract"
 ;;

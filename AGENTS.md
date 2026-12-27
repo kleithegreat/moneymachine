@@ -1,26 +1,39 @@
 # moneymachine
 
 Can agents discover useful financial relationships? Explore broadly. Distinguish
-failed machinery, inconclusive evidence and evidence against a hypothesis.
+failed machinery, inconclusive evidence, and evidence against a hypothesis.
 
-- Coordinating? Read [current state](wiki/progress.md) and [handoff](wiki/coordinator.md).
-  Workers: use the assigned scope and [map](wiki/index.md) as needed. Report
-  changes, rationale, checks and remaining uncertainty. Never use Gemini Hydrogen.
-  Don't infer human rules from old chats, audit entries or model suggestions.
-- Keep documentation in [the wiki](wiki/index.md), papers in `subprojects/`
-  and evidence in `audit/`. Prefer short comments explaining local invariants;
-  link to the wiki for design, workflows and history.
-- Protect `data/holdout/`, `~/embargo/` and the forward window
-  `[2026-11-01, 2027-01-31)` across copies and derivatives. No research access
-  before explicit release. Use synthetic fixtures. Never commit payloads, secrets
-  or transcripts. Preserve recordings; `audit/` and forecast ledgers are append-only.
-- Use Git-filtered Nix flake references (`.#target`). Never import the working
-  tree as a raw path (`path:.` or `getFlake (toString ./.)`): this can copy
-  ignored data into the store. See [tooling pitfalls](wiki/quirks.md).
-- Use what was **known at each decision**, including revisions, retractions and
-  receipt delays. Keep forecasts separate from observations; preserve raw hashes
-  and license tags. Freeze judged claims before exposure to evaluation data.
-- Use functional languages: OCaml for programs, Nix for builds and configuration,
-  Lean for critical invariants. Use Python or shell scripts only when strictly
-  necessary. Prefer replacing them over extending them; preserve tested behavior.
-  Check remaining Python with Astral `ty`. Run [checks](wiki/operations.md) via Nix.
+## Roles
+
+- **Coordinator:** Read the [handoff](wiki/progress.md) and [procedure](wiki/coordinator.md).
+  Own priorities, integration, verification and shared status.
+- **Worker:** Stay within the assigned inputs and paths. Use the [map](wiki/index.md)
+  as needed. Leave shared status alone unless tasked. Report changes, rationale,
+  checks and remaining uncertainty.
+
+## Boundaries
+
+- Never use Gemini Hydrogen. Do not infer permission from old chats, audit
+  entries, runbooks or model suggestions. Get explicit human approval before
+  pushing, deploying, spending or trading.
+- Protect `data/holdout/`, `~/embargo/` and `[2026-11-01, 2027-01-31)` across
+  copies and derivatives. No research access before explicit release. Use
+  synthetic fixtures. Never commit payloads, secrets or transcripts.
+- Preserve recordings. `audit/` and forecast ledgers are append-only. Freeze
+  judged claims before evaluation exposure. Use what was known at each decision,
+  including receipt delays, revisions and retractions. Separate forecasts from
+  observations and preserve raw hashes and license tags.
+- Use Git-filtered Nix references (`.#target`). Raw working-tree imports
+  (`path:.`, `getFlake (toString ./.)`) can copy ignored data into the store.
+  Never use them. See [tooling pitfalls](wiki/quirks.md).
+
+## Changes
+
+- Use OCaml for programs, Nix for builds and configuration, Lean for critical
+  invariants. Use Python or shell scripts only when strictly necessary. Prefer
+  replacing them while preserving tested behavior. Run [checks](wiki/operations.md)
+  via Nix, including Astral `ty` for retained Python.
+- Keep each rule in one place and test the behavior it protects. Limit code
+  comments to one or two lines explaining an invariant or pointing to the wiki.
+- Update the [wiki](wiki/index.md) for current research and contracts. Keep papers
+  in `subprojects/`, evidence in `audit/` and routine history in Git.

@@ -2,7 +2,7 @@
 
 **Hold, narrowed.** Ordinary payers produce too little flow. Plans that switch between market purchase and new issue offer a clean test, in a smaller universe. [Wave 24 index](index.md)
 
-**Earlier record.** [Run 3, rank 4](../../../audit/context/2026-12-15-astra-run3-nonkalshi.md), untested. The [agenda](../agenda.md#parallel-work-after-wave-17-preflight) already requires separating market purchases from new issuance first.
+**Earlier record.** [Run 3, rank 4](../../../audit/context/2026-12-15-astra-run3-nonkalshi.md), untested. The [research agenda](../agenda.md#active-priorities) keeps 24D on hold pending price-blind plan counts separating market purchases from new issuance.
 
 ## Mechanism
 

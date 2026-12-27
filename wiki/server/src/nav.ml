@@ -29,25 +29,30 @@ type listing =
 
 let inline_limit = 12
 
-(* Curated pages, in reading order. Short labels mirror wiki/index.md; the full
-   title stays in the tooltip. Pages listed here appear only in their own
-   section. *)
+(* Curated pages in reading order; each appears only in its curated section,
+   with its full document title kept in the tooltip. *)
 let start_pages =
   [ "wiki/index.md", "Home"
   ; "wiki/progress.md", "Current progress"
-  ; "wiki/coordinator.md", "Coordinator handoff"
+  ; "wiki/research/index.md", "Research index"
   ; "wiki/research/agenda.md", "Research plan"
-  ; "wiki/research/findings.md", "Findings"
-  ; "wiki/research/papers.md", "Papers & proposals"
+  ; "wiki/systems/index.md", "System contracts"
+  ; "wiki/operations.md", "Operations & commands"
   ; "AGENTS.md", "Shared instructions"
   ]
 ;;
 
 let operation_pages =
-  [ "wiki/research/experiments.md", "Experiments"
-  ; "wiki/operations.md", "Commands"
+  [ "wiki/coordinator.md", "Coordinator notes"
+  ; "wiki/research/experiments.md", "Experiments"
   ; "wiki/quirks.md", "Known pitfalls"
   ; "wiki/cluster.md", "Cluster"
+  ]
+;;
+
+let research_pages =
+  [ "wiki/research/papers.md", "Papers & proposals"
+  ; "wiki/research/findings.md", "Findings"
   ]
 ;;
 
@@ -59,14 +64,12 @@ let decision_pages =
   ]
 ;;
 
+let curated_pages = start_pages @ operation_pages @ research_pages @ decision_pages
+
 let labels =
-  start_pages
-  @ operation_pages
-  @ decision_pages
+  curated_pages
   @ [ "wiki/architecture.md", "Architecture"
     ; "wiki/research/confirmation-wall/index.md", "Confirmation Wall"
-    ; "wiki/systems/index.md", "System contracts"
-    ; "wiki/research/index.md", "Research index"
     ; "wiki/research/sources.md", "Source gaps"
     ]
 ;;
@@ -208,9 +211,7 @@ let build ~docs ~here =
     List.find docs ~f:(fun (d : Catalog.doc_entry) -> String.equal d.path path)
   in
   let curated pages = List.filter_map pages ~f:(fun (path, _) -> find path) in
-  let reserved =
-    String.Set.of_list (List.map (start_pages @ operation_pages @ decision_pages) ~f:fst)
-  in
+  let reserved = String.Set.of_list (List.map curated_pages ~f:fst) in
   let rest =
     List.filter docs ~f:(fun (d : Catalog.doc_entry) -> not (Set.mem reserved d.path))
   in
@@ -225,6 +226,11 @@ let build ~docs ~here =
   let in_audit = is_under ~dir:"audit" in
   let in_archive = is_under ~dir:"audit/archive" in
   let start = curated start_pages in
+  let operations = curated operation_pages in
+  let architecture, systems =
+    List.partition_tf (only is_systems) ~f:(fun d ->
+      String.equal d.path "wiki/architecture.md")
+  in
   let projects = group_by rest ~key:project_of in
   let project_items =
     List.map projects ~f:(fun (name, ds) -> project_item here name ds)
@@ -233,12 +239,8 @@ let build ~docs ~here =
     List.partition_tf project_items ~f:(fun item ->
       String.is_substring item.label ~substring:" · ")
   in
+  let research = curated research_pages in
   let notes = only is_research_note in
-  let operations = curated operation_pages in
-  let architecture, systems =
-    List.partition_tf (only is_systems) ~f:(fun d ->
-      String.equal d.path "wiki/architecture.md")
-  in
   let decisions = curated decision_pages in
   let adrs = only is_adr in
   let more_wiki = only (fun p -> is_under ~dir:"wiki" p && not (claimed p)) in
@@ -288,15 +290,6 @@ let build ~docs ~here =
       ~total:(List.length start)
       (List.map start ~f:(page_item here))
   ; section
-      ~collapsible:false
-      "Research projects"
-      ~total:(grouped_total projects)
-      (core @ List.sort studies ~compare:(fun a b -> String.compare a.label b.label))
-  ; section
-      "Research notes"
-      ~total:(List.length notes)
-      (bounded here ~dir:"wiki/research" ~label:"All research notes" notes)
-  ; section
       ~expanded:true
       "Operations"
       ~total:(List.length operations)
@@ -306,6 +299,15 @@ let build ~docs ~here =
       ~total:(List.length architecture + List.length systems)
       (List.map architecture ~f:(page_item here)
        @ bounded here ~dir:"wiki/systems" ~label:"All system pages" systems)
+  ; section
+      "Research projects"
+      ~total:(grouped_total projects)
+      (core @ List.sort studies ~compare:(fun a b -> String.compare a.label b.label))
+  ; section
+      "Research notes"
+      ~total:(List.length research + List.length notes)
+      (List.map research ~f:(page_item here)
+       @ bounded here ~dir:"wiki/research" ~label:"All research notes" notes)
   ; section
       "Decisions"
       ~total:(List.length decisions + List.length adrs)

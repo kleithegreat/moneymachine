@@ -8,17 +8,17 @@ For every candidate record, log its source version, usage rights, raw content ha
 
 The [current budget is $0](../adrs/0009-flag-not-kill-terms-and-zero-budget.md). Flag terms and US-access questions for the human. A free endpoint alone does not establish permission, coverage or a usable decision clock.
 
-For **Hyperliquid BTC → IBIT**, [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) tests historical quote labels only. It replaces the live-feed alignment check for this question with archive identity and direction checks. Use the [parent checklist, §§12–13](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) as amended there. The [human authorized source-only staging](../../audit/decisions.md) before H12 review. No target access yet.
+For **Hyperliquid BTC → IBIT**, [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) proposed historical quote labels under the [parent checklist, §§12–13](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md). Only the source checks ran. No quotes or returns were tested.
 
 [Wave 17 documentation check](../../audit/context/2026-12-15-wave17-preflight.md): Alpaca historical quotes use inclusive bounds and 2026 sizes in shares. An approved query must end strictly before the cutoff. Nanosecond precision does not establish when a quote became available. IBKR's published BIP commission plus fee recovery sums to $0.31 per side at the lowest volume tier; historical and account-specific applicability is open.
 
 | Scope | Evidence needed |
 |---|---|
-| Historical IBIT (H1) | [Archive](../operations.md#local-space--reference-restore) reuse approved for BTC, 2026-04-03 through 2026-10-31 UTC only. Verify native match pairs and economic direction under H-1. No live equivalence inferred. |
+| Historical IBIT (H1) | **Stopped unsealed ([verified source HOLD](../../audit/context/2026-12-26-h1-source-hold.md)).** The authorized 2026-04-03 through 2026-10-31 UTC BTC source-only check completed with 318 unresolved same-order-ID pairs and 58/240 replenished controls (120 required). No replay, seal, quote fetch, or target access is authorized; preserve the verified [archive](../operations.md#local-space--reference-restore). No live equivalence inferred. |
 | Original live IBIT / BIP (H2) | [No eligible trade days on `ws`](../../audit/context/2026-12-15-wave18-local.md#recorder-overlap--2211-utc-1711-est). §3.4 requires at least 10,000 matched trades across ≥3 days, ≥1,000 per sign, no unexplained conflicts. |
-| IBIT (H3–H5) | [Automated support reply](../../audit/context/2026-12-16-duet-closeout.md#follow-up--alpaca-support): Paper Only Basic permits `feed=sip` history older than 15 minutes and local storage for personal, non-commercial backtesting. No redistribution or customer-facing use. Real-time Basic is IEX only. Verify classification, accepted terms, retention limits, sequencing, corrections and coverage. Delayed history cannot reconstruct client receipt times. |
+| IBIT (H3–H5) | [Automated support reply](../../audit/context/2026-12-16-duet-closeout.md#follow-up--alpaca-support): Paper Only Basic permits `feed=sip` history older than 15 minutes and local storage for personal, non-commercial backtesting, conflicting with the [Paper Only IEX limitation](https://docs.alpaca.markets/us/docs/paper-trading). No redistribution or customer-facing use. Real-time Basic is IEX only. Verify account rights, classification, accepted terms, retention limits, sequencing, corrections, and coverage before any request. Delayed history cannot reconstruct client receipt times. |
 | BIP (H6–H11) | Resolve Coinbase CDP §9 and Market Data §3.5 before affected capture. Reconcile trading hours, IBKR/CFM eligibility and charges, and historical funding and settlement. |
-| Phase 3 (H12) | Human review of the frozen configuration, source-only event hashes and gate report. Use only authorized pre-`2026-11-01` history. |
+| Phase 3 (H12) | Not reached while H-1 is stopped unsealed. Any future target stage requires human review of a newly approved frozen configuration, source-only event hashes, and gate report, using only authorized pre-`2026-11-01` history. |
 
 For F1/F2 and F3, see the [feed comparison](../../audit/context/2026-12-15-astra-run4-free-data.md) and [current gates](agenda.md#active-priorities).
 

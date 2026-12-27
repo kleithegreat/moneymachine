@@ -206,10 +206,13 @@ let synthetic_docs =
      ; "wiki/quirks.md"
      ; "wiki/research/index.md"
      ; "wiki/research/agenda.md"
+     ; "wiki/research/papers.md"
+     ; "wiki/research/findings.md"
      ; "wiki/research/sources.md"
      ; "wiki/research/funding/index.md"
      ; "wiki/research/funding/fields.md"
      ; "wiki/research/weather/index.md"
+     ; "wiki/systems/index.md"
      ; "wiki/systems/ledger.md"
      ; "wiki/adrs/0001-pivot.md"
      ; "AGENTS.md"
@@ -254,7 +257,7 @@ let print_nav ?(only = Fn.const true) here =
 ;;
 
 let%expect_test
-    "sidebar leads with daily pages and keeps the audit ledger and archive last"
+    "sidebar leads with current work and keeps research projects and audit secondary"
   =
   print_nav (Mmwiki.Nav.Page "audit/context/2026-12-05-note.md");
   [%expect
@@ -262,20 +265,23 @@ let%expect_test
     Start
       - Home
       - Current progress
-      - Coordinator handoff
-      - Research plan
-      - Shared instructions
-    Research projects
-      - wiki/research/funding/index.md
-      - wiki/research/weather/index.md
-    Research notes [closed]
       - Research index
-      - Source gaps
+      - Research plan
+      - System contracts
+      - Operations & commands
+      - Shared instructions
     Operations [open]
-      - Commands
+      - Coordinator notes
       - Known pitfalls
     Systems [closed]
       - wiki/systems/ledger.md
+    Research projects [closed]
+      - wiki/research/funding/index.md
+      - wiki/research/weather/index.md
+    Research notes [closed]
+      - Papers & proposals
+      - Findings
+      - Source gaps
     Decisions [closed]
       - Decision log
       - Audit layout
@@ -285,14 +291,19 @@ let%expect_test
     Subprojects [closed]
       - papers -> /browse/subprojects/papers (1)
     Browse
-      - All documents -> /browse/ (39)
+      - All documents -> /browse/ (42)
       - Audit ledger -> /browse/audit (22)
         * audit/context/2026-12-05-note.md
       - Audit archive -> /browse/audit/archive (1)
     |}];
+  print_nav ~only:(String.equal "Start") (Mmwiki.Nav.Page "wiki/systems/index.md");
+  print_nav ~only:(String.equal "Operations") (Mmwiki.Nav.Page "wiki/coordinator.md");
   print_nav
     ~only:(String.equal "Research projects")
     (Mmwiki.Nav.Page "wiki/research/funding/fields.md");
+  print_nav
+    ~only:(String.equal "Research notes")
+    (Mmwiki.Nav.Page "wiki/research/papers.md");
   print_nav
     ~only:(String.equal "Research notes")
     (Mmwiki.Nav.Page "wiki/research/sources.md");
@@ -300,21 +311,87 @@ let%expect_test
   print_nav ~only:(String.equal "Browse") (Mmwiki.Nav.Folder "audit/archive/stage1");
   [%expect
     {|
-    Research projects
+    Start
+      - Home
+      - Current progress
+      - Research index
+      - Research plan
+      * System contracts
+      - Operations & commands
+      - Shared instructions
+    Operations [open]
+      * Coordinator notes
+      - Known pitfalls
+    Research projects [open]
       - wiki/research/funding/index.md
         * wiki/research/funding/fields.md
       - wiki/research/weather/index.md
     Research notes [open]
-      - Research index
+      * Papers & proposals
+      - Findings
+      - Source gaps
+    Research notes [open]
+      - Papers & proposals
+      - Findings
       * Source gaps
     Browse
-      - All documents -> /browse/ (39)
+      - All documents -> /browse/ (42)
       * Audit ledger -> /browse/audit (22)
       - Audit archive -> /browse/audit/archive (1)
     Browse
-      - All documents -> /browse/ (39)
+      - All documents -> /browse/ (42)
       - Audit ledger -> /browse/audit (22)
       * Audit archive -> /browse/audit/archive (1)
+    |}]
+;;
+
+let%expect_test
+    "sidebar pages are unique and every document highlights once in an open section"
+  =
+  let rec collect_pages (item : Mmwiki.Nav.item) =
+    let self =
+      match item.target with
+      | Mmwiki.Nav.Page p -> [ p ]
+      | Mmwiki.Nav.Folder _ -> []
+    in
+    self @ List.concat_map item.children ~f:collect_pages
+  in
+  let rec current_targets (item : Mmwiki.Nav.item) =
+    let self = if item.current then [ item.target ] else [] in
+    self @ List.concat_map item.children ~f:current_targets
+  in
+  let sections = Mmwiki.Nav.build ~docs:synthetic_docs ~here:None in
+  let page_paths =
+    List.concat_map sections ~f:(fun s -> List.concat_map s.items ~f:collect_pages)
+  in
+  let dupes =
+    List.length page_paths
+    - List.length (List.dedup_and_sort page_paths ~compare:String.compare)
+  in
+  printf
+    "sections=%s\n"
+    (List.map sections ~f:(fun s -> s.heading) |> String.concat ~sep:",");
+  printf "page_links=%d dupes=%d\n" (List.length page_paths) dupes;
+  let all_ok =
+    List.for_all synthetic_docs ~f:(fun (d : Mmwiki.Catalog.doc_entry) ->
+      let built =
+        Mmwiki.Nav.build ~docs:synthetic_docs ~here:(Some (Mmwiki.Nav.Page d.path))
+      in
+      let hits =
+        List.concat_map built ~f:(fun s ->
+          List.concat_map s.items ~f:current_targets
+          |> List.map ~f:(fun target -> s.expanded, target))
+      in
+      match hits with
+      | [ (true, Mmwiki.Nav.Page p) ] -> String.equal p d.path
+      | _ -> false)
+  in
+  printf "every_doc_selected_once_in_open_section=%b\n" all_ok;
+  [%expect
+    {|
+    sections=Start,Operations,Systems,Research projects,Research notes,Decisions,More wiki,Subprojects,Browse
+    page_links=19 dupes=0
+    every_doc_selected_once_in_open_section=true
     |}]
 ;;
 
@@ -334,11 +411,11 @@ let%expect_test "browse listings order folders and dated pages" =
          |> String.concat ~sep:","));
   [%expect
     {|
-    /: 39 docs; folders=wiki:14,subprojects:1,audit:23; pages=AGENTS.md
+    /: 42 docs; folders=wiki:17,subprojects:1,audit:23; pages=AGENTS.md
     audit: 23 docs; folders=context:20,archive:1; pages=README.md,decisions.md
     audit/archive: 1 docs; folders=stage1:1; pages=
     audit/context: 20 docs; folders=; pages=2026-12-20-note.md,2026-12-19-note.md,2026-12-18-note.md
-    wiki/research: 6 docs; folders=funding:2,weather:1; pages=index.md,agenda.md,sources.md
+    wiki/research: 8 docs; folders=funding:2,weather:1; pages=index.md,agenda.md,findings.md
     |}]
 ;;
 

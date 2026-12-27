@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - "wiki/**"
+      - "README.md"
       - "AGENTS.md"
       - "subprojects/**/*.pdf" # papers linked from wiki/research/papers.md
       - "subprojects/**/*.md"

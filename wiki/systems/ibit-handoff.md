@@ -1,5 +1,7 @@
 # Historical IBIT desktop handoff (H-1 source-only run)
 
+**[Stopped at the unsealed source report](../../audit/context/2026-12-26-h1-source-hold.md).** The December 26 authorization covered the completed run only. No replay, sealing, target access or quote requests.
+
 `ibit_handoff` runs every source-side stage of the historical IBIT experiment (H-1) over hourly Hyperliquid archive files, compressed or not, and stops before any target. It reads no quote, return or outcome. Its verdict, `ready_for_target_join` or `hold`, says only whether the source side is adequate to be judged later. It is not evidence about returns. The code is in [`pods/ocaml/ibit_handoff/`](../../pods/ocaml/ibit_handoff/ibit_handoff.mli). The governing text is the [parent specification](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) with the H-1 overrides from the desktop's local registration.
 
 One run does these steps in order:

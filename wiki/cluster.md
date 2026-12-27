@@ -52,6 +52,8 @@ Pull-only copies, append-only prefixes, a manifest published last, and checked S
 
 ### Publication and verification
 
+Check actual manifest ages. On December 21 the writer took 16m53s over Tailscale, longer than its ten-minute schedule. All five volumes passed desktop verification in 23.85s. A successful check alone says little about lag.
+
 `prodesk7` re-hashes every previously recorded day prefix at source on each mirror run, even if its metadata is unchanged. A volume's `MANIFEST.json` lists file sizes, source mtimes (nanoseconds), SHA-256 hashes and source filesystem capacity. The desktop's `mm-mirror-verify.timer` runs `mirror verify` daily on `/srv/moneymachine/mirror` and catches up after downtime. It needs no source mounts. It checks all five manifests, hashes every listed file locally (only the committed prefix for days) and runs read-only `PRAGMA integrity_check` on each SQLite snapshot.
 
 The writer stages replacements while readers can still use the old generation. It holds an exclusive POSIX record lock on `.<volume>.lock` in the export root for the replacement renames and final manifest publication. The verifier takes the corresponding shared lock before reading each manifest and holds it through that volume's checks. Day files can grow concurrently: a writer never rewrites the committed prefix.

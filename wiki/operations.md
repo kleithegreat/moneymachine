@@ -37,10 +37,13 @@ nix run .#wiki
 # CLI JSON queries for agents
 nix run .#mmwiki -- index --root .
 nix run .#mmwiki -- search --root . "retraction"
+nix run .#mmwiki -- search --root . --in audit "retraction"
 
-# Broken relative links and #anchors in wiki/ (the `wiki-links` flake check runs this on the tracked tree)
-nix run .#mmwiki -- links --root . wiki AGENTS.md
+# Check relative links and heading anchors on the tracked tree with .#checks.x86_64-linux.wiki-links
+nix run .#mmwiki -- links --root . wiki AGENTS.md README.md
 ```
+
+Global search lists current matches before audit records, library sources and retired handoffs. Results stop at 50. Search inside a folder to rank its matches by relevance alone.
 
 When a port deletes or moves a file, `wiki-links` names each wiki page that still links to it. Fragments are checked against the heading ids `mmwiki` renders and against GitHub `#L<n>` line anchors. `audit/` is not checked because it is append-only and keeps historical machine-local paths.
 
@@ -48,7 +51,7 @@ When a port deletes or moves a file, `wiki-links` names each wiki page that stil
 
 The wiki is published at <https://kleithegreat.github.io/moneymachine/> by
 `.github/workflows/pages.yml`, the repository's only workflow, on each push to
-`main` that touches `wiki/`, `AGENTS.md`, the flake, or markdown and PDFs under
+`main` that touches `wiki/`, `README.md`, `AGENTS.md`, the flake, or markdown and PDFs under
 `subprojects/` (the linked papers). It deploys `.#wiki-site`, the
 output of `mmwiki export`: every catalog page outside `audit/` as static HTML with
 relative links, linked images and PDFs, and in-browser search. Links to `audit/`,
@@ -77,7 +80,7 @@ python -m fabric --root data/fabric status
 # Run all causal, provenance, retraction, and hash-chain invariants
 python -m fabric --root data/fabric audit
 
-# Read-only OCaml ForecastLedger verification (exits 0 iff the native writer supports every row)
+# Before any approved live write, verify that the native writer supports every row.
 nix run .#ledger-audit -- data/fabric/ledger.sqlite
 
 # Bridge synthetic or explicitly released poll logs or Hyperliquid captures into the fabric
@@ -178,7 +181,7 @@ The desktop RTX 3080 (10 GiB) is available for batched embeddings, reranking, an
 The desktop root filesystem (458 GiB total) had 199 GiB free after Stage 6 cleanup on Dec 16, 2026 (EST). Never delete original recordings. Verify that desktop [capacity alarms](cluster.md#capacity-guard) are visible before starting large jobs (`nix run .#diskguard -- --test-alarm`).
 
 - **Hyperliquid archive:** `prodesk7:/home/kevin/terabox_upload/` holds 63.04 GiB in split tar files (`fills_by_block` and `raw` seven parts each, `snapshots` four) plus `hl-archive-meta.tar.zst`. [All 19 checksums passed on December 15](../audit/context/2026-12-15-wave18-local.md#relocated-archive-integrity). Preserve all files and `SHA256SUMS`; recheck with `ionice -c 3 nice -n 19 sha256sum --strict -c SHA256SUMS` there before use. No independent cloud backup established. [IBIT access scope](research/sources.md#live-edge-source-gates).
-- **Stage 6:** The frozen synthetic runs `c64-reference` and `c64-reference-mpfr` are [archived](#reference-restore). Restore before replay. They have distinct numerical semantics and permissions; avoid hard links between them.
+- **Stage 6:** The original synthetic run directories `c64-reference` and `c64-reference-mpfr` were retired after archive verification. [Restore before replay](#reference-restore). They have distinct numerical semantics and permissions; avoid hard links between them. Keep the tracked [`audit/stage6/`](../audit/stage6/) evidence in place: [Kernel2 readers](../subprojects/confirmation-wall/kernel2/ocaml/test/local_gate.ml) still use it.
 - **Scratch:** `data/preview`, `data/crossmachine` and empty `data/tmp*` directories are candidates for cleanup under the [December 15 plan](../audit/decisions.md). Preserve `data/holdout`, `data/databento`, live recordings and ledgers.
 - **Secondary candidate (`data/` derived Parquet tables):** 3,379 pre-November 2026 derived book snapshots account for 14.35 GiB. Keep them until offline rebuild from eligible raw hours preserves hours, values, and artifact hashes.
 

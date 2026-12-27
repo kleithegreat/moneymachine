@@ -1,14 +1,6 @@
-# Gemini Deep Research · six literature surveys
+# Gemini Deep Research · six literature surveys (historical · 2026-12-12)
 
-All six [reports received and reviewed](literature-receipts.md).
-The original prompts below document the scope.
-
-Run **one code block per new Gemini Deep Research chat**. Each is
-self-contained. Start with [D](#d-weather-markets) and [S](#s-agent-selection)
-if runs are limited. The other four can run independently. The research
-cutoff is deliberate: keep the lab's forward period out of the review.
-Return the reports with inline citations and source lists intact, one at
-a time if convenient. No repository access or uploads needed.
+> **Historical record.** All six [reports were received and reviewed](literature-receipts.md) on 2026-12-12. The prompts below document the original survey scopes (each capped at `2026-10-31` to keep the forward window out of the review) and are retained for provenance only; do not re-run them.
 
 [A · Payroll](#a-payroll-revisions) · [B · Milestones](#b-milestone-delays) ·
 [C · Panama](#c-panama-canal) · [D · Weather](#d-weather-markets) ·
@@ -269,23 +261,3 @@ and unverifiable claims. Never invent citations. End with search terms,
 deduplicated references and a narrow novelty claim that would survive an
 adversarial reviewer. Separate synthetic recovery from real profitability.
 ```
-
-## Handoff to Claude Code
-
-For each returned survey, pair the report with its [brief or current
-paper](papers.md). Verify the central claims against the
-original sources before sending a scoped manuscript packet to Claude
-Opus 5.5 high via a one-off Claude Code invocation. Record
-verification gaps, versions and source locations on the project's wiki page.
-Use the survey to locate evidence; cite original sources. Omit unsupported
-numbers and novelty claims. Preserve disagreements and any consequential
-omissions. Keep the raw chat outside Git.
-
-Ask Claude to integrate the literature into the motivation, related work,
-choice of baseline and limitations, with a short comparison table for the
-closest precedents. Use the [original paper style](papers.md)
-and retain the underlying proposal. For Agent Selection, preserve the
-locked methods, full tables and stopping decision. For A–E distinguish
-published findings from the proposed design and its unanswered questions.
-Review citations and results against the evidence, then build and inspect
-each paper before adding it to the collection.
