@@ -2,14 +2,14 @@
 
 Price-blind programs for the [13F disclosure cascade](../../audit/context/2026-12-15-astra-run3-nonkalshi.md) (Run 3, Rank 3). They read filings and predict the direction of later filings. No program here reads a price or a return, and share values are dropped at extraction. Everything measured on this page is synthetic. Nothing here is evidence about the hypothesis.
 
-| Program | What it does | Code in `ingest/ocaml/` |
+| Program | What it does | Code in `subprojects/institutional-holdings/` |
 |---|---|---|
-| `mm13fextract` | SEC bulk ZIPs to `submissions.tsv`, `holdings.tsv`, `other_managers.tsv` and `extract.json` (hashes and row counts) | [`thirteenf_extract`](../../ingest/ocaml/thirteenf_extract/thirteenf_extract.mli) |
-| `mm13freconcile` | The waterfall between two or more named conventions, for one report period of 2025 | [`thirteenf_develop`](../../ingest/ocaml/thirteenf_develop/thirteenf_develop.mli) |
-| `mm13fharness` | Freezes every prediction, then scores them in a second stage | [`thirteenf_predict`](../../ingest/ocaml/thirteenf_predict/thirteenf_harness.mli) |
-| `gen13fworld` | A synthetic market in the shape of the SEC archives, with planted families and herds | [`thirteenf_world`](../../ingest/ocaml/thirteenf_world/thirteenf_world.mli) |
+| `mm13fextract` | SEC bulk ZIPs to `submissions.tsv`, `holdings.tsv`, `other_managers.tsv` and `extract.json` (hashes and row counts) | [`thirteenf_extract`](../../subprojects/institutional-holdings/extract/thirteenf_extract.mli) |
+| `mm13freconcile` | The waterfall between two or more named conventions, for one report period of 2025 | [`thirteenf_develop`](../../subprojects/institutional-holdings/develop/thirteenf_develop.mli) |
+| `mm13fharness` | Freezes every prediction, then scores them in a second stage | [`thirteenf_predict`](../../subprojects/institutional-holdings/predict/thirteenf_harness.mli) |
+| `gen13fworld` | A synthetic market in the shape of the SEC archives, with planted families and herds | [`thirteenf_world`](../../subprojects/institutional-holdings/world/thirteenf_world.mli) |
 
-Family facts come from [`thirteenf_relations`](../../ingest/ocaml/thirteenf_relations/thirteenf_relations.mli), and identity across decisions from [`thirteenf_identity`](../../ingest/ocaml/thirteenf_identity/thirteenf_identity.mli).
+Family facts come from [`thirteenf_relations`](../../subprojects/institutional-holdings/relations/thirteenf_relations.mli), and identity across decisions from [`thirteenf_identity`](../../subprojects/institutional-holdings/identity/thirteenf_identity.mli).
 
 `Thirteenf_data.reserved_from` refuses every report period from 2025-12-31 on, because those belong to the registered 2026 validation. It is a constant, not an option. A period with no original report is refused too, since a missing archive would otherwise read as a quiet market.
 
@@ -58,7 +58,7 @@ Step 2 and every other row marked `-` is on the way to the next convention and h
 To add families, pass a convention whose `families` is `supplied_families` and say which listings link:
 
 ```bash
-jq .convention ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json \
+jq .convention subprojects/institutional-holdings/predict/summer-2025-filing-day.settings.json \
   > "$OUT/families.json"
 ./result/bin/mm13freconcile --data "$OUT/extract" --period 2025-06-30 --prior 2025-03-31 \
   --walk desktop_all,with_families --convention with_families="$OUT/families.json" \
@@ -66,12 +66,12 @@ jq .convention ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.js
   --issuers cusip6 --out "$OUT/families-report.json" --summary "$OUT/families-report.md"
 ```
 
-Here `families.json` is the `convention` object of [the filing-day settings](../../ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json).
+Here `families.json` is the `convention` object of [the filing-day settings](../../subprojects/institutional-holdings/predict/summer-2025-filing-day.settings.json).
 
 The archives carry filing dates and no acceptance times, so the last steps toward `point_in_time` keep their events but decide no outcome. The filing-day diagnostic runs on them as they are:
 
 ```bash
-S=ingest/ocaml/thirteenf_predict/summer-2025-filing-day.settings.json
+S=subprojects/institutional-holdings/predict/summer-2025-filing-day.settings.json
 ./result/bin/mm13fharness freeze --data "$OUT/extract" --settings "$S" --frozen "$OUT/frozen.json"
 ./result/bin/mm13fharness score --data "$OUT/extract" --settings "$S" --frozen "$OUT/frozen.json" \
   --out "$OUT/score.json" --summary "$OUT/score.md"

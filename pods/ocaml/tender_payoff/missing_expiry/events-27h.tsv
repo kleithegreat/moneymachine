@@ -1,4 +1,0 @@
-event_id	hypothesis	issuer_key	family_key	sector	batch_key	known_at	entry_date	event_date	hold_sessions	size_over_volume_low	size_over_volume_high	ceiling_bp_low	ceiling_bp_high	fill_low	fill_high	cost_bp_low	cost_bp_high	executable	synthetic
-0000770000-16-900001:0007000001	24C	0007000001	?	?	?	2016-01-15T15:15:00Z	2016-01-18	2016-02-19	30	?	?	?	?	0	1	96	136	yes	yes
-0000770000-16-900002:0007000002	24C	0007000002	?	?	?	2016-01-15T15:15:00Z	2016-01-18	?	?	?	?	?	?	0	1	96	136	yes	yes
-0000770000-16-900003:0007000003	24C	0007000003	?	?	?	2016-01-15T15:15:00Z	2016-01-18	?	?	?	?	?	?	0	1	96	136	yes	yes

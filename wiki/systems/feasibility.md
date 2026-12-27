@@ -1,6 +1,6 @@
 # Feasibility and power across the Wave 24 families
 
-One tool reads a list of events and says how many of them are independent, whether any could pay for itself, and what a study could detect. It covers preferred siblings (24B), closed-end fund tenders (24C), dividend plans (24D), ETF creation pressure (24F) and forced ETF rebalancing (24H). **Every number on this page is synthetic. None is evidence about a market.** Code: [`pods/ocaml/feasibility`](../../pods/ocaml/feasibility/dune). [Wave 24 arithmetic](../research/wave24/index.md#shared-arithmetic)
+One tool reads a list of events and says how many of them are independent, whether any could pay for itself, and what a study could detect. It covers preferred siblings (24B), closed-end fund tenders (24C), dividend plans (24D), ETF creation pressure (24F) and forced ETF rebalancing (24H). **Every number on this page is synthetic. None is evidence about a market.** Code: [`services/evaluation`](../../services/evaluation/dune). [Wave 24 arithmetic](../research/wave24/index.md#shared-arithmetic)
 
 ## Three verdicts
 
@@ -20,7 +20,7 @@ Too few events is never "impossible". A file is a sample, and more events may ex
 
 ## What is kept separate
 
-Each family has its own section, assumptions, baseline and provisional gate in [`fz_profile.ml`](../../pods/ocaml/feasibility/fz_profile.ml). There is no shared pass mark, no ranking and no combined score. None of the gates is registered.
+Each family has its own section, assumptions, baseline and provisional gate in [`fz_profile.ml`](../../services/evaluation/fz_profile.ml). There is no shared pass mark, no ranking and no combined score. None of the gates is registered.
 
 | Family | Payoff | Volatility, bp a day | Provisional gate |
 |---|---|---|---|

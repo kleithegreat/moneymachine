@@ -1,6 +1,6 @@
 # Preferred stock ledger and eligibility count (24B)
 
-`mmpreferred` counts independent issuers of listed preferred stock, and pairs of comparable series from one issuer, using only what was public on the count's date. It reads local files and never a price. It serves the cheapest test of [24B](../research/wave24/24b-preferred-relative-value.md). The code is in [`pods/ocaml/preferred/`](../../pods/ocaml/preferred/pref_ledger.mli).
+`mmpreferred` counts independent issuers of listed preferred stock, and pairs of comparable series from one issuer, using only what was public on the count's date. It reads local files and never a price. It serves the cheapest test of [24B](../research/wave24/24b-preferred-relative-value.md). The code is in [`subprojects/preferred-stock/`](../../subprojects/preferred-stock/pref_ledger.mli).
 
 **Everything below ran on invented data.** The real issuer count is NOT RUN. Every threshold and age limit is provisional and none is registered.
 
@@ -85,7 +85,7 @@ For one field, the latest effective date in force wins, and for that date the la
 | `series:KEY` | `issuer`, `symbol`, `kind`, `listing`, `conversion`, `dividends`, `redemption`, `notices`, `liquidation`, `rank`, `cumulative`, `coupon`, `first_call`, `ex_dividend`, `successor`, `terms` |
 | `issuer:KEY` | `parent`, `sector`, `bankruptcy` |
 
-[`pref_ledger.mli`](../../pods/ocaml/preferred/pref_ledger.mli) gives each field's values. `liquidation` is per *listed* share, so a depositary share in a $25,000 preferred is `25.00`.
+[`pref_ledger.mli`](../../subprojects/preferred-stock/pref_ledger.mli) gives each field's values. `liquidation` is per *listed* share, so a depositary share in a $25,000 preferred is `25.00`.
 
 ## How each event is counted
 
@@ -119,7 +119,7 @@ For one field, the latest effective date in force wins, and for that date the la
 
 ## Checks
 
-The [test files](../../pods/ocaml/preferred/dune) run the 19 cases, 1,500 random ledgers and the built program. On the random ledgers, later facts never change an earlier count, row order doesn't matter, and making any one fact unreadable never narrows the ranges for series, issuers or issuers with a pair. The effective sample size of actual events matches a pair-by-pair sum on 200 lopsided sets. Eighteen deliberate faults, such as ignoring publication dates or counting overlapping pairs as independent, were each caught.
+The [test files](../../subprojects/preferred-stock/dune) run the 19 cases, 1,500 random ledgers and the built program. On the random ledgers, later facts never change an earlier count, row order doesn't matter, and making any one fact unreadable never narrows the ranges for series, issuers or issuers with a pair. The effective sample size of actual events matches a pair-by-pair sum on 200 lopsided sets. Eighteen deliberate faults, such as ignoring publication dates or counting overlapping pairs as independent, were each caught.
 
 `nix build .#checks.x86_64-linux.pod-experiments` runs them with the module's other tests.
 

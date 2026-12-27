@@ -12,7 +12,7 @@ F3's structural score needs the money that enters or leaves each fund late in th
 
 ## What the comparison measures
 
-[`F3_flow`](../../pods/ocaml/f3_flow/f3_flow.mli) reads one row per fund and session: published shares outstanding, publication date, split, distribution, NAV, the NAV the proxy started from, the stock's return, ETF volume and the proxy's signed volume. Everything is a share of the fund's size before the session.
+[`F3_flow`](../../subprojects/leveraged-etf/flow/f3_flow.mli) reads one row per fund and session: published shares outstanding, publication date, split, distribution, NAV, the NAV the proxy started from, the stock's return, ETF volume and the proxy's signed volume. Everything is a share of the fund's size before the session.
 
 | Measure | Meaning |
 |---|---|
@@ -29,7 +29,7 @@ Sessions are cut in half by date. The date lag, the scale and the regressions co
 
 ## Synthetic worlds
 
-[`F3_flow_sim`](../../pods/ocaml/f3_flow/f3_flow_sim.mli) plants investors, market makers and authorized participants separately. Trades print at the bid and the offer, and the registered [`F3_reset.ap_proxy`](../../pods/ocaml/f3_reset.ml) signs them. The proxy never sees a creation (tested). 15 funds, 250 sessions, one seed; the last 125 sessions are judged.
+[`F3_flow_sim`](../../subprojects/leveraged-etf/flow/f3_flow_sim.mli) plants investors, market makers and authorized participants separately. Trades print at the bid and the offer, and the registered [`F3_reset.ap_proxy`](../../subprojects/leveraged-etf/f3_reset.ml) signs them. The proxy never sees a creation (tested). 15 funds, 250 sessions, one seed; the last 125 sessions are judged.
 
 | World | Sign | Face value | Beyond baseline | Verdict |
 |---|---:|---:|---:|---|

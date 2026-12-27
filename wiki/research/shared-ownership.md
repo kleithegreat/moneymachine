@@ -1,6 +1,6 @@
 # Shared ETF ownership and creation pressure (27C)
 
-**As a strategy, 24F adds nothing beyond 24H and F3 that is worth its own test. As a measurement, it adds one thing: how many ETF baskets are really different.** Everything here is arithmetic or synthetic. No real holding, price, return or flow was read. [24F memo](wave24/24f-etf-creation-pressure.md) · [24H memo](wave24/24h-forced-rebalancing.md) · [N-PORT ledger](../../ingest/ocaml/nport/nport_ledger.mli)
+**As a strategy, 24F adds nothing beyond 24H and F3 that is worth its own test. As a measurement, it adds one thing: how many ETF baskets are really different.** Everything here is arithmetic or synthetic. No real holding, price, return or flow was read. [24F memo](wave24/24f-etf-creation-pressure.md) · [24H memo](wave24/24h-forced-rebalancing.md) · [N-PORT ledger](../../services/filings/nport/nport_ledger.mli)
 
 ## Does it add anything?
 

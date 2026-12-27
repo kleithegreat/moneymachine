@@ -1,6 +1,6 @@
 # Historical IBIT across dates (H-1)
 
-This page records how the H-1 source stage behaves when records, identities and sessions cross dates, and which questions the registered text leaves open. The tests are in [`pods/ocaml/ibit_multiday/`](../../pods/ocaml/ibit_multiday/ibit_multiday_test.ml): 167 checks on invented records over four to six UTC dates, worked by hand or compared with an integer oracle that shares no code with the detector. They run in `pod-experiments`.
+This page records how the H-1 source stage behaves when records, identities and sessions cross dates, and which questions the registered text leaves open. The tests are in [`subprojects/bitcoin-ibit/ibit_multiday/`](../../subprojects/bitcoin-ibit/ibit_multiday/ibit_multiday_test.ml): 167 checks on invented records over four to six UTC dates, worked by hand or compared with an integer oracle that shares no code with the detector. They run in `pod-experiments`.
 
 ## Settled behaviour
 

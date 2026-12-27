@@ -60,7 +60,7 @@ $M score   --manifest $W/manifest.tsv --labels $W/final.tsv --fields $W/fields.t
 
 `verdict` exits 1 on a KILL. Extraction of 100 filings should take under 5 minutes and 2 GB. The rest takes seconds. Reading is the cost: at 5 to 10 minutes a document, each reader needs one to two days. That is my estimate.
 
-These commands were run as written on [invented readers](../../ingest/ocaml/plan_eval/audit/expected.txt), except that the two sheets came filled in.
+These commands were run as written on [invented readers](../../subprojects/dividend-plans/evaluation/audit/expected.txt), except that the two sheets came filled in.
 
 ## What it can't show
 

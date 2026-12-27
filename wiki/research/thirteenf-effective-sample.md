@@ -1,6 +1,6 @@
 # 13F effective sample size
 
-Why one synthetic window gave [330 to 350 and also 1,010 to 1,797](../systems/thirteenf-harness.md#open-definitions) effective observations, and what each way of counting does. **Synthetic only. No convention is chosen here, and nothing on this page is evidence about real filings.** Code: [`ingest/ocaml/thirteenf_power`](../../ingest/ocaml/thirteenf_power/thirteenf_power.mli).
+Why one synthetic window gave [330 to 350 and also 1,010 to 1,797](../systems/thirteenf-harness.md#open-definitions) effective observations, and what each way of counting does. **Synthetic only. No convention is chosen here, and nothing on this page is evidence about real filings.** Code: [`subprojects/institutional-holdings/power`](../../subprojects/institutional-holdings/power/thirteenf_power.mli).
 
 ## Where the two readings come from
 

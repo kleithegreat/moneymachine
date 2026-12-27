@@ -25,7 +25,7 @@ What this page adds to that is small. Of the 58 R controls, 13 were decided befo
 
 ## Matching bias (26E)
 
-[`H1_worlds`](../../pods/ocaml/h1_matching/h1_worlds.mli) plants prices without drift, runs the registered grid and matcher on them, and switches on one mechanism at a time. Entries are mean S minus control in bp, with the share of 75-session studies (150 S events) in which that bound clears zero. The nominal share is 2.5%. Standard errors are 0.6 bp for 4,000 sessions, 0.45 for 8,000 and 0.37 for 12,000.
+[`H1_worlds`](../../subprojects/bitcoin-ibit/h1_matching/h1_worlds.mli) plants prices without drift, runs the registered grid and matcher on them, and switches on one mechanism at a time. Entries are mean S minus control in bp, with the share of 75-session studies (150 S events) in which that bound clears zero. The nominal share is 2.5%. Standard errors are 0.6 bp for 4,000 sessions, 0.45 for 8,000 and 0.37 for 12,000.
 
 First, the red team's own program again, 4,000 sessions: S minus B0 +2.9 bp (7%) and S minus B1 +3.5 (9%) with S unrelated to price; +3.8 (11%) and +6.3 (23%) with S after a price rise. Reproduced.
 
@@ -75,7 +75,7 @@ Truth is zero for every entry. S at random, 8,000 sessions, S against B1:
 | Later, under 1 min | 14% | **+9.9** | −0.4 |
 | Later, over 1 min | 39% | −1.0 | +0.2 |
 
-- **Conditioning on later information is the whole net effect.** The longer nothing qualified after an earlier control, the more it lost. A [test](../../pods/ocaml/h1_matching/h1_matching_test.ml) checks this match by match: in 160 of 160 no eligible candidate lies between the control and S. The same matches paid by an unrelated price show nothing.
+- **Conditioning on later information is the whole net effect.** The longer nothing qualified after an earlier control, the more it lost. A [test](../../subprojects/bitcoin-ibit/h1_matching/h1_matching_test.ml) checks this match by match: in 160 of 160 no eligible candidate lies between the control and S. The same matches paid by an unrelated price show nothing.
 - **Overlap moves S between rows and cancels.** A later control within a minute of S's exit reads a price rise inside S's own holding, so S looks good there (+9.9) and worse elsewhere. Over all rows S pays about zero. A split by side alone therefore misreads the later controls, which are unbiased as a group.
 - **Timing does the same from S's side.** If S is the first rise, the minutes before it contain no rise, and earlier controls hold through them.
 - **Persistence creates nothing by itself but can hide something.** Where returns do persist, the baselines truly beat a random S by 6.6 bp (B0) and 8.9 bp (B1). The registered matching reports −0.2 and +0.9, a tie.
@@ -83,15 +83,15 @@ Truth is zero for every entry. S at random, 8,000 sessions, S against B1:
 
 ### A rule that cannot look ahead
 
-[`H1_causal`](../../pods/ocaml/h1_matching/h1_causal.mli) matches in time order. Each candidate, at the moment it appears, goes to the earliest S event that is still waiting and that it suits. It is skipped if it falls inside a holding already open. Nothing decided later can change that choice, not even a later S.
+[`H1_causal`](../../subprojects/bitcoin-ibit/h1_matching/h1_causal.mli) matches in time order. Each candidate, at the moment it appears, goes to the earliest S event that is still waiting and that it suits. It is skipped if it falls inside a holding already open. Nothing decided later can change that choice, not even a later S.
 
-A [test](../../pods/ocaml/h1_matching/h1_matching_test.ml) checks it directly: redraw every price after a control was chosen, and match again. The first later control stood in 35 of 35 cases. The nearest one changed in 3 of 35.
+A [test](../../subprojects/bitcoin-ibit/h1_matching/h1_matching_test.ml) checks it directly: redraw every price after a control was chosen, and match again. The first later control stood in 35 of 35 cases. The nearest one changed in 3 of 35.
 
 **What it leaves open.** Whether S gets a control at all still depends on prices after S, within its block. An S without one drops out, so S's own pay can still be selected a little. No bias was visible from that here. S's decision and the control's are also at different times of the block, which matters if returns drift within it.
 
 ### Alternatives
 
-Isolated in [`H1_study`](../../pods/ocaml/h1_matching/h1_study.mli). None is wired into anything. Ranges are over B0 and B1 in the two 8,000-session worlds. "Finds 10 bp" is the share of studies with a bound above zero when S truly earns 10 bp more.
+Isolated in [`H1_study`](../../subprojects/bitcoin-ibit/h1_matching/h1_study.mli). None is wired into anything. Ranges are over B0 and B1 in the two 8,000-session worlds. "Finds 10 bp" is the share of studies with a bound above zero when S truly earns 10 bp more.
 
 | Diagnostic | Bias, bp | Clears zero | Finds 10 bp | S events used | Cost |
 |---|---|---|---|---|---|
@@ -117,7 +117,7 @@ H-1 needs none of this while it is on HOLD. For a new registration:
 
 ## Sensitivity of a finished study (26F)
 
-[`h1_sensitivity`](../../pods/ocaml/h1_sensitivity/h1_sensitivity_cli.mli) reads a study that `ibit_judge` has finished. It copies the verdict word for word, rebuilds the outcomes from the same sealed files, stops unless they equal the judge's, and writes tipping points beside them. It has no verdict and no threshold. **A study held before its economics stays blind:** no quote is opened, and the report says why.
+[`h1_sensitivity`](../../subprojects/bitcoin-ibit/h1_sensitivity/h1_sensitivity_cli.mli) reads a study that `ibit_judge` has finished. It copies the verdict word for word, rebuilds the outcomes from the same sealed files, stops unless they equal the judge's, and writes tipping points beside them. It has no verdict and no threshold. **A study held before its economics stays blind:** no quote is opened, and the report says why.
 
 | Finding | What the report gives |
 |---|---|
@@ -166,9 +166,9 @@ nix build .#mmpods
 
 # The tables, synthetic. Two to eight minutes a world on four cores, under 1 GB.
 nix develop .#mmpods
-cd pods/ocaml && dune build --profile release ./h1_matching ./h1_sensitivity
+dune build --profile release ./subprojects/bitcoin-ibit/h1_matching ./subprojects/bitcoin-ibit/h1_sensitivity
 export OCAMLRUNPARAM=s=4M
-B=_build/default
+B=_build/default/subprojects/bitcoin-ibit
 $B/h1_matching/h1_matching_main.exe 4000                                  # every world, seed 1
 $B/h1_matching/h1_matching_main.exe 8000 "signal linked, S at random" 2
 $B/h1_matching/h1_matching_main.exe 8000 "linked, S after first rise" 2

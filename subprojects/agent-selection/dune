@@ -1,0 +1,126 @@
+(library
+ (name selection)
+ (modules selection)
+ (libraries yojson))
+
+(executable
+ (name report)
+ (public_name selection)
+ (package mmpods)
+ (modules report)
+ (libraries selection yojson))
+
+(test
+ (name selection_test)
+ (modules selection_test)
+ (libraries selection yojson))
+
+(executable
+ (name probe)
+ (public_name probe)
+ (package mmpods)
+ (modules probe))
+
+(library
+ (name calibration)
+ (modules calibration)
+ (libraries yojson))
+
+(executable
+ (name calibrate)
+ (public_name calibrate)
+ (package mmpods)
+ (modules calibrate)
+ (libraries calibration yojson))
+
+(test
+ (name calibrate_test)
+ (modules calibrate_test)
+ (libraries calibration))
+
+(executable
+ (name factorial)
+ (public_name factorial)
+ (package mmpods)
+ (modules factorial)
+ (libraries calibration yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:factorial.exe} --test)))
+
+(executable
+ (name pilot)
+ (public_name pilot)
+ (package mmpods)
+ (modules pilot)
+ (libraries calibration yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:pilot.exe} --test)))
+
+(executable
+ (name shift)
+ (public_name shift)
+ (package mmpods)
+ (modules shift)
+ (libraries calibration yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:shift.exe} --test)))
+
+(executable
+ (name proposer)
+ (public_name proposer)
+ (package mmpods)
+ (modules proposer))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:proposer.exe} --test)))
+
+(library
+ (name readiness)
+ (modules readiness))
+
+(executable
+ (name readiness_main)
+ (public_name readiness)
+ (package mmpods)
+ (modules readiness_main blind slots proposal_lock s4b_cli)
+ (libraries readiness yojson digestif))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:readiness_main.exe} --test)))
+
+(executable
+ (name s4b_agy)
+ (public_name s4b-agy)
+ (package mmpods)
+ (modules s4b_agy)
+ (libraries yojson digestif))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:s4b_agy.exe} --test)))
+
+(executable
+ (name selector_trial)
+ (public_name selector-trial)
+ (package mmpods)
+ (modules selector_trial)
+ (libraries digestif zarith))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:selector_trial.exe} --test)))

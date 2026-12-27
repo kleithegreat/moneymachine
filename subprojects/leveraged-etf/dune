@@ -1,0 +1,15 @@
+(library
+ (name f3_reset)
+ (modules f3_reset))
+
+(executable
+ (name f3_reset_main)
+ (public_name f3-reset)
+ (package mmpods)
+ (modules f3_reset_main)
+ (libraries f3_reset))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:f3_reset_main.exe} --test)))

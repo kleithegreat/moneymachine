@@ -1,6 +1,6 @@
-# 13F ingest at scale (`ingest/ocaml/thirteenf_scale/`)
+# 13F ingest at scale (`subprojects/institutional-holdings/scale/`)
 
-Synthetic scale, streaming and equivalence checks for the 13F ingest in `ingest/ocaml/thirteenf/` (`mm13f`). Every input here is generated; nothing reads real filings.
+Synthetic scale, streaming and equivalence checks for the 13F ingest in `services/filings/thirteenf/` (`mm13f`). Every input here is generated; nothing reads real filings.
 
 | Piece | What it does |
 |---|---|

@@ -2,10 +2,10 @@
 
 `mm13frebuild` is a second program for the desktop's Wave 18 development recipe, written from [its record](../../audit/context/2026-12-15-wave18-local.md#13f-preliminary-reproduction--2206-utc-1706-est) and [Run 3](../../audit/context/2026-12-15-astra-run3-nonkalshi.md) without opening the [merged reconciliation](thirteenf-harness.md). It writes every stage of the computation to plain files, so that two programs can be compared stage by stage and the first disagreement named. It reads filings only: no price, no return, no share value, and no period from 2025-12-31 on. Matching a recorded count shows how a past driver read its recipe. It does not show that the reading is right, and it is not evidence about the hypothesis.
 
-| Program | What it does | Code in `ingest/ocaml/` |
+| Program | What it does | Code in `subprojects/institutional-holdings/` |
 |---|---|---|
-| `mm13frebuild` | The recipe, its options, the comparison, the synthetic cases | [`thirteenf_rebuild`](../../ingest/ocaml/thirteenf_rebuild/core.mli) |
-| `mm13fstages` | The merged program's stages in the same files | [`thirteenf_rebuild_export`](../../ingest/ocaml/thirteenf_rebuild_export/reconcile_stages.mli) |
+| `mm13frebuild` | The recipe, its options, the comparison, the synthetic cases | [`thirteenf_rebuild`](../../subprojects/institutional-holdings/rebuild/core.mli) |
+| `mm13fstages` | The merged program's stages in the same files | [`thirteenf_rebuild_export`](../../subprojects/institutional-holdings/rebuild_export/reconcile_stages.mli) |
 
 The reconstruction links no other 13F library. Commit `776b3c07` is the version pushed before the merged program was opened. Every option it had still gives the same counts: 224 of 224 sweep rows on a random market of 1,200 managers, two periods. It now pads short CIKs to ten digits and reads decimal share counts, which that commit did not.
 
@@ -46,7 +46,7 @@ The [desktop review](../../audit/context/2026-12-26-wave26-desktop.md) then sett
 
 `zero_rows`, `well_formed` and `and_cover_report` were added after reading the merged program. When a manager's median is exactly 1, `float_product` and `float_quotient` cannot differ from exact arithmetic, because the correctly rounded quotient of a ratio of exactly 1.1 is the double `1.1`.
 
-Each value has [a market of three or four managers](../../ingest/ocaml/thirteenf_rebuild/examples.ml) with counts worked out by hand and the first stage at which it shows. `mm13frebuild examples --out DIR` writes them as extracts.
+Each value has [a market of three or four managers](../../subprojects/institutional-holdings/rebuild/examples.ml) with counts worked out by hand and the first stage at which it shows. `mm13frebuild examples --out DIR` writes them as extracts.
 
 ## Stage files
 

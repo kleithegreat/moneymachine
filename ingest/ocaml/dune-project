@@ -1,5 +1,0 @@
-(lang dune 3.0)
-
-(package
- (name mmingest)
- (synopsis "OCaml port of the ingest recorders and readers"))

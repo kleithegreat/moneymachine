@@ -1,0 +1,24 @@
+; Economics of NAV-linked tender offers (wiki/systems/tender-feasibility.md). It shares no code with
+; the filing reader in subprojects/tender-offers/filings.
+
+(library
+ (name tender_payoff)
+ (wrapped false)
+ (modules payoff tender_rules tender_audit))
+
+(executable
+ (name tenderpay)
+ (public_name tenderpay)
+ (package mmpods)
+ (modules tenderpay)
+ (libraries tender_payoff))
+
+(test
+ (name tender_payoff_test)
+ (modules tender_payoff_test)
+ (deps
+  interface.tsv
+  interface_entry.tsv
+  ; mmtender's output, shared with ../filings via ../fixtures.
+  (source_tree ../fixtures))
+ (libraries tender_payoff))

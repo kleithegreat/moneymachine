@@ -1,0 +1,43 @@
+(executable
+ (name weather)
+ (public_name weather)
+ (package mmpods)
+ (modules weather))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:weather.exe})))
+
+(library
+ (name gefs_idx)
+ (modules gefs_idx))
+
+(executable
+ (name gefs_probe)
+ (public_name gefs-probe)
+ (package mmpods)
+ (modules gefs_probe)
+ (libraries gefs_idx))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:gefs_probe.exe} --test)))
+
+(library
+ (name gefs_capture)
+ (modules gefs_capture)
+ (libraries gefs_idx digestif yojson))
+
+(executable
+ (name gefs_capture_main)
+ (public_name gefs-capture)
+ (package mmpods)
+ (modules gefs_capture_main)
+ (libraries gefs_capture))
+
+(test
+ (name gefs_capture_test)
+ (modules gefs_capture_test)
+ (libraries gefs_capture gefs_idx))

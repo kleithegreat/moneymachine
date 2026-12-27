@@ -50,10 +50,10 @@
         agent-selection = ./subprojects/agent-selection;
         weather-markets = ./subprojects/weather-markets;
         learned-discovery = ./subprojects/learned-discovery;
-        payroll-revisions = ./subprojects/parked/payroll-revisions;
-        milestone-delays = ./subprojects/parked/milestone-delays;
-        panama-canal = ./subprojects/parked/panama-canal;
-        funding-dispersion = ./subprojects/parked/funding-dispersion;
+        payroll-revisions = ./subprojects/payroll-revisions;
+        milestone-delays = ./subprojects/milestone-delays;
+        panama-canal = ./subprojects/panama-canal;
+        funding-dispersion = ./subprojects/funding-dispersion;
       };
       workloads = import ./ops/workloads.nix { lib = nixpkgs.lib; };
       feedPlan = import ./ops/feed-plan.nix { lib = nixpkgs.lib; };
@@ -112,8 +112,8 @@
           libs = [ o.core o.core_unix o.async o.async_ssl o.async_websocket o.ppx_jane o.yojson o.curl o.jsont ];
           testLibs = libs ++ [ o.ppx_expect o.base_quickcheck ];
           src = pkgs.lib.fileset.toSource {
-            root = ./recorder;
-            fileset = ./recorder;
+            root = ./services/capture;
+            fileset = ./services/capture;
           };
         in {
           package = o.buildDunePackage {
@@ -140,8 +140,8 @@
           libs = [ o.core o.core_unix o.digestif o.yojson o.yaml o.ppx_jane o.curl ];
           testLibs = libs ++ [ o.ppx_expect o.base_quickcheck ];
           src = pkgs.lib.fileset.toSource {
-            root = ./fabric/ocaml;
-            fileset = ./fabric/ocaml;
+            root = ./services/storage;
+            fileset = ./services/storage;
           };
         in {
           package = o.buildDunePackage {
@@ -161,7 +161,7 @@
           buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
           styleBuildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
         };
-      # OCaml port of the DuckDB catalog, pod views and point-in-time search (`fabric/catalog/`).
+      # OCaml port of the DuckDB catalog, pod views and point-in-time search (`services/catalog/`).
       mmcatalogFor = pkgs:
         let
           o = pkgs.ocamlPackages;
@@ -169,8 +169,8 @@
           testLibs = libs ++ [ o.ppx_expect ];
           native = [ pkgs.duckdb.dev pkgs.duckdb.lib ];
           src = pkgs.lib.fileset.toSource {
-            root = ./fabric/catalog;
-            fileset = ./fabric/catalog;
+            root = ./services/catalog;
+            fileset = ./services/catalog;
           };
         in {
           package = o.buildDunePackage {
@@ -193,15 +193,15 @@
         inherit pkgs;
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) lean refmm;
       };
-      # OCaml markdown wiki and repository docs server (`wiki/server/`).
+      # OCaml markdown wiki and repository docs server (`tools/wiki/`).
       mmwikiFor = pkgs:
         let
           o = pkgs.ocamlPackages;
           libs = [ o.core o.core_unix o.cmarkit o.tiny_httpd o.yojson o.ppx_jane ];
           testLibs = libs ++ [ o.ppx_expect ];
           src = pkgs.lib.fileset.toSource {
-            root = ./wiki/server;
-            fileset = ./wiki/server;
+            root = ./tools/wiki;
+            fileset = ./tools/wiki;
           };
         in {
           package = o.buildDunePackage {
@@ -228,8 +228,8 @@
         in
         {
           default = pkgs.mkShell {
-            # OCaml toolchain and libraries across recorder/, fabric/ocaml/, and wiki/server/.
-            inputsFrom = [ (mmrecFor pkgs).style (mmfabricFor pkgs).style (mmcatalogFor pkgs).style (mmwikiFor pkgs).style ];
+            # OCaml toolchain and libraries across services/capture/, services/storage/, and tools/wiki/.
+            inputsFrom = [ (mmrecFor pkgs).style (mmfabricFor pkgs).style (mmcatalogFor pkgs).style (mmwikiFor pkgs).style tools.mmpods tools.mmingest ];
             packages = with pkgs; [
               ocamlPackages.ocaml-lsp
               ocamlPackages.ocaml_sqlite3
@@ -279,13 +279,13 @@
         targets = pkgs.lib.mapAttrs' (k: v: pkgs.lib.nameValuePair "whitepaper-${k}" v) papers;
       in targets // {
         ty = pkgs.callPackage ./ops/ty.nix { };
-        mmpods = researchTool pkgs "mmpods" ./pods/ocaml {
-          # zstd and lz4: the compressed archive reader and witness spill (pods/ocaml/ibit_spill).
+        mmpods = researchTool pkgs "mmpods" (import ./nix/research.nix { inherit (pkgs) lib; }).mmpods {
+          # zstd and lz4: the compressed archive reader and witness spill (subprojects/bitcoin-ibit/ibit_spill).
           buildInputs = (with pkgs.ocamlPackages; [ yojson digestif zarith ])
             ++ [ pkgs.zstd.dev pkgs.zstd pkgs.lz4.dev pkgs.lz4 ];
           meta.mainProgram = "selection";
         };
-        mmledger = researchTool pkgs "mmledger" ./fabric/transition {
+        mmledger = researchTool pkgs "mmledger" ./services/ledger {
           buildInputs = with pkgs.ocamlPackages; [
             ocaml_sqlite3 digestif yojson self.packages.${system}.mmfabric
           ];
@@ -303,7 +303,7 @@
               --replace-fail '@registry@' '${workloads.registry}'
           '';
         };
-        mmops = researchTool pkgs "mmops" ./ops/ocaml {
+        mmops = researchTool pkgs "mmops" ./ops/maintenance {
           buildInputs = with pkgs.ocamlPackages; [ yojson ocaml_sqlite3 digestif ];
           meta.mainProgram = "guard";
           postPatch = ''
@@ -314,7 +314,7 @@
           '';
         };
         # OCaml port of ingest/ (wiki/systems/ingest-ocaml.md); the Python stays live until image cutover.
-        mmingest = researchTool pkgs "mmingest" ./ingest/ocaml {
+        mmingest = researchTool pkgs "mmingest" (import ./nix/research.nix { inherit (pkgs) lib; }).mmingest {
           buildInputs = (with pkgs.ocamlPackages; [ yojson digestif camlzip curl re otoml xmlm ])
             ++ [ pkgs.lz4.dev pkgs.lz4 pkgs.curl.dev ];
           # DuckDB (archive tables) is found on PATH: in the checks here, in the app below; not in the package.
@@ -375,17 +375,17 @@
           installPhase = "cp -r lean-4.34.0-linux $out";
           autoPatchelfIgnoreMissingDeps = true;
         };
-        # Critical Lean 4 causal & PodView proofs for the Data Fabric (`fabric/lean`).
+        # Critical Lean 4 causal & PodView proofs for the Data Fabric (`services/proofs`).
         fabric-proofs = pkgs.stdenv.mkDerivation {
           pname = "fabric-proofs";
           version = "0";
-          src = ./fabric/lean;
+          src = ./services/proofs;
           nativeBuildInputs = [ self.packages.${pkgs.stdenv.hostPlatform.system}.lean pkgs.autoPatchelfHook pkgs.gnugrep ];
           buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.zlib pkgs.gmp ];
           dontConfigure = true;
           buildPhase = ''
             if grep -rnE '\b(sorry|admit|axiom|native_decide)\b' Fabric.lean Fabric; then
-              echo "forbidden proof keyword in fabric/lean" >&2
+              echo "forbidden proof keyword in services/proofs" >&2
               exit 1
             fi
             export HOME=$TMPDIR
@@ -434,11 +434,17 @@
             ./README.md
             ./CLAUDE.md
             ./AGENTS.md
-            ./pods/ocaml
-            ./ops/ocaml
+            ./dune
+            ./dune-project
+            ./.ocamlformat
+            ./nix
+            ./tools
+            ./services
+            ./tests
+            ./subprojects
+            ./ops/maintenance
             ./ops/archive_fixture.ml
             ./ops/deploy
-            (fs.difference ./wiki ./wiki/cluster.md)
             ./flake.nix
             ./flake.lock
             ./.githooks
@@ -449,13 +455,7 @@
             ./ops/feed-plan.nix
             ./ops/feed-plan-test.nix
             ./ops/validate-workloads.nix
-            ./subprojects/confirmation-wall
-            (fs.fileFilter (file: file.hasExt "md" || file.hasExt "tex" || file.hasExt "pdf") ./subprojects)
-            ./fabric/lean
-            ./fabric/catalog
-            ./fabric/ocaml
-            ./fabric/transition
-            ./ingest/ocaml
+            (fs.difference ./wiki ./wiki/cluster.md)
           ];
           # The tracked tree minus prose and non-Python subtrees so non-Python edits leave Python checks cached.
           srcAll = fs.toSource { root = ./.; fileset = fs.difference ./. (fs.unions prose); };
@@ -488,7 +488,7 @@
           '';
           # The mirror copies mirror.ml's `volumes`, and the workloads' table (and so diskguard) must say the same.
           volume-table = pkgs.runCommand "volume-table" { } ''
-            sed -n '/^let volumes =$/,/^;;$/p' ${./ops/ocaml/mirror.ml} | sed -n 's/^  [[;] "\([a-z]*\)", "\([^"]*\)"$/\1 \2/p' | LC_ALL=C sort > guard
+            sed -n '/^let volumes =$/,/^;;$/p' ${./ops/maintenance/mirror.ml} | sed -n 's/^  [[;] "\([a-z]*\)", "\([^"]*\)"$/\1 \2/p' | LC_ALL=C sort > guard
             printf '%s\n' ${lib.escapeShellArgs (map (v: "${v.name} ${v.path}") workloads.mirrored)} | LC_ALL=C sort > table
             test -s guard
             diff table guard

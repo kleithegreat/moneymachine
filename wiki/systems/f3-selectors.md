@@ -6,15 +6,15 @@ F3 asks whether the structural reset score picks better stocks than the naive `L
 
 | Step | Module | What it does |
 |---|---|---|
-| Issuer files | [`F3_issuer`](../../pods/ocaml/f3_issuer/f3_issuer.mli) | Typed GraniteShares and Direxion rows to point-in-time records, under stated conventions |
+| Issuer files | [`F3_issuer`](../../subprojects/leveraged-etf/issuer/f3_issuer.mli) | Typed GraniteShares and Direxion rows to point-in-time records, under stated conventions |
 | Inputs at 15:25 ET | `F3_pit`, `F3_input` | Latest version known at 15:25, full 15-fund roster, or a named refusal |
-| Prices, flows, borrow | [`F3_observe`](../../pods/ocaml/f3_observe/f3_observe.mli) | Corporate actions, 15:25 and 15:45 prices, premium-signed ETF turnover, execution answers |
-| Two books | [`F3_select`](../../pods/ocaml/f3_select/f3_select.mli) | One rule on both scores, same sizes, borrow answers and limits |
+| Prices, flows, borrow | [`F3_observe`](../../subprojects/leveraged-etf/observe/f3_observe.mli) | Corporate actions, 15:25 and 15:45 prices, premium-signed ETF turnover, execution answers |
+| Two books | [`F3_select`](../../subprojects/leveraged-etf/select/f3_select.mli) | One rule on both scores, same sizes, borrow answers and limits |
 | Certificate | `F3_stress` | Which orderings survive independent ±1% flows; needs the receipt times of the returns |
-| Counts | [`F3_diagnostics`](../../pods/ocaml/f3_diagnostics/f3_diagnostics.mli), `F3_feasibility` | Scheduled, checked, decided and differing sessions, kept apart |
-| Sample size | [`F3_power`](../../pods/ocaml/f3_power/f3_power.mli) | Detectable effect and collection time for counts the caller supplies |
+| Counts | [`F3_diagnostics`](../../subprojects/leveraged-etf/diagnostics/f3_diagnostics.mli), `F3_feasibility` | Scheduled, checked, decided and differing sessions, kept apart |
+| Sample size | [`F3_power`](../../subprojects/leveraged-etf/power/f3_power.mli) | Detectable effect and collection time for counts the caller supplies |
 
-[`F3_market`](../../pods/ocaml/f3_market/f3_market.mli) generates the synthetic records and [`F3_lab`](../../pods/ocaml/f3_lab/f3_lab.mli) runs the tables. `F3_observe` has no field for a price after 15:45, so it cannot read an outcome. Rewriting, dropping or adding any record received after its cutoff leaves every decision byte-identical (tested on decided, refused and held sessions).
+[`F3_market`](../../subprojects/leveraged-etf/market/f3_market.mli) generates the synthetic records and [`F3_lab`](../../subprojects/leveraged-etf/lab/f3_lab.mli) runs the tables. `F3_observe` has no field for a price after 15:45, so it cannot read an outcome. Rewriting, dropping or adding any record received after its cutoff leaves every decision byte-identical (tested on decided, refused and held sessions).
 
 ## Executable disagreement
 

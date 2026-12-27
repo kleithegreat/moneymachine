@@ -1,0 +1,46 @@
+; Event independence, cost and power per hypothesis (27H); see
+; wiki/systems/feasibility.md.
+
+(library
+ (name feasibility)
+ (wrapped false)
+ (modules
+  fz_event
+  fz_depend
+  fz_profile
+  fz_screen
+  fz_evidence
+  fz_report
+  fz_fixture
+  fz_calibrate)
+ (libraries yojson))
+
+(executable
+ (name feasibility_main)
+ (public_name feasibility)
+ (package mmpods)
+ (modules feasibility_main)
+ (libraries feasibility yojson))
+
+(rule
+ (target mmplans_small_sizes.tsv)
+ (action
+  (copy
+   %{dep:../../subprojects/dividend-plans/evaluation/events/24D.tsv}
+   %{target})))
+
+(rule
+ (target mmtender_protected_window.tsv)
+ (action
+  (copy
+   %{dep:../../subprojects/tender-offers/fixtures/protected_window/events-27h.tsv}
+   %{target})))
+
+(test
+ (name feasibility_test)
+ (modules feasibility_check feasibility_test)
+ (deps
+  mmtender_no_expiry.tsv
+  mmplans_small_sizes.tsv
+  mmtender_protected_window.tsv)
+ (libraries feasibility yojson))

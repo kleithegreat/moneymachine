@@ -131,7 +131,7 @@ Tests were added where a mutation survived: zero for an abstaining baseline, mis
 
 ### Repaired before the merge
 
-Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects, or on `5ff73937` and later heads for the December 24 ones, with tests written from the report rather than from the fix. They live in [`repair_checks`](../../pods/ocaml/repair_checks/dune) and [`repair_13f`](../../ingest/ocaml/repair_13f/dune) and run with the module checks.
+Each case was reproduced on `ecb62640`, on `fa6d0015` for the ownership defects, or on `5ff73937` and later heads for the December 24 ones, with tests written from the report rather than from the fix. They live in [`repair_checks`](../../tests/repair_checks/dune) and [`repair_13f`](../../subprojects/institutional-holdings/repairs/dune) and run with the module checks.
 
 | Defect | Fixed behavior | Fixed in | Independent test |
 |---|---|---|---|

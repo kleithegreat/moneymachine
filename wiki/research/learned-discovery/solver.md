@@ -1,8 +1,8 @@
 # F · General exact-subset solver
 
-[Project](index.md) · [Generator](generator.md) · [Review](feasibility.md) · Code: [`exact_subset_gen.ml`](../../../pods/ocaml/exact_subset_gen.ml), [`exact_subset_gen_main.ml`](../../../pods/ocaml/exact_subset_gen_main.ml)
+[Project](index.md) · [Generator](generator.md) · [Review](feasibility.md) · Code: [`exact_subset_gen.ml`](../../../subprojects/learned-discovery/exact_subset_gen.ml), [`exact_subset_gen_main.ml`](../../../subprojects/learned-discovery/exact_subset_gen_main.ml)
 
-`Exact_subset_gen` computes the exact payoff matrix `V[S][d]` and the Bayes-optimal submission set for any grammar of `n` fair signs (`2 ≤ n ≤ 6`). The selection-row count and the addition families can be set: negative singles, negative pairs, three-way majorities and, optionally, positive triple products. The task law, selector and payoff are the same as in [`exact_subset.ml`](../../../pods/ocaml/exact_subset.ml) and [`exact_subset_ext.ml`](../../../pods/ocaml/exact_subset_ext.ml). Those include the copy probability `0.30`, the strict `0.20` entry hurdle, the `0.01` entry cost and the rule that Base incumbents win ties.
+`Exact_subset_gen` computes the exact payoff matrix `V[S][d]` and the Bayes-optimal submission set for any grammar of `n` fair signs (`2 ≤ n ≤ 6`). The selection-row count and the addition families can be set: negative singles, negative pairs, three-way majorities and, optionally, positive triple products. The task law, selector and payoff are the same as in [`exact_subset.ml`](../../../subprojects/learned-discovery/exact_subset.ml) and [`exact_subset_ext.ml`](../../../subprojects/learned-discovery/exact_subset_ext.ml). Those include the copy probability `0.30`, the strict `0.20` entry hurdle, the `0.01` entry cost and the rule that Base incumbents win ties.
 
 ## Method
 

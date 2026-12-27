@@ -1,0 +1,10 @@
+(executable
+ (name payroll_probe)
+ (public_name payroll-probe)
+ (package mmpods)
+ (modules payroll_probe))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:payroll_probe.exe} --test)))

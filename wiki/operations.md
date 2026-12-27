@@ -9,7 +9,7 @@ Quick-reference guide for building, verifying, running the Wiki, managing the Da
 nix develop
 
 # Root sandbox checks, then offline smoke checks
-nix flake check --builders '' --cores 3 --max-jobs 2
+nix flake check --builders ''
 nix run .#fabric-smoke
 nix run .#selection
 
@@ -17,7 +17,7 @@ nix run .#selection
 nix build --no-link .#checks.x86_64-linux.style
 
 # Verify the Confirmation Wall Kernel2 sub-flake
-nix flake check --builders '' --cores 6 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
+nix flake check --builders '' -L ./subprojects/confirmation-wall/kernel2
 ```
 
 - `nix run .#test` runs `nix flake check -L`, `pytest -m local`, `guard pre-commit`, `guard-tests`, and `workload-tests`.
@@ -27,6 +27,12 @@ nix flake check --builders '' --cores 6 --max-jobs 2 -L ./subprojects/confirmati
   - `nix run .#guard -- inventory [revision]` — list documentation files by role and byte size.
   - `nix run .#guard-tests` — run guard refusal tests in disposable clones.
 - See [known pitfalls](quirks.md) before adding new tracked files or running remote builds.
+
+### Test one study
+
+From the repository root, `nix develop -c dune build @subprojects/tender-offers/runtest` exercises the filing reader and payoff model. Replace `tender-offers` with the study directory. Use `@tests/runtest` for cross-study checks. Add new study directories to [the package inputs](../nix/research.nix) so the sandbox runs them too.
+
+The [root Dune workspace](../dune) includes only research and its shared dependencies. Use `nix develop -c dune build --root tools/wiki @runtest` for an independent component. [Confirmation Wall](research/confirmation-wall/index.md) has its own build instructions.
 
 ## 2. Offline Wiki & Docs Server (`mmwiki`)
 
@@ -122,7 +128,7 @@ The static [feed plan](../ops/feed-plan.nix) evaluates with the cluster image. I
 
 ### Synthetic retrieval
 
-`nix run .#fabric-bench` writes 512 deterministic 8 KiB objects in a temporary store and checks returned bytes, revisions, and retraction fallback. Point-in-time (PIT) and as-of (ASOF) queries filter quality and withdrawals **after** ranking so a bad winner cannot resurrect an earlier version (see [`pit_test.ml`](../fabric/ocaml/test/pit_test.ml)). Reusing an immutable index at a fixed cutoff accelerates warm queries (measured at 8,798/s ASOF and 34,556/s PIT on 4,096 rows vs. 1,963/s and 10,051/s unindexed), excluding construction cost; rebuild on any cutoff or input change.
+`nix run .#fabric-bench` writes 512 deterministic 8 KiB objects in a temporary store and checks returned bytes, revisions, and retraction fallback. Point-in-time (PIT) and as-of (ASOF) queries filter quality and withdrawals **after** ranking so a bad winner cannot resurrect an earlier version (see [`pit_test.ml`](../services/storage/test/pit_test.ml)). Reusing an immutable index at a fixed cutoff accelerates warm queries (measured at 8,798/s ASOF and 34,556/s PIT on 4,096 rows vs. 1,963/s and 10,051/s unindexed), excluding construction cost; rebuild on any cutoff or input change.
 
 The bench's `ledger-*` phases time Study B ingest against a ledger already holding 1k, 10k and 100k rows. Each `capture_b` ingest keeps a per-ledger index and reads only bytes appended since its last ingest, so warm ingest stayed near 6,000/s at all three sizes (2026-12-14, cloud container), while one full `read_ledger`, the old per-ingest cost, took 0.63 s at 100k rows. The index is rebuilt by one full read per process, refreshes under the ledger's lock, and refuses to append if the file was replaced, shrank, had its last indexed row changed or ends in a torn row. It does not reread older bytes; `read_ledger` (`capture-b check-eligibility --ledger`) remains the full validation.
 
@@ -163,7 +169,7 @@ For daemon distribution to just those two machines (join entries with `;` so lit
 
 ```sh
 builders=$(grep -E '192\.168\.8\.(153|229) ' /etc/nix/machines | paste -sd ';')
-nix flake check --builders "$builders" --cores 6 --max-jobs 2 -L ./subprojects/confirmation-wall/kernel2
+nix flake check --builders "$builders" -L ./subprojects/confirmation-wall/kernel2
 ```
 
 If `nixremote` SSH startup fails, test the key and host keys as administrator (`sudo nix store info --store "ssh-ng://nixremote@$host?ssh-key=/etc/nix/remote-builder_ed25519"`). Authorized keys live in `~/repos/Homelab/roles/nix-remote-builder/defaults/main.yml`; desktop host keys live in `~/repos/dotfiles/hosts/desktop/system.nix`. Keep remote users untrusted.

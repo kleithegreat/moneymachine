@@ -1,6 +1,6 @@
 # Historical IBIT quote adapter (H-1 target side, offline)
 
-`ibit_sip` plans requests for the provider's historical SIP quotes, checks the record of a fetch that something else performed, and turns the saved responses into [`Ibit_quotes`](../../pods/ocaml/ibit_quotes/ibit_quotes.mli) events one session at a time. It opens no connection, reads no clock and takes no credential. It has only read invented responses. **It does not authorize a request:** [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) requires the source freeze and human review H1, H3–H5 and H12 first. The code is in [`pods/ocaml/ibit_sip/`](../../pods/ocaml/ibit_sip/ibit_sip.mli).
+`ibit_sip` plans requests for the provider's historical SIP quotes, checks the record of a fetch that something else performed, and turns the saved responses into [`Ibit_quotes`](../../subprojects/bitcoin-ibit/ibit_quotes/ibit_quotes.mli) events one session at a time. It opens no connection, reads no clock and takes no credential. It has only read invented responses. **It does not authorize a request:** [H-1](../../audit/context/2026-12-15-hl-ibit-archive-h1.md) requires the source freeze and human review H1, H3–H5 and H12 first. The code is in [`subprojects/bitcoin-ibit/ibit_sip/`](../../subprojects/bitcoin-ibit/ibit_sip/ibit_sip.mli).
 
 What the provider sends is taken from three records only: the [broker documentation table](../../audit/context/2026-12-15-wave17-preflight.md#broker-documentation-not-entitlement), the [Alpaca closeout](../../audit/context/2026-12-16-duet-closeout.md#alpaca-basic) and the [Gate 1 schema notes](../../audit/context/2026-12-15-astra-run1-gate1-verification.md). Anything they leave open is stated configuration, a documented supplement, or a HOLD. On present evidence every real session would be a HOLD.
 
@@ -56,7 +56,7 @@ An empty `rows` is a documented absence, and the span must cover the session.
 
 ## Fetch rules
 
-[`Fetch`](../../pods/ocaml/ibit_sip/ibit_sip.mli) is a pure state machine that says which call is due and when. A fetcher should follow it, and `normalize` replays the log through it.
+[`Fetch`](../../subprojects/bitcoin-ibit/ibit_sip/ibit_sip.mli) is a pure state machine that says which call is due and when. A fetcher should follow it, and `normalize` replays the log through it.
 
 - **Waiting:** a window must be 15 minutes old. Every attempt, failed or not, counts toward the limit in any 60 s interval.
 - **Retried:** 429, 5xx, a timeout, and a 200 whose body is not JSON. When the declared waits run out the request has failed.
@@ -90,7 +90,7 @@ Locked, crossed, non-firm, undersized and stale quotes are not holds. They reach
 
 `report.json` (`mm-ibit-sip-report/1`) gives each session's holds, counts and times, and the open questions. `provenance.txt` (`mm-ibit-sip-target/3`) binds the pre-target identity and its approval, the code, license tag, configuration, documents, requests, every attempt with its raw hash, and the hash of the quote file each ready session would be exported to. Neither contains a price or size, so both can be read in the blind audit of Gate 1B.
 
-[`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) has no place for quotes, which is how it proves that the target join changed nothing upstream. It is unchanged. This record is separate, comes after it, and names its digest.
+[`Ibit_manifest`](../../subprojects/bitcoin-ibit/ibit_manifest/ibit_manifest.mli) has no place for quotes, which is how it proves that the target join changed nothing upstream. It is unchanged. This record is separate, comes after it, and names its digest.
 
 The quote files hold prices, so only `export` writes them, one `YYYY-MM-DD.jsonl` for each session without a hold, and only under a [signed blind audit](ibit-target-join.md#one-identity-before-any-quote) of these two files. A run that is refused or doesn't finish leaves none, and existing ones are never replaced. `ibit_judge` accepts a file only with the hash the audited provenance records.
 

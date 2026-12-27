@@ -1,4 +1,4 @@
-# Generated adversarial fixtures (`pods/ocaml/adversarial/`, `ingest/ocaml/thirteenf_adversarial/`)
+# Generated adversarial fixtures (`tests/adversarial/`, `subprojects/institutional-holdings/adversarial/`)
 
 Seeded random inputs that try to break the F3, IBIT and 13F libraries from outside. The suites only call each module's public interface; they change none of it. Every value is invented, so no suite reads archive, market or protected-window data.
 
@@ -30,4 +30,4 @@ Seeded random inputs that try to break the F3, IBIT and 13F libraries from outsi
 | `adv_13f_family_test` | `Thirteenf_family` | fact order, lookup cache against fresh graphs, union-find components, malformed and protected facts |
 | `adv_13f_reconcile_test` | `Thirteenf_reconcile` | manager, row and mapping order, rescaled shares, waterfall steps against runs, edge share counts |
 
-Run the pod suites with `nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune build @adversarial/runtest'` (the `pod-experiments` check runs them too) and the 13F suites with `nix develop .#mmingest -c bash -c 'cd ingest/ocaml && dune build @thirteenf_adversarial/runtest'` (the `ingest-ocaml` check runs them). The 13F suites use a small copy of the harness, `Adv13f`, since the ingest code is a separate dune project. Mutation leakage, numerical error bounds, reference oracles and Lean proofs have their own workers and are not repeated here.
+Run both suites from the root with `nix develop -c dune build @tests/adversarial/runtest @subprojects/institutional-holdings/adversarial/runtest`. The `pod-experiments` and `ingest-ocaml` Nix checks also run the respective suites.

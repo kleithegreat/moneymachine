@@ -1,4 +1,4 @@
-# Ingest in OCaml (`ingest/ocaml/`, `mmingest`)
+# Ingest in OCaml (`services/ingestion/`, `mmingest`)
 
 An OCaml port of `ingest/terms.py`, `live.py`, `datalayer.py`, `archive.py` and `compute.py`, built beside them. The Python stays deployed: the cluster's `datalayer` StatefulSet runs `python -m ingest datalayer-record` until the image cutover (below), and Kernel2's `archive_local.ml` still imports `ingest.archive.parse`.
 
@@ -30,9 +30,9 @@ An OCaml port of `ingest/terms.py`, `live.py`, `datalayer.py`, `archive.py` and 
 
 ## Crash tests
 
-[`crash_test.ml`](../../ingest/ocaml/crash_test.ml) (added 2026-12-14) restates the Python's `local` SIGKILL tests (`test_crash_recovery.py`, and those of `test_datalayer.py` and `test_recorder_spec.py`) on real spawned and killed processes, as part of the `ingest-ocaml` check:
+[`crash_test.ml`](../../services/ingestion/crash_test.ml) (added 2026-12-14) restates the Python's `local` SIGKILL tests (`test_crash_recovery.py`, and those of `test_datalayer.py` and `test_recorder_spec.py`) on real spawned and killed processes, as part of the `ingest-ocaml` check:
 
-- **Body before row.** After every SIGKILL each poll row names a body on disk that decompresses to its SHA-256 and length; a cut body write stays a `.tmp`, never a damaged file under its final name; logs stay append-only. Random kills land inside large body writes of [`datalayer_crash_child`](../../ingest/ocaml/datalayer_crash_child.ml) (the same recorder over a synthetic transport, never installed), plus kills of the real `mmingest datalayer-record`, whose only transport is HTTPS and so here records refused connections.
+- **Body before row.** After every SIGKILL each poll row names a body on disk that decompresses to its SHA-256 and length; a cut body write stays a `.tmp`, never a damaged file under its final name; logs stay append-only. Random kills land inside large body writes of [`datalayer_crash_child`](../../services/ingestion/datalayer_crash_child.ml) (the same recorder over a synthetic transport, never installed), plus kills of the real `mmingest datalayer-record`, whose only transport is HTTPS and so here records refused connections.
 - **Torn lines.** A cut log line, mid-file or at the end, is skipped on restart and named on stderr, kept byte for byte; the next row starts on its own line and rows after the cut are still read.
 - **The writer lock.** A second recorder on a held directory exits 1 ("has a running writer") without recording while the first runs on; a SIGKILL passes the `flock` to the next recorder; SIGTERM stops one with status 0.
 
@@ -40,7 +40,7 @@ A kill is not a power cut: the page cache survives it, so these tests show the o
 
 ## Handoff rehearsal
 
-[`handoff/handoff_test.ml`](../../ingest/ocaml/handoff/handoff_test.ml) (added 2026-12-15) rehearses the cutover's store handoff offline, in one disposable directory: the deployed Python recorder (`datalayer.main` itself, over synthetic feeds and `httpx.MockTransport`), then `mmingest datalayer-record` and `datalayer_crash_child`, then the Python again, as the cut and its way back would. Each side is killed with SIGKILL inside its body writes and leaves a torn tail. After every phase:
+[`handoff/handoff_test.ml`](../../services/ingestion/handoff/handoff_test.ml) (added 2026-12-15) rehearses the cutover's store handoff offline, in one disposable directory: the deployed Python recorder (`datalayer.main` itself, over synthetic feeds and `httpx.MockTransport`), then `mmingest datalayer-record` and `datalayer_crash_child`, then the Python again, as the cut and its way back would. Each side is killed with SIGKILL inside its body writes and leaves a torn tail. After every phase:
 
 - every log byte and stored body either side wrote is kept;
 - every row names a body both readers decompress to its sha256 and length;
@@ -53,9 +53,9 @@ It runs in the `ingest-ocaml` check, which carries the image's Python (`pythonFo
 
 ## Form 4 (`form4.ml`)
 
-[`form4.mli`](../../ingest/ocaml/form4.mli) parses previously fetched EDGAR full submissions and daily `form.*.idx` bodies offline. The [buying test](../../audit/context/2026-12-15-rank5-form4-blind-audit.md) compares gross non-plan open-market purchases and reporting-person counts with a structural rule that collapses duplicates, offerings, financing, bundled clusters, same-group sales and derivative hedges. Both use the same entry threshold.
+[`form4.mli`](../../subprojects/insider-trading/form4.mli) parses previously fetched EDGAR full submissions and daily `form.*.idx` bodies offline. The [buying test](../../audit/context/2026-12-15-rank5-form4-blind-audit.md) compares gross non-plan open-market purchases and reporting-person counts with a structural rule that collapses duplicates, offerings, financing, bundled clusters, same-group sales and derivative hedges. Both use the same entry threshold.
 
-[`form4_sell.mli`](../../ingest/ocaml/form4_sell.mli) adds holdings and issuer-week selling rules. It compares gross sales, V1 (exclude plans and paired exercises), V2 (also exclude automatic tax sales) and an economic-exposure rule that links filings and plan dates. Both modules are price-blind. The [selling follow-up](../../audit/context/2026-12-15-form4-item408-form144-audit.md) found prior disclosure and insufficient breadth despite the parser fixes.
+[`form4_sell.mli`](../../subprojects/insider-trading/form4_sell.mli) adds holdings and issuer-week selling rules. It compares gross sales, V1 (exclude plans and paired exercises), V2 (also exclude automatic tax sales) and an economic-exposure rule that links filings and plan dates. Both modules are price-blind. The [selling follow-up](../../audit/context/2026-12-15-form4-item408-form144-audit.md) found prior disclosure and insufficient breadth despite the parser fixes.
 
 ## Not yet covered
 
@@ -63,4 +63,4 @@ It runs in the `ingest-ocaml` check, which carries the image's Python (`pythonFo
 
 ## Cutover
 
-A production change, the human's to schedule: add `mmingest` to the image, set the `datalayer` workload's command to `mmingest datalayer-record data/datalayer` in `ops/workloads.nix`, and follow the plan's step 5e (rehearsal, then a round trip back to the Python on the live store). The plan proposed this recorder as `mmdata` inside `recorder/`; this port is self-contained under `ingest/ocaml/` and could move there.
+A production change, the human's to schedule: add `mmingest` to the image, set the `datalayer` workload's command to `mmingest datalayer-record data/datalayer` in `ops/workloads.nix`, and follow the plan's step 5e (rehearsal, then a round trip back to the Python on the live store). The plan proposed this recorder as `mmdata` inside `services/capture/`; this port is self-contained under `services/ingestion/` and could move there.

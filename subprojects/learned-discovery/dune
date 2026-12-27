@@ -1,0 +1,61 @@
+(executable
+ (name discovery_probe)
+ (public_name discovery-probe)
+ (package mmpods)
+ (modules discovery_probe)
+ (libraries readiness))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:discovery_probe.exe} --test)))
+
+(executable
+ (name exact_subset)
+ (public_name exact-subset)
+ (package mmpods)
+ (modules exact_subset))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:exact_subset.exe} --test)))
+
+(executable
+ (name exact_subset_ext)
+ (public_name exact-subset-ext)
+ (package mmpods)
+ (modules exact_subset_ext))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:exact_subset_ext.exe} --test)))
+
+(library
+ (name exact_subset_gen)
+ (modules exact_subset_gen))
+
+(executable
+ (name exact_subset_gen_main)
+ (public_name exact-subset-gen)
+ (package mmpods)
+ (modules exact_subset_gen_main)
+ (libraries exact_subset_gen unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:exact_subset_gen_main.exe} --test)))
+
+(executable
+ (name discovery_gen)
+ (public_name discovery-gen)
+ (package mmpods)
+ (modules discovery_gen)
+ (libraries exact_subset_gen yojson digestif))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:discovery_gen.exe} --test)))

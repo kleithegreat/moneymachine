@@ -13,12 +13,13 @@ its [README](../../audit/README.md).
 | [0002](0002-polyglot-language-hierarchy.md) | Functional defaults: OCaml, Nix, Lean; Python and shell by exception | Revised | Project-wide |
 | [0003](0003-pragmatic-licensing-metadata.md) | Pragmatic `license_class` Metadata Tagging over Runtime Blocks | Accepted | `ingest/terms.py`, `ingest/datalayer.py`, `PodView` |
 | [0004](0004-subproject-confirmation-wall.md) | Confirmation Wall (`kernel2`, `reference`, `kernel-v1`) as Plug-In Subproject | Accepted | `subprojects/confirmation-wall/`, `kernel2_pod.py` |
-| [0005](0005-ocaml-first-live-ingestion.md) | OCaml-first live ingestion and cluster cutover (`mmrec`, `mmvault`, `mirror`, `mmingest`) | Accepted, partly deployed | `recorder/`, `ingest/ocaml/`, `ops/ocaml/mirror.ml`, cluster images |
+| [0005](0005-ocaml-first-live-ingestion.md) | OCaml-first live ingestion and cluster cutover (`mmrec`, `mmvault`, `mirror`, `mmingest`) | Accepted, partly deployed | `services/capture/`, `services/ingestion/`, `ops/maintenance/mirror.ml`, cluster images |
 | [0006](0006-kernel2-mpfr-reference-and-lean-invariants.md) | Kernel2 with a pinned-MPFR reference and Lean invariants | Accepted; implementation partial | `subprojects/confirmation-wall/{kernel2,reference}`, `engine-proofs`, `refreplay` |
-| [0007](0007-live-edge-pivot-and-parking.md) | Live edge as goal 1; parking unpursued subprojects | Accepted | Research priorities, `subprojects/parked/` |
+| [0007](0007-live-edge-pivot-and-parking.md) | Live edge as goal 1; parking unpursued subprojects | Accepted | Research priorities, `subprojects/` |
 | [0008](0008-price-blind-kill-tests-and-embargo.md) | Price-blind, `$0`, pre-registered kill tests; embargo protection | Accepted | Empirical gates, `audit/context/`, forward window `[2026-11-01, 2027-01-31)` |
 | [0009](0009-flag-not-kill-terms-and-zero-budget.md) | Flag, don't kill, on terms; `$0` data budget | Accepted | Source and venue audits, spending |
-| [0010](0010-three-layer-knowledge-layout.md) | Three-layer knowledge layout (`wiki/`, `audit/` + `audit/archive/`, local `ctx`); model policy | Accepted | `wiki/`, `audit/`, `ops/ocaml/guard.ml`, `mmwiki` |
+| [0010](0010-three-layer-knowledge-layout.md) | Three-layer knowledge layout (`wiki/`, `audit/` + `audit/archive/`, local `ctx`); model policy | Accepted | `wiki/`, `audit/`, `ops/maintenance/guard.ml`, `mmwiki` |
+| [0011](0011-project-layout.md) | Organize research by study | Accepted | Code ownership, build boundaries and historical paths |
 
 ## Adding a New ADR
 

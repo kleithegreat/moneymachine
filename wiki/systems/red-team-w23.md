@@ -6,10 +6,10 @@ Two branches hold the tests. `duet/w23-redteam-work` attacks the code on main. `
 
 | Folder | Attacks |
 |---|---|
-| [`pods/ocaml/redteam_leakage`](../../pods/ocaml/redteam_leakage/redteam_leakage_test.ml) | Receipt ties in the IBIT handoff, untimed F3 returns |
-| [`pods/ocaml/redteam_stats`](../../pods/ocaml/redteam_stats/rt_null.ml) | False-positive rates of the IBIT tests, bias of matched controls |
-| [`pods/ocaml/redteam_perf`](../../pods/ocaml/redteam_perf/redteam_perf_bench.ml) | Scaling of the per-session matching and the shadow comparison |
-| [`ingest/ocaml/redteam_13f`](../../ingest/ocaml/redteam_13f/rt_13f.ml) | Issuer mapping, affiliates, tie credit and the three-point gate |
+| [`tests/redteam_leakage`](../../tests/redteam_leakage/redteam_leakage_test.ml) | Receipt ties in the IBIT handoff, untimed F3 returns |
+| [`subprojects/bitcoin-ibit/redteam_stats`](../../subprojects/bitcoin-ibit/redteam_stats/rt_null.ml) | False-positive rates of the IBIT tests, bias of matched controls |
+| [`subprojects/bitcoin-ibit/redteam_perf`](../../subprojects/bitcoin-ibit/redteam_perf/redteam_perf_bench.ml) | Scaling of the per-session matching and the shadow comparison |
+| [`subprojects/institutional-holdings/redteam`](../../subprojects/institutional-holdings/redteam/rt_13f.ml) | Issuer mapping, affiliates, tie credit and the three-point gate |
 
 As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail the suite. A `gap` prints `GAP` while a defect reproduces and `fixed` afterwards. A `judgment` prints `JUDGE` for a convention that someone has to choose. Neither of the last two fails the suite.
 
@@ -30,7 +30,7 @@ As in the [Wave 21C audit](../research/leakage-audit-21c.md), a `check` can fail
 
 ## Calibration of the IBIT tests, one stage at a time
 
-Percent of 1,000 worlds with no effect in which each test reports one. The nominal level is 2.5%. "Planning size" is 137 events over 29 weeks; "floor" is 75 pairs over 20 weeks, the registered minimum. Bootstrap columns use 499 draws and ten controls. [`rt_null.ml`](../../pods/ocaml/redteam_stats/rt_null.ml) defines every world.
+Percent of 1,000 worlds with no effect in which each test reports one. The nominal level is 2.5%. "Planning size" is 137 events over 29 weeks; "floor" is 75 pairs over 20 weeks, the registered minimum. Bootstrap columns use 499 draws and ten controls. [`rt_null.ml`](../../subprojects/bitcoin-ibit/redteam_stats/rt_null.ml) defines every world.
 
 | World | Median `N_eff` | Support met | Mean bound | Regression bound | Week sign flip | Wild bootstrap | All three structural |
 |---|---|---|---|---|---|---|---|
@@ -94,7 +94,7 @@ To repeat it, build `./redteam_path` and run `rt_path_main freeze SEED FILE` (3 
 
 ## Matched controls
 
-[`rt_match.ml`](../../pods/ocaml/redteam_stats/rt_match.ml) runs the real grid and matching on a price that has no drift, so S, B0 and B1 all earn nothing. The matched differences should be zero.
+[`rt_match.ml`](../../subprojects/bitcoin-ibit/redteam_stats/rt_match.ml) runs the real grid and matching on a price that has no drift, so S, B0 and B1 all earn nothing. The matched differences should be zero.
 
 Each row has 4,000 sessions. The last column is the share of studies of 75 sessions (about 137 events) whose 95% lower bound clears zero. "Follows a price rise" means S fires at the first strong one-minute rise after a random start.
 
@@ -168,7 +168,7 @@ The source branch fixed both paths the same way at 036981d5. The 13F harness gro
 
 Duplicated rules, left alone on purpose or fixed by their owner:
 
-- The exact 0.80 depletion rule is written out in both `Hl_flow_shock` and `Ibit_match`. The [oracle suite](../../pods/ocaml/oracles/oracle_diff.ml) checks each against its own reference.
+- The exact 0.80 depletion rule is written out in both `Hl_flow_shock` and `Ibit_match`. The [oracle suite](../../tests/oracles/oracle_diff.ml) checks each against its own reference.
 - B1 summed the same 60-second flow as the detector with ordinary floating-point addition, so the two could disagree by one unit in the last place at exactly $3 million. The verdict branch now uses the exact sum in both (94e11a13).
 
 ## Held up

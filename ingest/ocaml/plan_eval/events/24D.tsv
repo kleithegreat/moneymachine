@@ -1,9 +1,0 @@
-event_id	hypothesis	issuer_key	family_key	sector	batch_key	known_at	entry_date	event_date	hold_sessions	size_over_volume_low	size_over_volume_high	ceiling_bp_low	ceiling_bp_high	fill_low	fill_high	cost_bp_low	cost_bp_high	executable	synthetic
-yield-1bp	24D	alwaysfund	sponsor	muni	sponsor@2025-07-29	2025-07-02T21:00:00Z	2025-07-29	2025-07-29	1	0.00000307692	0.004	?	?	1	1	36	76	yes	yes
-yield-tiny	24D	alwaysfund	sponsor	muni	sponsor@2025-07-29	2025-07-02T21:00:00Z	2025-07-29	2025-07-29	1	0.0000000000307692	0.00000008	?	?	1	1	0.00001	76	yes	yes
-yield-zero	24D	alwaysfund	sponsor	muni	sponsor@2025-07-29	2025-07-02T21:00:00Z	2025-07-29	2025-07-29	1	0	0.8	?	?	1	1	0	76.5	no	yes
-yield-unknown	24D	alwaysfund	sponsor	muni	sponsor@2025-07-29	2025-07-02T21:00:00Z	2025-07-29	2025-07-29	1	?	0.8	?	?	1	1	?	?	?	yes
-yield-huge	24D	alwaysfund	sponsor	muni	sponsor@2025-07-29	2025-07-02T21:00:00Z	2025-07-29	2025-07-29	1	615.385	40000000	?	?	1	1	36	1234567	yes	yes
-window-unknown	24D	openfund	?	muni	?	2025-07-02T21:00:00Z	2025-07-29	2025-07-29	1	?	0.004	?	?	1	1	36	76	yes	yes
-line-moved-price	24D	switchfund	sponsor	muni	sponsor@2025-07-29	2025-07-28T23:00:00Z	2025-07-29	2025-07-29	1	0.000267559	0.8	?	?	1	1	36	76	yes	yes
-line-moved-side	24D	switchfund	sponsor	muni	sponsor@2025-07-29	2025-07-28T23:00:00Z	2025-07-29	2025-07-29	1	0.000267559	0.8	?	?	1	1	36	76	yes	yes

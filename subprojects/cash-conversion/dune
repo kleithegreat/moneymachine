@@ -1,0 +1,16 @@
+(library
+ (name cash_conv)
+ (modules cash_conv)
+ (libraries digestif))
+
+(executable
+ (name cash_conv_test)
+ (public_name cash-conv)
+ (package mmpods)
+ (modules cash_conv_test)
+ (libraries cash_conv digestif unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:cash_conv_test.exe} --test)))

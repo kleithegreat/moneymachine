@@ -1,6 +1,6 @@
 # 13F acceptance, dissemination and receipt
 
-`mm13fclock` joins offline SEC files to the 13F filings that [`mm13fextract`](thirteenf-harness.md) wrote, and says when each filing was accepted, when it could have been public and when we had it. The code is in [`ingest/ocaml/thirteenf_clock`](../../ingest/ocaml/thirteenf_clock/thirteenf_clock.mli). It has read invented files only. **Every SEC layout below is assumed and awaits verification.**
+`mm13fclock` joins offline SEC files to the 13F filings that [`mm13fextract`](thirteenf-harness.md) wrote, and says when each filing was accepted, when it could have been public and when we had it. The code is in [`subprojects/institutional-holdings/clock`](../../subprojects/institutional-holdings/clock/thirteenf_clock.mli). It has read invented files only. **Every SEC layout below is assumed and awaits verification.**
 
 ## Three clocks, three types
 

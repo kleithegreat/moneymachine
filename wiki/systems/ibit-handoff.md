@@ -2,7 +2,7 @@
 
 **[Stopped at the unsealed source report](../../audit/context/2026-12-26-h1-source-hold.md).** The December 26 authorization covered the completed run only. No replay, sealing, target access or quote requests.
 
-`ibit_handoff` runs every source-side stage of the historical IBIT experiment (H-1) over hourly Hyperliquid archive files, compressed or not, and stops before any target. It reads no quote, return or outcome. Its verdict, `ready_for_target_join` or `hold`, says only whether the source side is adequate to be judged later. It is not evidence about returns. The code is in [`pods/ocaml/ibit_handoff/`](../../pods/ocaml/ibit_handoff/ibit_handoff.mli). The governing text is the [parent specification](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) with the H-1 overrides from the desktop's local registration.
+`ibit_handoff` runs every source-side stage of the historical IBIT experiment (H-1) over hourly Hyperliquid archive files, compressed or not, and stops before any target. It reads no quote, return or outcome. Its verdict, `ready_for_target_join` or `hold`, says only whether the source side is adequate to be judged later. It is not evidence about returns. The code is in [`subprojects/bitcoin-ibit/ibit_handoff/`](../../subprojects/bitcoin-ibit/ibit_handoff/ibit_handoff.mli). The governing text is the [parent specification](../../audit/context/2026-12-15-astra-p2-hl-ibit-bip.md) with the H-1 overrides from the desktop's local registration.
 
 One run does these steps in order:
 
@@ -12,7 +12,7 @@ One run does these steps in order:
 4. **Grids and matching:** the B0 and B1 one-second grids and policies; the shadow cohort, which `Ibit_match` selects and checks against the replay's own shadow trace; then B0, B1 and R matching (`Ibit_match`).
 5. **Gates:** the slow-era quality and source-support gates (`Ibit_support`).
 6. **Join design:** the control vectors, clock-placebo pools, sell-shock admissions and design rank the target join needs, computed before any target exists (`Ibit_design`).
-7. **Freeze:** writes an [`Ibit_manifest`](../../pods/ocaml/ibit_manifest/ibit_manifest.mli) of every source-side output, to be frozen before the target join.
+7. **Freeze:** writes an [`Ibit_manifest`](../../subprojects/bitcoin-ibit/ibit_manifest/ibit_manifest.mli) of every source-side output, to be frozen before the target join.
 
 Any machinery fault, rights or coverage gap, or support shortfall is a HOLD. This stage never asks an economic question.
 
@@ -119,7 +119,7 @@ Hour objects are read from inside the tars. Nothing is extracted and no second c
 | Containers | Split tar files, seven parts each | [Archive entry](../operations.md#local-space--reference-restore) |
 | Part hashes | `SHA256SUMS`, 19 files, SHA-256 `71407d89…` | [Integrity check](../../audit/context/2026-12-15-wave18-local.md#relocated-archive-integrity) |
 | Fill lines | One block per line, from `node_fills_by_block` | [Feasibility inventory](../../audit/context/2026-12-15-hl-ibit-bip-feasibility.md) and `Hl_flow_shock.parse_fills_block` |
-| Book lines | `l2Book` lines in an LZ4 frame | [`ingest/ocaml/archive.ml`](../../ingest/ocaml/archive.ml) and its Python original |
+| Book lines | `l2Book` lines in an LZ4 frame | [`services/ingestion/archive.ml`](../../services/ingestion/archive.ml) and its Python original |
 
 These details are **not settled** by anything in the repository. The reader handles or refuses each one, and a first look at the real parts will settle them:
 

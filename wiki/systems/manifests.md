@@ -7,7 +7,7 @@ nix run .#mmfabric -- validate-manifests                    # default: fabric/ma
 nix run .#mmfabric -- validate-manifests --manifests "$DIR"
 ```
 
-The validator ([`manifest.ml`](../../fabric/ocaml/src/manifest.ml)) prints a JSON summary keyed by `source_id`, in file-name order, and exits 1 with one line per problem. It reports every invalid field in every file, plus repeated `source_id`s.
+The validator ([`manifest.ml`](../../services/storage/src/manifest.ml)) prints a JSON summary keyed by `source_id`, in file-name order, and exits 1 with one line per problem. It reports every invalid field in every file, plus repeated `source_id`s.
 
 ## Relation to the Pydantic model
 

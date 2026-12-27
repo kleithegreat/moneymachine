@@ -54,7 +54,7 @@ Another program that writes the same name between that last check and the remova
 
 ## One identity before any quote
 
-`pretarget.json` holds everything decided before a quote is asked for: the hashes of `manifest.txt`, `report.json`, `source.json` and the configuration; the witness counts and replay validity; each gate; the sessions and requests; the costs; and the label and placebo-pool conventions. Its SHA-256 is the identity. [`Ibit_pretarget`](../../pods/ocaml/ibit_pretarget/ibit_pretarget.mli) builds the record again from the files at the start of every later command. A command that finds other bytes, or no approval of those bytes, exits 3 and reads no log, saved page or quote file.
+`pretarget.json` holds everything decided before a quote is asked for: the hashes of `manifest.txt`, `report.json`, `source.json` and the configuration; the witness counts and replay validity; each gate; the sessions and requests; the costs; and the label and placebo-pool conventions. Its SHA-256 is the identity. [`Ibit_pretarget`](../../subprojects/bitcoin-ibit/ibit_pretarget/ibit_pretarget.mli) builds the record again from the files at the start of every later command. A command that finds other bytes, or no approval of those bytes, exits 3 and reads no log, saved page or quote file.
 
 The witness counts and the replay's validity are rows of the manifest too, so a report with an edited count is refused even when every gate would still pass.
 
@@ -77,7 +77,7 @@ This protects against edits, stale files and mixed-up runs. Someone who can rewr
 
 ## What the freeze holds
 
-`ibit_handoff` appends these rows to the manifest's design section, through [`Ibit_design`](../../pods/ocaml/ibit_design/ibit_design.mli). The join reads nothing else about the source side.
+`ibit_handoff` appends these rows to the manifest's design section, through [`Ibit_design`](../../subprojects/bitcoin-ibit/ibit_design/ibit_design.mli). The join reads nothing else about the source side.
 
 | Row | Contents |
 |---|---|
@@ -107,7 +107,7 @@ Sealing needs a ready source stage, the exact sessions, adequate support, full d
 
 ## Verdict
 
-[`Ibit_judge`](../../pods/ocaml/ibit_judge/ibit_judge.mli) holds one session's quotes at a time, reduces them to the frozen marks, and gives the evidence to the [verdict tiers](ibit-rehearsal.md). `judge.json` (`mm-ibit-judge/1`) leaves every economic field empty unless the economics tier was reached. Controls decided before and after S are also reported apart, as H-1 asks.
+[`Ibit_judge`](../../subprojects/bitcoin-ibit/ibit_judge/ibit_judge.mli) holds one session's quotes at a time, reduces them to the frozen marks, and gives the evidence to the [verdict tiers](ibit-rehearsal.md). `judge.json` (`mm-ibit-judge/1`) leaves every economic field empty unless the economics tier was reached. Controls decided before and after S are also reported apart, as H-1 asks.
 
 Where the text leaves room, the code takes one reading and names it:
 

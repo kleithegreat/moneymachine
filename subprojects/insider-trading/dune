@@ -1,0 +1,9 @@
+(library
+ (name insider_trading)
+ (modules form4 form4_sell)
+ (libraries re xmlm))
+
+(tests
+ (names form4_test form4_sell_test)
+ (modules form4_test form4_sell_test)
+ (libraries insider_trading support))

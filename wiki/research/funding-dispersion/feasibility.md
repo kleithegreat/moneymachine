@@ -8,7 +8,7 @@ Live venue documentation and REST checks ([Wave 8 field check](../../../audit/co
 - **Bybit:** Direct US-host REST calls (`api.bybit.com/v5/market/instruments-info`, `/tickers`) returned HTTP `403` (CloudFront country-block). A Bybit ticker delta can update without refreshing funding.
 - **Tardis / 3-venue overlap:** Because Binance and Bybit are geo-blocked from this US host, 3-venue co-listed symbol overlap and Tardis `derivative_ticker` mappings (whether `predicted_funding_rate` is populated, whether CSV forward-filling masks funding age, and whether historical interval/cap changes are preserved) remain unverified before spend.
 
-`nix run .#funding-probe` ([`funding.ml`](../../../pods/ocaml/funding.ml)) exercises the §3 counterexamples, decoupled stress gates, and zero-lookahead causal outages on synthetic feeds.
+`nix run .#funding-probe` ([`funding.ml`](../../../subprojects/funding-dispersion/funding.ml)) exercises the §3 counterexamples, decoupled stress gates, and zero-lookahead causal outages on synthetic feeds.
 
 | Dimension | Binance USDS-M | OKX Perp Swap | Bybit Linear Perp | Tardis Raw / `derivative_ticker` | Fields to Verify |
 |---|---|---|---|---|---|

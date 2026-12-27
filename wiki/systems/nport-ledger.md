@@ -2,12 +2,12 @@
 
 Fund share balances from the SEC's Form N-PORT data sets, stored with the date each became public. A question asked as of a date sees only what was public then. It holds no values, prices, flows or returns. Built and tested on synthetic archives only: **no real archive has been read**. Users: [forced ETF trades](../research/forced-etf-feasibility.md) · [shared ownership](../research/shared-ownership.md).
 
-| Part | Code in `ingest/ocaml/nport/` |
+| Part | Code in `services/filings/nport/` |
 |---|---|
-| Assumed SEC layout | [`nport_schema`](../../ingest/ocaml/nport/nport_schema.ml) |
-| One archive to one segment | [`nport_ingest`](../../ingest/ocaml/nport/nport_ingest.mli) |
-| Holdings as of a date | [`nport_ledger`](../../ingest/ocaml/nport/nport_ledger.mli) |
-| Dated side files: sponsors, issuers, splits, closures, share counts | [`nport_refs`](../../ingest/ocaml/nport/nport_refs.mli) |
+| Assumed SEC layout | [`nport_schema`](../../services/filings/nport/nport_schema.ml) |
+| One archive to one segment | [`nport_ingest`](../../services/filings/nport/nport_ingest.mli) |
+| Holdings as of a date | [`nport_ledger`](../../services/filings/nport/nport_ledger.mli) |
+| Dated side files: sponsors, issuers, splits, closures, share counts | [`nport_refs`](../../services/filings/nport/nport_refs.mli) |
 | Command line · synthetic archives | `mmnport` · `gennport` |
 
 ## When a filing counts as public

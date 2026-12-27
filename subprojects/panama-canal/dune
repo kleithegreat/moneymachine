@@ -1,0 +1,16 @@
+(library
+ (name exhibit21)
+ (modules exhibit21)
+ (libraries digestif yojson))
+
+(executable
+ (name panama_probe)
+ (public_name panama-probe)
+ (package mmpods)
+ (modules panama_probe)
+ (libraries exhibit21 yojson))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:panama_probe.exe} --test)))

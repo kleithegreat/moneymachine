@@ -1,0 +1,10 @@
+(executable
+ (name milestones)
+ (public_name milestones)
+ (package mmpods)
+ (modules milestones))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:milestones.exe})))

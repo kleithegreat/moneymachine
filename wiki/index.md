@@ -15,12 +15,13 @@ Start with the [current handoff](progress.md) for the next decision or the [rese
 | Area | Where to change it |
 |---|---|
 | Data sources | [Source registry](../venue/sources.toml) and [poll configuration](../venue/sources/datalayer.json) |
-| Capture | [Stream recorders](../recorder/) and [HTTP pollers](../ingest/) |
-| Filing extraction | [OCaml readers](../ingest/ocaml/), including [tenders](../ingest/ocaml/tender_filings/) and [fund holdings](../ingest/ocaml/nport/) |
-| Point-in-time data | [Storage and replay](../fabric/ocaml/) · [Catalog and search](../fabric/catalog/) · [Python adapters](../fabric/adapters/) |
-| Evaluation | [Research probes](../pods/ocaml/) · [Forecast ledger and scoring](../fabric/transition/) · [Lean proofs](../fabric/lean/) |
-| Papers and simulation | [Subprojects](../subprojects/) · [Confirmation Wall](research/confirmation-wall/index.md) · [Parked studies](../subprojects/parked/README.md) |
-| Tooling | [Nix builds](../flake.nix) · [Workloads](../ops/) · [Guards and mirror](../ops/ocaml/) · [Wiki server](server/) |
+| Study code, tests and papers | [Subprojects](../subprojects/) · [Paper index and status](research/papers.md) · [Where older paths moved](adrs/0011-project-layout.md) |
+| Capture | [Stream recorders](../services/capture/) · [HTTP and archive readers](../services/ingestion/) · [Deployed Python pollers](../ingest/) |
+| Filings | [Shared 13F and N-PORT readers](../services/filings/) · [Institutional holdings](../subprojects/institutional-holdings/) · [Tender offers](../subprojects/tender-offers/) |
+| Point-in-time data | [Storage and replay](../services/storage/) · [Catalog and search](../services/catalog/) · [Python adapters](../fabric/adapters/) |
+| Evaluation | [Feasibility](../services/evaluation/) · [Forecast ledger and scoring](../services/ledger/) · [Confirmation Wall](research/confirmation-wall/index.md) |
+| Verification | [Cross-study tests](../tests/) · [Lean proofs](../services/proofs/) |
+| Tooling | [Nix builds](../nix/) · [Workloads](../ops/) · [Guards and mirror](../ops/maintenance/) · [Wiki server](../tools/wiki/) |
 
 ## Where information belongs
 

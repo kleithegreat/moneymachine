@@ -100,5 +100,5 @@ not evidence of fills or net profitability.
 [Binance API](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Get-Funding-Rate-Info) ·
 [Bybit tickers](https://bybit-exchange.github.io/docs/v5/market/tickers) ·
 [OKX API](https://www.okx.com/docs-v5/en/).
-The existing [synthetic book probe](../../../pods/ocaml/imbalance.ml) is a
+The existing [synthetic book probe](../../../subprojects/order-book/imbalance.ml) is a
 single-venue timing control. It supplies none of these three-venue inputs.

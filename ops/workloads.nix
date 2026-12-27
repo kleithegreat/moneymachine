@@ -1,6 +1,6 @@
 # The live workloads' manifests (wiki/cluster.md) as data, a pure function of this file: each is the bare manifest with a placeholder
 # digest, which `apply` replaces. `mirrored` is the volume table the mirror copies, in the order of `volumes` in
-# ops/ocaml/mirror.ml; the flake check `volume-table` holds the two equal, and diskguard reads its names from here.
+# ops/maintenance/mirror.ml; the flake check `volume-table` holds the two equal, and diskguard reads its names from here.
 { lib }:
 let
   registry = "git.home.lab/admin/moneymachine";

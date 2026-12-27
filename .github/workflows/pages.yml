@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - "wiki/**"
+      - "tools/wiki/**"
+      - "nix/**"
       - "README.md"
       - "AGENTS.md"
       - "subprojects/**/*.pdf" # papers linked from wiki/research/papers.md

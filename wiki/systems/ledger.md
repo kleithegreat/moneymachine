@@ -1,8 +1,8 @@
 # Forecast ledger compatibility
 
-Forecasts are stored separately from outcomes in an append-only, SHA-256 hash-chained SQLite database so claims are locked before evaluation. The [OCaml implementation](../../fabric/transition/ledger.ml) is the only writer.
+Forecasts are stored separately from outcomes in an append-only, SHA-256 hash-chained SQLite database so claims are locked before evaluation. The [OCaml implementation](../../services/ledger/ledger.ml) is the only writer.
 Python callers use [`fabric.ledger`](../../fabric/ledger.py), which sends one
-JSON request per call to `forecast-ledger` ([CLI](../../fabric/transition/ledger_cli.ml))
+JSON request per call to `forecast-ledger` ([CLI](../../services/ledger/ledger_cli.ml))
 and keeps the old `ForecastLedger` API. A simulation sends one reading of its
 injected clock per write; a live ledger reads the system clock under the write
 lock. Python still normalizes `horizon_end` with `datetime.fromisoformat`, so
@@ -14,7 +14,7 @@ separate. Legacy rows through `legacy_seq` stay in place but are untrusted.
 
 ## Proofs and model replay
 
-[`Fabric/Ledger.lean`](../../fabric/lean/Fabric/Ledger.lean) models both tables as
+[`Fabric/Ledger.lean`](../../services/proofs/Fabric/Ledger.lean) models both tables as
 lists in `seq` order, with the hash as a parameter. It proves that committed writes
 only append and that a run never shrinks either table; that `verify_chain` equals the
 chain property, which is prefix-closed and preserved by every write; and that, for a
@@ -29,7 +29,7 @@ these rules. Input formats (probabilities, NUL, evidence digests, timestamp text
 not modelled.
 
 The `ledger-model-replay` check links the model to the writer.
-`ledger-trace` ([source](../../fabric/transition/ledger_trace.ml)) runs 400 random
+`ledger-trace` ([source](../../services/ledger/ledger_trace.ml)) runs 400 random
 scripts through `Ledger`: simulated clocks with ties and rollback, duplicate IDs,
 bad outcomes, and live ledgers with legacy rows dated 2000 or 2100. Each script also
 tries raw `UPDATE`/`DELETE`, edits copies of the database, and dumps both tables.

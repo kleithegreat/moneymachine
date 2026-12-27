@@ -4,8 +4,8 @@ An independent review of the overnight draft PRs (18 to 32) for one question: ca
 
 The tests live in two folders with their own `dune` files:
 
-- [`pods/ocaml/leakage_audit/`](../../pods/ocaml/leakage_audit/leakage_audit_test.ml): the HL flow-shock detector (PR 19), IBIT admission, quotes and support (PRs 24, 26, 29), and the F3 input and point-in-time adapters (PRs 18, 27). Runs in `.#checks.x86_64-linux.pod-experiments`.
-- [`ingest/ocaml/leakage_audit_13f/`](../../ingest/ocaml/leakage_audit_13f/leakage_audit_13f_test.ml): the 13F chain, `Thirteenf.view_at`, `Thirteenf_pairs` (PR 23) and `Thirteenf_family` (PR 30). Runs in `.#checks.x86_64-linux.ingest-ocaml`.
+- [`tests/leakage_audit/`](../../tests/leakage_audit/leakage_audit_test.ml): the HL flow-shock detector (PR 19), IBIT admission, quotes and support (PRs 24, 26, 29), and the F3 input and point-in-time adapters (PRs 18, 27). Runs in `.#checks.x86_64-linux.pod-experiments`.
+- [`subprojects/institutional-holdings/leakage/`](../../subprojects/institutional-holdings/leakage/leakage_audit_13f_test.ml): the 13F chain, `Thirteenf.view_at`, `Thirteenf_pairs` (PR 23) and `Thirteenf_family` (PR 30). Runs in `.#checks.x86_64-linux.ingest-ocaml`.
 
 Each test is one of three kinds. A `check` is an invariant the module claims; a failure fails the suite. A `gap` is a reproduced weakness; it prints `GAP` while it reproduces and `fixed` once it no longer does, and never fails the suite, so the owning worker can fix it without touching this folder. A `judgment` marks a specification question rather than a leak and prints `JUDGE` or `fixed` the same way.
 

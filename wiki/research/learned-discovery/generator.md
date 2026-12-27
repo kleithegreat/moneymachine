@@ -1,6 +1,6 @@
 # F · Synthetic training-task generator
 
-[Project](index.md) · [Solver](solver.md) · [Proposal](proposal.md) · Code: [`discovery_gen.ml`](../../../pods/ocaml/discovery_gen.ml)
+[Project](index.md) · [Solver](solver.md) · [Proposal](proposal.md) · Code: [`discovery_gen.ml`](../../../subprojects/learned-discovery/discovery_gen.ml)
 
 `discovery-gen` writes JSON Lines tasks for F1 and F2 in three parts: a header, one line per task, and a footer. Each task has the raw discovery table and two targets. The supervised target is the planted driver as a postfix formula, or `STOP` for a null task. The set-level target is the exact Bayes-optimal submission of up to `k` formulas from the [general solver](solver.md).
 

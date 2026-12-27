@@ -1,0 +1,15 @@
+(library
+ (name funding)
+ (modules funding))
+
+(executable
+ (name funding_test)
+ (public_name funding-probe)
+ (package mmpods)
+ (modules funding_test)
+ (libraries funding))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:funding_test.exe})))

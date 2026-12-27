@@ -2,7 +2,7 @@
 
 `mmplans` reads the documents of dividend reinvestment plans and says where reinvested shares come from: the market, the issuer, or a rule that switches between them. It builds the first gate of [24D](../research/wave24/24d-dividend-reinvestment.md). **Every document behind this page is invented. Nothing here is evidence about a real plan or a market.** The later test on real filings has its own [protocol and reading guide](../research/dividend-plan-audit.md).
 
-The code is in [`plan_terms/`](../../ingest/ocaml/plan_terms/plan_extract.mli), the evaluation sets are in [`plan_eval/`](../../ingest/ocaml/plan_eval/dune).
+See the [reader](../../subprojects/dividend-plans/terms/plan_extract.mli) and [evaluation sets](../../subprojects/dividend-plans/evaluation/dune).
 
 ## What it does
 
@@ -45,7 +45,7 @@ Two helpers each wrote one set. They saw the reading guide and nothing of the pr
 
 A rule can also be right in kind and wrong on one side. For version 2 on the second set, the side below NAV was missed twice, the side above twice, with one invented, and the case of equality once, with one invented. The weakest other fields are enrollment (8 of 31 missed), notice (4 of 11 missed) and discount (2 wrong, 2 missed, 9 right).
 
-On the 30 dividends of the first set the original reader gave 6 right answers, none wrong, 11 missed. The revised one agrees on all 30, again on development data. The version rules themselves have [their own tests](../../ingest/ocaml/plan_terms/plan_ledger_test.ml).
+On the 30 dividends of the first set the original reader gave 6 right answers, none wrong, 11 missed. The revised one agrees on all 30, again on development data. The version rules themselves have [their own tests](../../subprojects/dividend-plans/terms/plan_ledger_test.ml).
 
 Limits of the evaluation: both sets were labeled by the helper that wrote them, and both helpers are the same kind of model as the one that wrote the reader. Real filings are longer and messier. The [audit](../research/dividend-plan-audit.md) is the real test.
 
@@ -94,9 +94,9 @@ Below 100% is also below 102%, so that side carries over. Below 100% may be abov
 - **The protected window.** A dividend entered in it, or sold in it the next session, gets no row. Friday, October 30, 2026 is the first payment date left out, because the sale falls on November 2. The number stands under the file's header as `#excluded`, `24D`, then `entry_protected` or `exit_protected`.
 - **Known at** is the last of the dividend's announcement, the filing of the terms and, for a switching plan, the last public NAV.
 
-The synthetic world of 120 funds and 12 quarters gives 785 rows out of 1,440 dividends. None is left out, because every invented window starts on the payment date. The two ends of the size range lie a factor of more than a thousand apart, so on assumptions alone the size of the buying is unknown. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/tree/duet/w27-power-hhkzfy/pods/ocaml/feasibility) at `d2068ddd` reads the rows as valid and shows what that costs: its power is 100% in the favourable case and 0% when only the size turns bad. No other single assumption does that. The disclosed purchases in the audit are what would narrow it, so record them first.
+The synthetic world of 120 funds and 12 quarters gives 785 rows out of 1,440 dividends. None is left out, because every invented window starts on the payment date. The two ends of the size range lie a factor of more than a thousand apart, so on assumptions alone the size of the buying is unknown. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/tree/d2068ddda961385116cff7b6ed4ff26d830e72b6/pods/ocaml/feasibility) at `d2068ddd` reads the rows as valid and shows what that costs: its power is 100% in the favourable case and 0% when only the size turns bad. No other single assumption does that. The disclosed purchases in the audit are what would narrow it, so record them first.
 
-The two programs live in projects that can't link. [`plan_eval/events/24D.tsv`](../../ingest/ocaml/plan_eval/events/24D.tsv) is a small file with the sizes that used to break the reader, pinned to what `events` writes. 27H's tests should take those bytes.
+Both programs test against [the same fixture](../../subprojects/dividend-plans/evaluation/events/24D.tsv). It pins the output of `events` for sizes that used to break the reader.
 
 **A weakness of the switching idea itself.** The usual rule compares price and NAV on the payment date, after the close. A trade entered at 15:40 that day knows only the previous NAV. For a fund near NAV the forced buyer may not appear. `resolve` uses the last public side and can't see this. A price test would need a margin from NAV, chosen before it runs.
 

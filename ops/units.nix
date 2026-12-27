@@ -1,9 +1,9 @@
 # Home Manager module for the recording guard timers (wiki/cluster.md §5).
-# The guard's exit status (ops/ocaml/capacity.ml, `run`): 0 healthy, 1 an alarm raised and delivered, anything
+# The guard's exit status (ops/maintenance/capacity.ml, `run`): 0 healthy, 1 an alarm raised and delivered, anything
 # else (2 a notification that failed, a crash, a missing program) a failure. So 1 counts as success, and a
 # failure starts mm-diskguard-failed, which says the guard could not run
 # (audit/program/python-extinction.md, section 2.7). Its notification goes through the same session bus, so
-# a dead bus silences both, and a timer that never fires is seen by nobody. Tested by ops/ocaml/units_test.ml.
+# a dead bus silences both, and a timer that never fires is seen by nobody. Tested by ops/maintenance/units_test.ml.
 { mmops }:
 { config, lib, pkgs, ... }:
 let

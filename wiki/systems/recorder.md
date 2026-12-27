@@ -190,7 +190,7 @@ those, per channel and hour, and parses only the `channel` and `event` fields.
 
 ## Implementation
 
-- **OCaml 5.4.1 with dune,** in `recorder/`, built by Nix as `packages.mmrec`, with its tests as a flake check. Every
+- **OCaml 5.4.1 with dune,** in `services/capture/`, built by Nix as `packages.mmrec`, with its tests as a flake check. Every
   library comes from the pinned nixpkgs, so `flake.lock` does not move.
 - **Jane Street's stack:**
   - `core`, `async`, `async_ssl` and `async_websocket` (v0.17);
@@ -202,7 +202,7 @@ those, per channel and hour, and parses only the `channel` and `event` fields.
 - **zstd:** its streaming `ZSTD_compressStream2` and `ZSTD_decompressStream`, through one small C stub file using
   `caml_alloc_custom_mem` (`ZSTD_sizeof_CCtx` / `ZSTD_sizeof_DCtx`) and raising typed `Zstd.Error`.
 - **Style and handlers:** `ocamlformat` (`janestreet` profile) and `ppx_js_style`, every warning an error (`recorder-style`
-  flake check). No wildcard exception handlers (`with _ ->` or `exception _ ->`) exist in `recorder/src/`.
+  flake check). No wildcard exception handlers (`with _ ->` or `exception _ ->`) exist in `services/capture/src/`.
 - **Deployment:** StatefulSet `ws` in `moneymachine-live` (`ops/workloads.nix`, `wiki/cluster.md` section 2):
   - its own local-path PVC `ws` on prodesk7;
   - requests `250m` CPU and `512Mi` memory (`1Gi` limit);
@@ -320,8 +320,8 @@ Tests run offline against a local fake websocket server (no TLS) and a fake REST
 A second collector in the same package, built for the Astra F1/F2 48-hour gates
 ([pipeline](../architecture.md#live-edge-capture-to-scoring-astra-f1f2)). It records one Alpaca market-data stream per
 process over one connection, reusing the writer, backoff, liveness and `events` channel above, so `mmrec check` and
-`mmrec cat` read its files. Source: [`alpaca_rec.mli`](../../recorder/src/alpaca_rec.mli),
-[`mmalpaca.ml`](../../recorder/bin/mmalpaca.ml). Nothing is deployed: it runs by hand once the human approves the paid
+`mmrec cat` read its files. Source: [`alpaca_rec.mli`](../../services/capture/src/alpaca_rec.mli),
+[`mmalpaca.ml`](../../services/capture/bin/mmalpaca.ml). Nothing is deployed: it runs by hand once the human approves the paid
 SIP/OPRA subscription and keys.
 
 - **`mmalpaca run <root> --feed sip|test|opra [--trades S,..] [--quotes S,..] [--bars S,..] [--url URL]`.** Credentials
@@ -342,15 +342,15 @@ SIP/OPRA subscription and keys.
   stop, open, disconnect, reconnect (with `gap_ms` on the monotonic clock), failed connect, server error (each 407 as
   `slow_client`) and refusal, each with `utc_ms`, `mono_ns`, `feed`, `kind` and the cumulative error `counts` (405,
   406, 407 and 413 always present).
-- **One websocket client.** Both collectors connect through [`Net.websocket`](../../recorder/src/net.mli), so `mmalpaca`
+- **One websocket client.** Both collectors connect through [`Net.websocket`](../../services/capture/src/net.mli), so `mmalpaca`
   shares the TLS CA probe cache, peer and hostname checks, the 30 s upgrade timeout and the cleanup of half-open
   transports that items 14, 15, 17 and 20 test. Its optional `headers` (sent after the upgrade's own, in order) and
   `opcode` (`` `Text `` by default, `` `Binary `` for OPRA) replaced the separate client `mmalpaca` first carried.
   A header name outside the RFC 7230 token set, a value holding CR, LF or NUL, or a name the upgrade sets itself is
   refused before connecting; `Host` carries the port when it is not the scheme's default; URLs other than `ws://` and
   `wss://` are refused.
-- **Tests** ([`alpaca_rec_test.ml`](../../recorder/test/alpaca_rec_test.ml), offline against a local fake): auth framing,
+- **Tests** ([`alpaca_rec_test.ml`](../../services/capture/test/alpaca_rec_test.ml), offline against a local fake): auth framing,
   the guards, MsgPack against hand-assembled bytes, the envelope round trip through the real writer, reconnect gaps,
   SIGTERM and the writer lock on the built binary, `Net`'s extra headers and binary frames on the wire, and three golden
-  envelope lines that [`replay_test.ml`](../../fabric/ocaml/test/replay_test.ml) pins too, so the writer and the
+  envelope lines that [`replay_test.ml`](../../services/storage/test/replay_test.ml) pins too, so the writer and the
   `mmfabric` replay reader cannot drift apart.

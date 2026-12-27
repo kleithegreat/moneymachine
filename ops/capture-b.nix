@@ -1,6 +1,6 @@
 # The Study B prospective capture (wiki/research/milestone-delays/index.md) as a live workload, kept apart from
 # ops/workloads.nix until it is placed. `workload` has the shape of an entry of `workloads` there, plus the claim it
-# needs; `capture-b-poll` (fabric/ocaml/bin/capture_b_poll_cli.ml) runs it and writes a receipt for every request.
+# needs; `capture-b-poll` (services/storage/bin/capture_b_poll_cli.ml) runs it and writes a receipt for every request.
 #
 # Fail closed: `workload` throws while any target's URL lacks a source certificate in venue/sources.toml (the same
 # host/prefix rule as ops/feed-plan.nix). `draft` is the same entry without the gate, for review and tests only.

@@ -35,5 +35,7 @@ failed machinery, inconclusive evidence, and evidence against a hypothesis.
   via Nix, including Astral `ty` for retained Python.
 - Keep each rule in one place and test the behavior it protects. Limit code
   comments to one or two lines explaining an invariant or pointing to the wiki.
-- Update the [wiki](wiki/index.md) for current research and contracts. Keep papers
-  in `subprojects/`, evidence in `audit/` and routine history in Git.
+- Keep study code, tests and papers together in `subprojects/`. Register new
+  studies in [Nix](nix/research.nix). See the [code map](wiki/index.md#code-map)
+  for shared services. Keep current research and contracts in the wiki,
+  evidence in `audit/` and routine history in Git.

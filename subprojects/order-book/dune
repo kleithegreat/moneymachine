@@ -1,0 +1,16 @@
+(library
+ (name imbalance)
+ (modules imbalance)
+ (libraries yojson))
+
+(test
+ (name imbalance_test)
+ (modules imbalance_test)
+ (libraries imbalance yojson))
+
+(executable
+ (name book_probe)
+ (public_name book-probe)
+ (package mmpods)
+ (modules book_probe)
+ (libraries imbalance yojson))

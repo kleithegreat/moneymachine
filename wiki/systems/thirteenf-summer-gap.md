@@ -107,7 +107,7 @@ Forty equal counts are strong evidence that the rebuild makes the same decisions
 
 ## Checking this page
 
-`dune build @thirteenf_forensic/runtest @thirteenf_develop/runtest` in `ingest/ocaml`, part of the `ingest-ocaml` check:
+`nix develop -c dune build @subprojects/institutional-holdings/forensic/runtest @subprojects/institutional-holdings/develop/runtest` from the root, part of the `ingest-ocaml` check:
 
 - the probe against the merged program on three synthetic markets, and against both the merged program and the rebuild on every small case
 - the desktop's row of 12.34567 shares, and other spellings, through the probe, the merged program and the rebuild

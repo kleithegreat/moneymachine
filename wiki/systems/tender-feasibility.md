@@ -166,7 +166,7 @@ Each rests on memory of how EDGAR works. Questions for the external research tea
 
 ## After the desktop review
 
-Each case is a test in [`tender_review_test`](../../ingest/ocaml/tender_filings/tender_review_test.ml), which runs the installed command, or in [`tender_payoff_test`](../../pods/ocaml/tender_payoff/tender_payoff_test.ml). The command cases fail on `6189b1a8`.
+Each case is a test in [`tender_review_test`](../../subprojects/tender-offers/filings/tender_review_test.ml), which runs the installed command, or in [`tender_payoff_test`](../../subprojects/tender-offers/payoff/tender_payoff_test.ml). The command cases fail on `6189b1a8`.
 
 | Finding | Now | Case |
 |---|---|---|
@@ -185,7 +185,7 @@ Found on the way: a count of shares tendered so far, in an extension filed on th
 
 | Finding | Now | Case |
 |---|---|---|
-| An offer that doesn't say when it ends is counted, and its `event_date` and `hold_sessions` are `?`. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/pull/58) refused the whole file | The count and the `?` stay. 27H has to accept the row as incomplete. [`missing_expiry/`](../../ingest/ocaml/tender_filings/missing_expiry/events-27h.tsv) holds the command's own output for three such offers, for readers to test on | `missing_expiry`, in both test programs |
+| An offer that doesn't say when it ends is counted, and its `event_date` and `hold_sessions` are `?`. The [27H diagnostic](https://github.com/kleithegreat/moneymachine/pull/58) refused the whole file | The count and the `?` stay. 27H has to accept the row as incomplete. [`missing_expiry/`](../../subprojects/tender-offers/fixtures/missing_expiry/events-27h.tsv) holds the command's own output for three such offers, for readers to test on | `missing_expiry`, in both test programs |
 | Numbers with an exponent: a cost of 0.00001 was written `1e-05`, and 1234567.5 as `1.23457e+06` | Plain decimals with 12 significant digits. A value above zero never prints as 0 | `plain_numbers`, `decimals` |
 
 Three mistakes of the same kind turned up:
@@ -204,7 +204,7 @@ Kevin decided that October 2026 launches stay in the count and that anything tou
 | `sample.tsv` showed 7 later expirations and 41 later acceptance rates among its 50 offers | It holds terms at entry only. What came later is in `sample_later.tsv`. The 50 ids and their order are the same | `readability` |
 | "Proration read" meant that a final acceptance rate was found | The rule and the rate are two fields with two counts | `readability`, `proration_rules` |
 
-**What is left out is counted by its first reason:** `entry_protected`, `expiry_protected` (also an expiration after the window, since the hold then runs through it) or `settlement_protected`. The last expiration that fits is October 23, 2026. The counts are in `summary.md` and in the file itself, as lines under the header such as `#excluded`, `24C`, `settlement_protected`, `2`, separated by tabs. [`protected_window/`](../../ingest/ocaml/tender_filings/protected_window/events-27h.tsv) holds an example.
+**What is left out is counted by its first reason:** `entry_protected`, `expiry_protected` (also an expiration after the window, since the hold then runs through it) or `settlement_protected`. The last expiration that fits is October 23, 2026. The counts are in `summary.md` and in the file itself, as lines under the header such as `#excluded`, `24C`, `settlement_protected`, `2`, separated by tabs. [`protected_window/`](../../subprojects/tender-offers/fixtures/protected_window/events-27h.tsv) holds an example.
 
 **Two kinds of offer stay in the file and are counted apart:**
 
@@ -214,9 +214,10 @@ Kevin decided that October 2026 launches stay in the count and that anything tou
 ## Rerun a case
 
 ```bash
-nix develop .#mmingest -c bash -c 'cd ingest/ocaml && dune build ./tender_filings && dune exec ./tender_filings/tender_test.exe -- results deduplication'
-nix develop .#mmingest -c bash -c 'cd ingest/ocaml && dune build ./tender_filings && dune exec ./tender_filings/tender_review_test.exe -- counting'
-nix develop .#mmpods -c bash -c 'cd pods/ocaml && dune exec ./tender_payoff/tender_payoff_test.exe -- ledger adverse'
+nix develop -c dune build @subprojects/tender-offers/runtest
+nix develop -c dune exec ./subprojects/tender-offers/filings/tender_test.exe -- results deduplication
+nix develop -c dune exec ./subprojects/tender-offers/filings/tender_review_test.exe -- counting
+nix develop -c dune exec ./subprojects/tender-offers/payoff/tender_payoff_test.exe -- ledger adverse
 ```
 
-An unknown name lists the cases. `gentender DIR SEED ISSUERS` in the same directory writes an invented corpus with its answers in `truth.tsv`. The code is in [`tender_filings`](../../ingest/ocaml/tender_filings/dune) and [`tender_payoff`](../../pods/ocaml/tender_payoff/dune).
+An unknown name lists the cases. `gentender DIR SEED ISSUERS` in the same directory writes an invented corpus with its answers in `truth.tsv`. The code is in [`tender_filings`](../../subprojects/tender-offers/filings/dune) and [`tender_payoff`](../../subprojects/tender-offers/payoff/dune).

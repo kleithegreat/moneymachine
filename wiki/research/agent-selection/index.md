@@ -6,7 +6,7 @@ Given a fixed list of candidate formulas, does an AI agent select a better candi
 
 | Study | Evidence | Decision |
 |---|---|---|
-| Separate ranking vs. entry (`S1`) | [Factorial experiment](../../../pods/ocaml/factorial.ml) ([replay command](../experiments.md#agent-selection--formula-discovery)), `a641060` | Complexity penalties save money on noise by abstaining, but hurt ranking on majority signals. |
+| Separate ranking vs. entry (`S1`) | [Factorial experiment](../../../subprojects/agent-selection/factorial.ml) ([replay command](../experiments.md#agent-selection--formula-discovery)), `a641060` | Complexity penalties save money on noise by abstaining, but hurt ranking on majority signals. |
 | Compare selectors (`S2`) | [Protocol, four locked vectors, and hashes](../../../audit/context/2026-12-12-selector.md) | Both main vectors matched the Bayesian posterior exactly; CLI requested Neon high without backend attestation. |
 | Prior-shift value (`S3a`) | [Design and results](../../../audit/context/2026-12-12-shift.md), `05e3ea4` | Fitted mixture weights captured most of the gain; even the oracle mix fell below the `0.005` spending bar. Stop here. |
 | Candidate expansion (`S4a`) | [Freeze](../../../audit/context/2026-12-12-proposer.md), [results](../../../audit/context/2026-12-12-proposer-results.md), `5cf8b88` | A cheap 4-slot screen recovered `97.8%` of the gain from adding missing pairs; all design gates passed. |
@@ -16,7 +16,7 @@ Replay locally with `nix run .#factorial`, `nix run .#pilot`, `nix run .#shift`,
 
 ## Proposed S4b feasibility pilot
 
-`nix run .#readiness` replays the 5,000-packet development calibration; `nix run .#readiness -- --test` checks packet generation ([`blind.ml`](../../../pods/ocaml/blind.ml)), reply parsing ([`slots.ml`](../../../pods/ocaml/slots.ml)), and the custody-separated CLI ([`s4b_cli.ml`](../../../pods/ocaml/s4b_cli.ml) with `--prepare`, `--lock`, `--grade`, `--power`) using public dummy keys.
+`nix run .#readiness` replays the 5,000-packet development calibration; `nix run .#readiness -- --test` checks packet generation ([`blind.ml`](../../../subprojects/agent-selection/blind.ml)), reply parsing ([`slots.ml`](../../../subprojects/agent-selection/slots.ml)), and the custody-separated CLI ([`s4b_cli.ml`](../../../subprojects/agent-selection/s4b_cli.ml) with `--prepare`, `--lock`, `--grade`, `--power`) using public dummy keys.
 
 The pilot gives each model 40 common packets (8 per stratum), showing all 296 discovery sums, and allows four candidate slots with zero extra evaluator calls, comparing against screening and a deterministic diversity rule. Power sizing on missing-driver packets (paired standard deviation `0.13736` for `screen - fixed`): 24 missing-driver packets yield standard error (`SE`) `0.02804` and 80%-power minimum detectable effect (`MDE`) `0.07855`; 120 missing-driver packets (`200` total) yield `SE = 0.01254` and `MDE = 0.03513`.
 
@@ -26,7 +26,7 @@ The pilot gives each model 40 common packets (8 per stratum), showing all 296 di
 
 ### Offline proposal lock
 
-`nix run .#readiness -- --test` runs [`proposal_lock.ml`](../../../pods/ocaml/proposal_lock.ml) offline with an all-zero dummy seed and two mock models. The plan digest binds the protocol ID, ordered model names, seed commitment, and 40 prompt hashes. The registrar takes no seed, requires one attempt per model and packet (unique IDs, matching prompt hashes, nonnegative tokens/cost, zero extra evaluator calls), and locks all 320 slots including timeouts, errors, duplicates, and invalid replies into a second digest. The evaluator verifies both digests and regenerates prompts before drawing selection rows and replaying `Base`, `Fixed`, `Random`, `Screen`, and `Diverse`. This checks internal consistency only; it cannot independently attest provider charges or prevent a seed holder from drawing selection early.
+`nix run .#readiness -- --test` runs [`proposal_lock.ml`](../../../subprojects/agent-selection/proposal_lock.ml) offline with an all-zero dummy seed and two mock models. The plan digest binds the protocol ID, ordered model names, seed commitment, and 40 prompt hashes. The registrar takes no seed, requires one attempt per model and packet (unique IDs, matching prompt hashes, nonnegative tokens/cost, zero extra evaluator calls), and locks all 320 slots including timeouts, errors, duplicates, and invalid replies into a second digest. The evaluator verifies both digests and regenerates prompts before drawing selection rows and replaying `Base`, `Fixed`, `Random`, `Screen`, and `Diverse`. This checks internal consistency only; it cannot independently attest provider charges or prevent a seed holder from drawing selection early.
 
 ### Exploratory diversity control
 

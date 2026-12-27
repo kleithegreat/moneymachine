@@ -20,7 +20,7 @@
 | Known from | The announcement | The clock of the whole measurement, months after the trade |
 | Allowed use | Decisions | Counting afterwards. A past difference may inform a later decision through `Forced_decision.admit` |
 
-[`forced_test`](../../ingest/ocaml/forced_etf/forced_test.ml) makes the lookahead attempts on purpose. Using the measured trade to pick names before it is refused, even one second early. Evidence slipped into an earlier decision changes nothing. Rewriting every later report, amendment and rule leaves the candidates identical. Six programs that pass one type for the other, or move a date, must fail to compile, beside an honest one that must compile.
+[`forced_test`](../../subprojects/forced-etf/forced_test.ml) makes the lookahead attempts on purpose. Using the measured trade to pick names before it is refused, even one second early. Evidence slipped into an earlier decision changes nothing. Rewriting every later report, amendment and rule leaves the candidates identical. Six programs that pass one type for the other, or move a date, must fail to compile, beside an honest one that must compile.
 
 ## The memo's fixture
 
@@ -76,7 +76,7 @@ D=/tmp/forced; SIDE="--ledger $D/ledger --rules $D/rules.tsv --securities $D/sec
 ./result/bin/mmforced prospects $SIDE --from 2025-01-01 --until 2025-12-31 --out /tmp/prospects.tsv
 ```
 
-For real files, build the [ledger](../systems/nport-ledger.md#desktop-commands) from the archives for 2022 Q4 to 2026 Q3, drop `--synthetic`, and add `--actions`, `--fund-events` and `--flows` where they exist. Formats are in [`nport_refs.mli`](../../ingest/ocaml/nport/nport_refs.mli) and [`forced_rules.mli`](../../ingest/ocaml/forced_etf/forced_rules.mli). On 26 synthetic archives with 4.4 million rows and 100 scheduled funds, `gate` took 21 s and 220 MiB. Its memory follows the trades found.
+For real files, build the [ledger](../systems/nport-ledger.md#desktop-commands) from the archives for 2022 Q4 to 2026 Q3, drop `--synthetic`, and add `--actions`, `--fund-events` and `--flows` where they exist. Formats are in [`nport_refs.mli`](../../services/filings/nport/nport_refs.mli) and [`forced_rules.mli`](../../subprojects/forced-etf/forced_rules.mli). On 26 synthetic archives with 4.4 million rows and 100 scheduled funds, `gate` took 21 s and 220 MiB. Its memory follows the trades found.
 
 **What a real run still lacks:** a dated rule calendar, a list of exchange-traded funds, shares outstanding by security, and splits. The calendar is the bottleneck. It comes from prospectus supplements and index notices, one fund at a time. Start with about 20 capped funds.
 
