@@ -287,10 +287,9 @@ let settle values =
   | vs -> Conflict vs
 ;;
 
-(* Something the document tells about an earlier offer, not this one. *)
-let about_the_past h =
+let earlier_offer s =
   any
-    (before 160 h)
+    s
     [ "prior tender"
     ; "prior offer"
     ; "previous tender"
@@ -304,16 +303,41 @@ let about_the_past h =
     ]
 ;;
 
-let pick docs r value =
+let pick ?(historical = fun h -> earlier_offer (before 160 h)) docs r value =
   List.concat_map
     (fun d ->
        List.filter_map
          (fun h ->
             match value h with
-            | Some v when not (about_the_past h) -> Some (v, cite h)
+            | Some v when not (historical h) -> Some (v, cite h)
             | _ -> None)
          (all r d))
     docs
+;;
+
+(* A security match may start at "tender offer for", inside a historical reference. *)
+let operative docs r value =
+  let historical h =
+    let context = before 200 h ^ matched h in
+    earlier_offer context
+    || any
+         context
+         [ "prior buyback"
+         ; "previous buyback"
+         ; "earlier buyback"
+         ; "past tender"
+         ; "previously offered"
+         ; "offered to exchange"
+         ; "offered to purchase"
+         ; "prior repurchase"
+         ; "earlier repurchase"
+         ; "previous repurchase"
+         ; "prior exchange offer"
+         ; "previous exchange offer"
+         ; "completed its tender"
+         ]
+  in
+  pick ~historical docs r value
 ;;
 
 (* {2 Numbers and dates} *)
@@ -433,7 +457,7 @@ let security docs =
          else "common")
       (get h 1)
   in
-  settle (pick docs security_re value)
+  settle (operative docs security_re value)
 ;;
 
 (* The subject must be the offered shares: "securities listed on" describes a portfolio. *)
@@ -449,7 +473,7 @@ let listed_re =
      ^ within 0 40
      ^ "\\b(?:listed|traded)|trades?)\\b"
      ^ within 0 60
-     ^ "\\bon the "
+     ^ "\\bon (?:the )?"
      ^ exchange)
 ;;
 
@@ -497,7 +521,7 @@ let listing docs =
         (get h 1)
   in
   let no h =
-    let s = before 80 h ^ past 40 h in
+    let s = before 80 h ^ matched h ^ past 40 h in
     if
       any
         s
@@ -505,7 +529,7 @@ let listing docs =
     then None
     else Some "not_listed"
   in
-  settle (pick docs listed_re yes @ pick docs unlisted_re no)
+  settle (operative docs listed_re yes @ operative docs unlisted_re no)
 ;;
 
 let closed_end_re =
@@ -646,9 +670,10 @@ let at_nav =
 
 let fixed_price =
   pattern
-    [ [ "price" ]; [ "$" ] ]
-    "\\b(?:purchase|offer|tender) price of \\$ ?([0-9]+(?:\\.[0-9]+)?)|\\bat a \
-     (?:purchase )?price of \\$ ?([0-9]+(?:\\.[0-9]+)?)"
+    [ [ "price"; "per share" ]; [ "$" ] ]
+    "\\b(?:(?:purchase|offer|tender) price (?:of|is)|at a (?:purchase )?price of) \\$ \
+     ?([0-9]+(?:\\.[0-9]+)?)|\\b(?:at|for) \\$ ?([0-9]+(?:\\.[0-9]+)?) (?:in cash )?per \
+     share\\b"
 ;;
 
 (* The first dollar amount can be one end of a range. Only a separate auction
@@ -701,16 +726,37 @@ let price docs =
     else Some "nav:1"
   in
   let usd h =
+    let context = before 240 h in
     let v = if get h 1 <> None then get h 1 else get h 2 in
-    if Re.execp range_suffix (past 60 h)
+    if
+      Re.execp range_suffix (past 60 h)
+      || any
+           context
+           [ "exercise price"
+           ; "strike price"
+           ; "option plan"
+           ; "options exercisable"
+           ; "portfolio"
+           ; "trading "
+           ; "last traded"
+           ; "closing price"
+           ; "market price"
+           ; "traded "
+           ; "closed "
+           ; "par value of"
+           ; "exercisable "
+           ; "option exercise"
+           ]
+      || (get h 2 <> None
+          && not (any context [ "offer"; "to purchase"; "repurchase"; "tender" ]))
     then None
     else Option.map (fun (_, s) -> "usd:" ^ s) (Option.bind v number)
   in
   let found =
-    pick docs percent_of_nav fraction
-    @ pick docs at_nav par
-    @ pick docs fixed_price usd
-    @ pick docs dutch_re (fun h ->
+    operative docs percent_of_nav fraction
+    @ operative docs at_nav par
+    @ operative docs fixed_price usd
+    @ operative docs dutch_re (fun h ->
       if has (before 20 h) " not a" then None else Some "dutch")
   in
   match settle found with
@@ -855,25 +901,47 @@ let conditions_re =
 let odd_words = [ "odd lot"; "odd-lot"; "fewer than 100"; "less than 100" ]
 let odd_holder = "\\bodd[ -]lots?(?: (?:share)?holders?)?\\b"
 
+let small_holder =
+  "\\b(?:share)?holders (?:who (?:beneficially )?own|owning) (?:fewer|less) than 100 \
+   shares (?:and |who )tender(?:ing)? all (?:of )?their shares"
+;;
+
+let first_purchase =
+  "(?:buy|purchase|accept(?: for payment)?) (?:all )?(?:(?:properly|validly) tendered )?"
+;;
+
 let odd_yes =
   pattern
     [ odd_words ]
     (odd_holder
      ^ " (?:(?:will|shall) (?:(?:have|receive|be given) (?:priority|preference)|be \
-        (?:accepted|purchased) first)|(?:will not be|are not) subject to proration)\\b"
-     ^ "|\\b(?:will|shall) (?:give (?:priority|preference) to |first \
-        (?:buy|purchase|accept) )"
+        (?:accepted|purchased) (?:first|without proration|in full without \
+        proration))|(?:will not be|are not) subject to proration|are exempt from \
+        proration)\\b"
+     ^ "|\\b(?:will|shall) give (?:priority|preference) to "
      ^ odd_holder
-     ^ "|\\bholders who beneficially own (?:fewer|less) than 100 shares and tender all \
-        (?:of )?their shares will be accepted without proration\\b")
+     ^ "|\\b(?:(?:will|shall) first |first, (?:we|the company) will )"
+     ^ first_purchase
+     ^ "(?:"
+     ^ odd_holder
+     ^ "|shares (?:properly |validly )?tendered by (?:"
+     ^ odd_holder
+     ^ "|"
+     ^ small_holder
+     ^ "))"
+     ^ "|"
+     ^ small_holder
+     ^ " will (?:be (?:accepted|purchased) (?:without proration|first)|not be subject to \
+        proration|receive priority)\\b")
 ;;
 
 let odd_no =
   pattern
     [ odd_words ]
     (odd_holder
-     ^ " (?:(?:will|shall) not (?:have|receive|be given)|are not given) \
-        (?:priority|preference)\\b"
+     ^ " (?:(?:(?:will|shall) not (?:have|receive|be given)|are not given) (?:any \
+        )?(?:priority|preference)|will receive no (?:priority|preference)|will not be \
+        exempt from proration)\\b"
      ^ "|\\b(?:(?:will|shall) (?:not give (?:priority|preference)|give no \
         (?:priority|preference))|no (?:priority|preference) (?:will be|is) \
         given|(?:priority|preference) will not be given) to "
@@ -882,16 +950,35 @@ let odd_no =
 
 let odd_lots docs =
   let allocation value h =
-    let after = past 60 h in
+    let after = past 100 h
+    and prior = before 160 h in
     if
-      String.ends_with ~suffix:"non-" (before 4 h)
+      String.ends_with ~suffix:"non-" prior
+      || String.ends_with ~suffix:"non " prior
+      || any
+           prior
+           [ "no assurance"
+           ; "cannot guarantee"
+           ; "no guarantee"
+           ; "incorrect to"
+           ; "if we amend"
+           ; "if approved"
+           ; "if adopted"
+           ; "if the offer is amended"
+           ; "hypothetical"
+           ; "whether "
+           ; "may decide"
+           ; "cannot assure"
+           ]
+      || any after [ "notice"; "mailing"; "forms"; "notification"; "delivery" ]
       || List.exists
            (fun prefix -> String.starts_with ~prefix after)
-           [ " in "; " for "; " to " ]
+           [ " in "; " for "; " to "; " only for "; " if approved"; " if we amend" ]
     then None
     else Some value
   in
-  settle (pick docs odd_yes (allocation "yes") @ pick docs odd_no (allocation "no"))
+  settle
+    (operative docs odd_yes (allocation "yes") @ operative docs odd_no (allocation "no"))
 ;;
 
 let proration_re =

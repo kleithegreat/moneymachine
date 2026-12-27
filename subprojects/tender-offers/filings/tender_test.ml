@@ -351,6 +351,9 @@ let prices () =
   on "range" "?" (price "at a purchase price of $20 to $22 per share");
   on "range dash" "?" (price "at a purchase price of $20.50-$22.50 per share");
   on "floor" "?" (price "at a purchase price of $20 per share or more");
+  on "cash range" "?" (price "for $17 per share to $23 per share");
+  on "market quote" "?" (price "with shares trading at $23 per share");
+  on "employee exercise" "?" (price "with employee options exercisable at $23 per share");
   on
     "auction range"
     "dutch"
@@ -517,6 +520,11 @@ let odd_lot_priority () =
     [ "Odd-lot holders will have priority."
     ; "We will give priority to odd lots."
     ; "The Fund will first buy odd lots."
+    ; "First, we will purchase all shares properly tendered by odd lot holders."
+    ; "We will first accept for payment all validly tendered odd lots."
+    ; "Odd lots will be purchased without proration."
+    ; "Shareholders owning less than 100 shares who tender all of their shares will \
+       receive priority."
     ; "Holders of odd lots will not be subject to proration."
     ; "Holders who beneficially own fewer than 100 shares and tender all their shares \
        will be accepted without proration."
@@ -529,6 +537,8 @@ let odd_lot_priority () =
     ; "The Fund will not give priority to odd lots."
     ; "No preference will be given to odd-lot holders."
     ; "Priority will not be given to odd lots."
+    ; "Odd lot holders will not be exempt from proration."
+    ; "Odd lots will receive no preference."
     ];
   List.iter
     (check "?")
@@ -538,6 +548,12 @@ let odd_lot_priority () =
     ; "In the prior offer odd lots were accepted first."
     ; "We may give priority to odd lots."
     ; "Odd lot holders will have priority in receiving notices."
+    ; "Odd lots will have priority only for receiving the notice."
+    ; "Odd lots will have priority when forms are mailed."
+    ; "There is no assurance that odd lot holders will have priority."
+    ; "We cannot guarantee that odd lots will be accepted first."
+    ; "It is incorrect to say that odd lots will be accepted first."
+    ; "If we amend the offer, odd lots will be accepted first."
     ; "If approved, we could give priority to odd lots."
     ; "We will purchase fewer than 100 shares without proration."
     ; "Non-odd lot holders will have priority."
@@ -558,6 +574,35 @@ let wording () =
     let get = read mode text in
     List.iter (fun (f, want) -> equal (label ^ " " ^ C.name f) want (get f)) wanted
   in
+  let current =
+    "We offer to purchase common shares at $17 per share. The common shares trade on \
+     NYSE. Odd lot holders will have priority."
+  in
+  let terms =
+    C.[ Security, "common"; Listing, "listed:NYSE"; Price, "usd:17"; Odd_lots, "yes" ]
+  in
+  List.iter
+    (fun history ->
+       on "before current" Original (history ^ " " ^ current) terms;
+       on "after current" Original (current ^ " " ^ history) terms)
+    [ "Our previous tender offer for preferred shares had a purchase price of $23."
+    ; "The prior buyback was an offer to purchase preferred shares at a price of $23."
+    ; "Under the employee stock option plan we offered to exchange stock options at a \
+       price of $23."
+    ; "The exercise price of employee options is set at a price of $23."
+    ; "Portfolio companies hold common shares that are listed on NASDAQ."
+    ; "In an earlier tender offer odd lots will not be given priority."
+    ];
+  on
+    "active options"
+    Original
+    "We offer to exchange employee stock options for new options."
+    [ Security, "options" ];
+  on
+    "two current offers"
+    Original
+    (current ^ " We also offer to purchase preferred shares at a price of $23.")
+    [ Security, "conflict common preferred"; Price, "conflict usd:17 usd:23" ];
   on
     "a fixed count"
     Original

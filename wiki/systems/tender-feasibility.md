@@ -76,6 +76,17 @@ The 200-offer threshold is the memo's and is **PROVISIONAL**. Nothing is registe
 
 ## Checking the reader without revealing prices
 
+**Invented offers.** Run `nix develop -c dune build @subprojects/tender-offers/runtest`.
+The [issuer cases](../../subprojects/tender-offers/filings/issuer.tsv) give
+an ID, security, listing, price, priority and normalized text, in that order.
+`?` means unstated or indeterminate; `!` means conflicting current terms.
+The [scorer](../../subprojects/tender-offers/filings/issuer_test.ml) compares
+the four terms separately. An unexpected `?` or `!` is unresolved. A different
+definite answer is wrong. A positive priority clause says nothing about an
+individual holder's eligibility. This check bypasses document selection and
+HTML normalization.
+
+**Real originals, only with approval.**
 The [28B layout pilot](../../audit/context/2026-12-26-28b-pilot.md) uses
 `mmtender pilot --docs SELECTED --out EMPTY INDEX...` offline. Supply a
 private directory containing only the approved originals. The reader scans
