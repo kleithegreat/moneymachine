@@ -436,11 +436,8 @@ let floor_if_completed e =
   | _ -> "?"
 ;;
 
-(* {2 The protected window}
-
-   The modeled hold runs from the entry through the expiry to the last settlement day, all as known at
-   entry. An offer whose hold has a day in the window stays in every count and is left out of
-   events-27h.tsv, whatever the reader there can see in its columns. *)
+(* Keep counts intact, but omit events from events-27h.tsv if the hold through
+   settlement, as known at entry, reaches the protected window. *)
 
 let rec settled day n = if n = 0 then day else settled (Clock.next_weekday day) (n - 1)
 let reaches day = settled day settlement_weekdays >= Clock.protected_from
@@ -1027,11 +1024,8 @@ let count interval o l ~docs ~out =
   json
 ;;
 
-(* {2 Offline pilot}
-
-   Pilot outputs are constructed solely from validated accessions, closed categorical variants and
-   integer counts so that free text, clauses, company names, filenames, exception strings, results
-   and numeric economic values cannot cross the boundary. *)
+(* Only validated accessions, closed categories and counts may leave the pilot.
+   See wiki/systems/tender-feasibility.md for release checks. *)
 
 exception Pilot_refused of string
 
@@ -1617,42 +1611,29 @@ let analyze_pilot_doc by_accession (acc, path) =
         }))
 ;;
 
-let pilot_columns =
-  [ "accession"
-  ; "header_status"
-  ; "header_form"
-  ; "accession_match"
-  ; "issuer_match"
-  ; "readable_docs"
-  ; "security_evidence"
-  ; "fund_evidence"
-  ; "listing_evidence"
-  ; "group_class"
-  ; "expiry_clause"
-  ; "price_formula"
-  ; "size_clause"
-  ; "proration_clause"
-  ; "priority_clause"
+(* Allowlisted categorical fields shared by pilot.tsv and pilot.json; accession stays TSV-only. *)
+let pilot_category_fields : (string * (pilot_row -> string)) list =
+  [ ("header_status", fun r -> pilot_header_status_name r.header_status)
+  ; ("header_form", fun r -> pilot_form_name r.header_form)
+  ; ("accession_match", fun r -> pilot_accession_match_name r.accession_match)
+  ; ("issuer_match", fun r -> pilot_issuer_match_name r.issuer_match)
+  ; ("readable_docs", fun r -> pilot_docs_status_name r.readable_docs)
+  ; ("security_evidence", fun r -> pilot_security_name r.security)
+  ; ("fund_evidence", fun r -> pilot_fund_name r.fund)
+  ; ("listing_evidence", fun r -> pilot_listing_name r.listing)
+  ; ("group_class", fun r -> pilot_group_name r.group)
+  ; ("expiry_clause", fun r -> pilot_expiry_name r.expiry)
+  ; ("price_formula", fun r -> pilot_price_name r.price)
+  ; ("size_clause", fun r -> pilot_size_name r.size)
+  ; ("proration_clause", fun r -> pilot_proration_name r.proration)
+  ; ("priority_clause", fun r -> pilot_priority_name r.priority)
   ]
 ;;
 
+let pilot_columns = "accession" :: List.map fst pilot_category_fields
+
 let pilot_row_cells (r : pilot_row) =
-  [ r.accession
-  ; pilot_header_status_name r.header_status
-  ; pilot_form_name r.header_form
-  ; pilot_accession_match_name r.accession_match
-  ; pilot_issuer_match_name r.issuer_match
-  ; pilot_docs_status_name r.readable_docs
-  ; pilot_security_name r.security
-  ; pilot_fund_name r.fund
-  ; pilot_listing_name r.listing
-  ; pilot_group_name r.group
-  ; pilot_expiry_name r.expiry
-  ; pilot_price_name r.price
-  ; pilot_size_name r.size
-  ; pilot_proration_name r.proration
-  ; pilot_priority_name r.priority
-  ]
+  r.accession :: List.map (fun (_, render) -> render r) pilot_category_fields
 ;;
 
 let pilot ?(synthetic = false) ~docs ~out index_paths =
@@ -1685,38 +1666,16 @@ let pilot ?(synthetic = false) ~docs ~out index_paths =
   let tally_field f = counts (tally (List.map f rows)) in
   let json =
     `Assoc
-      [ "schema", `String "tender-pilot-v1"
-      ; "synthetic", `Bool synthetic
-      ; "index_files", `Int (List.length l.files)
-      ; "index_rows", `Int l.stats.rows
-      ; "malformed_index_rows", `Int l.stats.malformed
-      ; "selected_accessions", `Int (List.length rows)
-      ; "ignored_non_accession_entries", `Int ignored
-      ; "duplicate_accession_files", `Int duplicates
-      ; ( "header_status"
-        , tally_field (fun (r : pilot_row) -> pilot_header_status_name r.header_status) )
-      ; "header_form", tally_field (fun (r : pilot_row) -> pilot_form_name r.header_form)
-      ; ( "accession_match"
-        , tally_field (fun (r : pilot_row) ->
-            pilot_accession_match_name r.accession_match) )
-      ; ( "issuer_match"
-        , tally_field (fun (r : pilot_row) -> pilot_issuer_match_name r.issuer_match) )
-      ; ( "readable_docs"
-        , tally_field (fun (r : pilot_row) -> pilot_docs_status_name r.readable_docs) )
-      ; ( "security_evidence"
-        , tally_field (fun (r : pilot_row) -> pilot_security_name r.security) )
-      ; "fund_evidence", tally_field (fun (r : pilot_row) -> pilot_fund_name r.fund)
-      ; ( "listing_evidence"
-        , tally_field (fun (r : pilot_row) -> pilot_listing_name r.listing) )
-      ; "group_class", tally_field (fun (r : pilot_row) -> pilot_group_name r.group)
-      ; "expiry_clause", tally_field (fun (r : pilot_row) -> pilot_expiry_name r.expiry)
-      ; "price_formula", tally_field (fun (r : pilot_row) -> pilot_price_name r.price)
-      ; "size_clause", tally_field (fun (r : pilot_row) -> pilot_size_name r.size)
-      ; ( "proration_clause"
-        , tally_field (fun (r : pilot_row) -> pilot_proration_name r.proration) )
-      ; ( "priority_clause"
-        , tally_field (fun (r : pilot_row) -> pilot_priority_name r.priority) )
-      ]
+      ([ "schema", `String "tender-pilot-v1"
+       ; "synthetic", `Bool synthetic
+       ; "index_files", `Int (List.length l.files)
+       ; "index_rows", `Int l.stats.rows
+       ; "malformed_index_rows", `Int l.stats.malformed
+       ; "selected_accessions", `Int (List.length rows)
+       ; "ignored_non_accession_entries", `Int ignored
+       ; "duplicate_accession_files", `Int duplicates
+       ]
+       @ List.map (fun (name, render) -> name, tally_field render) pilot_category_fields)
   in
   (try
      prepare out;

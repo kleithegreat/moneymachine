@@ -1012,6 +1012,63 @@ let pilot_allowlist () =
     (string_of_int (to_int (member "duplicate_accession_files" j)));
   let rows = table (out1 / "pilot.tsv") in
   equal "pilot.tsv rows" "11" (string_of_int (List.length rows));
+  (* Freeze the public field order independently of the writer. *)
+  let expected_category_fields =
+    [ "header_status"
+    ; "header_form"
+    ; "accession_match"
+    ; "issuer_match"
+    ; "readable_docs"
+    ; "security_evidence"
+    ; "fund_evidence"
+    ; "listing_evidence"
+    ; "group_class"
+    ; "expiry_clause"
+    ; "price_formula"
+    ; "size_clause"
+    ; "proration_clause"
+    ; "priority_clause"
+    ]
+  in
+  equal
+    "pilot.tsv header"
+    (String.concat "\t" ("accession" :: expected_category_fields))
+    (In_channel.with_open_bin (out1 / "pilot.tsv") input_line);
+  let json_keys = List.map fst (to_assoc j) in
+  let expected_json_keys =
+    [ "schema"
+    ; "synthetic"
+    ; "index_files"
+    ; "index_rows"
+    ; "malformed_index_rows"
+    ; "selected_accessions"
+    ; "ignored_non_accession_entries"
+    ; "duplicate_accession_files"
+    ]
+    @ expected_category_fields
+  in
+  equal
+    "pilot.json exact keys and order"
+    (String.concat "," expected_json_keys)
+    (String.concat "," json_keys);
+  let json_text = read_file (out1 / "pilot.json") in
+  List.iter
+    (fun row ->
+       if contains json_text (List.assoc "accession" row)
+       then failwith "pilot.json contains an accession")
+    rows;
+  let tally_tsv col =
+    let values = List.map (List.assoc col) rows in
+    let count v = List.length (List.filter (String.equal v) values) in
+    `Assoc (List.map (fun v -> v, `Int (count v)) (List.sort_uniq String.compare values))
+  in
+  List.iter
+    (fun col ->
+       equal
+         ("pilot.json counts match TSV for " ^ col)
+         (Yojson.Safe.to_string (tally_tsv col))
+         (Yojson.Safe.to_string (member col j)))
+    expected_category_fields;
   let find_row acc = List.find (fun r -> List.assoc "accession" r = acc) rows in
   let check_row acc want =
     let r = find_row acc in
