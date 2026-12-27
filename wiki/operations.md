@@ -191,6 +191,14 @@ The desktop root filesystem (458 GiB total) had 199 GiB free after Stage 6 clean
 - **Scratch:** `data/preview`, `data/crossmachine` and empty `data/tmp*` directories are candidates for cleanup under the [December 15 plan](../audit/decisions.md). Preserve `data/holdout`, `data/databento`, live recordings and ledgers.
 - **Secondary candidate (`data/` derived Parquet tables):** 3,379 pre-November 2026 derived book snapshots account for 14.35 GiB. Keep them until offline rebuild from eligible raw hours preserves hours, values, and artifact hashes.
 
+### Nix store space
+
+`du -sh /nix/store` measures allocated space. After builds finish, `nix-store --gc --print-roots` lists what keeps paths live and `nix-store --gc --print-dead` lists collection candidates. Both are inspection commands. `nix-store -q --roots STORE_PATH` traces a particular dependency to its owners.
+
+Check `/run/current-system`, the active Home Manager generation and standalone user profiles separately. An older profile can retain a second set of applications. An editor's `ocamllsp` process launched under `nix develop` can retain the entire development environment, including Lean, through `/proc/PID/environ`. Check the process name and working directory; avoid dumping its environment.
+
+For attribution, use `nix-store -qR` on each root and count each store path once, starting with the active system. Pass the ordered paths to a single `du` invocation to count hard-linked files once too. Adding `nix path-info -Sh` totals double-counts shared dependencies. A profile's incremental size estimates potential savings only if no other roots need those files.
+
 ### Reference restore
 
 Under `/mnt/shared/moneymachine/` on `/dev/sda3`:
