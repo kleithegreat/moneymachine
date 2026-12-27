@@ -8,8 +8,8 @@ The [handoff](../progress.md) identifies the current task. The conditions below 
 
 | Candidate | Evidence | What would change the decision? |
 |---|---|---|
+| [Forced ETF rebalancing](forced-etf-feasibility.md) · awaiting roster approval | [Synthetic replay](../../audit/context/2026-12-27-28c-calendar-results.md) fixed three false passes. Retrospective size can pass with zero advance prospects. | Verify a [historical roster](wave28.md#28c--can-scheduled-etf-shares-be-compared-with-historical-volume) including a later exit before studying dated rules and volume. |
 | [Operating-company buybacks](wave28.md#operating-company-buybacks) · on hold | Two [blind synthetic tests](../../audit/context/2026-12-27-28b-issuer-reader.md) missed all qualifying offers. The [60 originals](../../audit/context/2026-12-26-28b-issuer-results.md) leave opportunity frequency unknown. | Independently review all selected offers, including negatives, under a price-blind protocol. Prove the process on synthetic exhibits before requesting access. |
-| [Forced ETF rebalancing](forced-etf-feasibility.md) · next reserve | The synthetic tests leave historical coverage, advance notice and tradable volume open. | Establish a [historical fund sample](wave28.md) including closed funds, dated rules and a permitted volume source. |
 | [Closed-end fund tenders](../systems/tender-feasibility.md) · on hold | Of [24 originals](../../audit/context/2026-12-26-28b-layout.md), two had listed common shares and one of those had all three entry terms detected. | Resolve date and size conflicts before estimating how many offers qualify. The provisional fund thresholds apply only to this study. |
 
 ## Deferred studies

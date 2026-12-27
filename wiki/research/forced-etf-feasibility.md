@@ -1,4 +1,4 @@
-# Forced ETF trades: feasibility harness (27A, 27B)
+# Forced ETF trades: feasibility harness (27A, 27B, 28C)
 
 **The machinery for [24H](wave24/24h-forced-rebalancing.md)'s first test is built, and it changes that test.** The memo's plan to divide each holding by the fund's median misses purchases made to replace capped names. The harness repairs this from the published cap alone. Everything here is synthetic: no real filing, price or return was read, and nothing is evidence about a market. Data come from the [N-PORT ledger](../systems/nport-ledger.md).
 
@@ -57,12 +57,24 @@ Trades are added per issuer and date over all funds, so two funds trading agains
 | Outcome | When |
 |---|---|
 | Impossible under favourable assumptions | No observed trade size passes as the cut-off in both of the last two complete years, on the memo's rule or on mean impact, with nearly everything measured |
-| Insufficient evidence | More than 10% (provisional) of events are unmeasured, unsized or able to hide trades, or the two rules disagree |
+| Insufficient evidence | Either required year has no scheduled events, a coverage check exceeds 10% (provisional), or the two rules disagree |
 | Passes this gate only | Earns the next gate. It shows no profit, direction or fill |
 
 Cut-offs between two observed sizes keep the same trades, so trying the observed ones covers them all. The verdict is about size cut-offs only. It does not say that no other way of choosing trades could work. The twelve sizes in `gate.json` are for reading, and no threshold changed.
 
 Synthetic funds owning 2% of each issuer pass, those owning 0.02% are impossible, and the same without a stated cap are insufficient. In the passing market 160 fund-dates a year gave about 2,600 issuer-dates, worth 364 effective observations by lead fund and 161 by linked funds. Overlapping funds can halve the count.
+
+## Calendar coverage
+
+`gate` uses the two latest consecutive years whose reports had time to become public by `--at`. It checks unmeasured fund-events, fund-events with potentially hidden purchases and unsized issuer-dates separately in each year before either verdict. It can only check events in the supplied notices. The [28C synthetic comparison](../../audit/context/2026-12-27-28c-calendar-results.md) shows how the remaining funds can pass even with six entire histories missing.
+
+`calendar` needs only the dated roster, notices and optional fund events. Supply an independently selected list of active series as of Eastern midnight starting `--from`. Each series with a row by then stays in every year's denominator, including subsequent closures and mergers. Verify earlier exits and reconcile renamed series upstream. The report counts distinct funds, fund-events, dates and the busiest date's event count. Annual rows cover only the requested interval.
+
+- **Final schedule:** versions in force at `--at` for the roster. This can include stale notices or information received after the trade.
+- **Advance schedule:** versions in force at the start of the entry weekday. Exclude decisions before roster selection, ambiguous fund records and closures or absorptions known then and effective by the trade. A reschedule can yield two decisions. Match on series, event and trade date; `final_only` can reflect exclusions as well as late publication.
+- **Weight evidence:** add `weights_source` to the notice TSV. Use `?` until the weights are received, then supply a new version with the citation and actual `known_at`. Replace the citation with `?` on withdrawal. `one_session_with_dated_weights` also requires one explicit session, a stated method and a completed reference day by entry. The tool counts citations; it cannot verify their contents, prove direction or establish execution in the closing auction.
+
+`prospects` uses the same decision clock but also needs public holdings. Retrospective measurement allows notices through the start of trade day. Keep these counts separate.
 
 ## Desktop commands
 
@@ -73,12 +85,14 @@ nix build .#mmingest
 D=/tmp/forced; SIDE="--ledger $D/ledger --rules $D/rules.tsv --securities $D/securities.tsv \
   --shares-out $D/shares_out.tsv --funds $D/funds.tsv --synthetic"
 ./result/bin/mmforced gate $SIDE --at 2026-06-30 --out /tmp/forced-gate
+./result/bin/mmforced calendar --funds "$D/funds.tsv" --rules "$D/rules.tsv" \
+  --from 2024-01-01 --until 2025-12-31 --at 2026-06-30 --lead 1 --synthetic
 ./result/bin/mmforced prospects $SIDE --from 2025-01-01 --until 2025-12-31 --out /tmp/prospects.tsv
 ```
 
 For real files, build the [ledger](../systems/nport-ledger.md#desktop-commands) from the archives for 2022 Q4 to 2026 Q3, drop `--synthetic`, and add `--actions`, `--fund-events` and `--flows` where they exist. Formats are in [`nport_refs.mli`](../../services/filings/nport/nport_refs.mli) and [`forced_rules.mli`](../../subprojects/forced-etf/forced_rules.mli). On 26 synthetic archives with 4.4 million rows and 100 scheduled funds, `gate` took 21 s and 220 MiB. Its memory follows the trades found.
 
-**What a real run still lacks:** a dated rule calendar, a list of exchange-traded funds, shares outstanding by security, and splits. The calendar is the bottleneck. It comes from prospectus supplements and index notices, one fund at a time. Start with about 20 capped funds.
+**What a real run still lacks:** a dated rule calendar, a list of exchange-traded funds, shares outstanding by security, and splits. See the [28C sampling proposal and access limits](wave28.md#28c--can-scheduled-etf-shares-be-compared-with-historical-volume).
 
 ## Questions for the external research team
 
