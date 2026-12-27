@@ -8,7 +8,7 @@ The [handoff](../progress.md) identifies the current task. The conditions below 
 
 | Candidate | Evidence | What would change the decision? |
 |---|---|---|
-| [Operating-company buybacks](wave28.md#operating-company-buybacks) · inconclusive | [60 originals](../../audit/context/2026-12-26-28b-issuer-results.md): 36 conflicting security classifications. One listed common-share fixed-price candidate mentioned odd lots; priority unresolved. | Distinguish current offer terms from older offers and other securities on invented examples. Defer broker choice until eligibility is credible. |
+| [Operating-company buybacks](wave28.md#operating-company-buybacks) · on hold | Two [blind synthetic tests](../../audit/context/2026-12-27-28b-issuer-reader.md) missed all qualifying offers. The [60 originals](../../audit/context/2026-12-26-28b-issuer-results.md) leave opportunity frequency unknown. | Independently review all selected offers, including negatives, under a price-blind protocol. Prove the process on synthetic exhibits before requesting access. |
 | [Forced ETF rebalancing](forced-etf-feasibility.md) · next reserve | The synthetic tests leave historical coverage, advance notice and tradable volume open. | Establish a [historical fund sample](wave28.md) including closed funds, dated rules and a permitted volume source. |
 | [Closed-end fund tenders](../systems/tender-feasibility.md) · on hold | Of [24 originals](../../audit/context/2026-12-26-28b-layout.md), two had listed common shares and one of those had all three entry terms detected. | Resolve date and size conflicts before estimating how many offers qualify. The provisional fund thresholds apply only to this study. |
 

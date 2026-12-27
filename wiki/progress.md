@@ -1,9 +1,9 @@
-# Current handoff · 2026-12-26
+# Current handoff · 2026-12-27
 
-**Active: test issuer buyback extraction on invented filings.** Desktop Astra coordinates at `439f3634`. Duet credits are exhausted until Tuesday, December 29. No trading edge has been confirmed. See the [agenda](research/agenda.md).
+**Issuer buybacks on hold.** Desktop Astra checked `930d5218`. Duet credits are exhausted until Tuesday, December 29. No trading edge has been confirmed. See the [agenda](research/agenda.md).
 
-**Last study checked by desktop Astra at `013d07f8`:** the [60-filing buyback screen](../audit/context/2026-12-26-28b-issuer-results.md) found no automatic match for listed common shares, fixed cash and explicit odd-lot priority. The reader left priority unresolved in 14 of 15 filings mentioning odd lots. The economics remain unknown.
+**Blocker:** two [blind synthetic checks](../audit/context/2026-12-27-28b-issuer-reader.md) detected 0/6 and 0/5 qualifying offers. The [60-filing pilot](../audit/context/2026-12-26-28b-issuer-results.md) cannot establish rarity. Both invented sets are now regressions.
 
-**Next:** test the [tender reader](systems/tender-feasibility.md#checking-the-reader-without-revealing-prices) against independently written cases. Adding an earlier buyback or employee option plan should leave the current offer's classification unchanged. Reversing the allocation clause should change the priority result. Stop at synthetic tests; the completed pilots confer no further data or account access.
+**Next reserve:** assess whether [forced ETF rebalancing](research/wave28.md#28c--can-scheduled-etf-shares-be-compared-with-historical-volume) can be tested with historical fund membership, advance notices and tradable volume. For tenders, first demonstrate independent review of invented multi-exhibit offers, including automatic negatives. Stop before real inputs, requests, prices or account actions.
 
 [Coordinator procedure](coordinator.md) · [Shared rules](../AGENTS.md)

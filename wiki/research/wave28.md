@@ -50,10 +50,13 @@ The [$0 draw](../../audit/context/2026-12-26-28b-issuer-scope.md) covered
 60 of 644 issuer/accession pairs. One listed common-share fixed-price
 candidate mentioned odd lots. The reader could not determine priority.
 It found 36 conflicting security classifications. Hold further downloads.
-Next test: on invented filings, distinguish the offered class and allocation
-section from references to employee options, older buybacks and unrelated
-prices. A revised reader would need independent verification before any
-trade study. [Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
+
+**[Reader check: hold](../../audit/context/2026-12-27-28b-issuer-reader.md).**
+Two rounds of independently written synthetic clauses yielded 0/6 and 0/5
+complete detections before tuning. Build any future validation around
+independent review of all sampled documents, including those the reader
+skips. Demonstrate redaction and exhibit coverage on invented submissions
+first. [Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
 remain illustrative.
 
 **Where the broker matters.** Screen the offer terms, dates and conditions
