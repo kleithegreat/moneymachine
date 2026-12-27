@@ -7,8 +7,8 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      # The live cluster image Python environment (kept lean for deployment).
-      pythonFor = pkgs: pkgs.python313.withPackages (ps: with ps; [
+      # Keep analytics dependencies out of the live cluster image.
+      recorderPython = ps: with ps; [
         polars
         httpx
         certifi
@@ -18,18 +18,9 @@
         pytest-timeout
         lz4
         boto3
-      ]);
-      # Python environment scoped to ML/stats, fabric analytics, and MCP tooling.
-      fabricPythonFor = pkgs: pkgs.python313.withPackages (ps: with ps; [
-        polars
-        httpx
-        certifi
-        pytest
-        ruff
-        pytest-xdist
-        pytest-timeout
-        lz4
-        boto3
+      ];
+      pythonFor = pkgs: pkgs.python313.withPackages recorderPython;
+      fabricPythonFor = pkgs: pkgs.python313.withPackages (ps: recorderPython ps ++ (with ps; [
         numpy
         scipy
         duckdb
@@ -41,7 +32,7 @@
         tantivy
         mcp
         xarray
-      ]);
+      ]));
       linux = nixpkgs.legacyPackages.x86_64-linux;
       researchTool = pkgs: pname: src: extra:
         pkgs.ocamlPackages.buildDunePackage ({
@@ -86,6 +77,34 @@
           meta.mainProgram = "diskguard";
         };
       };
+      # Shared OCaml Dune test and style check derivations.
+      duneChecks = pkgs:
+        { src
+        , testsName
+        , styleName
+        , nativeBuildInputs ? [ ]
+        , testNativeBuildInputs ? [ ]
+        , buildInputs
+        , styleBuildInputs ? buildInputs ++ [ pkgs.ocamlPackages.ppx_js_style ]
+        }:
+        let
+          o = pkgs.ocamlPackages;
+          baseNative = [ o.ocaml o.dune_3 o.findlib ];
+          mk = name: native: inputs: args:
+            pkgs.stdenv.mkDerivation {
+              inherit name src;
+              nativeBuildInputs = native;
+              buildInputs = inputs;
+              buildPhase = ''
+                export HOME=$TMPDIR DUNE_CACHE=disabled
+                dune build --root . ${args}
+              '';
+              installPhase = "touch $out";
+            };
+        in {
+          tests = mk testsName (baseNative ++ nativeBuildInputs ++ testNativeBuildInputs) buildInputs "--display short @runtest";
+          style = mk styleName (baseNative ++ [ o.ocamlformat o.ppx_js_style ] ++ nativeBuildInputs) styleBuildInputs "@fmt @check @lint";
+        };
       # Websocket recorder: wiki/systems/recorder.md.
       mmrecFor = pkgs:
         let
@@ -105,28 +124,14 @@
             buildInputs = libs ++ [ pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
             doCheck = false;
           };
-          tests = pkgs.stdenv.mkDerivation {
-            name = "mmrec-tests";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib pkgs.zstd pkgs.libfaketime ];
-            buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.curl.dev pkgs.curl ];
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . --display short @runtest
-            '';
-            installPhase = "touch $out";
-          };
-          style = pkgs.stdenv.mkDerivation {
-            name = "recorder-style";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib o.ocamlformat o.ppx_js_style pkgs.zstd ];
-            buildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.curl.dev pkgs.curl ];
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . @fmt @check @lint
-            '';
-            installPhase = "touch $out";
-          };
+        } // duneChecks pkgs {
+          inherit src;
+          testsName = "mmrec-tests";
+          styleName = "recorder-style";
+          nativeBuildInputs = [ pkgs.zstd ];
+          testNativeBuildInputs = [ pkgs.libfaketime ];
+          buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.curl.dev pkgs.curl ];
+          styleBuildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.curl.dev pkgs.curl ];
         };
       # Default OCaml systems implementation of the Data Fabric CAS, PIT core, and CLI.
       mmfabricFor = pkgs:
@@ -148,28 +153,13 @@
             doCheck = false;
             meta.mainProgram = "mmfabric";
           };
-          tests = pkgs.stdenv.mkDerivation {
-            name = "mmfabric-tests";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib pkgs.zstd ];
-            buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . --display short @runtest
-            '';
-            installPhase = "touch $out";
-          };
-          style = pkgs.stdenv.mkDerivation {
-            name = "fabric-ocaml-style";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib o.ocamlformat o.ppx_js_style pkgs.zstd ];
-            buildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . @fmt @check @lint
-            '';
-            installPhase = "touch $out";
-          };
+        } // duneChecks pkgs {
+          inherit src;
+          testsName = "mmfabric-tests";
+          styleName = "fabric-ocaml-style";
+          nativeBuildInputs = [ pkgs.zstd ];
+          buildInputs = testLibs ++ [ pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
+          styleBuildInputs = testLibs ++ [ o.ppx_js_style pkgs.zstd.dev pkgs.zstd pkgs.curl.dev pkgs.curl ];
         };
       # OCaml port of the DuckDB catalog, pod views and point-in-time search (`fabric/catalog/`).
       mmcatalogFor = pkgs:
@@ -192,28 +182,11 @@
             doCheck = false;
             meta.mainProgram = "mmcatalog";
           };
-          tests = pkgs.stdenv.mkDerivation {
-            name = "mmcatalog-tests";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib ];
-            buildInputs = testLibs ++ native;
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . --display short @runtest
-            '';
-            installPhase = "touch $out";
-          };
-          style = pkgs.stdenv.mkDerivation {
-            name = "catalog-ocaml-style";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib o.ocamlformat o.ppx_js_style ];
-            buildInputs = testLibs ++ native ++ [ o.ppx_js_style ];
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . @fmt @check @lint
-            '';
-            installPhase = "touch $out";
-          };
+        } // duneChecks pkgs {
+          inherit src;
+          testsName = "mmcatalog-tests";
+          styleName = "catalog-ocaml-style";
+          buildInputs = testLibs ++ native;
         };
       # B4's version-2 reference with MPFR, and its replay harness.
       refV2For = pkgs: import ./subprojects/confirmation-wall/reference {
@@ -240,28 +213,11 @@
             doCheck = false;
             meta.mainProgram = "mmwiki";
           };
-          tests = pkgs.stdenv.mkDerivation {
-            name = "mmwiki-tests";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib ];
-            buildInputs = testLibs;
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . --display short @runtest
-            '';
-            installPhase = "touch $out";
-          };
-          style = pkgs.stdenv.mkDerivation {
-            name = "wiki-style";
-            inherit src;
-            nativeBuildInputs = [ o.ocaml o.dune_3 o.findlib o.ocamlformat o.ppx_js_style ];
-            buildInputs = testLibs ++ [ o.ppx_js_style ];
-            buildPhase = ''
-              export HOME=$TMPDIR DUNE_CACHE=disabled
-              dune build --root . @fmt @check @lint
-            '';
-            installPhase = "touch $out";
-          };
+        } // duneChecks pkgs {
+          inherit src;
+          testsName = "mmwiki-tests";
+          styleName = "wiki-style";
+          buildInputs = testLibs;
         };
     in
     {
