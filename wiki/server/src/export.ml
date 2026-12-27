@@ -320,7 +320,10 @@ let search_script =
         best = { score: header, line: 1, snippet: d.title };
       if (best) { best.doc = d; best.rank = rank; hits.push(best); }
     });
-    hits.sort(function (a, b) { return b.score - a.score || a.rank - b.rank; });
+    hits.sort(function (a, b) {
+      if (!within && a.doc.historical !== b.doc.historical) return a.doc.historical ? 1 : -1;
+      return b.score - a.score || a.rank - b.rank;
+    });
     hits = hits.slice(0, 50);
     status.textContent = hits.length + (hits.length === 1 ? " result" : " results") + (within ? " under " + within + "/" : "");
     hits.forEach(function (h) {
@@ -388,6 +391,7 @@ let export cfg =
         (Render.render_doc_page ~docs ~rel_path:d.path ~title:d.title ~markdown);
       `Assoc
         [ "path", `String d.path
+        ; "historical", `Bool (Catalog.is_historical d.path)
         ; "href", `String (Render.url_encode_path page)
         ; "title", `String d.title
         ; "lines", `List (List.map (String.split_lines markdown) ~f:(fun l -> `String l))

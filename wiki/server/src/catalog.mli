@@ -21,6 +21,10 @@ type search_hit =
 val sanitize_rel_path : string -> (string, string) Result.t
 val is_viewable_ext : string -> bool
 val discover_docs : root:string -> doc_entry list
+
+(** Global search ranks historical documents after current ones. *)
+val is_historical : string -> bool
+
 val search : root:string -> query:string -> search_hit list
 
 (** [search] restricted to documents under the directory [within]; [""] searches

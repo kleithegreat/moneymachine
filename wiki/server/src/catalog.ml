@@ -191,6 +191,16 @@ let truncate_snippet s =
   if String.length trimmed <= 180 then trimmed else String.prefix trimmed 177 ^ "..."
 ;;
 
+let is_historical = function
+  | "wiki/systems/w25-handoff.md"
+  | "wiki/systems/w27-handoff.md"
+  | "wiki/research/astra-live-edge.md"
+  | "wiki/research/literature-prompts.md" -> true
+  | path ->
+    String.is_prefix path ~prefix:"audit/"
+    || String.is_prefix path ~prefix:"wiki/research/library/"
+;;
+
 let search_in ~root ~within ~query =
   let tokens =
     String.lowercase query
@@ -262,15 +272,17 @@ let search_in ~root ~within ~query =
             }
         | None -> None)
     in
-    (* Equal scores favor curated wiki pages over the audit ledger, and the ledger
-       over its archive. *)
-    List.sort hits ~compare:(fun a b ->
-      match Int.compare b.score a.score with
-      | 0 ->
-        (match Int.compare (category_rank a.category) (category_rank b.category) with
-         | 0 -> String.compare a.path b.path
-         | c -> c)
-      | c -> c)
+    (* Keep catalog order for ties, matching the static site. *)
+    let ranked =
+      List.stable_sort hits ~compare:(fun a b -> Int.compare b.score a.score)
+    in
+    (if String.is_empty scope
+     then (
+       let history, current =
+         List.partition_tf ranked ~f:(fun hit -> is_historical hit.path)
+       in
+       current @ history)
+     else ranked)
     |> Fn.flip List.take 50)
 ;;
 

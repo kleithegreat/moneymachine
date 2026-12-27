@@ -97,11 +97,18 @@ let%expect_test "export writes the site and rewrites every link off the server" 
       summary.browse_pages
       summary.assets
       (Sexp.to_string [%sexp (summary.missing : (string * string) list)]);
-    let files =
-      Core_unix.open_process_in (sprintf "cd %s && find . -type f | sort" cfg.out)
-      |> In_channel.input_lines
+    let rec files dir =
+      Sys_unix.ls_dir (Filename.concat cfg.out dir)
+      |> List.concat_map ~f:(fun name ->
+        let path = Filename.concat dir name in
+        match
+          Sys_unix.is_directory ~follow_symlinks:false (Filename.concat cfg.out path)
+        with
+        | `Yes -> files path
+        | `No -> [ path ]
+        | `Unknown -> failwith path)
     in
-    List.iter files ~f:print_endline;
+    files "." |> List.sort ~compare:String.compare |> List.iter ~f:print_endline;
     let index = In_channel.read_all (Filename.concat cfg.out "wiki/index.html") in
     let body_start = String.substr_index_exn index ~pattern:"<h1" in
     hrefs (String.drop_prefix index body_start) |> List.iter ~f:print_endline;
@@ -142,6 +149,39 @@ let%expect_test "export writes the site and rewrites every link off the server" 
     research/media/chart.png
     https://github.com/o/r/blob/main/data/holdout/x.md
     server routes left: 0
+    |}]
+;;
+
+let%expect_test "history ranks last globally and stays searchable by folder" =
+  with_fixture (fun cfg ->
+    write cfg.root "wiki/progress.md" "# Today\n\nReview buybacks.\n";
+    write cfg.root "wiki/research/agenda.md" "# Queue\n\nScreen buybacks.\n";
+    write cfg.root "wiki/research/library/buybacks.md" "# Buybacks\n";
+    write cfg.root "audit/buybacks.md" "# Buybacks\n";
+    let search within =
+      Mmwiki.Catalog.search_in ~root:cfg.root ~query:"buybacks" ~within
+      |> List.iter ~f:(fun hit -> print_endline hit.path)
+    in
+    search "";
+    search "wiki/research";
+    search "audit";
+    ignore (Mmwiki.Export.export cfg : Mmwiki.Export.summary);
+    let open Yojson.Safe.Util in
+    Yojson.Safe.from_file (Filename.concat cfg.out "search-index.json")
+    |> to_list
+    |> List.iter ~f:(fun row ->
+      if to_bool (member "historical" row)
+      then print_endline (to_string (member "path" row))));
+  [%expect
+    {|
+    wiki/progress.md
+    wiki/research/agenda.md
+    wiki/research/library/buybacks.md
+    audit/buybacks.md
+    wiki/research/library/buybacks.md
+    wiki/research/agenda.md
+    audit/buybacks.md
+    wiki/research/library/buybacks.md
     |}]
 ;;
 
