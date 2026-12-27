@@ -1,6 +1,6 @@
 # Wave 28 · Which data can support a decision?
 
-Kevin approved the **28B index stage and limited layout pilot** on December 26 after the [design review](../../audit/context/2026-12-26-wave28-design.md). [Waves 26–27](../../audit/context/2026-12-26-duet-w27-closeout.md) supplied the readers and synthetic checks. Plan around $5,000 starting capital. Use Schwab as a working assumption and verify the account's actual election process before relying on it.
+Kevin approved the **28B index stage, limited layout pilot and issuer screen** after the [design review](../../audit/context/2026-12-26-wave28-design.md). [Waves 26–27](../../audit/context/2026-12-26-duet-w27-closeout.md) supplied the readers and synthetic checks. Plan around $5,000 starting capital. Keep screening independent of broker choice. Verify actual election support before relying on a route.
 
 No other real-data run, contact, new account, financial data spending, registration, graph scoring, target access or trading is authorized. H-1 stays at its [unsealed HOLD](../../audit/context/2026-12-26-h1-source-hold.md). F3 still needs issuer clarification and a measure of late-window flow.
 
@@ -30,7 +30,7 @@ No other real-data run, contact, new account, financial data spending, registrat
 
 ### Operating-company buybacks
 
-**Proposed next, pending approval.** Keep the fund study on hold.
+**[Issuer screen authorized](../../audit/context/2026-12-26-28b-issuer-scope.md).** Keep the fund study on hold.
 [Rule 13e-4(f)(3)(i)](https://www.law.cornell.edu/cfr/text/17/240.13e-4#f_3_i)
 permits a preference for holders who tender all their shares and whose
 aggregate holdings fall within the specified limit below 100. The issuer
@@ -46,8 +46,7 @@ street name, whether the shares must already be settled and when cash
 and returned shares become available. A fractional remainder could
 complicate a tender-all requirement. No account contact or action.
 
-If there is a workable route, seek separate permission for a $0 sample of
-60 original issuer tenders from the 644 operating-company pairs in the
+Screen a $0 sample of 60 original issuer tenders from the 644 operating-company pairs in the
 [index review](../../audit/context/2026-12-26-28b-index.md). [Sizing and
 reader checks](../../audit/context/2026-12-26-28b-priority.md). Reconcile
 that population first. Freeze a uniform draw without replacement, paths
@@ -62,6 +61,18 @@ and conflicting terms. Any match needs verification of eligibility and
 the operative terms before considering a separate price study. If none
 are detected, pause expansion and report how much is unresolved. No claim
 about profits or absence of opportunities follows from the screen.
+
+**Where the broker matters.** Screen the offer terms, dates and conditions
+first. Model a range of fees, settlement lags and advance election deadlines.
+Keep eligibility unknown until a US-accessible custodian confirms the
+beneficial owner's ability to tender, certify and withdraw. A product
+tracking a share price cannot substitute for those rights.
+[HIP-3](https://hyperliquid.gitbook.io/hyperliquid-docs/hyperliquid-improvement-proposals-hips/hip-3-builder-deployed-perpetuals)
+defines perpetuals. [TradeXYZ's disclosures](https://docs.trade.xyz/legal-and-disclaimers/perpetuals-risks-and-disclaimers)
+exclude ownership and delivery rights and discuss tender adjustments.
+[Hyperliquid interface terms §1.6](https://app.hyperliquid.xyz/terms) exclude
+US residents and persons located in the US. A separately issued token
+would need its own rights and access review, even with full asset backing.
 
 ## 28C · Can scheduled ETF shares be compared with historical volume?
 
