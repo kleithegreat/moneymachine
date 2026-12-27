@@ -651,6 +651,15 @@ let fixed_price =
      (?:purchase )?price of \\$ ?([0-9]+(?:\\.[0-9]+)?)"
 ;;
 
+(* The first dollar amount can be one end of a range. Only a separate auction
+   clause can establish that the mechanism is a Dutch auction. *)
+let range_suffix =
+  Re.compile
+    (Re.Perl.re
+       "^(?: per share)? *(?:(?:-|to |or |through |and ) *\\$? *[0-9]|or \
+        (?:more|less|higher|lower|greater)\\b)")
+;;
+
 let dutch_re =
   pattern
     [ [ "less than"; "dutch" ] ]
@@ -693,7 +702,9 @@ let price docs =
   in
   let usd h =
     let v = if get h 1 <> None then get h 1 else get h 2 in
-    Option.map (fun (_, s) -> "usd:" ^ s) (Option.bind v number)
+    if Re.execp range_suffix (past 60 h)
+    then None
+    else Option.map (fun (_, s) -> "usd:" ^ s) (Option.bind v number)
   in
   let found =
     pick docs percent_of_nav fraction
@@ -839,26 +850,48 @@ let conditions_re =
      )?offer"
 ;;
 
+(* Require an allocation clause. "First" and "before" also occur in instructions
+   for sending forms. A preference says nothing about this holder's eligibility. *)
+let odd_words = [ "odd lot"; "odd-lot"; "fewer than 100"; "less than 100" ]
+let odd_holder = "\\bodd[ -]lots?(?: (?:share)?holders?)?\\b"
+
 let odd_yes =
   pattern
-    [ [ "odd lot" ] ]
-    ("\\bodd lots?\\b"
-     ^ within 0 160
-     ^ "\\b(?:priority|first|before|not (?:be )?subject to proration)")
+    [ odd_words ]
+    (odd_holder
+     ^ " (?:(?:will|shall) (?:(?:have|receive|be given) (?:priority|preference)|be \
+        (?:accepted|purchased) first)|(?:will not be|are not) subject to proration)\\b"
+     ^ "|\\b(?:will|shall) (?:give (?:priority|preference) to |first \
+        (?:buy|purchase|accept) )"
+     ^ odd_holder
+     ^ "|\\bholders who beneficially own (?:fewer|less) than 100 shares and tender all \
+        (?:of )?their shares will be accepted without proration\\b")
 ;;
 
 let odd_no =
   pattern
-    [ [ "odd lot" ] ]
-    "\\b(?:no|not)\\b[^.;]{0,60}\\b(?:priority|preference)\\b[^.;]{0,60}\\bodd lots?\\b"
+    [ odd_words ]
+    (odd_holder
+     ^ " (?:(?:will|shall) not (?:have|receive|be given)|are not given) \
+        (?:priority|preference)\\b"
+     ^ "|\\b(?:(?:will|shall) (?:not give (?:priority|preference)|give no \
+        (?:priority|preference))|no (?:priority|preference) (?:will be|is) \
+        given|(?:priority|preference) will not be given) to "
+     ^ odd_holder)
 ;;
 
 let odd_lots docs =
-  match pick docs odd_no (fun _ -> Some "no") with
-  | [] ->
-    settle
-      (pick docs odd_yes (fun h -> if has (matched h) " no " then None else Some "yes"))
-  | no -> settle no
+  let allocation value h =
+    let after = past 60 h in
+    if
+      String.ends_with ~suffix:"non-" (before 4 h)
+      || List.exists
+           (fun prefix -> String.starts_with ~prefix after)
+           [ " in "; " for "; " to " ]
+    then None
+    else Some value
+  in
+  settle (pick docs odd_yes (allocation "yes") @ pick docs odd_no (allocation "no"))
 ;;
 
 let proration_re =
@@ -874,8 +907,7 @@ let proration_rule docs =
     let near = before 30 h in
     let s = before 400 h ^ matched h ^ past 400 h in
     if any near [ "not subject to "; "not be subject to "; "no "; "without " ]
-    then
-      if any s [ "odd lot"; "fewer than 100"; "less than 100" ] then None else Some "none"
+    then if any s odd_words then None else Some "none"
     else if
       any
         s

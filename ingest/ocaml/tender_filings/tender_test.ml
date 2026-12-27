@@ -348,6 +348,13 @@ let prices () =
     (price "at a price per share equal to 99.5 percent of the Fund's NAV");
   on "par" "nav:1" (price "at a price equal to the net asset value per share");
   on "fixed" "usd:10.5" (price "at a purchase price of $10.50 per share");
+  on "range" "?" (price "at a purchase price of $20 to $22 per share");
+  on "range dash" "?" (price "at a purchase price of $20.50-$22.50 per share");
+  on "floor" "?" (price "at a purchase price of $20 per share or more");
+  on
+    "auction range"
+    "dutch"
+    (price "at a purchase price of $20 to $22 per share in a modified Dutch auction");
   on
     "dutch auction"
     "dutch"
@@ -476,6 +483,7 @@ let proration_rules () =
     ; ( "Holders of odd lots will not be subject to proration if more Shares are \
          tendered than the Fund seeks."
       , "?" )
+    ; "Odd-lot holders will not be subject to proration.", "?"
     ; ( "In its 2018 tender the Fund purchased 37.5% of the Shares tendered on a pro \
          rata basis, because tenders exceeded the amount sought."
       , "?" )
@@ -491,6 +499,50 @@ let proration_rules () =
        C.Amendment
        "If more Shares are tendered, the Fund will purchase them on a pro rata basis. \
         The proration factor is 40%.")
+;;
+
+let odd_lot_priority () =
+  let check want s =
+    let readings = C.read C.Original [ "SC TO-I", Submission.plain_text s ] in
+    let got =
+      match List.assoc C.Odd_lots readings with
+      | Found (v, _) -> v
+      | Absent -> "?"
+      | Conflict _ -> "conflict"
+    in
+    equal s want got
+  in
+  List.iter
+    (check "yes")
+    [ "Odd-lot holders will have priority."
+    ; "We will give priority to odd lots."
+    ; "The Fund will first buy odd lots."
+    ; "Holders of odd lots will not be subject to proration."
+    ; "Holders who beneficially own fewer than 100 shares and tender all their shares \
+       will be accepted without proration."
+    ];
+  List.iter
+    (check "no")
+    [ "Odd lot holders will not receive priority."
+    ; "Odd lots are not given priority."
+    ; "Holders of odd lots will not have priority."
+    ; "The Fund will not give priority to odd lots."
+    ; "No preference will be given to odd-lot holders."
+    ; "Priority will not be given to odd lots."
+    ];
+  List.iter
+    (check "?")
+    [ "Odd lot holders must submit the form before the deadline."
+    ; "Odd lot holders must first complete the election form."
+    ; "Odd lot holders may receive priority."
+    ; "In the prior offer odd lots were accepted first."
+    ; "We may give priority to odd lots."
+    ; "Odd lot holders will have priority in receiving notices."
+    ; "If approved, we could give priority to odd lots."
+    ; "We will purchase fewer than 100 shares without proration."
+    ; "Non-odd lot holders will have priority."
+    ];
+  check "conflict" "We will not give priority to odd lots. Odd lots will have priority."
 ;;
 
 let wording () =
@@ -1215,6 +1267,7 @@ let cases =
   ; "expiries", expiries
   ; "sizes", sizes
   ; "proration_rules", proration_rules
+  ; "odd_lot_priority", odd_lot_priority
   ; "wording", wording
   ; "extensions", extensions
   ; "results", results
