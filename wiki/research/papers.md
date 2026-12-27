@@ -22,6 +22,6 @@ Studies A–E originated as user-supplied Gemini Deep Research briefs (`2026-12-
 Build a single paper PDF with `nix build .#whitepaper-<slug>` (for example `nix build .#whitepaper-agent-selection`) or build all PDFs under `result/` with `nix build .#whitepapers`.
 
 Conventions enforced by Nix checks (`whitepapers` and `whitepaper-copies`):
-- Keep each standalone `whitepaper.tex` and compiled `whitepaper.pdf` in `subprojects/<slug>/` regardless of study status. Register its path in `paperProjects` inside [`flake.nix`](../../flake.nix).
+- Keep each standalone `whitepaper.tex` and compiled `whitepaper.pdf` in `subprojects/<slug>/` regardless of study status. Register its path in `paperProjects` inside [`nix/papers.nix`](../../nix/papers.nix).
 - Copy the preamble of [`subprojects/confirmation-wall/whitepaper.tex`](../../subprojects/confirmation-wall/whitepaper.tex) verbatim through `\title{` (verified at build time).
 - Label proposals **Literature review and proposed study** on the title page and abstract, keep reported literature results distinct from lab checks, and inspect rendered pages before updating the committed `whitepaper.pdf`.
