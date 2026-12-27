@@ -256,7 +256,21 @@ let test_main_and_canary () =
     check
       (List.map to_string (to_list (member "terminated_months" (List.nth cc 1)))
        = [ "2024-10" ])
-      "termination month parsed")
+      "termination month parsed";
+    match r.roster_tsv with
+    | header :: rows ->
+      let cols = String.split_on_char '\t' header in
+      let n = List.length cols in
+      check (List.nth cols (n - 2) = "is_index") "roster header is_index";
+      check (List.nth cols (n - 1) = "is_multi_inverse") "roster header is_multi_inverse";
+      let alpha =
+        List.find (fun line -> String.starts_with ~prefix:"S000000001\t" line) rows
+        |> String.split_on_char '\t'
+      in
+      check (List.length alpha = n) "roster row width matches header";
+      check (List.nth alpha (n - 2) = "Y") "alpha is_index";
+      check (List.nth alpha (n - 1) = "N") "alpha is_multi_inverse"
+    | [] -> check false "roster_tsv must have a header")
 ;;
 
 let test_protected_date_refused () =
@@ -333,8 +347,8 @@ let test_active_after_termination_conflict () =
           ; "N"
           ; "Y"
           ; "N"
-          ; "Y"
           ; "N"
+          ; "Y"
           ; canary
           ; canary
           ; canary
@@ -358,8 +372,8 @@ let test_active_after_termination_conflict () =
           ; "N"
           ; "Y"
           ; "N"
-          ; "Y"
           ; "N"
+          ; "Y"
           ; canary
           ; canary
           ; canary
@@ -383,8 +397,8 @@ let test_active_after_termination_conflict () =
           ; "N"
           ; "Y"
           ; "N"
-          ; "Y"
           ; "N"
+          ; "Y"
           ; canary
           ; canary
           ; canary
@@ -410,7 +424,17 @@ let test_active_after_termination_conflict () =
       (Yojson.Safe.Util.to_int
          (Yojson.Safe.Util.member "conflicting_active_after_termination" tr)
        = 1)
-      "subsequent fiscal year report after termination must conflict")
+      "subsequent fiscal year report after termination must conflict";
+    match r.roster_tsv with
+    | header :: rows ->
+      let n = List.length (String.split_on_char '\t' header) in
+      let gamma =
+        List.find (fun line -> String.starts_with ~prefix:"S000000003\t" line) rows
+        |> String.split_on_char '\t'
+      in
+      check (List.nth gamma (n - 2) = "N") "gamma is_index";
+      check (List.nth gamma (n - 1) = "Y") "gamma is_multi_inverse"
+    | [] -> check false "roster_tsv must have a header")
 ;;
 
 let () =

@@ -21,6 +21,8 @@ mmforced prospects --ledger DIR --rules F --securities F --shares-out F --funds 
 mmforced roster --as-of DATE --out DIR [--track-from DATE] [--track-until DATE]
                 [--check SERIES1,SERIES2] [--synthetic] ARCHIVE...
                                            metadata-only SEC Form N-CEN ETF roster and exit check
+mmforced blind-prospectus --out DIR [--match FUND_OR_TICKER] [--synthetic] FILE...
+                                           isolate methodology/lifecycle text from SEC 485BPOS/497K/497 filings
 Exit codes: 0 done, 2 refused or bad arguments.|}
 ;;
 
@@ -44,6 +46,7 @@ let args =
   ; "--track-from"
   ; "--track-until"
   ; "--check"
+  ; "--match"
   ]
 ;;
 
@@ -386,6 +389,14 @@ let run () =
         archives
     in
     print (Ncen_roster.write_report ~out r)
+  | "blind-prospectus" :: files ->
+    let out = need "--out" in
+    print
+      (Prospectus_blind.run_files
+         ~out
+         ?match_target:(get "--match")
+         ~synthetic:!synthetic
+         files)
   | _ -> refuse "%s" usage
 ;;
 

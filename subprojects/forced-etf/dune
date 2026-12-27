@@ -12,8 +12,9 @@
   forced_sim
   forced_stress
   forced_export
-  ncen_roster)
- (libraries nport thirteenf yojson))
+  ncen_roster
+  prospectus_blind)
+ (libraries nport thirteenf yojson zip))
 
 (executable
  (name mmforced)
@@ -37,3 +38,9 @@
  (name ncen_roster_test)
  (modules ncen_roster_test)
  (libraries forced_etf nport zip yojson))
+
+(test
+ (name prospectus_blind_test)
+ (modules prospectus_blind_test)
+ (deps mmforced.exe)
+ (libraries forced_etf nport support zip yojson))

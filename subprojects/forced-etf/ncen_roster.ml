@@ -814,6 +814,8 @@ let run cfg paths =
                ; Option.value ~default:"" term_m_all
                ; (if List.length ciks > 1 then "yes" else "no")
                ; (if List.length flags > 1 then "yes" else "no")
+               ; rep_o.f_is_index
+               ; rep_o.f_is_multi_inv
                ]
            in
            roster_rows := row :: !roster_rows))
@@ -943,7 +945,7 @@ let run cfg paths =
       check_set
   in
   let roster_header =
-    "series_id\tavailability_bucket\tstatus_2024_2025\tcik\tregistrant_name\tcountry\tinv_co_type\tfund_name\tclass_ids\ttickers\texchanges\tanchor_filing_date\tanchor_report_end\ttermination_month\tmulti_cik_conflict\tetf_flag_flip"
+    "series_id\tavailability_bucket\tstatus_2024_2025\tcik\tregistrant_name\tcountry\tinv_co_type\tfund_name\tclass_ids\ttickers\texchanges\tanchor_filing_date\tanchor_report_end\ttermination_month\tmulti_cik_conflict\tetf_flag_flip\tis_index\tis_multi_inverse"
   in
   let dropped_json =
     `Assoc
