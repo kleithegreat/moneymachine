@@ -33,7 +33,7 @@
 (test
  (name issuer_test)
  (modules issuer_test)
- (deps issuer.tsv)
+ (deps issuer.tsv issuer_second.tsv)
  (libraries tender_filings))
 
 (test

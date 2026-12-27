@@ -424,14 +424,24 @@ let settle_dates values =
 
 let security_re =
   pattern
-    [ [ "offer"; "seeks to"; "proposes to" ]
-    ; [ "purchase"; "repurchase"; "buy"; "exchange"; "tender offer for" ]
+    [ [ "offer"; "seeks to"; "proposes to"; "inviting tenders" ]
+    ; [ "purchase"
+      ; "repurchase"
+      ; "buy"
+      ; "exchange"
+      ; "acquire"
+      ; "tender offer for"
+      ; "offer seeks"
+      ; "inviting tenders"
+      ]
     ]
     ("\\b(?:(?:offer(?:s|ing|ed)?|seeks|proposes)\\b"
      ^ within 0 200
-     ^ "\\bto (?:purchase|repurchase|buy|exchange)|tender offer for)\\b"
+     ^ "\\bto (?:purchase|repurchase|buy|exchange|acquire)|tender offer for|offer \
+        seeks|inviting tenders of)\\b"
      ^ within 0 300
-     ^ "\\b(auction[- ](?:rate|market|preferred)|preferred|convertible "
+     ^ "\\b((?:shares of (?:its |our |the )?(?:series [a-z0-9-]+ )?)?preferred|auction[- \
+        ](?:rate|market|preferred)|convertible "
      ^ within 0 30
      ^ "notes|(?:senior|subordinated) "
      ^ within 0 30
@@ -471,7 +481,7 @@ let listed_re =
      ^ within 0 120
      ^ "\\b(?:(?:are|is)\\b"
      ^ within 0 40
-     ^ "\\b(?:listed|traded)|trades?)\\b"
+     ^ "\\b(?:listed|traded)|trades?|, (?:listed|traded))\\b"
      ^ within 0 60
      ^ "\\bon (?:the )?"
      ^ exchange)
@@ -486,8 +496,17 @@ let unlisted_re =
 ;;
 
 let listing docs =
+  let context h =
+    let prefix = before 200 h in
+    let local =
+      match String.rindex_opt prefix ',' with
+      | None -> prefix
+      | Some i -> String.sub prefix (i + 1) (String.length prefix - i - 1)
+    in
+    local ^ matched h ^ past 40 h
+  in
   let yes h =
-    let s = before 60 h ^ matched h ^ past 40 h in
+    let s = context h in
     if
       any
         s
@@ -501,6 +520,8 @@ let listing docs =
         ; "portfolio"
         ; "underlying"
         ; "holdings"
+        ; "whose shares"
+        ; "third-party"
         ]
     then None
     else
@@ -521,7 +542,7 @@ let listing docs =
         (get h 1)
   in
   let no h =
-    let s = before 80 h ^ matched h ^ past 40 h in
+    let s = context h in
     if
       any
         s
@@ -671,9 +692,9 @@ let at_nav =
 let fixed_price =
   pattern
     [ [ "price"; "per share" ]; [ "$" ] ]
-    "\\b(?:(?:purchase|offer|tender) price (?:of|is)|at a (?:purchase )?price of) \\$ \
-     ?([0-9]+(?:\\.[0-9]+)?)|\\b(?:at|for) \\$ ?([0-9]+(?:\\.[0-9]+)?) (?:in cash )?per \
-     share\\b"
+    "\\b(?:(?:purchase|offer|tender) price (?:for this offer )?(?:of|is)|at a (?:fixed \
+     )?(?:cash |purchase )?price of) \\$ ?([0-9]+(?:\\.[0-9]+)?)|\\b(?:at|for) \\$ \
+     ?([0-9]+(?:\\.[0-9]+)?) (?:in cash )?per share\\b"
 ;;
 
 (* The first dollar amount can be one end of a range. Only a separate auction
@@ -736,12 +757,13 @@ let price docs =
            ; "strike price"
            ; "option plan"
            ; "options exercisable"
-           ; "portfolio"
+           ; "portfolio securities"
            ; "trading "
            ; "last traded"
            ; "closing price"
            ; "market price"
-           ; "traded "
+           ; "traded at "
+           ; "traded for "
            ; "closed "
            ; "par value of"
            ; "exercisable "
@@ -899,11 +921,23 @@ let conditions_re =
 (* Require an allocation clause. "First" and "before" also occur in instructions
    for sending forms. A preference says nothing about this holder's eligibility. *)
 let odd_words = [ "odd lot"; "odd-lot"; "fewer than 100"; "less than 100" ]
-let odd_holder = "\\bodd[ -]lots?(?: (?:share)?holders?)?\\b"
+let odd_holder = "\\bodd[ -]lots?(?: (?:holdings|tenders|(?:share)?holders?))?\\b"
+let threshold = "(?:fewer|less) than 100 shares"
+
+let qualifying_lots =
+  odd_holder
+  ^ "(?:(?: of | from holders of )"
+  ^ threshold
+  ^ ")?"
+  ^ "(?: properly tendered at or below the (?:selected )?purchase price)?"
+  ^ "(?: by holders tendering all (?:of )?their shares| who tender all (?:of )?their \
+     shares)?"
+;;
 
 let small_holder =
-  "\\b(?:share)?holders (?:who (?:beneficially )?own|owning) (?:fewer|less) than 100 \
-   shares (?:and |who )tender(?:ing)? all (?:of )?their shares"
+  "\\b(?:share)?holders (?:who (?:beneficially )?own|owning) "
+  ^ threshold
+  ^ " (?:and |who )tender(?:ing)? all (?:of )?their shares"
 ;;
 
 let first_purchase =
@@ -913,11 +947,16 @@ let first_purchase =
 let odd_yes =
   pattern
     [ odd_words ]
-    (odd_holder
+    (qualifying_lots
      ^ " (?:(?:will|shall) (?:(?:have|receive|be given) (?:priority|preference)|be \
-        (?:accepted|purchased) (?:first|without proration|in full without \
-        proration))|(?:will not be|are not) subject to proration|are exempt from \
-        proration)\\b"
+        (?:exempt from proration|(?:accepted|purchased)(?: for purchase)? (?:first|(?:in \
+        full )?(?:without|before|prior to) (?:any )?proration)))|(?:will not be|are not) \
+        subject to proration|are exempt from proration)\\b"
+     ^ "|\\b(?:will|shall) (?:purchase|accept) shares in the following order(?: of \
+        priority)?: first, from (?:all )?"
+     ^ odd_holder
+     ^ "|\\bwith odd[ -]lot priority for holders of "
+     ^ threshold
      ^ "|\\b(?:will|shall) give (?:priority|preference) to "
      ^ odd_holder
      ^ "|\\b(?:(?:will|shall) first |first, (?:we|the company) will )"
@@ -938,13 +977,17 @@ let odd_yes =
 let odd_no =
   pattern
     [ odd_words ]
-    (odd_holder
+    (qualifying_lots
      ^ " (?:(?:(?:will|shall) not (?:have|receive|be given)|are not given) (?:any \
-        )?(?:priority|preference)|will receive no (?:priority|preference)|will not be \
-        exempt from proration)\\b"
+        )?(?:priority|preference|preferential treatment)|will receive no \
+        (?:priority|preference)|will not be exempt from proration)\\b"
+     ^ "|\\b(?:with no odd[ -]lot priority|no odd[ -]lot (?:priority will be given(?: to \
+        any (?:tendering )?stockholder)?|exemption from proration is available(?: in \
+        this offer)?)|will not apply (?:a separate )?odd[ -]lot priority)\\b"
      ^ "|\\b(?:(?:will|shall) (?:not give (?:priority|preference)|give no \
-        (?:priority|preference))|no (?:priority|preference) (?:will be|is) \
-        given|(?:priority|preference) will not be given) to "
+        (?:priority|preference))|no (?:priority(?: or preferential \
+        treatment)?|preference) (?:will be|is) given|(?:priority|preference) will not be \
+        given) to "
      ^ odd_holder)
 ;;
 
@@ -955,6 +998,7 @@ let odd_lots docs =
     if
       String.ends_with ~suffix:"non-" prior
       || String.ends_with ~suffix:"non " prior
+      || may prior
       || any
            prior
            [ "no assurance"
@@ -967,13 +1011,23 @@ let odd_lots docs =
            ; "if the offer is amended"
            ; "hypothetical"
            ; "whether "
-           ; "may decide"
+           ; "could "
+           ; "might "
+           ; "reserves the right"
+           ; "at our discretion"
            ; "cannot assure"
            ]
       || any after [ "notice"; "mailing"; "forms"; "notification"; "delivery" ]
       || List.exists
            (fun prefix -> String.starts_with ~prefix after)
-           [ " in "; " for "; " to "; " only for "; " if approved"; " if we amend" ]
+           [ " in "
+           ; " for "
+           ; " to "
+           ; " only for "
+           ; " if approved"
+           ; " if we amend"
+           ; " if authorized"
+           ]
     then None
     else Some value
   in

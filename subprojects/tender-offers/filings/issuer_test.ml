@@ -15,11 +15,14 @@ let candidate = function
   | _ -> false
 ;;
 
-let () =
+let score path =
   let seen = Hashtbl.create 24 in
   let counts = Array.make_matrix 4 3 0 in
   let unsafe = ref [] in
-  let cases = In_channel.with_open_text "issuer.tsv" In_channel.input_lines in
+  let cases = In_channel.with_open_text path In_channel.input_lines in
+  let hits = ref 0
+  and positives = ref 0 in
+  print_endline path;
   List.iter
     (fun line ->
        match String.split_on_char '\t' line with
@@ -29,6 +32,10 @@ let () =
          let expected = [ security; listing; price; priority ] in
          let readings = read Original [ "SC TO-I", text ] in
          let actual = List.map (fun f -> value (List.assoc f readings)) terms in
+         if candidate expected
+         then (
+           incr positives;
+           if candidate actual then incr hits);
          List.iteri
            (fun i got ->
               let want = List.nth expected i in
@@ -49,5 +56,13 @@ let () =
        let c = counts.(i) in
        Printf.printf "%s exact=%d unresolved=%d wrong=%d\n" (name f) c.(0) c.(1) c.(2))
     terms;
-  if !unsafe <> [] then failwith ("unsupported positives: " ^ String.concat ", " !unsafe)
+  Printf.printf "complete candidates=%d/%d\n" !hits !positives;
+  if !unsafe <> [] then failwith ("unsupported positives: " ^ String.concat ", " !unsafe);
+  counts
+;;
+
+let () =
+  let development = score "issuer.tsv" in
+  if Array.exists (fun c -> c.(0) <> 24) development then failwith "issuer regression";
+  ignore (score "issuer_second.tsv")
 ;;

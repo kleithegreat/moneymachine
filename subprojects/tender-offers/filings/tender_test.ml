@@ -554,6 +554,10 @@ let odd_lot_priority () =
     ; "We cannot guarantee that odd lots will be accepted first."
     ; "It is incorrect to say that odd lots will be accepted first."
     ; "If we amend the offer, odd lots will be accepted first."
+    ; "We may purchase shares in the following order: first, from odd-lot holders."
+    ; "We might announce a tender with odd-lot priority for holders of fewer than 100 \
+       shares."
+    ; "Odd-lot tenders will be accepted in full before proration if authorized."
     ; "If approved, we could give priority to odd lots."
     ; "We will purchase fewer than 100 shares without proration."
     ; "Non-odd lot holders will have priority."
