@@ -18,6 +18,9 @@ mmforced gate --ledger DIR --rules F --securities F --shares-out F --funds F --a
 mmforced prospects --ledger DIR --rules F --securities F --shares-out F --funds F --out FILE
               --from DATE --until DATE [--lead N] [--actions F] [--fund-events F] [--synthetic]
                                            what each rebalance looked like on its own decision date
+mmforced roster --as-of DATE --out DIR [--track-from DATE] [--track-until DATE]
+                [--check SERIES1,SERIES2] [--synthetic] ARCHIVE...
+                                           metadata-only SEC Form N-CEN ETF roster and exit check
 Exit codes: 0 done, 2 refused or bad arguments.|}
 ;;
 
@@ -37,6 +40,10 @@ let args =
   ; "--from"
   ; "--until"
   ; "--lead"
+  ; "--as-of"
+  ; "--track-from"
+  ; "--track-until"
+  ; "--check"
   ]
 ;;
 
@@ -360,6 +367,25 @@ let run () =
                    l) )
           ; "skipped", counts (List.sort compare (List.of_seq (Hashtbl.to_seq why)))
           ])
+  | "roster" :: archives ->
+    let out = need "--out" in
+    let check_series =
+      match get "--check" with
+      | None | Some "" -> []
+      | Some s ->
+        List.filter (fun x -> x <> "") (List.map String.trim (String.split_on_char ',' s))
+    in
+    let r =
+      Ncen_roster.run
+        { as_of = Option.value ~default:"2023-12-31" (get "--as-of")
+        ; track_from = Option.value ~default:"2024-01-01" (get "--track-from")
+        ; track_until = Option.value ~default:"2025-12-31" (get "--track-until")
+        ; check_series
+        ; synthetic = !synthetic
+        }
+        archives
+    in
+    print (Ncen_roster.write_report ~out r)
   | _ -> refuse "%s" usage
 ;;
 

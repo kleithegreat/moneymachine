@@ -11,7 +11,8 @@
   forced_power
   forced_sim
   forced_stress
-  forced_export)
+  forced_export
+  ncen_roster)
  (libraries nport thirteenf yojson))
 
 (executable
@@ -31,3 +32,8 @@
  (name forced_review_test)
  (modules forced_review_test)
  (libraries forced_etf nport support))
+
+(test
+ (name ncen_roster_test)
+ (modules ncen_roster_test)
+ (libraries forced_etf nport zip yojson))

@@ -784,6 +784,20 @@ machines used to submit requests." "The SEC does not allow "unclassified" bots o
 The recorder identifies itself with the human's contact identity and fetches one feed an hour; it does not crawl.'''
 
 [[sec.terms]]
+host = "www.sec.gov/files/dera/data/form-n-cen-data-sets/"
+url = "https://www.sec.gov/privacy"
+retrieved = 2026-12-27
+basis = "permitting clause"
+retrieval = false
+quote = '''Information presented on sec.gov is considered public information and may be copied or further distributed by users of the web site without the SEC’s permission.'''
+notes = '''
+Quarterly Form N-CEN flat-file ZIPs for 28C metadata-only historical ETF roster reconstruction
+(wiki/research/wave28.md). Verified 2026-12-27 against `www.sec.gov/robots.txt` (SHA-256
+`f83678ce2bb4a1f7603e0f7f0eac1bc7f1063f45997516a8cd6f4029f234c623`): `/files/dera/data/form-n-cen-data-sets/` is not
+disallowed. Requests use `SEC_USER_AGENT` serially at <= 2 req/s, strictly pre-2026-11-01 archives only. Kept
+`retrieval = false` because only bounded manual/approved pilot runs are authorized.'''
+
+[[sec.terms]]
 host = "www.sec.gov/cgi-bin/browse-edgar"
 url = "https://www.sec.gov/about/rss-feeds"
 retrieved = 2026-12-15

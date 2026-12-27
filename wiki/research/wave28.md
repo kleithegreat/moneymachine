@@ -53,10 +53,13 @@ It found 36 conflicting security classifications. Hold further downloads.
 
 **[Reader check: hold](../../audit/context/2026-12-27-28b-issuer-reader.md).**
 Two rounds of independently written synthetic clauses yielded 0/6 and 0/5
-complete detections before tuning. Build any future validation around
-independent review of all sampled documents, including those the reader
-skips. Demonstrate redaction and exhibit coverage on invented submissions
-first. [Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
+complete detections before tuning. A synthetic-only multi-exhibit blinded
+review prototype (`mmtender blind-pack` / `blind-score` in
+`subprojects/tender-offers/filings/blind_review.{mli,ml}`) is now built and
+tested on 12 invented multi-exhibit submissions with redaction, `leak_check`,
+and closed-vocabulary scoring including automatic negatives. Any real blinded
+review requires separate authorization and a prior freeze.
+[Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
 remain illustrative.
 
 **Where the broker matters.** Screen the offer terms, dates and conditions
@@ -75,9 +78,9 @@ would need its own rights and access review, even with full asset backing.
 
 **Synthetic check complete.** The [replay](../../audit/context/2026-12-27-28c-calendar-results.md) fixed three false size passes. Six missing series still let the remaining notices pass, and a one-second delay erased every prospect. Run the [calendar diagnostic](forced-etf-feasibility.md#calendar-coverage) separately from the size screen.
 
-**Next proposal, subject to approval:** first test a single dated year-end 2023 roster using metadata only. Require evidence of availability by the cutoff, US ETF status, stable fund identifiers and a way to track closures and mergers through 2025. Cross-check one independently documented exit and one continuing series against the same roster. Record missing or conflicting identities without replacement. Stop if the source only lists today's survivors or mixes in unapproved fields. Freeze sources, isolation and request limits before retrieval. This checks identity handling only.
+**Historical roster pilot complete (PASS).** The [N-CEN roster check](../../audit/context/2026-12-27-28c-roster-results.md) reconstructed 3,133 year-end 2023 ETF series from 15 strictly allowlisted pre-`2026-11-01` quarterly ZIPs (`2023q1`–`2026q3`), skipping `ETF.TSV` and all 99 unapproved `FUND_REPORTED_INFO.TSV` columns. Both frozen cross-checks passed (`S000076615`/`NTZG` exited `2024-10`; `S000054693`/`BOTZ` continuing through `2025-11-30`). Key identity rules for later stages: key strictly by `SERIES_ID` (74 reused tickers), model the ~75-day statutory N-CEN lag, reconcile `TERMINATED_ORGANIZATION` against later active filings (16 iShares `2024-05` conflicts), and retain `missing_subsequent_filing` rows (244 series). The prior [synthetic replay](../../audit/context/2026-12-27-28c-calendar-results.md) remains valid.
 
-**Later, separately:** select 24 funds active at year-end 2023, retaining later closures, and examine 2024–25 prospectuses, rules and changes. Keep reference date, first public availability of inputs and weights, and execution date separate. Report date concentration and missing histories. Prospectuses can expose performance; require isolation first. Missing rules in a provider-capped sample cannot establish that the universe is untradeable.
+**Next, subject to separate approval:** select 24 funds active at year-end 2023, retaining later closures, and examine 2024–25 prospectuses, rules and changes. Keep reference date, first public availability of inputs and weights, and execution date separate. Report date concentration and missing histories. Prospectuses can expose performance; require isolation first. Missing rules in a provider-capped sample cannot establish that the universe is untradeable.
 
 **Deferred vendor question:** the [Basic SMA endpoint](https://twelvedata.com/docs/llms/overlap-studies/sma.md) documents `interval=1day`, `series_type=volume`, `time_period=1`, `include_ohlc=false`, `previous_close=false`, `adjust=none`. These are field choices only. Never issue an undated or open-ended request. Require both `start_date` and `end_date` and enforce an approved pre-July 2026 range before sending. An ignored series selector could return closing prices. No live canary is approved. A one-period average equals the input. The adjustment description refers to prices. Verify share units directly.
 

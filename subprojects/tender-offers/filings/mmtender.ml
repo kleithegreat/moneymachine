@@ -1,18 +1,92 @@
 (* mmtender: offline count and pilot check of listed closed-end fund tender offers
    (tender_report.mli). No network.
 
-   mmtender plan  --out DIR INDEX...
-   mmtender count --docs DIR --out DIR [--at INSTANT] [--cost LOW,HIGH] [--synthetic] INDEX...
-   mmtender pilot --docs DIR --out DIR [--synthetic] INDEX...
+   mmtender plan        --out DIR INDEX...
+   mmtender count       --docs DIR --out DIR [--at INSTANT] [--cost LOW,HIGH] [--synthetic] INDEX...
+   mmtender pilot       --docs DIR --out DIR [--synthetic] INDEX...
+   mmtender blind-pack  --docs DIR --out DIR [--seed STR]
+   mmtender blind-score --key FILE --docs DIR --adjudication FILE --out FILE
 
    INDEX is an EDGAR master index, plain or .gz, or a directory of them. Exit 0 when written, 2 when
    refused. *)
 
 module R = Tender_report
 
-let usage =
-  "mmtender (plan | count | pilot) --out DIR [--docs DIR] [--at YYYY-MM-DDTHH:MM:SS] \
-   INDEX..."
+let usage = "mmtender (plan | count | pilot | blind-pack | blind-score) --out PATH ..."
+let blind_pack_usage = "mmtender blind-pack --docs DIR --out DIR [--seed STR]"
+
+let blind_score_usage =
+  "mmtender blind-score --key FILE --docs DIR --adjudication FILE --out FILE"
+;;
+
+let run_blind_pack argv =
+  let fail m =
+    prerr_endline ("mmtender blind-pack: " ^ m);
+    exit 2
+  in
+  let docs = ref ""
+  and out = ref ""
+  and seed = ref "blind-review-v1"
+  and extra = ref [] in
+  let spec =
+    [ "--docs", Arg.Set_string docs, "directory of ACCESSION.txt or .txt.gz"
+    ; "--out", Arg.Set_string out, "new or empty output directory"
+    ; "--seed", Arg.Set_string seed, "deterministic blinding permutation seed"
+    ]
+  in
+  (try Arg.parse_argv argv spec (fun a -> extra := a :: !extra) blind_pack_usage with
+   | Arg.Bad m -> fail (List.hd (String.split_on_char '\n' m))
+   | Arg.Help m ->
+     print_string m;
+     exit 0
+   | _ -> fail "invalid_arguments");
+  if !docs = "" || !out = "" || !extra <> [] then fail blind_pack_usage;
+  match Blind_review.pack_dir ~seed:!seed ~docs_dir:!docs ~out:!out () with
+  | Ok summary ->
+    print_endline
+      (Yojson.Safe.pretty_to_string (Blind_review.pack_summary_to_yojson summary))
+  | Error reasons -> fail ("leak_check failed: " ^ String.concat "; " reasons)
+  | exception (Blind_review.Refused m | Submission.Refused m) -> fail ("refused: " ^ m)
+  | exception Sys_error m -> fail m
+;;
+
+let run_blind_score argv =
+  let fail m =
+    prerr_endline ("mmtender blind-score: " ^ m);
+    exit 2
+  in
+  let key = ref ""
+  and docs = ref ""
+  and adj = ref ""
+  and out = ref ""
+  and extra = ref [] in
+  let spec =
+    [ "--key", Arg.Set_string key, "blind_key.tsv path"
+    ; "--docs", Arg.Set_string docs, "directory of ACCESSION.txt or .txt.gz"
+    ; "--adjudication", Arg.Set_string adj, "completed adjudication TSV path"
+    ; "--out", Arg.Set_string out, "output JSON report path"
+    ]
+  in
+  (try Arg.parse_argv argv spec (fun a -> extra := a :: !extra) blind_score_usage with
+   | Arg.Bad m -> fail (List.hd (String.split_on_char '\n' m))
+   | Arg.Help m ->
+     print_string m;
+     exit 0
+   | _ -> fail "invalid_arguments");
+  if !key = "" || !docs = "" || !adj = "" || !out = "" || !extra <> []
+  then fail blind_score_usage;
+  match
+    Blind_review.score_adjudication
+      ~key_path:!key
+      ~docs_dir:!docs
+      ~adjudication_path:!adj
+      ~out_path:!out
+  with
+  | report ->
+    print_endline
+      (Yojson.Safe.pretty_to_string (Blind_review.score_report_to_yojson report))
+  | exception (Blind_review.Refused m | Submission.Refused m) -> fail ("refused: " ^ m)
+  | exception Sys_error m -> fail m
 ;;
 
 let pilot_usage = "mmtender pilot --docs DIR --out DIR [--synthetic] INDEX..."
@@ -52,11 +126,16 @@ let () =
   in
   let command, argv =
     match Array.to_list Sys.argv with
-    | exe :: (("plan" | "count" | "pilot") as c) :: rest -> c, Array.of_list (exe :: rest)
+    | exe :: (("plan" | "count" | "pilot" | "blind-pack" | "blind-score") as c) :: rest ->
+      c, Array.of_list (exe :: rest)
     | _ -> fail usage
   in
   if command = "pilot"
   then run_pilot argv
+  else if command = "blind-pack"
+  then run_blind_pack argv
+  else if command = "blind-score"
+  then run_blind_score argv
   else (
     let out = ref ""
     and docs = ref ""

@@ -2,7 +2,14 @@
 
 (library
  (name tender_filings)
- (modules clock edgar_index submission clauses tender_events tender_report)
+ (modules
+  clock
+  edgar_index
+  submission
+  clauses
+  tender_events
+  tender_report
+  blind_review)
  (libraries digestif.c re yojson zip))
 
 (library
@@ -53,3 +60,11 @@
   mmtender.exe
   (source_tree ../fixtures))
  (libraries tender_filings tender_synthetic str yojson))
+
+(test
+ (name blind_review_test)
+ (modules blind_review_test)
+ (deps mmtender.exe)
+ (flags
+  (:standard -open Tender_filings -open Tender_synthetic))
+ (libraries tender_filings tender_synthetic yojson zip))
