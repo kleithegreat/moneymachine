@@ -15,10 +15,10 @@ let candidate = function
   | _ -> false
 ;;
 
-let score path =
+let score path ~unresolved =
   let seen = Hashtbl.create 24 in
   let counts = Array.make_matrix 4 3 0 in
-  let unsafe = ref [] in
+  let failures = ref [] in
   let cases = In_channel.with_open_text path In_channel.input_lines in
   let hits = ref 0
   and positives = ref 0 in
@@ -41,13 +41,15 @@ let score path =
               let want = List.nth expected i in
               let k = if got = want then 0 else if got = "?" || got = "!" then 1 else 2 in
               counts.(i).(k) <- counts.(i).(k) + 1;
+              let field = List.nth terms i in
               if k <> 0
-              then Printf.printf "%s %s: %s vs %s\n" id (name (List.nth terms i)) got want)
+              then (
+                Printf.printf "%s %s: %s vs %s\n" id (name field) got want;
+                if got <> "?" || not (List.mem (id, field) unresolved)
+                then failures := (id ^ ":" ^ name field) :: !failures))
            actual;
-         if
-           (List.nth actual 3 = "yes" && priority <> "yes")
-           || (candidate actual && not (candidate expected))
-         then unsafe := id :: !unsafe
+         if candidate actual && not (candidate expected)
+         then failures := (id ^ ":candidate") :: !failures
        | _ -> failwith line)
     cases;
   if Hashtbl.length seen <> 24 then failwith "expected 24 synthetic issuers";
@@ -57,12 +59,22 @@ let score path =
        Printf.printf "%s exact=%d unresolved=%d wrong=%d\n" (name f) c.(0) c.(1) c.(2))
     terms;
   Printf.printf "complete candidates=%d/%d\n" !hits !positives;
-  if !unsafe <> [] then failwith ("unsupported positives: " ^ String.concat ", " !unsafe);
-  counts
+  if !failures <> [] then failwith ("issuer regression: " ^ String.concat ", " !failures)
 ;;
 
 let () =
-  let development = score "issuer.tsv" in
-  if Array.exists (fun c -> c.(0) <> 24) development then failwith "issuer regression";
-  ignore (score "issuer_second.tsv")
+  score "issuer.tsv" ~unresolved:[];
+  (* Permit only known abstentions. Resolving one must agree with the original label. *)
+  score
+    "issuer_second.tsv"
+    ~unresolved:
+      [ "SYN04", Price
+      ; "SYN04", Odd_lots
+      ; "SYN13", Odd_lots
+      ; "SYN15", Odd_lots
+      ; "SYN16", Odd_lots
+      ; "SYN18", Listing
+      ; "SYN18", Odd_lots
+      ; "SYN21", Odd_lots
+      ]
 ;;

@@ -603,6 +603,23 @@ let wording () =
     "We offer to exchange employee stock options for new options."
     [ Security, "options" ];
   on
+    "meeting invitation"
+    Original
+    "The board invites holders of common stock to attend the annual meeting and receive \
+     a tender update."
+    [ Security, "?" ];
+  on
+    "portfolio exchange"
+    Original
+    "The investment portfolio includes NYSE-listed common stock."
+    [ Listing, "?" ];
+  on
+    "terms change direction"
+    Original
+    "In the prior tender odd lots will be accepted first, but in this offer odd lots \
+     will not have priority."
+    [ Odd_lots, "no" ];
+  on
     "two current offers"
     Original
     (current ^ " We also offer to purchase preferred shares at a price of $23.")
