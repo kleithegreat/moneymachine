@@ -60,24 +60,30 @@ let quantile sorted p =
   sorted.(min (Array.length sorted - 1) (int_of_float (p *. float (Array.length sorted))))
 ;;
 
+let schedule rules ~lead ~from ~until =
+  if lead < 1 then refuse "a decision must come before its trade";
+  Forced_rules.versions rules
+  |> List.map (fun (n : Forced_rules.notice) -> n.trade_date)
+  |> List.filter (fun d -> d >= from && d <= until)
+  |> List.sort_uniq compare
+  |> List.filter_map (fun trade_date ->
+    let at = decision_clock ~lead trade_date in
+    check_clock at;
+    let due =
+      Forced_rules.in_force rules ~at
+      |> List.filter (fun (n : Forced_rules.notice) -> n.trade_date = trade_date)
+    in
+    if due = [] then None else Some (trade_date, at, due))
+;;
+
 let candidates ?(history = []) ledger ~rules ~actions ~fund_events ~lead ~from ~until =
-  let dates =
-    Forced_rules.versions rules
-    |> List.map (fun (n : Forced_rules.notice) -> n.trade_date)
-    |> List.filter (fun d -> d >= from && d <= until)
-    |> List.sort_uniq compare
-  in
+  let dates = schedule rules ~lead ~from ~until in
   let found = ref []
   and skipped = ref [] in
   List.iter
-    (fun trade_date ->
-       let at = decision_clock ~lead trade_date in
-       check_clock at;
+    (fun (trade_date, at, notices) ->
        let due = Hashtbl.create 16 in
-       List.iter
-         (fun (n : Forced_rules.notice) ->
-            if n.trade_date = trade_date then Hashtbl.add due n.series n)
-         (Forced_rules.in_force rules ~at);
+       List.iter (fun (n : Forced_rules.notice) -> Hashtbl.add due n.series n) notices;
        let skip (n : Forced_rules.notice) why =
          skipped := { event = n.event; series = n.series; why } :: !skipped
        in

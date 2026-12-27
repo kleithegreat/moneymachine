@@ -19,7 +19,7 @@ type assumptions =
   ; w_week : float
   ; w_batch : float
   ; max_unmeasured : float
-    (** share of scheduled fund-events that may stay unmeasured before a failed count proves nothing *)
+    (** maximum missing share in each coverage check before either verdict is withheld *)
   }
 
 val wave24 : assumptions
@@ -136,6 +136,7 @@ type year =
     (** measured fund-events where the median may hide trades spread over the fund *)
   }
 
+(** Includes both latest complete calendar years at [at], even when no notice survives. *)
 val by_year
   :  assumptions
   -> securities:Nport_refs.securities

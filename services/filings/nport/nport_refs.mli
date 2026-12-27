@@ -19,6 +19,9 @@ type funds
 val load_funds : string -> funds
 val fund : funds -> at:int -> string -> fund option
 
+(** Series with at least one row public by [at], including ambiguous classifications. *)
+val fund_series : funds -> at:int -> string list
+
 (** {1 Securities: [security, issuer, sector, known_at, source]} *)
 
 type security =

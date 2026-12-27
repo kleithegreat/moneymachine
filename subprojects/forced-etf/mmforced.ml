@@ -9,6 +9,9 @@ module R = Nport_refs
 let usage =
   {|mmforced market DIR [--scenario NAME]      write a synthetic market: archives, side files and a ledger
 mmforced stress [--only NAME]              known synthetic trades against what the reports show
+mmforced calendar --funds F --rules F --from DATE --until DATE --at TIME
+                  [--lead N] [--fund-events F] [--synthetic]
+                                           compare advance notices to the final calendar for a fixed roster
 mmforced gate --ledger DIR --rules F --securities F --shares-out F --funds F --at TIME --out DIR
               [--actions F] [--fund-events F] [--flows F] [--synthetic]
                                            measure past rebalances and count independent events
@@ -234,6 +237,18 @@ let run () =
     }
   in
   match free with
+  | [ "calendar" ] ->
+    let report =
+      Forced_calendar.report
+        ~funds:(R.load_funds (need "--funds"))
+        ~fund_events:(fund_events ())
+        ~rules:(Forced_rules.load (need "--rules"))
+        ~from:(need "--from")
+        ~until:(need "--until")
+        ~at:(known_at ~name:"--at" ~line:0 (need "--at"))
+        ~lead:(lead ())
+    in
+    print (`Assoc [ "synthetic", `Bool !synthetic; "calendar", report ])
   | [ "stress" ] ->
     let only = Option.value ~default:"" (get "--only") in
     if only <> "" && not (List.exists (fun (n, _, _) -> n = only) Forced_stress.scenarios)

@@ -7,6 +7,7 @@
   forced_rules
   forced_measure
   forced_decision
+  forced_calendar
   forced_power
   forced_sim
   forced_stress

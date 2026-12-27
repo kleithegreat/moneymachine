@@ -59,6 +59,31 @@ let () =
   expect
     "one that passes at no observed size still is"
     (judge 0.3 = Impossible_under_favourable_assumptions);
+  let insufficient x =
+    match P.judge P.wave24 [ y; x ] with
+    | Insufficient_evidence _ -> true
+    | _ -> false
+  in
+  let next = year "2025" 0.48 in
+  expect "a missing intervening year cannot pass" (insufficient (year "2026" 0.48));
+  expect
+    "a missing final year cannot kill"
+    (insufficient { next with scheduled = 0; tally = { next.tally with events = [] } });
+  expect
+    "unmeasured events block a size pass"
+    (insufficient { next with scheduled = 130; unmeasured = 117 });
+  expect
+    "exactly ten percent missing stays within the provisional limit"
+    (match P.judge P.wave24 [ y; { next with scheduled = 20; unmeasured = 2 } ] with
+     | Passes_this_gate _ -> true
+     | _ -> false);
+  expect
+    "measurement gaps also block a negative verdict"
+    (insufficient { (year "2025" 0.3) with unmeasured = 2 });
+  expect "hidden trades block a size pass" (insufficient { next with hidden = 2 });
+  expect
+    "missing counts block a size pass"
+    (insufficient { next with tally = { next.tally with unknown_size = 40 } });
   (* One pass over the sizes gives the same counts as filtering at each of them. *)
   let a = P.wave24 in
   let rng = Random.State.make [| 56 |] in

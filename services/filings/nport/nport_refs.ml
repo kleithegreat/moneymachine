@@ -86,6 +86,14 @@ let load_funds =
 
 let fund t ~at s = latest (rows t ~at s)
 
+let fund_series (t : funds) ~at =
+  Hashtbl.fold
+    (fun series _ acc -> if rows t ~at series = [] then acc else series :: acc)
+    t
+    []
+  |> List.sort compare
+;;
+
 type security =
   { issuer : string
   ; sector : string

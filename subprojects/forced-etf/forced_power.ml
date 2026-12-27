@@ -378,6 +378,12 @@ type year =
   ; hidden : int
   }
 
+(* The last reporting interval can end in February of the following year. *)
+let complete ~at year =
+  let feb = string_of_int (int_of_string year + 1) ^ "-02-28" in
+  at >= end_of_day (add_days feb (Nport_ingest.public_delay_days + 1))
+;;
+
 let by_year a ~securities ~shares_out ~actions ~rules ~at (r : M.report) =
   let y d = String.sub d 0 4 in
   let notices =
@@ -385,10 +391,15 @@ let by_year a ~securities ~shares_out ~actions ~rules ~at (r : M.report) =
       (fun (n : Forced_rules.notice) -> end_of_day n.trade_date <= at)
       (Forced_rules.in_force rules ~at)
   in
+  (* Anchor to the observation clock even when an entire year's notices are missing. *)
+  let previous = int_of_string (y (eastern_date at)) - 1 in
+  let last = if complete ~at (string_of_int previous) then previous else previous - 1 in
   let years =
     List.sort_uniq
       compare
-      (List.map (fun (n : Forced_rules.notice) -> y n.trade_date) notices)
+      (string_of_int last
+       :: string_of_int (last - 1)
+       :: List.map (fun (n : Forced_rules.notice) -> y n.trade_date) notices)
   in
   List.map
     (fun year ->
@@ -400,13 +411,7 @@ let by_year a ~securities ~shares_out ~actions ~rules ~at (r : M.report) =
          List.filter (fun (n : Forced_rules.notice) -> y n.trade_date = year) notices
        in
        { year
-       ; complete =
-           (* The report that ends a year's last interval can be dated as late as the next February. *)
-           at
-           >= end_of_day
-                (add_days
-                   (string_of_int (int_of_string year + 1) ^ "-02-28")
-                   (Nport_ingest.public_delay_days + 1))
+       ; complete = complete ~at year
        ; tally
        ; cuts = cuts a tally.events
        ; scheduled = List.length scheduled
@@ -429,6 +434,8 @@ let by_year a ~securities ~shares_out ~actions ~rules ~at (r : M.report) =
 let judge a years =
   let done_ = List.filter (fun y -> y.complete) years in
   match List.rev done_ with
+  | last :: before :: _ when int_of_string last.year <> int_of_string before.year + 1 ->
+    Insufficient_evidence [ "missing intervening year" ]
   | last :: before :: _ ->
     let of_last = scan a last.tally.events
     and of_before = scan a before.tally.events in
@@ -437,7 +444,9 @@ let judge a years =
     let gaps y =
       let share n d = float n /. float (max 1 d) in
       let sized = List.length y.tally.events + y.tally.unknown_size in
-      (if share y.unmeasured y.scheduled > a.max_unmeasured
+      (if y.scheduled = 0
+       then [ y.year ^ ": no scheduled events in supplied calendar" ]
+       else if share y.unmeasured y.scheduled > a.max_unmeasured
        then
          [ Printf.sprintf
              "%s: %d of %d scheduled fund-events could not be measured"
@@ -466,7 +475,10 @@ let judge a years =
         ]
       else []
     in
-    if pass of_last && pass of_before
+    let missing = gaps last @ gaps before in
+    if missing <> []
+    then Insufficient_evidence missing
+    else if pass of_last && pass of_before
     then (
       let widest s = Option.fold ~none:0. ~some:snd s.memo_at in
       let few = Float.min (widest of_last) (widest of_before) in
@@ -483,16 +495,12 @@ let judge a years =
            ; "says nothing about whether the rule predicts the trade beforehand"
            ; "no price, cost or fill was measured"
            ]))
-    else (
-      let missing = gaps last @ gaps before in
-      if missing <> []
-      then Insufficient_evidence missing
-      else if kind of_last && kind of_before
-      then
-        Insufficient_evidence
-          [ "the memo's floor rule fails and the mean-impact reading of the same events \
-             passes"
-          ]
-      else Impossible_under_favourable_assumptions)
+    else if kind of_last && kind of_before
+    then
+      Insufficient_evidence
+        [ "the memo's floor rule fails and the mean-impact reading of the same events \
+           passes"
+        ]
+    else Impossible_under_favourable_assumptions
   | _ -> Insufficient_evidence [ "fewer than two complete years" ]
 ;;

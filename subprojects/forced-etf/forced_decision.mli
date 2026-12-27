@@ -53,6 +53,14 @@ val entry_date : lead:int -> string -> string
 (** Eastern midnight at the start of the entry date. *)
 val decision_clock : lead:int -> string -> int
 
+(** Dates, decision clocks and then-current notices. A later cancellation cannot erase a decision. *)
+val schedule
+  :  Forced_rules.t
+  -> lead:int
+  -> from:string
+  -> until:string
+  -> (string * int * Forced_rules.notice list) list
+
 (** One candidate per holding for every rebalance in force at its own decision clock, with trade dates in
     [[from, until]]. The share range is the 10th to 90th percentile of the fund's admitted past changes when it has at
     least 20, otherwise {!assumed_share}.

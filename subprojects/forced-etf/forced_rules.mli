@@ -24,6 +24,8 @@ type notice = private
   ; cancelled : bool
   ; known_at : int
   ; source : string
+  ; weights_source : string option
+    (** Evidence that target weights for this version were available by [known_at]. *)
   }
 
 type t
@@ -31,7 +33,8 @@ type t
 (** TSV: [event, series, trade_date, sessions, reference_date, method, cap, enter_rank, keep_rank, status, known_at,
     source]. [method] is cap, equal, reconstitution or unstated, [status] scheduled or cancelled; [sessions],
     [reference_date] and the three parameters may be [?]. A later [known_at] with the same series and event replaces
-    the earlier version from that time on. Two versions known together must agree. *)
+    the earlier version from that time on. Simultaneous versions are refused. Optional [weights_source] is a
+    citation or [?]. Use a new version at actual availability; never backdate it to the schedule or reference date. *)
 val load : string -> t
 
 (** The version of every event in force at [at], cancelled ones left out. *)

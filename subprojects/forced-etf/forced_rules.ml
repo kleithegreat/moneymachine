@@ -22,6 +22,7 @@ type notice =
   ; cancelled : bool
   ; known_at : int
   ; source : string
+  ; weights_source : string option
   }
 
 type t = notice list (* by series, event, known_at *)
@@ -52,7 +53,7 @@ let load path =
            ; "KNOWN_AT"
            ; "SOURCE"
            ]
-         ~want:[]
+         ~want:[ "WEIGHTS_SOURCE" ]
          next
          (fun line get ok ->
             if not ok then refuse "%s line %d: malformed row" name line;
@@ -119,6 +120,10 @@ let load path =
                     | _ -> bad "STATUS")
                ; known_at = known_at ~name ~line (get "KNOWN_AT")
                ; source = must "SOURCE"
+               ; weights_source =
+                   (match get "WEIGHTS_SOURCE" with
+                    | "" | "?" -> None
+                    | s -> Some s)
                }
                :: !out)));
   let key n = n.series, n.event, n.known_at in

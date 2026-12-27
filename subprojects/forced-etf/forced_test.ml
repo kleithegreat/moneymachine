@@ -66,6 +66,126 @@ let notice
   [ event; series; trade; "1"; "?"; "cap"; cap; "?"; "?"; status; known; "notice" ]
 ;;
 
+let () =
+  let funds =
+    R.load_funds
+      (file
+         [ "series"; "family"; "kind"; "known_at"; "source" ]
+         (List.map
+            (fun (s, d) -> [ s; "Sponsor"; "thematic"; d; "sample" ])
+            [ "A", "2023-12-31"; "B", "2023-12-31"; "C", "2024-01-01" ]))
+  in
+  let fund_events =
+    R.load_fund_events
+      (file
+         [ "series"; "kind"; "successor"; "effective"; "known_at"; "source" ]
+         [ [ "B"; "closure"; ""; "2024-05-30"; "2024-05-01"; "sample" ] ])
+  in
+  let row
+        ?(series = "A")
+        ?(date = "2024-06-17")
+        ?(sessions = "1")
+        ?(status = "scheduled")
+        ?(reference = "2024-06-10")
+        ?(weights = "?")
+        known
+    =
+    [ "e"
+    ; series
+    ; date
+    ; sessions
+    ; reference
+    ; "cap"
+    ; "0.1"
+    ; "?"
+    ; "?"
+    ; status
+    ; known
+    ; "notice"
+    ; weights
+    ]
+  in
+  let report ?(from = "2024-01-01") ?(until = "2024-12-31") rows =
+    let rules = FR.load (file (rules_header @ [ "weights_source" ]) rows) in
+    Forced_calendar.report
+      ~funds
+      ~fund_events
+      ~rules
+      ~from
+      ~until
+      ~at:(clock "2025-01-02")
+      ~lead:1
+  in
+  let open Yojson.Safe.Util in
+  let n r k = member k r |> to_int in
+  let total r k = n (member k r) "fund_events" in
+  let first = row "2024-05-01" in
+  let on_time = "2024-06-14T04:00:00Z"
+  and late = "2024-06-14T04:00:01Z" in
+  let r = report [ first; row ~series:"C" "2024-05-01" ] in
+  expect
+    "fixed cohort includes a closure but no later addition"
+    (n r "roster" = 2
+     && n r "closures_or_mergers" = 1
+     && n (member "advance_schedule" r) "funds_not_represented" = 1
+     && total r "final_schedule" = 1);
+  expect
+    "a cap and reference date supply no target weights"
+    (total r "weights_at_entry" = 0);
+  let missing = report ~until:"2025-01-01" [ first ] |> member "years" |> index 1 in
+  expect
+    "a missing calendar year retains every fund"
+    (n missing "year" = 2025
+     && n (member "advance_schedule" missing) "funds_not_represented" = 2);
+  expect
+    "a decision before roster selection is excluded"
+    (total (report ~from:"2024-06-17" [ first ]) "advance_schedule" = 0);
+  let r = report [ first; row ~series:"B" "2024-05-01" ] in
+  expect
+    "known closure excludes a stale notice at entry"
+    (total r "advance_schedule" = 1
+     && n (member "final_schedule" r) "max_events_on_one_date" = 2);
+  let release = row ~weights:"weights" in
+  let ready r = total r "one_session_with_dated_weights" in
+  expect
+    "a Monday trade uses Friday midnight Eastern inclusive"
+    (ready (report [ first; release on_time ]) = 1);
+  let r = report [ first; release late ] in
+  expect
+    "one second later cannot supply Friday weights"
+    (ready r = 0
+     && total r "weights_at_review" = 1
+     && total r "reissued_after_decision" = 1);
+  expect
+    "late notice, timely for measurement only"
+    (total (report [ row late ]) "final_only" = 1);
+  expect
+    "an early cancellation removes the decision"
+    (total (report [ first; row ~status:"cancelled" on_time ]) "advance_schedule" = 0);
+  expect
+    "a late cancellation cannot erase the decision"
+    (total (report [ first; row ~status:"cancelled" late ]) "advance_only" = 1);
+  let moved = report [ first; row ~date:"2024-06-21" late ] in
+  expect
+    "rescheduling after entry keeps both decision dates"
+    (total moved "advance_only" = 1 && n (member "advance_schedule" moved) "dates" = 2);
+  expect
+    "unknown sessions cannot establish a single session"
+    (ready (report [ row ~sessions:"?" ~weights:"weights" on_time ]) = 0);
+  expect
+    "a future reference cannot support a decision"
+    (ready (report [ row ~reference:"2024-06-14" ~weights:"weights" on_time ]) = 0);
+  expect
+    "a retraction removes weights"
+    (ready (report [ release "2024-06-12"; row on_time ]) = 0);
+  expect
+    "a later retraction preserves entry weights"
+    (ready (report [ release on_time; row late ]) = 1);
+  refuses "calendar: future review period" (fun () ->
+    report ~until:"2025-06-30" [ first ]);
+  refuses "calendar: protected end" (fun () -> report ~until:"2026-11-01" [ first ])
+;;
+
 let next = ref 0
 
 let report ?(form = "NPORT-P") ?(final = false) ?filed series date holdings =
@@ -831,6 +951,15 @@ let () =
   expect
     "a year is not complete before its last interval can be public"
     (not (List.nth years 2).complete);
+  let empty = { l with rules = rules [] } in
+  let _, missing, verdict = judge empty in
+  expect
+    "clock requires 2024 and 2025 even with no notices"
+    (List.map (fun (y : P.year) -> y.year) missing = [ "2024"; "2025" ]
+     &&
+     match verdict with
+     | Insufficient_evidence _ -> true
+     | _ -> false);
   expect
     "no share counts: insufficient, never impossible"
     (match
@@ -942,6 +1071,14 @@ let () =
        "./mmforced.exe prospects %s --from 2024-01-01 --until 2024-12-31 --out %s"
        files
        (root // "p.tsv")
+     = 0);
+  expect
+    "calendar"
+    (sh
+       "./mmforced.exe calendar --funds %s --rules %s --from 2024-01-01 --until \
+        2025-12-31 --at 2026-06-30 --synthetic"
+       (d // "funds.tsv")
+       (d // "rules.tsv")
      = 0);
   expect "bad arguments" (sh "./mmforced.exe gate --at 2026-06-30" = 2);
   Support.finish ()
