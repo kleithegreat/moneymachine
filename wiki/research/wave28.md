@@ -51,15 +51,16 @@ The [$0 draw](../../audit/context/2026-12-26-28b-issuer-scope.md) covered
 candidate mentioned odd lots. The reader could not determine priority.
 It found 36 conflicting security classifications. Hold further downloads.
 
-**[Reader check: hold](../../audit/context/2026-12-27-28b-issuer-reader.md).**
-Two rounds of independently written synthetic clauses yielded 0/6 and 0/5
-complete detections before tuning. A synthetic-only multi-exhibit blinded
-review prototype (`mmtender blind-pack` / `blind-score` in
-`subprojects/tender-offers/filings/blind_review.{mli,ml}`) is now built and
-tested on 12 invented multi-exhibit submissions with redaction, `leak_check`,
-and closed-vocabulary scoring including automatic negatives. Any real blinded
-review requires separate authorization and a prior freeze.
-[Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
+**[Blinded review of 60 originals: PASS](../../audit/context/2026-12-27-28b-blind-review-results.md).**
+Independent multi-exhibit adjudication (`mmtender blind-pack` / `blind-score`)
+overturned the broken automated `0/60`: **5/60** `common+listed+fixed_usd+odd_lots_yes`
+(`53.7/644`, `5.0/yr`, 95% exact HG CI `[20, 115]`) and **7/60**
+`common+listed+dutch+odd_lots_yes` (`75.1/644`, `6.9/yr`, CI `[33, 142]`), for
+**12/60 (20.0%) combined listed odd-lot offers** (`11.9/yr`). `Clauses.read`
+scored 0/5 complete fixed-price recall (0 false positives). No prices,
+completion rates, or broker actions checked yet. Next: verify retail broker
+odd-lot certification/settlement rules and design a frozen pre-cutoff price
+screen. [Sizing assumptions](../../audit/context/2026-12-26-28b-priority.md)
 remain illustrative.
 
 **Where the broker matters.** Screen the offer terms, dates and conditions
