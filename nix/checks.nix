@@ -51,6 +51,27 @@ let
     });
 in
 {
+  editor-shell =
+    let
+      settings = builtins.fromJSON (builtins.readFile ../.vscode/settings.json);
+    in
+    assert lib.hasInfix "#editor " settings."ocaml.sandbox".template;
+    self.devShells.${system}.editor.overrideAttrs {
+      name = "editor-shell";
+      buildPhase = ''
+        ocamllsp --version
+        dune --version
+        ocamlformat --version
+        ocamlfind query mmfabric sqlite3 xmlm async cmarkit
+        for tool in lean python3 kubectl skopeo; do
+          if command -v "$tool"; then
+            echo "unexpected $tool in the editor shell" >&2
+            exit 1
+          fi
+        done
+        touch "$out"
+      '';
+    };
   progress-cap = pkgs.runCommand "progress-cap" { } ''
     test "$(stat -c %s ${../wiki/progress.md})" -le 12288 || { echo "wiki/progress.md is over 12 KiB"; exit 1; }
     touch $out

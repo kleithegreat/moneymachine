@@ -1,6 +1,6 @@
 {
   "ocaml.sandbox": {
     "kind": "custom",
-    "template": "nix develop ${workspaceFolder} -c $prog $args"
+    "template": "nix develop ${workspaceFolder}#editor -c $prog $args"
   }
 }

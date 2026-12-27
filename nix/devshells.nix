@@ -13,17 +13,23 @@ let
     mmwikiFor
     ;
   tools = self.packages.${pkgs.stdenv.hostPlatform.system};
-  python = fabricPythonFor pkgs;
-in
-{
+  editor = pkgs.mkShell {
+    inputsFrom = [
+      (mmrecFor pkgs).style
+      (mmfabricFor pkgs).style
+      (mmcatalogFor pkgs).style
+      (mmwikiFor pkgs).style
+      tools.mmpods
+    ];
+    # mmingest's native inputs include Python and the DuckDB CLI for integration tests.
+    buildInputs = tools.mmingest.buildInputs ++ tools.mmledger.buildInputs;
+    packages = [ pkgs.ocamlPackages.ocaml-lsp ];
+  };
   default = pkgs.mkShell {
-    # OCaml toolchain and libraries across services/capture/, services/storage/, and tools/wiki/.
-    inputsFrom = [ (mmrecFor pkgs).style (mmfabricFor pkgs).style (mmcatalogFor pkgs).style (mmwikiFor pkgs).style tools.mmpods tools.mmingest ];
+    inputsFrom = [ editor ];
     packages = with pkgs; [
-      ocamlPackages.ocaml-lsp
-      ocamlPackages.ocaml_sqlite3
       sqlite
-      python
+      (fabricPythonFor pkgs)
       duckdb
       zstd
       uv
@@ -31,15 +37,22 @@ in
       git
       openssh
       rsync
-      libnotify
-      tools.lean
       tools.ty
-      tools.mmfabric
       tools.mmledger
       tools.mmcatalog
+    ];
+    shellHook = "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks";
+  };
+in
+{
+  inherit editor default;
+  full = pkgs.mkShell {
+    inputsFrom = [ default ];
+    packages = with pkgs; [
+      tools.lean
+      libnotify
       kubectl
       skopeo
     ];
-    shellHook = "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks";
   };
 }

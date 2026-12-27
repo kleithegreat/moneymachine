@@ -5,8 +5,10 @@ Quick-reference guide for building, verifying, running the Wiki, managing the Da
 ## 1. Development Environment & Full Verification
 
 ```bash
-# Enter polyglot shell (OCaml 5.4.1, Lean 4.34.0, Python 3.13, ty 1.0.0, DuckDB, Zstd, uv)
-nix develop
+# Choose one shell from the repository root
+nix develop .#editor   # OCaml, Dune, formatter, language server and project libraries
+nix develop            # adds Python 3.13, ty, uv, DuckDB and research tools
+nix develop .#full     # also includes Lean 4.34.0, Lake, kubectl, skopeo and notify-send
 
 # Root sandbox checks, then offline smoke checks
 nix flake check --builders ''
@@ -22,7 +24,8 @@ nix flake check --builders '' -L ./subprojects/confirmation-wall/kernel2
 
 - `nix run .#test` runs `nix flake check -L`, `pytest -m local`, `guard pre-commit`, `guard-tests`, and `workload-tests`.
 - `nix run .#heavy -- 8G <command>` runs a memory-capped command in a transient systemd scope (`choom -n 1000`).
-- For a fresh clone, `nix develop` configures `.githooks`. Repository guards:
+- The default and full shells configure `.githooks`. The [VS Code workspace](../.vscode/settings.json) selects `.#editor` for OCaml. After changing the sandbox, reload the window to replace the previous language server. Open VS Code outside a development shell to avoid inheriting extra tools.
+- Repository guards:
   - `nix run .#guard -- check [base]` — verify staged audit append-only rules and `CLAUDE.md` symlink.
   - `nix run .#guard -- inventory [revision]` — list documentation files by role and byte size.
   - `nix run .#guard-tests` — run guard refusal tests in disposable clones.
@@ -195,7 +198,7 @@ The desktop root filesystem (458 GiB total) had 199 GiB free after Stage 6 clean
 
 `du -sh /nix/store` measures allocated space. After builds finish, `nix-store --gc --print-roots` lists what keeps paths live and `nix-store --gc --print-dead` lists collection candidates. Both are inspection commands. `nix-store -q --roots STORE_PATH` traces a particular dependency to its owners.
 
-Check `/run/current-system`, the active Home Manager generation and standalone user profiles separately. An older profile can retain a second set of applications. An editor's `ocamllsp` process launched under `nix develop` can retain the entire development environment, including Lean, through `/proc/PID/environ`. Check the process name and working directory; avoid dumping its environment.
+Check `/run/current-system`, the active Home Manager generation and standalone user profiles separately. An older profile can retain a second set of applications. An editor's `ocamllsp` process can retain its launch environment through `/proc/PID/environ`. The [editor shell](../nix/devshells.nix) keeps Lean and Python out of that environment. Check the process name and working directory; avoid dumping its environment.
 
 For attribution, use `nix-store -qR` on each root and count each store path once, starting with the active system. Pass the ordered paths to a single `du` invocation to count hard-linked files once too. Adding `nix path-info -Sh` totals double-counts shared dependencies. A profile's incremental size estimates potential savings only if no other roots need those files.
 
