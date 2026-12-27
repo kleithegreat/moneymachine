@@ -28,6 +28,41 @@ No other real-data run, contact, new account, financial data spending, registrat
 
 **Decision:** credible complete coverage below the provisional count would argue against scale. A broken reader, missing filings or uncertain classification leave the question open. If supported, propose a separately authorized check of the price before announcement and the price and last known NAV at entry. Freeze that screen before exposure. Compare entering every offer, staying out, and using the last participation and pre-announcement discount. Pair acceptance with the residual discount in any later economic analysis.
 
+### Operating-company buybacks
+
+**Proposed next, pending approval.** Keep the fund study on hold.
+[Rule 13e-4(f)(3)(i)](https://www.law.cornell.edu/cfr/text/17/240.13e-4#f_3_i)
+permits a preference for holders who tender all their shares and whose
+aggregate holdings fall within the specified limit below 100. The issuer
+chooses whether to offer it. Count holdings across brokers when checking
+eligibility. A 99-share purchase alone proves nothing.
+
+[Schwab's brokerage agreement](https://www.schwab.com/legal/schwab-brokerage-account-agreement)
+§§10 and 27 require election before Schwab's cutoff and exclude fractional
+shares from tender offers. The [published retail fee](../../audit/context/2026-12-26-wave28-design.md)
+is $0. Before relying on this route, verify how Schwab transmits an
+individual beneficial owner's odd-lot certification for shares held in
+street name, whether the shares must already be settled and when cash
+and returned shares become available. A fractional remainder could
+complicate a tender-all requirement. No account contact or action.
+
+If there is a workable route, seek separate permission for a $0 sample of
+60 original issuer tenders from the 644 operating-company pairs in the
+[index review](../../audit/context/2026-12-26-28b-index.md). [Sizing and
+reader checks](../../audit/context/2026-12-26-28b-priority.md). Reconcile
+that population first. Freeze a uniform draw without replacement, paths
+and hashes before access. Fetch each unique original once, at most 60
+identified requests including failures, no replacements, no amendments or
+market data. Apply the same date, isolation and output checks as the
+[layout pilot](../../audit/context/2026-12-26-28b-layout.md).
+
+Report joint detections of listed common shares, a fixed cash price and
+explicit odd-lot preference. Separate auctions, option exchanges, unknown
+and conflicting terms. Any match needs verification of eligibility and
+the operative terms before considering a separate price study. If none
+are detected, pause expansion and report how much is unresolved. No claim
+about profits or absence of opportunities follows from the screen.
+
 ## 28C · Can scheduled ETF shares be compared with historical volume?
 
 **First proposal:** before volume work, establish a historical sampling frame including funds that later closed. Subject to separate permission, examine 24 funds active at year-end 2023 and their 2024–25 prospectuses, rules and changes. Keep reference date, first public availability of the inputs and weights, and execution date separate. Report date concentration and missing histories. Prospectuses can expose performance; require isolation first. Missing rules in a provider-capped sample cannot establish that the universe is untradeable.

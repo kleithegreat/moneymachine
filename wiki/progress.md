@@ -1,5 +1,7 @@
 # Current handoff · 2026-12-26
 
+**[Small-account tender check](../audit/context/2026-12-26-28b-priority.md) · `aae7e497`.** Desktop (GPT-6.3 Astra) repaired false priority and fixed-price detections on synthetic cases. The 24 filings were not rerun. [Proposed next](research/wave28.md#operating-company-buybacks): check Schwab election mechanics before any separate operating-company sample. No further real-data work authorized.
+
 **[28B layout pilot complete](../audit/context/2026-12-26-28b-layout.md) · `fa47fb07`.** Gemini 4 Neon High repaired the reader. Desktop (GPT-6.3 Astra) verified isolation and matched all 24 approved originals to the [indexes](../audit/context/2026-12-26-28b-index.md). Two listed common-share fund candidates; one with all three entry terms detected. Odd-lot priority unknown in all 24. Hold expansion. Test alternative wording and conflicting dates on invented cases before considering further access. No live edge has been confirmed.
 
 **[Waves 26–27 merged](../audit/context/2026-12-26-duet-w27-closeout.md) · `a3fedbe8`.** Desktop verified #54–58 against integration `8ca7aa0c`. The trees match. Defer ETF data and 13F headers.
