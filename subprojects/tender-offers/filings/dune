@@ -31,6 +31,12 @@
  (libraries tender_filings tender_synthetic))
 
 (test
+ (name issuer_test)
+ (modules issuer_test)
+ (deps issuer.tsv)
+ (libraries tender_filings))
+
+(test
  (name tender_test)
  (modules tender_test)
  (deps mmtender.exe)
