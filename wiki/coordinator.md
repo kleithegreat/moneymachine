@@ -6,7 +6,13 @@ Choose one concrete outcome and a falsifiable check. Verify inherited claims aga
 
 ## Divide work and safeguard model routing
 
-When delegating, use one-off commands in the requested harness. Defaults: Claude Code `claude-opus-5-6` at `xhigh` effort or `agy` `gemini-4-neon-high`. Avoid automatic routing. Check the model actually served and stop any route that serves Hydrogen. Report any gap in model verification.
+Use one-off calls in the requested harness. Choose the worker by task:
+
+- Default: Gemini Helium via `agy` (`gemini-helium-high`).
+- For harder, less defined or more autonomous work: Gemini 4 Neon (`gemini-4-neon-high`).
+- Use Claude Code `claude-opus-5-6` at `high` only for narrow, low-impact work where independent checks can detect omissions, instruction violations or tampering before any consequence. Keep consequential actions and sensitive inputs out of scope.
+
+Avoid automatic routing. Check the model actually served, stop any route that serves Hydrogen and report any gap in verification.
 
 Scope edits to disjoint paths or clean worktrees; a directory is not a security boundary. Supply only the inputs needed, and never private payloads or holdout data.
 
